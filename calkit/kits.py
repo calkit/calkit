@@ -42,10 +42,10 @@ SCHEMA_REPO_PATH = "docs/schemas/calkit-kit.json"
 DEFAULT_MAX_SIZE = 1_000_000
 # A fixed timestamp keeps a calkit's bytes the same for the same project state
 ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
-# What reading or unbundling a calkit from someone else may unpack, so a ZIP
+# What reading or unpacking a calkit from someone else may unpack, so a ZIP
 # bomb can't fill the disk or memory
 MAX_MANIFEST_SIZE = 10_000_000
-MAX_UNBUNDLED_SIZE = 2_000_000_000
+MAX_UNPACKED_SIZE = 2_000_000_000
 MAX_COMPRESSION_RATIO = 1000
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Ancillary, private, and unsafe to copy, so an editor that changes the image
@@ -625,9 +625,9 @@ def make_readme(manifest: Manifest) -> str:
         "`project/` holds the files.\n\n"
         "With Calkit (https://calkit.org) installed:\n\n"
         "```sh\n"
-        f"calkit describe {name}      # What made it, and whether it changed\n"
-        f"calkit kit unbundle {name}  # Unpack it into a project\n"
-        f"calkit kit run {name}       # Unpack it, rerun it, and compare\n"
+        f"calkit describe {name}   # What made it, and whether it changed\n"
+        f"calkit open kit {name}   # Unpack it into a project and open it\n"
+        f"calkit check kit {name}  # Unpack it, rerun it, and compare\n"
         "```\n\n"
         f"See {DOCS_URL}\n"
     )
@@ -1030,15 +1030,15 @@ def read(path: str) -> EmbeddedKit | None:
     return EmbeddedKit(kit=kit, artifact=artifact, manifest=read_manifest(kit))
 
 
-def unbundle(path: str, dest_dir: str) -> EmbeddedKit:
-    """Unbundle the calkit embedded in a file into a new project in
+def unpack(path: str, dest_dir: str) -> EmbeddedKit:
+    """Unpack the calkit embedded in a file into a new project in
     ``dest_dir``, with the artifact in place and everything committed.
 
     The calkit may come from anyone, so it's checked before anything is
     written: every file must be one its manifest lists as included, with
     the same SHA-256, at a path that stays in the project and out of its
     Git and DVC internals, and it must not unpack to more than
-    ``MAX_UNBUNDLED_SIZE``. The source project's remotes are added as Git
+    ``MAX_UNPACKED_SIZE``. The source project's remotes are added as Git
     remotes prefixed with ``upstream``, so its history can be fetched.
     """
     import configparser
@@ -1081,7 +1081,7 @@ def unbundle(path: str, dest_dir: str) -> EmbeddedKit:
             if rel_path in files:
                 raise KitError(f"Calkit has {rel_path} twice")
             max_entry = min(
-                MAX_UNBUNDLED_SIZE - total_size,
+                MAX_UNPACKED_SIZE - total_size,
                 max(
                     1_000_000,
                     MAX_COMPRESSION_RATIO * max(info.compress_size, 1),
@@ -1160,7 +1160,7 @@ def unbundle(path: str, dest_dir: str) -> EmbeddedKit:
         remote_name = "upstream" if name == "origin" else f"upstream-{name}"
         repo.create_remote(remote_name, url)
     repo.git.add("--all")
-    message = f"Unbundle calkit from {os.path.basename(path)}"
+    message = f"Unpack calkit from {os.path.basename(path)}"
     if manifest.source.commit_sha:
         message += f" ({manifest.source.commit_sha[:7]})"
     try:
@@ -1172,7 +1172,7 @@ def unbundle(path: str, dest_dir: str) -> EmbeddedKit:
 
 
 def get_missing_inputs(kit: EmbeddedKit, root: str) -> list[str]:
-    """Get the files an unbundled calkit's stages read that aren't there,
+    """Get the files an unpacked calkit's stages read that aren't there,
     i.e., inputs left out of it and not yet pulled.
     """
     stage_io = get_stage_io(
@@ -1248,6 +1248,53 @@ def get_hub_file_url(manifest: Manifest) -> str | None:
     if manifest.source.commit_sha:
         query["ref"] = manifest.source.commit_sha
     return f"{manifest.source.hub_url}/files?{urlencode(query)}"
+
+
+def get_n_files_text(n_files: int) -> str:
+    """Get text for a number of files, e.g., '1 file' or '3 files'."""
+    return f"{n_files} file" + "s" * (n_files != 1)
+
+
+def get_embedded_kit(path: str) -> EmbeddedKit:
+    """Read the calkit embedded in a file, raising ``KitError`` if the file
+    doesn't exist or has none.
+    """
+    if not os.path.isfile(path):
+        raise KitError(f"{path} doesn't exist")
+    try:
+        kit = read(path)
+    except KitError as e:
+        raise KitError(f"Can't read calkit: {e}")
+    if kit is None:
+        raise KitError(f"{path} has no calkit")
+    return kit
+
+
+def get_project_dir_name(path: str, kit: EmbeddedKit) -> str:
+    """Get the name of the folder a file's calkit is unpacked into by default:
+    the name of the project it came from.
+    """
+    # The name comes from whoever made the calkit, so it only names a folder
+    # here
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", kit.manifest.source.name or "")
+    return name.strip(".-") or os.path.splitext(os.path.basename(path))[0]
+
+
+def get_kits_dir_path(path: str, kit: EmbeddedKit) -> str:
+    """Get where 'calkit check kit' and 'calkit open kit' unpack a calkit by
+    default, so they reuse it rather than litter wherever the file was
+    downloaded.
+
+    Named for the calkit's hash, since the same calkit always unpacks to
+    the same files.
+    """
+    kit_sha256 = hashlib.sha256(kit.kit).hexdigest()
+    return os.path.join(
+        os.path.expanduser("~"),
+        "calkit",
+        "kits",
+        f"{get_project_dir_name(path, kit)}-{kit_sha256[:7]}",
+    )
 
 
 def get_source_owner_and_name(manifest: Manifest) -> tuple[str, str]:

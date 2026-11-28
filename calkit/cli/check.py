@@ -2682,3 +2682,140 @@ def check_references(
         calkit.echo(format_check(check, verbose=verbose))
     if not check.ok:
         raise typer.Exit(1)
+
+
+@check_app.command(name="kit")
+def check_kit(
+    path: Annotated[str, typer.Argument(help="Path of a file with a calkit.")],
+    dest_dir: Annotated[
+        str | None,
+        typer.Argument(
+            help=(
+                "Directory to unpack it into; defaults to "
+                "~/calkit/kits/NAME-HASH, reused if there."
+            )
+        ),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes", "-y", help="Run without asking first what it runs."
+        ),
+    ] = False,
+) -> None:
+    """Unpack the calkit embedded in a file, rerun its pipeline, and check
+    the file comes out the same.
+
+    Inputs left out of the calkit are pulled from the original project's
+    storage first, which needs access to it. The pipeline is code, so look
+    at what it runs before running a calkit from someone you don't trust.
+    """
+    import hashlib
+    import subprocess
+    import sys
+
+    import calkit
+    import calkit.kits
+    import calkit.pipeline
+    from calkit.core import is_tty
+
+    try:
+        kit = calkit.kits.get_embedded_kit(path)
+    except ValueError as e:
+        raise_error(str(e))
+    # Only reuse the folder named for this calkit, since a pipeline run in
+    # any other could be someone's own project
+    reuse = dest_dir is None
+    if dest_dir is None:
+        dest_dir = calkit.kits.get_kits_dir_path(path, kit)
+    if reuse and os.path.isfile(os.path.join(dest_dir, "calkit.yaml")):
+        typer.echo(f"Using calkit unpacked in {dest_dir}")
+    else:
+        try:
+            kit = calkit.kits.unpack(path, dest_dir)
+        except ValueError as e:
+            raise_error(str(e))
+        typer.echo(f"Unpacked into {dest_dir}")
+    if not kit.artifact_unchanged:
+        warn(
+            f"{kit.manifest.artifact.path} was modified since calkit was "
+            "created"
+        )
+    # The pipeline is someone else's code, so say what it runs before pulling
+    # or running anything. Compile from calkit.yaml as 'calkit run' does,
+    # rather than trusting dvc.yaml to match it.
+    ck_info = (
+        calkit.load_calkit_info(wdir=dest_dir)
+        if os.path.isfile(os.path.join(dest_dir, "calkit.yaml"))
+        else {}
+    )
+    if (ck_info.get("pipeline") or {}).get("stages"):
+        try:
+            dvc_stages = calkit.pipeline.to_dvc(
+                ck_info=ck_info,
+                wdir=dest_dir,
+                write=False,
+                manage_gitignore=False,
+            )
+        except Exception as e:
+            raise_error(f"Can't read calkit's pipeline: {e}")
+    elif os.path.isfile(os.path.join(dest_dir, "dvc.yaml")):
+        with open(os.path.join(dest_dir, "dvc.yaml")) as f:
+            dvc_stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+    else:
+        raise_error("Calkit has no pipeline to run")
+    envs = ck_info.get("environments") or {}
+    if envs:
+        typer.echo("Environments: " + ", ".join(envs))
+    typer.echo("Stages to run:")
+    for name, stage in dvc_stages.items():
+        cmd = stage.get("cmd") or (stage.get("do") or {}).get("cmd")
+        typer.echo(f"  {name}: {cmd}")
+    missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+    if missing:
+        typer.echo(
+            f"Inputs to pull ({calkit.kits.get_n_files_text(len(missing))}): "
+            + ", ".join(missing)
+        )
+    if not yes:
+        if not is_tty():
+            raise_error("Rerun with --yes to run these")
+        if not typer.confirm("Run them?", default=False):
+            raise typer.Exit(1)
+    # Rerunning needs every input that no stage makes
+    if missing:
+        typer.echo(
+            f"Pulling {calkit.kits.get_n_files_text(len(missing))} left out"
+        )
+        subprocess.run(
+            [sys.executable, "-m", "calkit", "pull", "--no-git"],
+            cwd=dest_dir,
+            check=False,
+        )
+        missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+        if missing:
+            raise_error(
+                "Missing inputs: "
+                + ", ".join(missing)
+                + "; pull them, or create calkit with a larger --max-size"
+            )
+    typer.echo("Rerunning pipeline")
+    res = subprocess.run(
+        [sys.executable, "-m", "calkit", "run", "--force"], cwd=dest_dir
+    )
+    if res.returncode != 0:
+        raise_error("Pipeline failed")
+    artifact_path = os.path.join(dest_dir, kit.manifest.artifact.path)
+    with open(artifact_path, "rb") as f:
+        sha256 = hashlib.sha256(f.read()).hexdigest()
+    if sha256 != kit.manifest.artifact.sha256:
+        raise_error(
+            f"Reran, but {kit.manifest.artifact.path} differs from the "
+            "shared file"
+        )
+    if not kit.artifact_unchanged:
+        raise_error(
+            f"Reproduced {kit.manifest.artifact.path} as calkit was created, "
+            f"but {path} was modified since"
+        )
+    typer.echo(f"Reproduced {kit.manifest.artifact.path}: identical")

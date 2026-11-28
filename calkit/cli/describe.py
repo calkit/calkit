@@ -449,7 +449,7 @@ def describe_artifact(
             typer.echo(f"  {mark} {f.path} ({f.size:,} bytes)")
         if left_out:
             typer.echo(
-                "  (- left out; pull or remake after 'calkit kit unbundle')"
+                "  (- left out; pull or remake after 'calkit open kit')"
             )
         return
     # Otherwise it has to be part of this project
@@ -521,6 +521,4 @@ def describe_artifact(
     if not gaps:
         typer.echo("Provenance defined for all inputs")
     if stage is not None:
-        typer.echo(
-            f"No calkit; to share with one: calkit kit bundle {rel_path}"
-        )
+        typer.echo(f"No calkit; to share with one: calkit new kit {rel_path}")

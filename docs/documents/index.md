@@ -84,5 +84,5 @@ Tool-specific commands live under `calkit doc latex` and `calkit doc quarto`
 <!-- TODO: needs human review -->
 
 To send a built document to someone along with what made it,
-bundle a [kit](../kits.md) into a copy of its PDF or HTML,
-e.g., `calkit kit bundle paper/main.pdf`.
+embed a [kit](../kits.md) in a copy of its PDF or HTML,
+e.g., with `calkit new kit paper/main.pdf`.

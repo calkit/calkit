@@ -7,12 +7,12 @@ is the part of a project that makes one figure or document,
 packed inside that file.
 Someone you send a figure to on Slack, or a reader who downloads your paper,
 can see what made it, check the file hasn't changed since,
-and unbundle it into a project they can rerun.
+and open it as a project they can rerun.
 
-## Bundling one
+## Creating one
 
 ```sh
-calkit kit bundle figures/plot.png
+calkit new kit figures/plot.png
 ```
 
 This writes `plot.calkit.png` in the current folder:
@@ -27,7 +27,7 @@ at the commit it came from, and the tag is pushed,
 so the project keeps track of what's been shared
 without any of its files changing,
 and the commit stays available to whoever has the calkit.
-`calkit kit list` lists them.
+`calkit list kits` lists them.
 Use `--no-record` to skip that.
 
 The calkit holds the stage that makes the figure,
@@ -40,14 +40,14 @@ whichever is bigger.
 Use `--max-size` to change that, e.g., `--max-size 20MB`,
 or `--no-data` to leave out all data.
 Whatever is left out is still listed, with its hash,
-so an unbundled copy can fetch it from the project's storage
+so an unpacked copy can fetch it from the project's storage
 or remake it by running the pipeline.
 
 The calkit's part of the pipeline must be up to date and committed,
 since a calkit records how the file was made.
 Changes elsewhere in the project, even to other stages in `calkit.yaml`,
 don't matter.
-Use `--force` to bundle one anyway;
+Use `--force` to create one anyway;
 the calkit says it was out of date and lists uncommitted changes,
 and one with uncommitted changes isn't recorded.
 
@@ -83,54 +83,48 @@ whether the file has been remade since, and in which commits,
 and which commits changed its pipeline,
 e.g., to check whether something a colleague spotted in a shared figure
 is already fixed.
-`calkit kit describe` does the same.
 
 `calkit describe` works on files in a project without a calkit too,
 saying what kind of artifact it is, which stage makes it,
 whether that's up to date, and where its inputs came from.
 
-## Unbundling and rerunning one
+## Opening and rerunning one
 
 ```sh
-calkit kit unbundle plot.calkit.png
+calkit open kit plot.calkit.png
 ```
 
-This creates a project folder here, named after the original project,
-with the figure in place, committed to a new Git repo.
-The original project's Git remote is added as `upstream`,
-so its full history can be fetched with `git fetch upstream`.
+This unpacks the calkit into a project in `~/calkit/kits/`,
+in a folder named after the project and the calkit's hash,
+unless that's been done already, and opens it in your editor.
+Give a folder after the file to unpack it there instead.
+The project has the figure in place, committed to a new Git repo,
+and the original project's Git remote as `upstream`.
 `calkit pull --no-git` fetches data left out of the calkit, if you have
 access to the original project's storage, and `calkit run` remakes outputs.
 
-```sh
-calkit kit run plot.calkit.png
-```
-
-This unbundles the calkit into `~/calkit/kits/`,
-in a folder named after the project and the calkit's hash,
-unless that's been done already.
-It lists the commands its stages run and asks before running them,
-pulls inputs left out of the calkit,
-reruns every stage, and checks the figure comes out identical.
-
-```sh
-calkit kit open plot.calkit.png
-```
-
-This opens the project in that same folder in your editor,
-unbundling the calkit first if needed.
-With `--source`, it opens the project the calkit came from instead,
+A calkit carries no Git history,
+so with `--clone`, it opens the project the calkit came from instead,
 wherever it is on your machine,
 or cloned into `~/calkit` if you have access to it,
 and says what's changed there since.
 With `--hub`, it opens the original project on the hub instead,
 at the commit the calkit came from.
 
+```sh
+calkit check kit plot.calkit.png
+```
+
+This unpacks the calkit into that same folder, unless that's been done
+already, lists the commands its stages run and asks before running them,
+pulls inputs left out of the calkit,
+reruns every stage, and checks the figure comes out identical.
+
 <!-- prettier-ignore -->
 !!! warning
 
     A calkit's pipeline is code.
-    Look at what an unbundled project runs before running it,
+    Look at what an unpacked project runs before running it,
     as you would with any project you clone.
 
 ## Format

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Annotated, Literal
 
 import typer
@@ -293,3 +294,173 @@ def find_or_install_vscode() -> str | None:
     if code is not None and choice == "2":
         install.add_vscode_recs(code)
     return code
+
+
+@open_app.command(name="kit")
+def open_kit(
+    path: Annotated[str, typer.Argument(help="Path of a file with a calkit.")],
+    dest_dir: Annotated[
+        str | None,
+        typer.Argument(
+            help=(
+                "Directory to unpack it into, if it isn't already; "
+                "defaults to ~/calkit/kits/NAME-HASH."
+            )
+        ),
+    ] = None,
+    hub: Annotated[
+        bool,
+        typer.Option(
+            "--hub",
+            help="Open its project on the hub, at the commit it came from.",
+        ),
+    ] = False,
+    clone: Annotated[
+        bool,
+        typer.Option(
+            "--clone",
+            help=(
+                "Open the project it came from, with its history, instead: "
+                "the copy on this machine, or one cloned into ~/calkit, "
+                "saying what's changed there since."
+            ),
+        ),
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="With --clone, clone it without asking if it isn't here.",
+        ),
+    ] = False,
+    with_editor: Annotated[
+        str | None,
+        typer.Option(
+            "--with",
+            "-w",
+            help="Editor to open it with instead of the default.",
+        ),
+    ] = None,
+) -> None:
+    """Open the project in a file's calkit.
+
+    Unpacks the calkit into a project, unless that's been done already, and
+    opens it in the default editor. A calkit has no Git history, so with
+    '--clone', opens the project it came from instead, finding it on this
+    machine or cloning it, and says what's changed there since, e.g.,
+    whether the file has been remade. With '--hub', opens that project on
+    the hub at the commit the calkit came from.
+    """
+    import subprocess
+    from urllib.parse import urlparse
+
+    import calkit.kits
+    from calkit.cli.describe import echo_source_changes
+
+    def echo_changes(checkout: str) -> None:
+        changes = calkit.kits.get_source_changes(kit, checkout)
+        # The commit may only be on its remote, kept there by its record tag
+        if changes is not None and not changes.commit_found:
+            subprocess.run(
+                ["git", "fetch", "--tags", "--quiet"],
+                cwd=checkout,
+                check=False,
+            )
+            changes = calkit.kits.get_source_changes(kit, checkout)
+        if changes is None:
+            warn(f"{checkout} doesn't have the commit calkit came from")
+        else:
+            echo_source_changes(changes, kit.manifest.artifact.path)
+
+    try:
+        kit = calkit.kits.get_embedded_kit(path)
+    except ValueError as e:
+        raise_error(str(e))
+    if hub and clone:
+        raise_error("Use --hub or --clone, not both")
+    if clone:
+        owner, name = calkit.kits.get_source_owner_and_name(kit.manifest)
+        if not re.fullmatch(r"[\w.-]+", name) or (
+            owner and not re.fullmatch(r"[\w.-]+", owner)
+        ):
+            raise_error("Calkit names no project to find")
+        found = calkit.get_project_checkouts(name, owner=owner, warn=warn)
+        if not found:
+            if not owner:
+                raise_error(f"{name} isn't on this machine")
+            hub_url = None
+            if kit.manifest.source.hub_url:
+                parsed = urlparse(kit.manifest.source.hub_url)
+                if parsed.scheme in ("http", "https") and parsed.netloc:
+                    hub_url = f"{parsed.scheme}://{parsed.netloc}"
+            open_project(
+                project=f"{owner}/{name}",
+                file_path=None,
+                checkout=None,
+                with_editor=with_editor,
+                yes=yes,
+                hub=hub_url,
+            )
+            echo_changes(os.path.join(os.path.expanduser("~"), "calkit", name))
+            return
+        # Prefer the one in ~/calkit, then a main checkout over a worktree
+        default_path = os.path.realpath(
+            os.path.join(os.path.expanduser("~"), "calkit", name)
+        )
+        checkout = sorted(
+            found,
+            key=lambda p: (
+                p != default_path,
+                not os.path.isdir(os.path.join(p, ".git")),
+                p,
+            ),
+        )[0]
+        echo_changes(checkout)
+        artifact_path = kit.manifest.artifact.path
+        open_project(
+            project=name,
+            file_path=artifact_path
+            if os.path.isfile(os.path.join(checkout, artifact_path))
+            else None,
+            checkout=checkout,
+            with_editor=with_editor,
+            yes=False,
+            hub=None,
+        )
+        return
+    if hub:
+        url = calkit.kits.get_hub_file_url(kit.manifest)
+        if url is None:
+            raise_error("Calkit names no hub project")
+        typer.echo(f"Opening {url}")
+        typer.launch(url)
+        return
+    if dest_dir is None:
+        dest_dir = calkit.kits.get_kits_dir_path(path, kit)
+    if not os.path.isfile(os.path.join(dest_dir, "calkit.yaml")):
+        try:
+            calkit.kits.unpack(path, dest_dir)
+        except ValueError as e:
+            raise_error(str(e))
+        typer.echo(f"Unpacked into {dest_dir}")
+        if not kit.artifact_unchanged:
+            warn(
+                f"{kit.manifest.artifact.path} was modified since calkit was "
+                "created"
+            )
+        left_out = [f for f in kit.manifest.files if not f.included]
+        if left_out:
+            n_files_text = calkit.kits.get_n_files_text(len(left_out))
+            typer.echo(
+                f"Left out of calkit: {n_files_text}; 'calkit pull --no-git' "
+                "fetches them if you have access, 'calkit run' remakes outputs"
+            )
+    open_project(
+        project=os.path.basename(os.path.abspath(dest_dir)),
+        file_path=kit.manifest.artifact.path,
+        checkout=dest_dir,
+        with_editor=with_editor,
+        yes=False,
+        hub=None,
+    )

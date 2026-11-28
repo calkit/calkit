@@ -303,3 +303,100 @@ def test_split_command():
         "/opt/My Editor/ed",
         "-n",
     ]
+
+
+def test_open_kit(kit_project, tmp_path, monkeypatch):
+    import hashlib
+    import urllib.parse
+
+    from typer.testing import CliRunner
+
+    import calkit.hub
+    import calkit.kits
+    from calkit.cli.main import app
+
+    runner = CliRunner()
+
+    kit_path = str(tmp_path / "fig.png")
+    calkit.kits.write_copy("figures/fig.png", kit_path, up_to_date=True)
+    small_path = str(tmp_path / "small.png")
+    calkit.kits.write_copy(
+        "figures/fig.png", small_path, up_to_date=True, max_size=1000
+    )
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    # Opening opens the unpacked project in an editor, or the original on
+    # the hub at the commit it came from, unpacking it into a folder for
+    # that calkit rather than here
+    kit_sha256 = hashlib.sha256(calkit.kits.read(small_path).kit).hexdigest()
+    small_kit_dir = str(
+        home / "calkit" / "kits" / f"kit-test-{kit_sha256[:7]}"
+    )
+    opened = []
+    monkeypatch.setattr(
+        "calkit.cli.open_.open_project",
+        lambda **kwargs: opened.append(kwargs),
+    )
+    # Unpacking into a folder given says what's left out, and won't
+    # overwrite one with files in it
+    res = runner.invoke(app, ["open", "kit", small_path, "here"])
+    assert res.exit_code == 0, res.stdout
+    assert "Unpacked into here" in res.stdout
+    assert "Left out of calkit: 4 files" in res.stdout
+    assert opened[-1]["checkout"] == "here"
+    assert os.path.isfile("here/scripts/make.py")
+    assert not os.path.exists("here/data/raw.csv")
+    os.remove("here/calkit.yaml")
+    res = runner.invoke(app, ["open", "kit", small_path, "here"])
+    assert res.exit_code != 0
+    assert "isn't empty" in res.stdout + str(res.stderr)
+    res = runner.invoke(app, ["open", "kit", "scripts/make.py"])
+    assert res.exit_code != 0
+    assert "has no calkit" in res.stdout + str(res.stderr)
+    res = runner.invoke(app, ["open", "kit", small_path])
+    assert res.exit_code == 0, res.stdout
+    assert opened[-1]["checkout"] == small_kit_dir
+    assert os.path.isfile(os.path.join(small_kit_dir, "calkit.yaml"))
+    res = runner.invoke(app, ["open", "kit", small_path])
+    assert res.exit_code == 0, res.stdout
+    assert "Unpacked" not in res.stdout
+    assert opened[-1]["file_path"] == "figures/fig.png"
+    launched = []
+    monkeypatch.setattr(
+        "calkit.cli.open_.typer.launch", lambda url: launched.append(url)
+    )
+    res = runner.invoke(app, ["open", "kit", small_path, "--hub"])
+    assert res.exit_code == 0, res.stdout
+    assert launched[-1].startswith(
+        calkit.hub.get_hub_url().rstrip("/")
+        + "/someone/kit-test/files?path=figures%2Ffig.png&ref="
+    )
+    # With --clone, the project it came from, with its history, is found
+    # on this machine, saying what's changed there since, or cloned
+    project_dir = os.path.realpath(".")
+    monkeypatch.setattr(
+        "calkit.get_project_checkouts",
+        lambda name, owner="", warn=None: (
+            {project_dir: owner}
+            if (owner, name) == ("someone", "kit-test")
+            else {}
+        ),
+    )
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone"])
+    assert res.exit_code == 0, res.stdout
+    assert "From this project, at HEAD" in res.stdout
+    assert "No newer figures/fig.png here" in res.stdout
+    assert opened[-1]["checkout"] == project_dir
+    assert opened[-1]["file_path"] == "figures/fig.png"
+    monkeypatch.setattr(
+        "calkit.get_project_checkouts", lambda *args, **kwargs: {}
+    )
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone", "--yes"])
+    assert res.exit_code == 0, res.stdout
+    assert opened[-1]["project"] == "someone/kit-test"
+    assert opened[-1]["yes"]
+    hub = urllib.parse.urlparse(calkit.hub.get_hub_url())
+    assert opened[-1]["hub"] == f"{hub.scheme}://{hub.netloc}"
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone", "--hub"])
+    assert res.exit_code != 0

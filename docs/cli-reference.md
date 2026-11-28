@@ -43,7 +43,6 @@
 | [`show`](#command-group-show)                    | Show Calkit objects.                                                                                         |
 | [`describe\|desc`](#command-group-describe-desc) | Describe things, or a file with 'calkit describe PATH'.                                                      |
 | [`import`](#command-group-import)                | Import objects.                                                                                              |
-| [`kit`](#command-group-kit)                      | Share figures and documents that carry what made them (calkits).                                             |
 | [`office`](#command-group-office)                | Work with Microsoft Office.                                                                                  |
 | [`open`](#command-group-open)                    | Open things.                                                                                                 |
 | [`browser-link`](#command-group-browser-link)    | Link the browser extension to Calkit on this machine.                                                        |
@@ -919,6 +918,7 @@ Create a new Calkit object.
 | [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                         |
 | [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                             |
 | [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one. |
+| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a calkit embedded.                                      |
 
 <a id="subcommand-new-create-project"></a>
 
@@ -1836,7 +1836,7 @@ Options:
 | `--description`, `--desc` | str       | no       |         | A description of the release. Will be auto-generated if not provided.                                                                                                                                 |
 | `--date`                  | str       | no       |         | Release date. Will default to today.                                                                                                                                                                  |
 | `--pipeline`              | boolean   | no       | False   | Include everything needed to reproduce the released path, i.e., the pipeline, its lock file, and the stages, inputs, and environments the path depends on. Stages unrelated to the path are left out. |
-| `--kit`                   | boolean   | no       | False   | Embed a calkit in the released file (what makes it, so it can be unbundled into a project); see 'calkit kit bundle'.                                                                                  |
+| `--kit`                   | boolean   | no       | False   | Embed a calkit in the released file (what makes it, so it can be unpacked into a project); see 'calkit new kit'.                                                                                      |
 | `--no-docker-images`      | boolean   | no       | False   | Do not archive the project's Docker images in the release.                                                                                                                                            |
 | `--dry-run`               | boolean   | no       | False   | Only print actions that would be taken but don't take them.                                                                                                                                           |
 | `--no-commit`             | boolean   | no       | False   | Do not commit changes to Git repo.                                                                                                                                                                    |
@@ -1874,6 +1874,39 @@ Options:
 | -------- | ---- | -------- | ------- | ---------------------------------------------------------------------------- |
 | `--path` | str  | no       |         | Where to put it; defaults to beside this one, named after it and the branch. |
 | `--from` | str  | no       |         | What to start a new branch from, e.g., another branch.                       |
+
+<a id="subcommand-new-create-kit"></a>
+
+#### `calkit new|create kit`
+
+Write a copy of a figure or document with a calkit embedded.
+
+The calkit holds what makes the file (stages, scripts, environments, and data that fits) so anyone with the copy can see what made it with 'calkit describe', open it as a project with 'calkit open kit', or rerun it with 'calkit check kit'. Works with PNG, PDF, SVG, and HTML files.
+
+It's recorded as a Git tag at the commit it came from, which is pushed, so 'calkit list kits' shows what's been shared and the commit stays available.
+
+Usage:
+
+```text
+calkit new|create kit [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                            |
+| -------- | ---- | -------- | ------- | -------------------------------------- |
+| `path`   | str  | yes      |         | Path of a figure or document to share. |
+
+Options:
+
+| Option                 | Type    | Required | Default | Description                                                                                                                                   |
+| ---------------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--output`, `-o`       | str     | no       |         | Where to write the copy; defaults to NAME.calkit.EXT here.                                                                                    |
+| `--max-size`           | str     | no       |         | Largest the calkit may grow, e.g., 500KB or 20MB; data that doesn't fit is left out. Defaults to the file's size or 1MB, whichever is bigger. |
+| `--no-data`            | boolean | no       | False   | Leave out all data, so the calkit holds only the recipe.                                                                                      |
+| `--force`, `-f`        | boolean | no       | False   | Create it even if the pipeline is out of date or there are uncommitted changes, which leave it unrecorded.                                    |
+| `--no-record`          | boolean | no       | False   | Don't record it as a Git tag, or push that tag.                                                                                               |
+| `--to-clipboard`, `-c` | boolean | no       | False   | Copy it to the clipboard, to paste into a chat or email.                                                                                      |
 
 <a id="command-group-delete-rm"></a>
 
@@ -2192,6 +2225,7 @@ List Calkit objects.
 | [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                           |
 | [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                      |
 | [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                               |
+| [`kits`](#subcommand-list-ls-kits)                              | List the calkits created from this project, newest first.                                      |
 
 <a id="subcommand-list-ls-notebooks-nb"></a>
 
@@ -2622,6 +2656,26 @@ Options:
 | Option   | Type    | Required | Default | Description            |
 | -------- | ------- | -------- | ------- | ---------------------- |
 | `--json` | boolean | no       | False   | Output result as JSON. |
+
+<a id="subcommand-list-ls-kits"></a>
+
+#### `calkit list|ls kits`
+
+List the calkits created from this project, newest first.
+
+Read from the tags 'calkit new kit' records, so fetch tags first, e.g., with 'git fetch --tags', to see those others created.
+
+Usage:
+
+```text
+calkit list|ls kits [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
 
 <a id="command-group-show"></a>
 
@@ -3079,178 +3133,6 @@ Options:
 | `--storage`       | str       | no       |         | Storage backend to use (Git or DVC). If not specified, will be chosen based on size. |
 | `--no-commit`     | boolean   | no       | False   | Do not commit changes to project.                                                    |
 
-<a id="command-group-kit"></a>
-
-### `calkit kit`
-
-Share figures and documents that carry what made them (calkits).
-
-| Command                                | Description                                                                                                               |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| [`bundle`](#subcommand-kit-bundle)     | Write a copy of a figure or document with a calkit embedded.                                                              |
-| [`unbundle`](#subcommand-kit-unbundle) | Unbundle the calkit embedded in a file into a project.                                                                    |
-| [`run`](#subcommand-kit-run)           | Unbundle the calkit embedded in a file, rerun its pipeline, and check the file comes out the same.                        |
-| [`open`](#subcommand-kit-open)         | Open the project a file's calkit came from.                                                                               |
-| [`describe`](#subcommand-kit-describe) | Describe a file's calkit: what made it, whether it changed, and, in the project it came from, what's changed there since. |
-| [`list`](#subcommand-kit-list)         | List the calkits bundled from this project, newest first.                                                                 |
-
-<a id="subcommand-kit-bundle"></a>
-
-#### `calkit kit bundle`
-
-Write a copy of a figure or document with a calkit embedded.
-
-The calkit holds what makes the file (stages, scripts, environments, and data that fits) so anyone with the copy can see what made it with 'calkit describe', and unbundle or rerun it with 'calkit kit unbundle' or 'calkit kit run'. Works with PNG, PDF, SVG, and HTML files.
-
-It's recorded as a Git tag at the commit it came from, which is pushed, so 'calkit kit list' shows what's been shared and the commit stays available.
-
-Usage:
-
-```text
-calkit kit bundle [OPTIONS] PATH
-```
-
-Arguments:
-
-| Argument | Type | Required | Default | Description                            |
-| -------- | ---- | -------- | ------- | -------------------------------------- |
-| `path`   | str  | yes      |         | Path of a figure or document to share. |
-
-Options:
-
-| Option                 | Type    | Required | Default | Description                                                                                                                                   |
-| ---------------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--output`, `-o`       | str     | no       |         | Where to write the copy; defaults to NAME.calkit.EXT here.                                                                                    |
-| `--max-size`           | str     | no       |         | Largest the calkit may grow, e.g., 500KB or 20MB; data that doesn't fit is left out. Defaults to the file's size or 1MB, whichever is bigger. |
-| `--no-data`            | boolean | no       | False   | Leave out all data, so the calkit holds only the recipe.                                                                                      |
-| `--force`, `-f`        | boolean | no       | False   | Bundle it even if the pipeline is out of date or there are uncommitted changes, which leave it unrecorded.                                    |
-| `--no-record`          | boolean | no       | False   | Don't record it as a Git tag, or push that tag.                                                                                               |
-| `--to-clipboard`, `-c` | boolean | no       | False   | Copy it to the clipboard, to paste into a chat or email.                                                                                      |
-
-<a id="subcommand-kit-unbundle"></a>
-
-#### `calkit kit unbundle`
-
-Unbundle the calkit embedded in a file into a project.
-
-The project holds what makes the file, committed to a new Git repo with the original project's remote as 'upstream'.
-
-Usage:
-
-```text
-calkit kit unbundle PATH [DEST-DIR]
-```
-
-Arguments:
-
-| Argument   | Type | Required | Default | Description                                                      |
-| ---------- | ---- | -------- | ------- | ---------------------------------------------------------------- |
-| `path`     | str  | yes      |         | Path of a file with a calkit.                                    |
-| `dest_dir` | str  | no       |         | Directory for the project; defaults to the project's name, here. |
-
-<a id="subcommand-kit-run"></a>
-
-#### `calkit kit run`
-
-Unbundle the calkit embedded in a file, rerun its pipeline, and check the file comes out the same.
-
-Inputs left out of the calkit are pulled from the original project's storage first, which needs access to it. The pipeline is code, so look at what it runs before running a calkit from someone you don't trust.
-
-Usage:
-
-```text
-calkit kit run [OPTIONS] PATH [DEST-DIR]
-```
-
-Arguments:
-
-| Argument   | Type | Required | Default | Description                                                                          |
-| ---------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------ |
-| `path`     | str  | yes      |         | Path of a file with a calkit.                                                        |
-| `dest_dir` | str  | no       |         | Directory to unbundle it into; defaults to ~/calkit/kits/NAME-HASH, reused if there. |
-
-Options:
-
-| Option        | Type    | Required | Default | Description                            |
-| ------------- | ------- | -------- | ------- | -------------------------------------- |
-| `--yes`, `-y` | boolean | no       | False   | Run without asking first what it runs. |
-
-<a id="subcommand-kit-open"></a>
-
-#### `calkit kit open`
-
-Open the project a file's calkit came from.
-
-Unbundles the calkit, unless that's been done already, and opens it in the default editor. With '--source', opens the original project instead, finding it on this machine or cloning it, and says what's changed there since, e.g., whether the file has been remade. With '--hub', opens the original project on the hub at the commit the calkit came from.
-
-Usage:
-
-```text
-calkit kit open [OPTIONS] PATH [DEST-DIR]
-```
-
-Arguments:
-
-| Argument   | Type | Required | Default | Description                                                                              |
-| ---------- | ---- | -------- | ------- | ---------------------------------------------------------------------------------------- |
-| `path`     | str  | yes      |         | Path of a file with a calkit.                                                            |
-| `dest_dir` | str  | no       |         | Directory to unbundle it into, if it isn't already; defaults to ~/calkit/kits/NAME-HASH. |
-
-Options:
-
-| Option         | Type    | Required | Default | Description                                                                                                 |
-| -------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------- |
-| `--hub`        | boolean | no       | False   | Open its project on the hub, at the commit it came from.                                                    |
-| `--source`     | boolean | no       | False   | Open the project it came from, on this machine or cloned into ~/calkit, and say what's changed there since. |
-| `--yes`, `-y`  | boolean | no       | False   | With --source, clone it without asking if it isn't here.                                                    |
-| `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default.                                                              |
-
-<a id="subcommand-kit-describe"></a>
-
-#### `calkit kit describe`
-
-Describe a file's calkit: what made it, whether it changed, and, in the project it came from, what's changed there since.
-
-Same as 'calkit describe PATH'.
-
-Usage:
-
-```text
-calkit kit describe [OPTIONS] PATH
-```
-
-Arguments:
-
-| Argument | Type | Required | Default | Description     |
-| -------- | ---- | -------- | ------- | --------------- |
-| `path`   | str  | yes      |         | Path of a file. |
-
-Options:
-
-| Option   | Type    | Required | Default | Description    |
-| -------- | ------- | -------- | ------- | -------------- |
-| `--json` | boolean | no       | False   | Print as JSON. |
-
-<a id="subcommand-kit-list"></a>
-
-#### `calkit kit list`
-
-List the calkits bundled from this project, newest first.
-
-Read from the tags 'calkit kit bundle' records, so fetch tags first, e.g., with 'git fetch --tags', to see those others created.
-
-Usage:
-
-```text
-calkit kit list [OPTIONS]
-```
-
-Options:
-
-| Option   | Type    | Required | Default | Description    |
-| -------- | ------- | -------- | ------- | -------------- |
-| `--json` | boolean | no       | False   | Print as JSON. |
-
 <a id="command-group-office"></a>
 
 ### `calkit office`
@@ -3350,6 +3232,7 @@ Open things.
 | Command                               | Description                                                  |
 | ------------------------------------- | ------------------------------------------------------------ |
 | [`project`](#subcommand-open-project) | Open a project on this machine in its editor, from anywhere. |
+| [`kit`](#subcommand-open-kit)         | Open the project in a file's calkit.                         |
 
 <a id="subcommand-open-project"></a>
 
@@ -3380,6 +3263,36 @@ Options:
 | `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default, e.g., 'jupyterlab', or a command that takes the folder.                              |
 | `--checkout`   | str     | no       |         | Checkout to open, e.g., one of its Git worktrees, rather than finding one.                                                          |
 | `--hub`        | str     | no       |         | Hub to clone it from if it isn't here, e.g., https://calkit.example.edu, or localhost for a development hub. Defaults to calkit.io. |
+
+<a id="subcommand-open-kit"></a>
+
+#### `calkit open kit`
+
+Open the project in a file's calkit.
+
+Unpacks the calkit into a project, unless that's been done already, and opens it in the default editor. A calkit has no Git history, so with '--clone', opens the project it came from instead, finding it on this machine or cloning it, and says what's changed there since, e.g., whether the file has been remade. With '--hub', opens that project on the hub at the commit the calkit came from.
+
+Usage:
+
+```text
+calkit open kit [OPTIONS] PATH [DEST-DIR]
+```
+
+Arguments:
+
+| Argument   | Type | Required | Default | Description                                                                            |
+| ---------- | ---- | -------- | ------- | -------------------------------------------------------------------------------------- |
+| `path`     | str  | yes      |         | Path of a file with a calkit.                                                          |
+| `dest_dir` | str  | no       |         | Directory to unpack it into, if it isn't already; defaults to ~/calkit/kits/NAME-HASH. |
+
+Options:
+
+| Option         | Type    | Required | Default | Description                                                                                                                                         |
+| -------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--hub`        | boolean | no       | False   | Open its project on the hub, at the commit it came from.                                                                                            |
+| `--clone`      | boolean | no       | False   | Open the project it came from, with its history, instead: the copy on this machine, or one cloned into ~/calkit, saying what's changed there since. |
+| `--yes`, `-y`  | boolean | no       | False   | With --clone, clone it without asking if it isn't here.                                                                                             |
+| `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default.                                                                                                      |
 
 <a id="command-group-browser-link"></a>
 
@@ -4170,6 +4083,7 @@ Check things.
 | [`call`](#subcommand-check-call)                            | Check that a command succeeds and run an alternate if not.                                                   |
 | [`questions`](#subcommand-check-questions)                  | Check that answered questions are backed by current evidence.                                                |
 | [`references\|refs`](#subcommand-check-references-refs)     | Check that the references a document cites are real.                                                         |
+| [`kit`](#subcommand-check-kit)                              | Unpack the calkit embedded in a file, rerun its pipeline, and check the file comes out the same.             |
 
 <a id="subcommand-check-repro"></a>
 
@@ -4604,6 +4518,33 @@ Options:
 | `--offline`       | boolean | no       | False   | Use only cached answers instead of calling out to Crossref, DataCite, OpenAlex, and arXiv.                                                   |
 | `--refresh`       | boolean | no       | False   | Ignore cached answers and ask the services again.                                                                                            |
 | `--responses`     | str     | no       |         | Reuse the services' responses from this file instead of the local cache, and record there the ones this check used, so it can be reproduced. |
+
+<a id="subcommand-check-kit"></a>
+
+#### `calkit check kit`
+
+Unpack the calkit embedded in a file, rerun its pipeline, and check the file comes out the same.
+
+Inputs left out of the calkit are pulled from the original project's storage first, which needs access to it. The pipeline is code, so look at what it runs before running a calkit from someone you don't trust.
+
+Usage:
+
+```text
+calkit check kit [OPTIONS] PATH [DEST-DIR]
+```
+
+Arguments:
+
+| Argument   | Type | Required | Default | Description                                                                        |
+| ---------- | ---- | -------- | ------- | ---------------------------------------------------------------------------------- |
+| `path`     | str  | yes      |         | Path of a file with a calkit.                                                      |
+| `dest_dir` | str  | no       |         | Directory to unpack it into; defaults to ~/calkit/kits/NAME-HASH, reused if there. |
+
+Options:
+
+| Option        | Type    | Required | Default | Description                            |
+| ------------- | ------- | -------- | ------- | -------------------------------------- |
+| `--yes`, `-y` | boolean | no       | False   | Run without asking first what it runs. |
 
 <a id="command-group-fix"></a>
 

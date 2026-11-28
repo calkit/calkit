@@ -2500,3 +2500,101 @@ def test_check_storage_stage_output_dvc_file(tmp_dir):
     )
     assert problem["kind"] == "stage-output-in-dvc-dir"
     assert problem["dvc_file"] == "data.dvc"
+
+
+def test_check_kit(kit_project, tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    from typer.testing import CliRunner
+
+    import calkit.kits
+    from calkit.cli.main import app
+
+    runner = CliRunner()
+
+    kit_path = str(tmp_path / "fig.png")
+    calkit.kits.write_copy("figures/fig.png", kit_path, up_to_date=True)
+    small_path = str(tmp_path / "small.png")
+    calkit.kits.write_copy(
+        "figures/fig.png", small_path, up_to_date=True, max_size=1000
+    )
+    # Inputs left out can be pulled from the project's DVC remote when
+    # rerunning, even though the unpacked repo has no Git origin
+    dvc_remote = tmp_path / "dvc-remote"
+    dvc_remote.mkdir()
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-d", "local", str(dvc_remote)]
+    )
+    subprocess.check_call(["dvc", "push", "-q", "data/raw.csv"])
+    pullable_path = str(tmp_path / "pullable.png")
+    calkit.kits.write_copy(
+        "figures/fig.png", pullable_path, up_to_date=True, max_size=1000
+    )
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    # Running reruns the pipeline and checks the file comes out the same
+    res = runner.invoke(app, ["check", "kit", kit_path, "rerun", "--yes"])
+    assert res.exit_code == 0, res.stdout
+    assert "Reproduced figures/fig.png: identical" in res.stdout
+    # By default, it reuses the folder for that calkit, but not one given
+    for _ in range(2):
+        res = runner.invoke(app, ["check", "kit", kit_path, "--yes"])
+        assert res.exit_code == 0, res.stdout
+        assert "Reproduced figures/fig.png: identical" in res.stdout
+    assert "Using calkit unpacked in" in res.stdout
+    res = runner.invoke(app, ["check", "kit", kit_path, "rerun", "--yes"])
+    assert res.exit_code != 0
+    assert "isn't empty" in res.stdout + str(res.stderr)
+    # Without --yes on a non-TTY, it previews stages and stops before pulling
+    res = runner.invoke(app, ["check", "kit", pullable_path, "no-yes"])
+    assert res.exit_code != 0
+    assert "Rerun with --yes" in res.stdout + str(res.stderr)
+    assert not os.path.exists("no-yes/data/raw.csv")
+    # With --yes, it pulls the missing input via DVC and reproduces the file
+    res = runner.invoke(
+        app, ["check", "kit", pullable_path, "rerun-pulled", "--yes"]
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Reproduced figures/fig.png: identical" in res.stdout
+    # It can't without inputs that weren't included and can't be pulled
+    res = runner.invoke(
+        app, ["check", "kit", small_path, "rerun-small", "--yes"]
+    )
+    assert res.exit_code != 0
+    assert "Missing inputs: data/raw.csv" in res.stdout + str(res.stderr)
+    # Tampering with the shared artifact's bytes is caught on rerun, though
+    # the pipeline reproduces what the calkit was created from
+    with open(kit_path, "rb") as f:
+        kit_bytes = f.read()
+    with open("tampered.png", "wb") as f:
+        f.write(kit_bytes[:16] + b"\x00\x00\x01\x00" + kit_bytes[20:])
+    res = runner.invoke(
+        app, ["check", "kit", "tampered.png", "rerun-tampered", "--yes"]
+    )
+    assert res.exit_code != 0
+    assert "tampered.png was modified since" in res.stdout + str(res.stderr)
+    # A file that comes out different from the shared one is reported
+    kit = calkit.kits.read(kit_path)
+    assert kit is not None
+    changed = kit.manifest.model_copy(deep=True)
+    changed.artifact.sha256 = "0" * 64
+    changed.source.name = "../evil"
+    with zipfile.ZipFile(io.BytesIO(kit.kit)) as z:
+        entries = {name: (z.read(name), False) for name in z.namelist()}
+    entries[calkit.kits.MANIFEST_NAME] = (
+        changed.model_dump_json(by_alias=True).encode(),
+        False,
+    )
+    with open("changed.png", "wb") as f:
+        f.write(
+            calkit.kits.embed(
+                kit.artifact, "changed.png", calkit.kits.write_zip(entries)
+            )
+        )
+    res = runner.invoke(app, ["check", "kit", "changed.png", "--yes"])
+    assert res.exit_code != 0
+    # Its name, from whoever made it, only names a folder here
+    assert f"Unpacked into {home / 'calkit' / 'kits' / 'evil-'}" in res.stdout
+    assert "differs from the shared file" in res.stdout + str(res.stderr)

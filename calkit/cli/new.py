@@ -3855,7 +3855,7 @@ def new_release(
             "--kit",
             help=(
                 "Embed a calkit in the released file (what makes it, so it "
-                "can be unbundled into a project); see 'calkit kit bundle'."
+                "can be unpacked into a project); see 'calkit new kit'."
             ),
         ),
     ] = False,
@@ -4917,3 +4917,179 @@ def new_workspace(
             warn("Some data isn't in the cache; run 'calkit pull' there")
         calkit.dvc.zip.sync_all(direction="to-workspace", wdir=path)
     typer.echo(f"Created a workspace at {path} on branch '{branch}'")
+
+
+@new_app.command(name="kit")
+def new_kit(
+    path: Annotated[
+        str, typer.Argument(help="Path of a figure or document to share.")
+    ],
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Where to write the copy; defaults to NAME.calkit.EXT here.",
+        ),
+    ] = None,
+    max_size: Annotated[
+        str | None,
+        typer.Option(
+            "--max-size",
+            help=(
+                "Largest the calkit may grow, e.g., 500KB or 20MB; data that "
+                "doesn't fit is left out. Defaults to the file's size or "
+                "1MB, whichever is bigger."
+            ),
+        ),
+    ] = None,
+    no_data: Annotated[
+        bool,
+        typer.Option(
+            "--no-data",
+            help="Leave out all data, so the calkit holds only the recipe.",
+        ),
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            "-f",
+            help=(
+                "Create it even if the pipeline is out of date or there are "
+                "uncommitted changes, which leave it unrecorded."
+            ),
+        ),
+    ] = False,
+    no_record: Annotated[
+        bool,
+        typer.Option(
+            "--no-record",
+            help="Don't record it as a Git tag, or push that tag.",
+        ),
+    ] = False,
+    to_clipboard: Annotated[
+        bool,
+        typer.Option(
+            "--to-clipboard",
+            "-c",
+            help="Copy it to the clipboard, to paste into a chat or email.",
+        ),
+    ] = False,
+) -> None:
+    """Write a copy of a figure or document with a calkit embedded.
+
+    The calkit holds what makes the file (stages, scripts, environments, and
+    data that fits) so anyone with the copy can see what made it with
+    'calkit describe', open it as a project with 'calkit open kit', or
+    rerun it with 'calkit check kit'. Works with PNG, PDF, SVG, and HTML files.
+
+    It's recorded as a Git tag at the commit it came from, which is pushed,
+    so 'calkit list kits' shows what's been shared and the commit stays
+    available.
+    """
+    import calkit.kits
+    import calkit.pipeline
+
+    def parse_size(txt: str) -> int:
+        match = re.fullmatch(
+            r"\s*([\d.]+)\s*([kmg]?)b?\s*", txt, flags=re.IGNORECASE
+        )
+        if match is None:
+            raise_error(f"Invalid size: {txt}")
+        factor = {"": 1, "k": 1e3, "m": 1e6, "g": 1e9}[match.group(2).lower()]
+        return int(float(match.group(1)) * factor)
+
+    ck_info = calkit.load_calkit_info()
+    if not os.path.isfile(path):
+        raise_error(f"{path} doesn't exist")
+    stage = calkit.pipeline.get_stage_for_output(path, ck_info)
+    if stage is None:
+        raise_error(
+            f"No pipeline stage makes {path}, so there's nothing to put in "
+            "its calkit"
+        )
+    typer.echo(f"Checking stage '{stage}' is up to date")
+    status = calkit.pipeline.get_status(
+        ck_info=ck_info,
+        targets=[stage],
+        check_environments=True,
+        clean_notebooks=True,
+        compile_to_dvc=True,
+    )
+    if status.errors:
+        raise_error("Pipeline checks failed: " + "; ".join(status.errors))
+    if status.failed_environment_checks and not force:
+        raise_error(
+            "Pipeline environment checks failed for: "
+            + ", ".join(status.failed_environment_checks)
+            + "; fix them or use --force"
+        )
+    if status.is_stale and not force:
+        raise_error(
+            "Out of date: "
+            + ", ".join(status.stale_stage_names)
+            + "; run pipeline or use --force"
+        )
+    if output is None:
+        stem, ext = os.path.splitext(os.path.basename(path))
+        output = f"{stem}.calkit{ext}"
+    if os.path.abspath(output) == os.path.abspath(path):
+        raise_error("Output would overwrite the original")
+    try:
+        kit, manifest = calkit.kits.write_copy(
+            path,
+            output,
+            up_to_date=not status.is_stale,
+            max_size=None if max_size is None else parse_size(max_size),
+            include_data=not no_data,
+            ck_info=ck_info,
+            allow_uncommitted=force,
+        )
+    except ValueError as e:
+        raise_error(str(e))
+    included = [f for f in manifest.files if f.included]
+    left_out = [f for f in manifest.files if not f.included]
+    kit_size = os.path.getsize(output) - manifest.artifact.size
+    typer.echo(
+        f"Wrote {output} (calkit: {kit_size / 1e3:.0f} KB, "
+        f"{calkit.kits.get_n_files_text(len(included))})"
+    )
+    if left_out:
+        typer.echo(
+            f"Left out {calkit.kits.get_n_files_text(len(left_out))} "
+            f"({sum(f.size for f in left_out) / 1e6:.1f} MB); "
+            "an unpacked copy can pull or remake them"
+        )
+    if manifest.source.uncommitted_paths:
+        warn(
+            "Uncommitted changes, so calkit matches no commit and isn't "
+            "recorded: " + ", ".join(manifest.source.uncommitted_paths)
+        )
+    elif not no_record and manifest.source.commit_sha:
+        try:
+            tag_name = calkit.kits.record(kit, manifest)
+        except Exception as e:
+            warn(f"Couldn't record calkit: {e}")
+        else:
+            if "origin" in manifest.source.git_remotes:
+                try:
+                    calkit.kits.push_record(tag_name)
+                except Exception as e:
+                    stderr = getattr(e, "stderr", "") or str(e)
+                    warn(
+                        f"Recorded as tag {tag_name}, but couldn't push it: "
+                        + stderr.strip()
+                    )
+                else:
+                    typer.echo(f"Recorded as tag {tag_name}")
+            else:
+                typer.echo(f"Recorded as tag {tag_name} (no remote)")
+    if not manifest.source.git_remotes:
+        warn("No Git remote, so history can't be fetched from the calkit")
+    if to_clipboard:
+        try:
+            calkit.kits.copy_to_clipboard(output)
+        except Exception as e:
+            raise_error(f"Couldn't copy to clipboard: {e}")
+        typer.echo(f"Copied {output} to clipboard")

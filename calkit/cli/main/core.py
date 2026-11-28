@@ -4753,20 +4753,6 @@ def run(
     # otherwise it skips jobs it sees as already done.
     if force:
         os.environ["CALKIT_FORCE"] = "1"
-    # What a stage can say about this run while it's going, e.g., a
-    # document showing when the stages it's made from last ran, before
-    # their runs are recorded at the end
-    os.environ[RUN_INFO_ENV_VAR] = json.dumps(
-        {
-            "log_path": os.path.abspath(log_fpath),
-            "git_rev": git_rev,
-            "git_dirty": bool(
-                git_changed_files_before
-                or git_staged_files_before
-                or git_untracked_files_before
-            ),
-        }
-    )
     # DVC logs only its own output, so tee each stage process's stdout and
     # stderr into the run log as well as the terminal. DVC's repro is serial,
     # so stages can't interleave here.
@@ -4830,6 +4816,21 @@ def run(
         else set()
     )
     force_only_thawed = bool(thawed) and thawed == targeted_names
+    # What a stage can say about this run while it's going, e.g., a
+    # document showing when the stages it's made from last ran, before
+    # their runs are recorded at the end
+    os.environ[RUN_INFO_ENV_VAR] = json.dumps(
+        {
+            "log_path": os.path.abspath(log_fpath),
+            "project_dir": os.path.realpath(os.getcwd()),
+            "git_rev": git_rev,
+            "git_dirty": bool(
+                git_changed_files_before
+                or git_staged_files_before
+                or git_untracked_files_before
+            ),
+        }
+    )
     try:
         # Wait generously for the repo lock instead of failing after DVC's 3s
         # default. Brief contention is common and benign: a background

@@ -1830,7 +1830,7 @@ def extract_components(text: str) -> list[Component]:
             marker = m.group(1)
             if fence is None:
                 fence = marker
-            elif line.strip() == marker[0] * len(line.strip()) and len(
+            elif line.strip() == fence[0] * len(line.strip()) and len(
                 line.strip()
             ) >= len(fence):
                 fence = None
@@ -2876,6 +2876,9 @@ def write_provenance(
         stage_runs = calkit.core.read_stage_runs(wdir=wdir)
         try:
             run_info = json.loads(os.environ.get(RUN_INFO_ENV_VAR) or "{}")
+            # Only this project's run, not, e.g., a parent project's
+            if run_info["project_dir"] != os.path.realpath(wdir or "."):
+                return stage_runs
             with open(run_info["log_path"], encoding="utf-8") as f:
                 log_content = f.read()
         except (OSError, KeyError, TypeError, ValueError):
@@ -3022,19 +3025,40 @@ def get_filter_problem(
     and this one has to run before Quarto numbers figures.
 
     Filters listed for a format count for that format, i.e., ``to``, e.g.,
-    ``html``, or for any without one.
+    ``html``, or without one, for every format the document lists.
     """
     document_path = posixpath.normpath(Path(document_path).as_posix())
-    filters = []
-    for meta in get_metadata(text, document_path, wdir):
-        for options in get_format_options(meta, to):
-            filters += list(options.get("filters") or [])
-    entries = [
-        f
-        for f in filters
-        if f == "calkit" or (isinstance(f, dict) and f.get("path") == "calkit")
-    ]
-    if any(isinstance(f, dict) and f.get("at") == "pre-ast" for f in entries):
+    metas = get_metadata(text, document_path, wdir)
+    if to is not None:
+        formats: list[str | None] = [to]
+    else:
+        formats = sorted(
+            {
+                str(name)
+                for meta in metas
+                if isinstance(meta.get("format"), dict)
+                for name in meta["format"]
+            }
+        ) or [None]
+    entries = []
+    for fmt in formats:
+        filters = []
+        for meta in metas:
+            # Without a format, only filters listed for all of them
+            options = get_format_options(meta, fmt) if fmt else [meta]
+            for option in options:
+                filters += list(option.get("filters") or [])
+        entries = [
+            f
+            for f in filters
+            if f == "calkit"
+            or (isinstance(f, dict) and f.get("path") == "calkit")
+        ]
+        if not any(
+            isinstance(f, dict) and f.get("at") == "pre-ast" for f in entries
+        ):
+            break
+    else:
         return None
     where = "listed" if not entries else "listed to run at pre-ast"
     return (

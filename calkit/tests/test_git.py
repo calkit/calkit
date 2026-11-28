@@ -812,6 +812,11 @@ def test_get_web_file_url() -> None:
             "http://gitlab.lab.internal/group/proj/-/blob/abc123/"
             "scripts/a%20b.py",
         ),
+        (
+            "https://gitlab.example.com:8443/grp/proj.git",
+            "https://gitlab.example.com:8443/grp/proj/-/blob/abc123/"
+            "scripts/a%20b.py",
+        ),
         ("https://bitbucket.org/org/proj.git", None),
         ("/home/me/repos/proj.git", None),
         ("../proj", None),

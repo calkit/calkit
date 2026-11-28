@@ -994,6 +994,9 @@ def get_web_file_url(
         host, repo_path = parts.hostname or "", parts.path
         if parts.scheme == "http":
             scheme = "http"
+        # A web server's port, but not SSH's
+        if parts.scheme in ("https", "http") and host and parts.port:
+            host += f":{parts.port}"
     repo_path = repo_path.strip("/").removesuffix(".git")
     if not host or not repo_path or not commit_sha:
         return None

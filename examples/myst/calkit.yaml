@@ -50,4 +50,3 @@ pipeline:
       target_path: paper/index.md
       environment: py
       args: [--typst]
-      output_storage: git

@@ -500,7 +500,7 @@ def test_quartostage(tmp_path):
     # Calkit renders it, checking Quarto comes from the environment and
     # resolving the document's values first
     assert sd["cmd"] == (
-        "calkit doc quarto render -e analysis --no-check report/report.qmd"
+        "calkit quarto render -e analysis --no-check report/report.qmd"
     )
     assert "report/report.qmd" in sd["deps"]
     assert "report/results.json" in sd["deps"]
@@ -529,7 +529,7 @@ def test_quartostage(tmp_path):
         outputs=["report/report.html"],
     )
     assert s.dvc_cmd == (
-        "calkit doc quarto render -e _system --no-check report/report.qmd"
+        "calkit quarto render -e _system --no-check report/report.qmd"
     )
     # A stage listing Quarto as a requirement says one installed on the
     # machine is expected
@@ -540,7 +540,7 @@ def test_quartostage(tmp_path):
         requirements=["quarto>=1.8"],
     )
     assert s.dvc_cmd == (
-        "calkit doc quarto render -e _system --no-check --allow-machine-quarto "
+        "calkit quarto render -e _system --no-check --allow-machine-quarto "
         "report/report.qmd"
     )
     # A notebook rendered with --execute gets its outputs written back, so
@@ -744,7 +744,7 @@ def test_myststage(tmp_path):
     for stage, cmd, expected, outs in [
         (
             {"target_path": "site", "outputs": ["site/_build/site"]},
-            "calkit doc myst build -e py --no-check site -- --site --ci",
+            "calkit myst build -e py --no-check site -- --site --ci",
             [
                 "site/myst.yml",
                 "site/index.md",
@@ -757,13 +757,13 @@ def test_myststage(tmp_path):
         ),
         (
             {"target_path": "site/myst.yml"},
-            "calkit doc myst build -e py --no-check site/myst.yml -- --site --ci",
+            "calkit myst build -e py --no-check site/myst.yml -- --site --ci",
             ["site/myst.yml", "site/index.md", "site/page.md"],
             ["site/_build/site"],
         ),
         (
             {"wdir": "site", "target_path": "index.md"},
-            "calkit doc myst build -e py --no-check index.md -- --site --ci",
+            "calkit myst build -e py --no-check index.md -- --site --ci",
             ["myst.yml", "index.md", "../figures/plot.svg"],
             ["_build/site"],
         ),
@@ -809,7 +809,7 @@ def test_myststage(tmp_path):
     s.preprocess(str(tmp_path), lambda p: False)
     assert s.dvc_deps == super(MystStage, s).dvc_deps
     assert s.dvc_cmd == (
-        "calkit doc myst build -e _system --no-check --allow-machine-myst results"
+        "calkit myst build -e _system --no-check --allow-machine-myst results"
     )
 
 

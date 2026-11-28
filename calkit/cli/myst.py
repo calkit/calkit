@@ -16,6 +16,9 @@ from calkit.cli.core import raise_error
 
 myst_app = typer.Typer(no_args_is_help=True)
 
+# Tells Calkit's MyST plugin it's building only exports, since MyST doesn't
+EXPORTS_ONLY_ENV_VAR = "CALKIT_MYST_EXPORTS_ONLY"
+
 
 @myst_app.command(name="build")
 def build(
@@ -75,8 +78,6 @@ def build(
     MyST has to come from the environment, so every machine builds with
     the same version, unless the project lists 'myst' as a requirement or
     the environment is `_system`, i.e., this machine.
-
-    Also available as `calkit doc build`.
     """
     import calkit
     import calkit.environments
@@ -250,28 +251,56 @@ def build(
     if document is not None:
         cmd.append(posixpath.relpath(document, myst_dir))
     cmd += myst_args or []
-    if environment == "_system":
-        # Resolved first, so a 'myst.cmd' shim is found on Windows
-        cmd[0] = shutil.which("myst") or "myst"
-        try:
-            subprocess.check_call(cmd, cwd=myst_abs)
-        except (OSError, subprocess.CalledProcessError) as e:
-            raise_error(f"Building failed: {e}")
-        return
-    # The environment is defined relative to the project, but the build
-    # runs from the MyST project's folder, which locally Calkit's own interpreter goes back to inside
-    # the environment, and elsewhere, e.g., in a container, is the working
-    # directory relative to the project
-    env_kind = (
-        (ck_info.get("environments") or {}).get(environment, {}).get("kind")
+    # Building only exports that print, e.g., a PDF, the plugin leaves out
+    # the views a page can collapse, while Markdown keeps them, since it
+    # renders them
+    built = calkit.myst.get_build_outputs(
+        myst_dir, document, myst_args or [], wdir=project_dir
     )
-    run_wdir = None
-    if env_kind in calkit.environments.APP_CHECK_ENV_KINDS:
-        cmd = [sys.executable, "-c", _RUN_IN_DIR, myst_abs] + cmd
-    else:
-        run_wdir = None if myst_dir == "." else myst_dir
-    os.chdir(project_dir)
+    site_built = any(
+        p.split("/")[-2:] in (["_build", "site"], ["_build", "html"])
+        for p in built
+    )
+    formats = {
+        calkit.myst.EXPORT_FLAGS[a]
+        for a in myst_args or []
+        if a in calkit.myst.EXPORT_FLAGS
+    }
+    exports_only = bool(built) and not site_built and formats != {"md"}
+    previous = os.environ.get(EXPORTS_ONLY_ENV_VAR)
+    os.environ[EXPORTS_ONLY_ENV_VAR] = "1" if exports_only else "0"
     try:
-        run_in_env(cmd, env_name=environment, wdir=run_wdir, no_check=no_check)
+        if environment == "_system":
+            # Resolved first, so a 'myst.cmd' shim is found on Windows
+            cmd[0] = shutil.which("myst") or "myst"
+            try:
+                subprocess.check_call(cmd, cwd=myst_abs)
+            except (OSError, subprocess.CalledProcessError) as e:
+                raise_error(f"Building failed: {e}")
+            return
+        # The environment is defined relative to the project, but the build
+        # runs from the MyST project's folder, which locally Calkit's own
+        # interpreter goes back to inside the environment, and elsewhere, e.g.,
+        # in a container, is the working directory relative to the project
+        env_kind = (
+            (ck_info.get("environments") or {})
+            .get(environment, {})
+            .get("kind")
+        )
+        run_wdir = None
+        if env_kind in calkit.environments.APP_CHECK_ENV_KINDS:
+            cmd = [sys.executable, "-c", _RUN_IN_DIR, myst_abs] + cmd
+        else:
+            run_wdir = None if myst_dir == "." else myst_dir
+        os.chdir(project_dir)
+        try:
+            run_in_env(
+                cmd, env_name=environment, wdir=run_wdir, no_check=no_check
+            )
+        finally:
+            os.chdir(wdir)
     finally:
-        os.chdir(wdir)
+        if previous is None:
+            os.environ.pop(EXPORTS_ONLY_ENV_VAR, None)
+        else:
+            os.environ[EXPORTS_ONLY_ENV_VAR] = previous

@@ -718,7 +718,7 @@ A stage that builds a MyST project, or one document in it.
 Its target is the project's folder, i.e., where its `myst.yml` is,
 the `myst.yml` itself, or a document in the project, which builds
 only that document's exports, as `myst build` does given a file.
-It builds with `calkit doc myst build`, which checks MyST comes from the
+It builds with `calkit myst build`, which checks MyST comes from the
 stage's environment, or is a declared requirement, and works out the
 values its documents show and where what they show came from first.
 Its documents, their `myst.yml`, and the files they show or include
@@ -790,7 +790,7 @@ arbitrary paths. As with other stages, plain string outputs are
 DVC-cached by default; use a `PathOutput` to store an output with Git
 instead.
 
-It renders with `calkit doc quarto render`, which checks Quarto comes from
+It renders with `calkit quarto render`, which checks Quarto comes from
 the stage's environment, or is a declared requirement, and resolves the
 values the document shows with the `ckvalue` shortcode first. A notebook
 rendered with `--execute` is depended on with its outputs stripped,

@@ -57,7 +57,6 @@ from calkit.cli.config import config_app
 from calkit.cli.delete import delete_app
 from calkit.cli.describe import describe_app
 from calkit.cli.dev import dev_app
-from calkit.cli.doc import doc_app
 from calkit.cli.export import export_app
 from calkit.cli.fix import (
     OursOpt,
@@ -70,6 +69,7 @@ from calkit.cli.hub import hub_app
 from calkit.cli.import_ import import_app
 from calkit.cli.latex import latex_app
 from calkit.cli.list import list_app
+from calkit.cli.myst import myst_app
 from calkit.cli.new import new_app
 from calkit.cli.notebooks import notebooks_app
 from calkit.cli.office import office_app
@@ -115,17 +115,9 @@ app.add_typer(
 app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
-app.add_typer(
-    doc_app,
-    name="doc|document",
-    help="Work with documents.",
-)
-# Kept hidden for existing dvc.yaml stages, scripts, and editor configs;
-# visible under 'calkit doc'
-app.add_typer(
-    latex_app, name="latex|tex", help="Work with LaTeX.", hidden=True
-)
-app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
+app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
+app.add_typer(quarto_app, name="quarto", help="Work with Quarto.")
+app.add_typer(myst_app, name="myst", help="Work with MyST.")
 app.add_typer(overleaf_app, name="overleaf|ol", help="Interact with Overleaf.")
 app.add_typer(hub_app, name="hub|cloud", help="Interact with a Calkit hub.")
 app.add_typer(
@@ -4753,20 +4745,6 @@ def run(
     # otherwise it skips jobs it sees as already done.
     if force:
         os.environ["CALKIT_FORCE"] = "1"
-    # What a stage can say about this run while it's going, e.g., a
-    # document showing when the stages it's made from last ran, before
-    # their runs are recorded at the end
-    os.environ[RUN_INFO_ENV_VAR] = json.dumps(
-        {
-            "log_path": os.path.abspath(log_fpath),
-            "git_rev": git_rev,
-            "git_dirty": bool(
-                git_changed_files_before
-                or git_staged_files_before
-                or git_untracked_files_before
-            ),
-        }
-    )
     # DVC logs only its own output, so tee each stage process's stdout and
     # stderr into the run log as well as the terminal. DVC's repro is serial,
     # so stages can't interleave here.
@@ -4830,6 +4808,21 @@ def run(
         else set()
     )
     force_only_thawed = bool(thawed) and thawed == targeted_names
+    # What a stage can say about this run while it's going, e.g., a
+    # document showing when the stages it's made from last ran, before
+    # their runs are recorded at the end
+    os.environ[RUN_INFO_ENV_VAR] = json.dumps(
+        {
+            "log_path": os.path.abspath(log_fpath),
+            "project_dir": os.path.realpath(os.getcwd()),
+            "git_rev": git_rev,
+            "git_dirty": bool(
+                git_changed_files_before
+                or git_staged_files_before
+                or git_untracked_files_before
+            ),
+        }
+    )
     try:
         # Wait generously for the repo lock instead of failing after DVC's 3s
         # default. Brief contention is common and benign: a background

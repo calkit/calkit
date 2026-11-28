@@ -1,4 +1,4 @@
-// Written by Calkit; changes are overwritten by 'calkit doc myst build'.
+// Written by Calkit; changes are overwritten by 'calkit myst build'.
 // Shows a file from the project with {ckfigure}, {cktable} for a CSV or
 // TSV file, or {ckinclude} for anything else, and values with {ckvalue}
 // and {ckrefval}, with where each came from collapsed under it, or for a
@@ -128,6 +128,11 @@ function getView(provenance, changed) {
   return [...out, ...convertAll(provenance.view)];
 }
 
+// Whether Calkit is building only exports, e.g., a PDF, which show values
+// without views, and components' views only as a line saying what's wrong,
+// as Quarto's non-HTML formats do, since MyST doesn't tell plugins
+const EXPORTS_ONLY = process.env.CALKIT_MYST_EXPORTS_ONLY === "1";
+
 // Collapsed, saying what's wrong while it is
 function getDetails(summary, view, ok = false) {
   return {
@@ -144,7 +149,7 @@ function getUnrecorded() {
       type: "paragraph",
       children: [
         text("Build with "),
-        { type: "inlineCode", value: "calkit doc myst build" },
+        { type: "inlineCode", value: "calkit myst build" },
         text(" or "),
         { type: "inlineCode", value: "calkit run" },
         text("."),
@@ -333,6 +338,23 @@ function makeComponent(name, kind, options) {
       if (isOff(opts.provenance)) {
         return out;
       }
+      if (EXPORTS_ONLY) {
+        if (record && record.provenance) {
+          const changed = getChanged(
+            records, docPath, relPath, record.sha1,
+          );
+          if (record.provenance.state !== "ok" || changed) {
+            out.push({
+              type: "paragraph",
+              children: [{
+                type: "emphasis",
+                children: getSummary(record.provenance, changed),
+              }],
+            });
+          }
+        }
+        return out;
+      }
       if (!record) {
         out.push(getUnrecorded());
       } else if (record.provenance) {
@@ -373,7 +395,7 @@ function makeValueRole(name) {
       // files, so a mark says when the file changed since
       const out = [text(role.text)];
       const value = (records.values || {})[role.key];
-      if (!role.provenance || !value || !value.provenance) {
+      if (!role.provenance || !value || !value.provenance || EXPORTS_ONLY) {
         return out;
       }
       const projectDir = findProjectDir(path.dirname(docPath));
@@ -416,7 +438,7 @@ const valueViews = {
         keys.push(node.ckValue);
       }
     });
-    if (keys.length === 0 || !vfile.path) {
+    if (keys.length === 0 || !vfile.path || EXPORTS_ONLY) {
       return;
     }
     const docPath = path.resolve(vfile.path);

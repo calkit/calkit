@@ -171,9 +171,9 @@ def test_render_from_stage(
         lambda cmd, **kwargs: calls.append((cmd[1:], os.getcwd())),
     )
     # Without -e or --to, renders as its stage from its working directory,
-    # under either 'doc quarto' or the hidden top-level 'quarto' alias
+    # from wherever it's run
     for cwd, cmd_args in [
-        (".", ["doc", "quarto", "render", "pub/index.qmd"]),
+        (".", ["quarto", "render", "pub/index.qmd"]),
         ("pub", ["quarto", "render", "index.qmd", "--", "--no-cache"]),
     ]:
         monkeypatch.chdir(tmp_path / cwd)
@@ -193,7 +193,6 @@ def test_render_from_stage(
     result = CliRunner().invoke(
         app,
         [
-            "doc",
             "quarto",
             "render",
             "pub/index.qmd",
@@ -208,6 +207,6 @@ def test_render_from_stage(
         (["other.qmd"], "Name the environment"),
         ([str(tmp_path.parent / "x.qmd")], "isn't in a Calkit project"),
     ]:
-        result = CliRunner().invoke(app, ["doc", "quarto", "render", *args])
+        result = CliRunner().invoke(app, ["quarto", "render", *args])
         assert result.exit_code != 0, args
         assert expected in result.output, (args, result.output)

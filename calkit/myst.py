@@ -45,7 +45,7 @@ LITERAL_DIRECTIVES = {
 # Turns what Calkit recorded before building into MyST's AST, deciding
 # nothing about what it says, which is decided in Python, the same as for
 # Quarto, and tested there
-PLUGIN_JS = r"""// Written by Calkit; changes are overwritten by 'calkit doc myst build'.
+PLUGIN_JS = r"""// Written by Calkit; changes are overwritten by 'calkit myst build'.
 // Shows a file from the project with {ckfigure}, {cktable} for a CSV or
 // TSV file, or {ckinclude} for anything else, and values with {ckvalue}
 // and {ckrefval}, with where each came from collapsed under it, or for a
@@ -175,6 +175,11 @@ function getView(provenance, changed) {
   return [...out, ...convertAll(provenance.view)];
 }
 
+// Whether Calkit is building only exports, e.g., a PDF, which show values
+// without views, and components' views only as a line saying what's wrong,
+// as Quarto's non-HTML formats do, since MyST doesn't tell plugins
+const EXPORTS_ONLY = process.env.CALKIT_MYST_EXPORTS_ONLY === "1";
+
 // Collapsed, saying what's wrong while it is
 function getDetails(summary, view, ok = false) {
   return {
@@ -191,7 +196,7 @@ function getUnrecorded() {
       type: "paragraph",
       children: [
         text("Build with "),
-        { type: "inlineCode", value: "calkit doc myst build" },
+        { type: "inlineCode", value: "calkit myst build" },
         text(" or "),
         { type: "inlineCode", value: "calkit run" },
         text("."),
@@ -380,6 +385,23 @@ function makeComponent(name, kind, options) {
       if (isOff(opts.provenance)) {
         return out;
       }
+      if (EXPORTS_ONLY) {
+        if (record && record.provenance) {
+          const changed = getChanged(
+            records, docPath, relPath, record.sha1,
+          );
+          if (record.provenance.state !== "ok" || changed) {
+            out.push({
+              type: "paragraph",
+              children: [{
+                type: "emphasis",
+                children: getSummary(record.provenance, changed),
+              }],
+            });
+          }
+        }
+        return out;
+      }
       if (!record) {
         out.push(getUnrecorded());
       } else if (record.provenance) {
@@ -420,7 +442,7 @@ function makeValueRole(name) {
       // files, so a mark says when the file changed since
       const out = [text(role.text)];
       const value = (records.values || {})[role.key];
-      if (!role.provenance || !value || !value.provenance) {
+      if (!role.provenance || !value || !value.provenance || EXPORTS_ONLY) {
         return out;
       }
       const projectDir = findProjectDir(path.dirname(docPath));
@@ -463,7 +485,7 @@ const valueViews = {
         keys.push(node.ckValue);
       }
     });
-    if (keys.length === 0 || !vfile.path) {
+    if (keys.length === 0 || !vfile.path || EXPORTS_ONLY) {
       return;
     }
     const docPath = path.resolve(vfile.path);
@@ -973,7 +995,7 @@ def get_build_stage(
     """The pipeline stage that builds a MyST target, a folder, its
     ``myst.yml``, or a document, relative to ``wdir``: a ``myst`` stage
     building the same, or else its whole project, or else a stage whose
-    command runs ``calkit doc myst build`` from the project's folder.
+    command runs ``calkit myst build`` from the project's folder.
     """
     myst_dir, document = get_target_paths(target_path, wdir=wdir)
     if myst_dir is None:
@@ -1002,7 +1024,7 @@ def get_build_stage(
         command = stage.get("command")
         if (
             isinstance(command, str)
-            and re.search(r"\bcalkit (doc|document) myst build\b", command)
+            and re.search(r"\bcalkit myst build\b", command)
             and posixpath.normpath(stage.get("wdir") or ".") == myst_dir
         ):
             return name
@@ -1094,7 +1116,7 @@ def add_role_values(
 
 # Quiets what the plugin shows, for book-theme, which loads it if
 # myst.yml lists it under site.options.style
-PLUGIN_CSS = """/* Written by Calkit; changes are overwritten by 'calkit doc myst build'. */
+PLUGIN_CSS = """/* Written by Calkit; changes are overwritten by 'calkit myst build'. */
 /* Where something came from, collapsed under it as a small, muted line,
    as in Quarto, saying what's wrong in a warning color while collapsed */
 details.ck-provenance {

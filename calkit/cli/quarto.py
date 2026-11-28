@@ -111,8 +111,6 @@ def render(
     first, where they and the figures, tables, and files it shows with
     'ckfigure', 'cktable', and 'ckinclude' came from is worked out, and the
     Quarto extension that shows them is written.
-
-    Also available as `calkit doc build`.
     """
     import calkit
     import calkit.environments
@@ -224,6 +222,13 @@ def render(
                 warn(
                     f"Couldn't work out where what {target_path} shows came from: {e}"
                 )
+                # So the last render's record isn't shown as current
+                record_path = os.path.join(
+                    project_dir,
+                    calkit.quarto.get_provenance_path(document_rel),
+                )
+                if os.path.isfile(record_path):
+                    os.remove(record_path)
         if values or components:
             calkit.quarto.write_components(document_rel, wdir=project_dir)
     except (MarkdownParseError, ValueError) as e:

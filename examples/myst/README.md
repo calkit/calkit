@@ -26,8 +26,7 @@ calkit run
 Two `myst` stages build it:
 `site` builds a static website in `paper/_build/html`,
 and `pdf` builds `paper/paper.pdf` with Typst,
-as the export in `paper/index.md`'s front matter says,
-kept in Git.
+as the export in `paper/index.md`'s front matter says.
 Building works out where each figure, table, and value came from,
 and writes the MyST plugin that shows them,
 in `paper/_extensions/calkit/`, kept in Git,

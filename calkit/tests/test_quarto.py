@@ -407,6 +407,7 @@ def test_provenance_records(tmp_path: Path) -> None:
         "> ::: {.ckfigure src=quoted.png}\n> :::\n"
         "::: {.callout-note src=other.png}\n:::\n"
         "::: {.ckfigure}\n:::\n"
+        "````\n~~~~\n::: {.ckfigure src=in-code.png}\n````\n"
     )
     components = calkit.quarto.extract_components(text)
     assert [
@@ -490,7 +491,7 @@ def test_provenance_records(tmp_path: Path) -> None:
         },
         "fit": {"cmd": "calkit nb execute fit.ipynb", "outs": [values_path]},
         "report": {
-            "cmd": "calkit doc quarto render report.qmd",
+            "cmd": "calkit quarto render report.qmd",
             "wdir": "pub",
         },
     }
@@ -519,7 +520,7 @@ def test_provenance_records(tmp_path: Path) -> None:
             "outs": [get_entry(values_path)],
         },
         "report": {
-            "cmd": "calkit doc quarto render report.qmd",
+            "cmd": "calkit quarto render report.qmd",
             "deps": [get_entry("report.qmd"), get_entry("own.png")],
             "outs": [get_entry("report.html"), get_entry("own.png")],
         },
@@ -996,6 +997,13 @@ def test_filter_problem(tmp_path: Path) -> None:
     )
     for to, ok in [(None, True), ("html", True), ("pdf", False)]:
         problem = calkit.quarto.get_filter_problem(html_only, "doc.qmd", to=to)
+        assert (problem is None) == ok, to
+    # Without one, every format the document renders to needs it
+    html_and_pdf = html_only[:-4] + "  pdf: {}\n---\n"
+    for to, ok in [(None, False), ("html", True), ("pdf", False)]:
+        problem = calkit.quarto.get_filter_problem(
+            html_and_pdf, "doc.qmd", to=to
+        )
         assert (problem is None) == ok, to
     # The Quarto project's config, or a folder's metadata, can list it
     (tmp_path / "pub" / "pages").mkdir(parents=True)

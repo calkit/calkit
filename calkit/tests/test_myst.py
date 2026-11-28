@@ -289,21 +289,21 @@ def test_directives(tmp_path: Path) -> None:
     ]:
         assert calkit.myst.get_target_paths(target, wdir=root) == expected
     # The stage that builds it is a myst stage building it, or else its
-    # whole project, or else one running 'calkit doc myst build' from its
+    # whole project, or else one running 'calkit myst build' from its
     # folder
     stages: dict = {
         "plot": {"kind": "python-script", "script_path": "p.py"},
         "other": {
             "kind": "command",
-            "command": "calkit document myst build . -e _system",
+            "command": "calkit myst build . -e _system",
             "wdir": "elsewhere",
         },
         "site": {
             "kind": "command",
-            "command": "calkit doc myst build . -e _system -- --html",
+            "command": "calkit myst build . -e _system -- --html",
             "wdir": "site/",
         },
-        "root": {"kind": "command", "command": "calkit myst build ."},
+        "root": {"kind": "command", "command": "calkit mystx build ."},
     }
     ck_info = {"pipeline": {"stages": stages}}
     assert calkit.myst.get_build_stage("site", ck_info, wdir=root) == "site"

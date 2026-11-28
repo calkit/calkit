@@ -50,7 +50,7 @@ with links to them on GitHub.
 Each value shown with `ckvalue` is underlined;
 selecting it shows the same for the value.
 Edit `scripts/simulate.jl` and render the report with
-`calkit doc build report.qmd`, without running the
+`calkit quarto render report.qmd`, without running the
 pipeline, to see them say they're out of date while collapsed.
 
 <!-- TODO: needs human review -->

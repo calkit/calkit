@@ -19,7 +19,7 @@ def test_build(tmp_path: Path) -> None:
 
     def build(*args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["calkit", "doc", "myst", "build", ".", *args],
+            ["calkit", "myst", "build", ".", *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -124,7 +124,7 @@ def test_build(tmp_path: Path) -> None:
                 "kind": "command",
                 "wdir": "site",
                 "command": (
-                    "calkit doc myst build . -e _system -- "
+                    "calkit myst build . -e _system -- "
                     "index.md page2.md --md --ci"
                 ),
                 "environment": "_system",
@@ -336,3 +336,80 @@ def test_build(tmp_path: Path) -> None:
     res = build("-e", "_system", "--", "index.md", "--md", "--ci")
     assert res.returncode == 0, res.stdout + res.stderr
     assert not record_path.exists()
+
+
+def test_build_as_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from typer.testing import CliRunner
+
+    from calkit.cli.main.core import app
+    from calkit.cli.myst import EXPORTS_ONLY_ENV_VAR
+
+    monkeypatch.chdir(tmp_path)
+    calkit.save_calkit_info(
+        {
+            "name": "test",
+            "pipeline": {
+                "stages": {
+                    "site": {
+                        "kind": "myst",
+                        "environment": "_system",
+                        "target_path": "site",
+                        "args": ["--site"],
+                        "requirements": ["myst"],
+                    }
+                }
+            },
+        }
+    )
+    for folder in ["site", "other", "sub"]:
+        os.makedirs(folder)
+    Path("site/myst.yml").write_text("version: 1\nsite: {}\n")
+    Path("site/page.md").write_text("A page.\n")
+    Path("other/myst.yml").write_text("version: 1\n")
+    # Each build records what it ran, from where, and whether the plugin
+    # was told it's building only exports
+    calls: list[tuple[list[str], str, str | None]] = []
+    monkeypatch.setattr(
+        subprocess,
+        "check_call",
+        lambda cmd, **kwargs: calls.append(
+            (cmd[1:], kwargs["cwd"], os.environ.get(EXPORTS_ONLY_ENV_VAR))
+        ),
+    )
+    # Its folder, its myst.yml, or a document in it builds as its stage
+    # does, from the project's folder, wherever it's run from, with what's
+    # after '--' after the stage's arguments, unless an environment is given
+    monkeypatch.chdir("sub")
+    for args, expected, exports_only in [
+        (["../site", "--", "--ci"], ["build", "--site", "--ci"], "0"),
+        (["../site/myst.yml"], ["build", "--site"], "0"),
+        (["../site/page.md"], ["build", "page.md", "--site"], "0"),
+        (
+            ["../site/page.md", "-e", "_system", "--", "--typst"],
+            ["build", "page.md", "--typst"],
+            "1",
+        ),
+    ]:
+        calls.clear()
+        result = CliRunner().invoke(app, ["myst", "build", *args])
+        assert result.exit_code == 0, (args, result.output)
+        assert len(calls) == 1, args
+        cmd, ran_in, flag = calls[0]
+        assert cmd == expected, args
+        assert os.path.samefile(ran_in, tmp_path / "site"), args
+        assert flag == exports_only, args
+        assert os.path.samefile(os.getcwd(), tmp_path / "sub"), args
+    # Without a stage the environment has to be named, and a target has
+    # to be in a MyST project
+    for args, expected_text in [
+        (["../other"], "Name the environment to build in"),
+        (["."], "There's no myst.yml for"),
+        (["../missing"], "doesn't exist"),
+    ]:
+        result = CliRunner().invoke(app, ["myst", "build", *args])
+        assert result.exit_code != 0, args
+        assert expected_text in result.output, (args, result.output)

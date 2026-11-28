@@ -94,7 +94,7 @@ stages:
       size: 97574
       nfiles: 9
   site:
-    cmd: calkit doc myst build -e py --no-check paper -- --html
+    cmd: calkit myst build -e py --no-check paper -- --html
     deps:
     - path: data/decay.csv
       hash: md5
@@ -123,11 +123,11 @@ stages:
     outs:
     - path: paper/_build/html
       hash: md5
-      md5: 7dfca88318bc1a4bc3b238c10ded1549.dir
-      size: 19240390
-      nfiles: 570
+      md5: 458253fb539a9dc025b262de2bd0a503.dir
+      size: 19242191
+      nfiles: 571
   pdf:
-    cmd: calkit doc myst build -e py --no-check paper/index.md -- --typst
+    cmd: calkit myst build -e py --no-check paper/index.md -- --typst
     deps:
     - path: data/decay.csv
       hash: md5
@@ -156,5 +156,5 @@ stages:
     outs:
     - path: paper/paper.pdf
       hash: md5
-      md5: be7c8a0f9d86d9fc48f290a729602456
-      size: 104825
+      md5: 828f64fac7547975ee14c13134169f36
+      size: 35492

@@ -4,28 +4,11 @@
 
 [MyST](https://mystmd.org) builds websites and documents, e.g., a
 notebook publication, from Markdown and notebooks.
-Calkit builds a MyST project with `calkit doc build`,
-given its folder, i.e., where its `myst.yml` is, or the `myst.yml` itself,
-in one of the project's environments,
-with any arguments for `myst build` after `--`:
-
-```sh
-calkit doc build site -e _system -- --html
-```
-
-Given a document in the project instead, e.g., `site/index.md`,
-it builds only that document's exports, as `myst build` does given a file.
-A Markdown file or notebook is built with whichever of Quarto or MyST has
-a project, i.e., a `_quarto.yml` or `myst.yml`, nearest above it.
-In a folder with both, a stage building it says which,
-and without one, Calkit asks rather than guessing.
-Either way it runs `calkit doc myst build` from the project's folder.
-
-<!-- TODO: needs human review -->
-
-In the pipeline, a `myst` stage builds its `target_path`,
-which, as for `calkit doc build`, is the project's folder, its `myst.yml`,
-or a document in it:
+In a project's pipeline, a `myst` stage builds a MyST project,
+given as its `target_path`:
+the project's folder, i.e., where its `myst.yml` is, the `myst.yml` itself,
+or a document in it, which builds only that document's exports,
+as `myst build` does given a file:
 
 ```yaml
 pipeline:
@@ -48,7 +31,10 @@ with exports where `myst.yml` or a document's front matter puts them,
 or in `_build/exports`.
 They're stored with DVC, or in Git with `output_storage: git`.
 Listing `outputs` replaces these.
-`calkit doc build site` with no `-e` builds it as the stage does,
+Run it with `calkit run`, like any other stage.
+The stage runs `calkit myst build`, which can be run by hand too, e.g.,
+`calkit myst build site -e _system -- --html`,
+and with no `-e` builds as the stage does,
 in its environment and with its arguments.
 
 <!-- TODO: needs human review -->
@@ -65,6 +51,9 @@ into the one with MyST with `with`, as for
 An export without an `output` is written to `_build/exports`,
 which is then the stage's output, along with the files the PDF is made
 from, e.g., the `.typ` or `.tex`.
+A PDF, or another export that prints, shows values without their views,
+and a figure or table only with a line saying what's wrong, if anything,
+as Quarto's PDFs do; Markdown keeps them.
 To keep only the PDF, e.g., in Git, give the export an `output`:
 
 ```yaml
@@ -79,7 +68,7 @@ exports:
 
 MyST is part of an environment, like any other tool a stage runs,
 e.g., `mystmd` in a Conda, Pixi, uv, or pip environment,
-and `calkit doc build` fails rather than quietly using one installed on
+and the build fails rather than quietly using one installed on
 this machine,
 unless the project lists `myst` as a [requirement](requirements.md)
 or the environment is `_system`.
@@ -143,7 +132,7 @@ so MyST doesn't read results files itself.
 A `myst` stage depends on everything shown this way,
 including results files, and a notebook's saved values, e.g.,
 `.calkit/notebooks/outputs/fit.ipynb/values.json`.
-A `command` stage running `calkit doc myst build` from the project's
+A `command` stage running `calkit myst build` from the project's
 folder has to list them as `inputs`,
 and the build fails, naming what to add, when it doesn't.
 Directives and roles in a file a document `{include}`s,

@@ -277,7 +277,7 @@ DVC handles:
 | `calkit describe <file>`        | What made a file, whether it's reproducible             |
 | `calkit new kit <file>`         | Copy of a figure or document with a calkit embedded     |
 | `calkit check kit <file>`       | Unpack, rerun, and check the file comes out the same    |
-| `calkit open kit <file>`        | Unpack and open a calkit's project; `--clone` original  |
+| `calkit open kit <file> <dir>`  | Unpack a calkit's project and open it; `--unpack-only`  |
 | `calkit list kits`              | List calkits created from this project                  |
 
 ## `calkit xr`: The fastest path to a reproducible stage
@@ -379,8 +379,9 @@ a chat or emailed, offer to share a copy made with `calkit new kit <file>`
 rather than the bare file.
 The copy carries a calkit: the stages, scripts, environments, and small data
 that make it, so the recipient can run `calkit describe` on it to see how it
-was made, `calkit open kit` to get a project, and `calkit check kit` to check
-it reproduces.
+was made, `calkit open kit <copy> <dir>` to get a project, and
+`calkit check kit` to check it reproduces.
+As an agent, use `--unpack-only`, so no editor opens.
 Ask before creating one from a private project, since everything in the
 calkit goes with the file; `calkit describe <copy>` lists what's in it.
 When given a file from someone else, run `calkit describe` on it before

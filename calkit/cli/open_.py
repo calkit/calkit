@@ -303,8 +303,8 @@ def open_kit(
         str | None,
         typer.Argument(
             help=(
-                "Directory to unpack it into, if it isn't already; "
-                "defaults to ~/calkit/kits/NAME-HASH."
+                "Directory to unpack it into, or where it was unpacked "
+                "before; needed unless opening with --clone or --hub."
             )
         ),
     ] = None,
@@ -334,6 +334,13 @@ def open_kit(
             help="With --clone, clone it without asking if it isn't here.",
         ),
     ] = False,
+    unpack_only: Annotated[
+        bool,
+        typer.Option(
+            "--unpack-only",
+            help="Unpack it without opening an editor, e.g., for scripts.",
+        ),
+    ] = False,
     with_editor: Annotated[
         str | None,
         typer.Option(
@@ -345,8 +352,8 @@ def open_kit(
 ) -> None:
     """Open the project in a file's calkit.
 
-    Unpacks the calkit into a project, unless that's been done already, and
-    opens it in the default editor. A calkit has no Git history, so with
+    Unpacks the calkit into a project in the folder given, unless that's
+    been done already, and opens it in the default editor. A calkit has no Git history, so with
     '--clone', opens the project it came from instead, finding it on this
     machine or cloning it, and says what's changed there since, e.g.,
     whether the file has been remade. With '--hub', opens that project on
@@ -377,8 +384,8 @@ def open_kit(
         kit = calkit.kits.get_embedded_kit(path)
     except ValueError as e:
         raise_error(str(e))
-    if hub and clone:
-        raise_error("Use --hub or --clone, not both")
+    if hub + clone + unpack_only > 1:
+        raise_error("Use only one of --hub, --clone, and --unpack-only")
     if clone:
         owner, name = calkit.kits.get_source_owner_and_name(kit.manifest)
         if not re.fullmatch(r"[\w.-]+", name) or (
@@ -437,8 +444,11 @@ def open_kit(
         typer.launch(url)
         return
     if dest_dir is None:
-        dest_dir = calkit.kits.get_kits_dir_path(path, kit)
-    if not os.path.isfile(os.path.join(dest_dir, "calkit.yaml")):
+        raise_error(
+            "Give a folder to unpack it into, e.g., "
+            f"'calkit open kit {path} {calkit.kits.get_project_dir_name(path, kit)}'"
+        )
+    if not calkit.kits.unpacked_in(kit, dest_dir):
         try:
             calkit.kits.unpack(path, dest_dir)
         except ValueError as e:
@@ -456,6 +466,8 @@ def open_kit(
                 f"Left out of calkit: {n_files_text}; 'calkit pull --no-git' "
                 "fetches them if you have access, 'calkit run' remakes outputs"
             )
+    if unpack_only:
+        return
     open_project(
         project=os.path.basename(os.path.abspath(dest_dir)),
         file_path=kit.manifest.artifact.path,

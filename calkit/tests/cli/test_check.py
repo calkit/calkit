@@ -2502,8 +2502,9 @@ def test_check_storage_stage_output_dvc_file(tmp_dir):
     assert problem["dvc_file"] == "data.dvc"
 
 
-def test_check_kit(kit_project, tmp_path, monkeypatch):
+def test_check_kit(kit_project, tmp_path):
     import io
+    import tempfile
     import zipfile
 
     from typer.testing import CliRunner
@@ -2531,20 +2532,22 @@ def test_check_kit(kit_project, tmp_path, monkeypatch):
     calkit.kits.write_copy(
         "figures/fig.png", pullable_path, up_to_date=True, max_size=1000
     )
-    home = tmp_path / "home"
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
-    # Running reruns the pipeline and checks the file comes out the same
-    res = runner.invoke(app, ["check", "kit", kit_path, "rerun", "--yes"])
+    # Running reruns the pipeline and checks the file comes out the same, in
+    # a temporary folder removed once it does
+    res = runner.invoke(app, ["check", "kit", kit_path, "--yes"])
     assert res.exit_code == 0, res.stdout
     assert "Reproduced figures/fig.png: identical" in res.stdout
-    # By default, it reuses the folder for that calkit, but not one given
+    temp_dir = res.stdout.split("Unpacked into ")[1].split("\n")[0]
+    assert os.path.basename(temp_dir).startswith("kit-test-")
+    assert not os.path.exists(temp_dir)
+    # A folder given is kept and reused for the same calkit, but one with
+    # anything else in it isn't used
     for _ in range(2):
-        res = runner.invoke(app, ["check", "kit", kit_path, "--yes"])
+        res = runner.invoke(app, ["check", "kit", kit_path, "rerun", "--yes"])
         assert res.exit_code == 0, res.stdout
         assert "Reproduced figures/fig.png: identical" in res.stdout
-    assert "Using calkit unpacked in" in res.stdout
-    res = runner.invoke(app, ["check", "kit", kit_path, "rerun", "--yes"])
+    assert "Using calkit unpacked in rerun" in res.stdout
+    res = runner.invoke(app, ["check", "kit", small_path, "rerun", "--yes"])
     assert res.exit_code != 0
     assert "isn't empty" in res.stdout + str(res.stderr)
     # Without --yes on a non-TTY, it previews stages and stops before pulling
@@ -2595,6 +2598,11 @@ def test_check_kit(kit_project, tmp_path, monkeypatch):
         )
     res = runner.invoke(app, ["check", "kit", "changed.png", "--yes"])
     assert res.exit_code != 0
-    # Its name, from whoever made it, only names a folder here
-    assert f"Unpacked into {home / 'calkit' / 'kits' / 'evil-'}" in res.stdout
     assert "differs from the shared file" in res.stdout + str(res.stderr)
+    # Its temporary folder is kept to look at, and the name, from whoever
+    # made it, only names that folder
+    temp_dir = res.stdout.split("Unpacked into ")[1].split("\n")[0]
+    assert f"Left in {temp_dir}" in res.stdout
+    assert os.path.basename(temp_dir).startswith("evil-")
+    assert os.path.dirname(temp_dir) == tempfile.gettempdir()
+    shutil.rmtree(temp_dir)

@@ -3270,7 +3270,7 @@ Options:
 
 Open the project in a file's calkit.
 
-Unpacks the calkit into a project, unless that's been done already, and opens it in the default editor. A calkit has no Git history, so with '--clone', opens the project it came from instead, finding it on this machine or cloning it, and says what's changed there since, e.g., whether the file has been remade. With '--hub', opens that project on the hub at the commit the calkit came from.
+Unpacks the calkit into a project in the folder given, unless that's been done already, and opens it in the default editor. A calkit has no Git history, so with '--clone', opens the project it came from instead, finding it on this machine or cloning it, and says what's changed there since, e.g., whether the file has been remade. With '--hub', opens that project on the hub at the commit the calkit came from.
 
 Usage:
 
@@ -3280,19 +3280,20 @@ calkit open kit [OPTIONS] PATH [DEST-DIR]
 
 Arguments:
 
-| Argument   | Type | Required | Default | Description                                                                            |
-| ---------- | ---- | -------- | ------- | -------------------------------------------------------------------------------------- |
-| `path`     | str  | yes      |         | Path of a file with a calkit.                                                          |
-| `dest_dir` | str  | no       |         | Directory to unpack it into, if it isn't already; defaults to ~/calkit/kits/NAME-HASH. |
+| Argument   | Type | Required | Default | Description                                                                                                |
+| ---------- | ---- | -------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `path`     | str  | yes      |         | Path of a file with a calkit.                                                                              |
+| `dest_dir` | str  | no       |         | Directory to unpack it into, or where it was unpacked before; needed unless opening with --clone or --hub. |
 
 Options:
 
-| Option         | Type    | Required | Default | Description                                                                                                                                         |
-| -------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--hub`        | boolean | no       | False   | Open its project on the hub, at the commit it came from.                                                                                            |
-| `--clone`      | boolean | no       | False   | Open the project it came from, with its history, instead: the copy on this machine, or one cloned into ~/calkit, saying what's changed there since. |
-| `--yes`, `-y`  | boolean | no       | False   | With --clone, clone it without asking if it isn't here.                                                                                             |
-| `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default.                                                                                                      |
+| Option          | Type    | Required | Default | Description                                                                                                                                         |
+| --------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--hub`         | boolean | no       | False   | Open its project on the hub, at the commit it came from.                                                                                            |
+| `--clone`       | boolean | no       | False   | Open the project it came from, with its history, instead: the copy on this machine, or one cloned into ~/calkit, saying what's changed there since. |
+| `--yes`, `-y`   | boolean | no       | False   | With --clone, clone it without asking if it isn't here.                                                                                             |
+| `--unpack-only` | boolean | no       | False   | Unpack it without opening an editor, e.g., for scripts.                                                                                             |
+| `--with`, `-w`  | str     | no       |         | Editor to open it with instead of the default.                                                                                                      |
 
 <a id="command-group-browser-link"></a>
 
@@ -4535,10 +4536,10 @@ calkit check kit [OPTIONS] PATH [DEST-DIR]
 
 Arguments:
 
-| Argument   | Type | Required | Default | Description                                                                        |
-| ---------- | ---- | -------- | ------- | ---------------------------------------------------------------------------------- |
-| `path`     | str  | yes      |         | Path of a file with a calkit.                                                      |
-| `dest_dir` | str  | no       |         | Directory to unpack it into; defaults to ~/calkit/kits/NAME-HASH, reused if there. |
+| Argument   | Type | Required | Default | Description                                                                                                                   |
+| ---------- | ---- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `path`     | str  | yes      |         | Path of a file with a calkit.                                                                                                 |
+| `dest_dir` | str  | no       |         | Directory to unpack it into, or where it was unpacked before; defaults to a temporary one, removed if the file is reproduced. |
 
 Options:
 

@@ -91,17 +91,17 @@ whether that's up to date, and where its inputs came from.
 ## Opening and rerunning one
 
 ```sh
-calkit open kit plot.calkit.png
+calkit open kit plot.calkit.png plot-project
 ```
 
-This unpacks the calkit into a project in `~/calkit/kits/`,
-in a folder named after the project and the calkit's hash,
-unless that's been done already, and opens it in your editor.
-Give a folder after the file to unpack it there instead.
+This unpacks the calkit into a project in the folder given,
+here `plot-project`, and opens it in your editor.
+Run it again with the same folder to reopen it.
 The project has the figure in place, committed to a new Git repo,
 and the original project's Git remote as `upstream`.
 `calkit pull --no-git` fetches data left out of the calkit, if you have
 access to the original project's storage, and `calkit run` remakes outputs.
+Use `--unpack-only` to unpack it without opening an editor.
 
 A calkit carries no Git history,
 so with `--clone`, it opens the project the calkit came from instead,
@@ -115,10 +115,13 @@ at the commit the calkit came from.
 calkit check kit plot.calkit.png
 ```
 
-This unpacks the calkit into that same folder, unless that's been done
-already, lists the commands its stages run and asks before running them,
+This unpacks the calkit into a temporary folder,
+lists the commands its stages run and asks before running them,
 pulls inputs left out of the calkit,
 reruns every stage, and checks the figure comes out identical.
+The folder is removed if it is, and kept to look at if not.
+Give a folder after the file to unpack it there instead,
+and to reuse it next time.
 
 <!-- prettier-ignore -->
 !!! warning

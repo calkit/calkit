@@ -625,9 +625,12 @@ def make_readme(manifest: Manifest) -> str:
         "`project/` holds the files.\n\n"
         "With Calkit (https://calkit.org) installed:\n\n"
         "```sh\n"
-        f"calkit describe {name}   # What made it, and whether it changed\n"
-        f"calkit open kit {name}   # Unpack it into a project and open it\n"
-        f"calkit check kit {name}  # Unpack it, rerun it, and compare\n"
+        f"calkit describe {name}         # What made it, and whether it "
+        "changed\n"
+        f"calkit open kit {name} FOLDER  # Unpack it into a project, and "
+        "open it\n"
+        f"calkit check kit {name}        # Unpack it, rerun it, and "
+        "compare\n"
         "```\n\n"
         f"See {DOCS_URL}\n"
     )
@@ -1141,6 +1144,12 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
     root = Path(dest_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
     repo = git.Repo.init(root)
+    # So it's reused only for this calkit, not any project that happens to
+    # be there
+    with repo.config_writer() as git_config:
+        git_config.set_value(
+            "calkit", "kitSha256", hashlib.sha256(kit.kit).hexdigest()
+        )
     dvc_paths = {f.path for f in manifest.files if f.storage == "dvc"}
     dvc_paths.add(manifest.artifact.path)
     for rel_path, (content, executable) in files.items():
@@ -1271,8 +1280,8 @@ def get_embedded_kit(path: str) -> EmbeddedKit:
 
 
 def get_project_dir_name(path: str, kit: EmbeddedKit) -> str:
-    """Get the name of the folder a file's calkit is unpacked into by default:
-    the name of the project it came from.
+    """Get a name for a folder to unpack a file's calkit into: the name of
+    the project it came from.
     """
     # The name comes from whoever made the calkit, so it only names a folder
     # here
@@ -1280,21 +1289,18 @@ def get_project_dir_name(path: str, kit: EmbeddedKit) -> str:
     return name.strip(".-") or os.path.splitext(os.path.basename(path))[0]
 
 
-def get_kits_dir_path(path: str, kit: EmbeddedKit) -> str:
-    """Get where 'calkit check kit' and 'calkit open kit' unpack a calkit by
-    default, so they reuse it rather than litter wherever the file was
-    downloaded.
+def unpacked_in(kit: EmbeddedKit, dir_path: str) -> bool:
+    """Whether a calkit was unpacked into a folder, so it can be reused."""
+    import git
 
-    Named for the calkit's hash, since the same calkit always unpacks to
-    the same files.
-    """
-    kit_sha256 = hashlib.sha256(kit.kit).hexdigest()
-    return os.path.join(
-        os.path.expanduser("~"),
-        "calkit",
-        "kits",
-        f"{get_project_dir_name(path, kit)}-{kit_sha256[:7]}",
-    )
+    try:
+        repo = git.Repo(dir_path)
+        kit_sha256 = repo.config_reader("repository").get_value(
+            "calkit", "kitSha256", default=""
+        )
+    except Exception:
+        return False
+    return kit_sha256 == hashlib.sha256(kit.kit).hexdigest()
 
 
 def get_source_owner_and_name(manifest: Manifest) -> tuple[str, str]:

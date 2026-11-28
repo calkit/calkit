@@ -306,7 +306,6 @@ def test_split_command():
 
 
 def test_open_kit(kit_project, tmp_path, monkeypatch):
-    import hashlib
     import urllib.parse
 
     from typer.testing import CliRunner
@@ -326,42 +325,50 @@ def test_open_kit(kit_project, tmp_path, monkeypatch):
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
-    # Opening opens the unpacked project in an editor, or the original on
-    # the hub at the commit it came from, unpacking it into a folder for
-    # that calkit rather than here
-    kit_sha256 = hashlib.sha256(calkit.kits.read(small_path).kit).hexdigest()
-    small_kit_dir = str(
-        home / "calkit" / "kits" / f"kit-test-{kit_sha256[:7]}"
-    )
+    # Opening unpacks it into the folder given, says what's left out, and
+    # opens it in an editor, reusing it next time
     opened = []
     monkeypatch.setattr(
         "calkit.cli.open_.open_project",
         lambda **kwargs: opened.append(kwargs),
     )
-    # Unpacking into a folder given says what's left out, and won't
-    # overwrite one with files in it
+    res = runner.invoke(app, ["open", "kit", small_path])
+    assert res.exit_code != 0
+    assert "Give a folder" in res.stdout + str(res.stderr)
     res = runner.invoke(app, ["open", "kit", small_path, "here"])
     assert res.exit_code == 0, res.stdout
     assert "Unpacked into here" in res.stdout
     assert "Left out of calkit: 4 files" in res.stdout
     assert opened[-1]["checkout"] == "here"
+    assert opened[-1]["file_path"] == "figures/fig.png"
     assert os.path.isfile("here/scripts/make.py")
     assert not os.path.exists("here/data/raw.csv")
-    os.remove("here/calkit.yaml")
     res = runner.invoke(app, ["open", "kit", small_path, "here"])
-    assert res.exit_code != 0
-    assert "isn't empty" in res.stdout + str(res.stderr)
-    res = runner.invoke(app, ["open", "kit", "scripts/make.py"])
-    assert res.exit_code != 0
-    assert "has no calkit" in res.stdout + str(res.stderr)
-    res = runner.invoke(app, ["open", "kit", small_path])
-    assert res.exit_code == 0, res.stdout
-    assert opened[-1]["checkout"] == small_kit_dir
-    assert os.path.isfile(os.path.join(small_kit_dir, "calkit.yaml"))
-    res = runner.invoke(app, ["open", "kit", small_path])
     assert res.exit_code == 0, res.stdout
     assert "Unpacked" not in res.stdout
-    assert opened[-1]["file_path"] == "figures/fig.png"
+    assert opened[-1]["checkout"] == "here"
+    # It can be unpacked without opening an editor
+    n_opened = len(opened)
+    res = runner.invoke(
+        app, ["open", "kit", kit_path, "headless", "--unpack-only"]
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Unpacked into headless" in res.stdout
+    assert os.path.isfile("headless/data/raw.csv")
+    assert len(opened) == n_opened
+    res = runner.invoke(
+        app, ["open", "kit", kit_path, "x", "--unpack-only", "--clone"]
+    )
+    assert res.exit_code != 0
+    # A folder with anything else in it, even a project, isn't used
+    for dest in ["here", "."]:
+        res = runner.invoke(app, ["open", "kit", kit_path, dest])
+        assert res.exit_code != 0
+        assert "isn't empty" in res.stdout + str(res.stderr)
+    res = runner.invoke(app, ["open", "kit", "scripts/make.py", "x"])
+    assert res.exit_code != 0
+    assert "has no calkit" in res.stdout + str(res.stderr)
+    # Or the original on the hub at the commit it came from
     launched = []
     monkeypatch.setattr(
         "calkit.cli.open_.typer.launch", lambda url: launched.append(url)

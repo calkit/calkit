@@ -2691,8 +2691,9 @@ def check_kit(
         str | None,
         typer.Argument(
             help=(
-                "Directory to unpack it into; defaults to "
-                "~/calkit/kits/NAME-HASH, reused if there."
+                "Directory to unpack it into, or where it was unpacked "
+                "before; defaults to a temporary one, removed if the file "
+                "is reproduced."
             )
         ),
     ] = None,
@@ -2713,22 +2714,31 @@ def check_kit(
     import hashlib
     import subprocess
     import sys
+    import tempfile
 
     import calkit
     import calkit.kits
     import calkit.pipeline
     from calkit.core import is_tty
 
+    def fail(message: str) -> None:
+        # Keep what ran, to look at why
+        if is_temp:
+            typer.echo(f"Left in {dest_dir}")
+        raise_error(message)
+
     try:
         kit = calkit.kits.get_embedded_kit(path)
     except ValueError as e:
         raise_error(str(e))
-    # Only reuse the folder named for this calkit, since a pipeline run in
-    # any other could be someone's own project
-    reuse = dest_dir is None
+    is_temp = dest_dir is None
     if dest_dir is None:
-        dest_dir = calkit.kits.get_kits_dir_path(path, kit)
-    if reuse and os.path.isfile(os.path.join(dest_dir, "calkit.yaml")):
+        dest_dir = tempfile.mkdtemp(
+            prefix=calkit.kits.get_project_dir_name(path, kit) + "-"
+        )
+    # Only reuse a folder this calkit was unpacked into, since a pipeline
+    # run in any other could be someone's own project
+    if calkit.kits.unpacked_in(kit, dest_dir):
         typer.echo(f"Using calkit unpacked in {dest_dir}")
     else:
         try:
@@ -2777,11 +2787,15 @@ def check_kit(
             f"Inputs to pull ({calkit.kits.get_n_files_text(len(missing))}): "
             + ", ".join(missing)
         )
-    if not yes:
+    if not yes and (
+        not is_tty() or not typer.confirm("Run them?", default=False)
+    ):
+        # Nothing ran, so there's nothing to look at
+        if is_temp:
+            shutil.rmtree(dest_dir, ignore_errors=True)
         if not is_tty():
             raise_error("Rerun with --yes to run these")
-        if not typer.confirm("Run them?", default=False):
-            raise typer.Exit(1)
+        raise typer.Exit(1)
     # Rerunning needs every input that no stage makes
     if missing:
         typer.echo(
@@ -2794,7 +2808,7 @@ def check_kit(
         )
         missing = calkit.kits.get_missing_inputs(kit, dest_dir)
         if missing:
-            raise_error(
+            fail(
                 "Missing inputs: "
                 + ", ".join(missing)
                 + "; pull them, or create calkit with a larger --max-size"
@@ -2804,18 +2818,20 @@ def check_kit(
         [sys.executable, "-m", "calkit", "run", "--force"], cwd=dest_dir
     )
     if res.returncode != 0:
-        raise_error("Pipeline failed")
+        fail("Pipeline failed")
     artifact_path = os.path.join(dest_dir, kit.manifest.artifact.path)
-    with open(artifact_path, "rb") as f:
-        sha256 = hashlib.sha256(f.read()).hexdigest()
+    with open(artifact_path, "rb") as artifact_file:
+        sha256 = hashlib.sha256(artifact_file.read()).hexdigest()
     if sha256 != kit.manifest.artifact.sha256:
-        raise_error(
+        fail(
             f"Reran, but {kit.manifest.artifact.path} differs from the "
             "shared file"
         )
     if not kit.artifact_unchanged:
-        raise_error(
+        fail(
             f"Reproduced {kit.manifest.artifact.path} as calkit was created, "
             f"but {path} was modified since"
         )
     typer.echo(f"Reproduced {kit.manifest.artifact.path}: identical")
+    if is_temp:
+        shutil.rmtree(dest_dir, ignore_errors=True)

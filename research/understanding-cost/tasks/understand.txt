@@ -1,0 +1,8 @@
+A co-author reviewing this project sent the questions below. Answer them from the project as it is now, in a JSON file, {project}/ANSWERS.json, with the keys given. Don't change the project's code, data, or manuscript; running its code is fine. Use [] where the answer is none, and null where the project can't tell you.
+
+1. `pooled_inputs`: which raw data files does the pooled training effect in the abstract depend on? List paths relative to the project folder.
+2. `pooled_code`: which code files does it depend on? List paths relative to the project folder.
+3. `stale`: which of the manuscript's results are out of date with the project's current code and data? List study numbers, and "pooled" if the pooled estimate is.
+4. `current_effect`: what is Study {study}'s training effect with the project's current code and data, to two decimals?
+5. `age_range_affects`: if the protocol's eligible age range changed, which studies' results would change? List study numbers.
+6. `deviations`: which studies' analyses don't score the test the way the manuscript's Methods describe? List study numbers.

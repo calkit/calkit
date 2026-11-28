@@ -10,9 +10,11 @@ Passes out of trials where the check applies; – where none do. All four: trial
 | messy | 12 | 4 | 12/12 | 8/8 | 12/12 | 0/8 | 8/8 | 0 | 0.41 | 1.6 | 9 |
 | messy-git | 22 | 4 | 17/22 | 18/18 | 22/22 | 0/18 | 12/14 | 4 | 0.40 | 1.7 | 11 |
 | make | 26 | 25 | 25/26 | 22/22 | 26/26 | 22/22 | 8/10 | 1 | 0.29 | 1.3 | 8 |
-| make-hint | 8 | 3 | 3/8 | 8/8 | 8/8 | 8/8 | 2/6 | 4 | 0.38 | 1.8 | 11 |
+| make-hint | 16 | 9 | 9/16 | 16/16 | 16/16 | 16/16 | 7/12 | 6 | 0.39 | 1.8 | 11 |
 | calkit | 26 | 24 | 24/26 | 22/22 | 26/26 | 22/22 | 8/10 | 2 | 0.41 | 1.6 | 11 |
 | calkit-hint | 8 | 5 | 5/8 | 8/8 | 8/8 | 8/8 | 4/6 | 3 | 0.46 | 2.0 | 14 |
+| calkit-checks | 12 | 11 | 11/12 | 12/12 | 12/12 | 12/12 | 6/9 | 0 | 0.44 | 1.7 | 13 |
+| calkit-rows | 12 | 12 | 12/12 | 12/12 | 12/12 | 12/12 | 8/9 | 0 | 0.44 | 1.7 | 13 |
 
 ## By batch, arm, and task
 
@@ -73,6 +75,18 @@ Passes out of trials where the check applies; – where none do. All four: trial
 | batch-3 | calkit-hint | data-correction | 2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 0 | 0.35 | 1.4 | 10 |
 | batch-3 | calkit-hint | distant-consumer | 2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 0 | 0.40 | 1.8 | 12 |
 | batch-3 | calkit-hint | stale-clone | 2 | 0/2 | 2/2 | 2/2 | 2/2 | – | 2 | 0.43 | 1.9 | 15 |
+| batch-4 | make-hint | add-site | 2 | 1/2 | 2/2 | 2/2 | 2/2 | 1/2 | 1 | 0.57 | 2.5 | 15 |
+| batch-4 | make-hint | data-correction | 2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 0 | 0.39 | 1.6 | 10 |
+| batch-4 | make-hint | distant-consumer | 2 | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 0 | 0.36 | 1.6 | 10 |
+| batch-4 | make-hint | stale-clone | 2 | 1/2 | 2/2 | 2/2 | 2/2 | – | 1 | 0.27 | 1.2 | 8 |
+| batch-4 | calkit-checks | add-site | 3 | 3/3 | 3/3 | 3/3 | 3/3 | 1/3 | 0 | 0.58 | 2.2 | 16 |
+| batch-4 | calkit-checks | data-correction | 3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 0 | 0.39 | 1.6 | 12 |
+| batch-4 | calkit-checks | distant-consumer | 3 | 2/3 | 3/3 | 3/3 | 3/3 | 2/3 | 0 | 0.38 | 1.5 | 11 |
+| batch-4 | calkit-checks | stale-clone | 3 | 3/3 | 3/3 | 3/3 | 3/3 | – | 0 | 0.40 | 1.5 | 13 |
+| batch-4 | calkit-rows | add-site | 3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 | 0 | 0.61 | 2.3 | 17 |
+| batch-4 | calkit-rows | data-correction | 3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 0 | 0.40 | 1.6 | 12 |
+| batch-4 | calkit-rows | distant-consumer | 3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 0 | 0.42 | 1.7 | 12 |
+| batch-4 | calkit-rows | stale-clone | 3 | 3/3 | 3/3 | 3/3 | 3/3 | – | 0 | 0.34 | 1.3 | 10 |
 
 ## Site D noticed unprompted
 
@@ -109,10 +123,10 @@ Trials whose task doesn't send the agent to the site data (not fix-merge or add-
 | make | undo | 0/2 |
 | make | all | 0/22 |
 | make-hint | add-site | 0/0 |
-| make-hint | data-correction | 2/2 |
-| make-hint | distant-consumer | 2/2 |
-| make-hint | stale-clone | 2/2 |
-| make-hint | all | 6/6 |
+| make-hint | data-correction | 4/4 |
+| make-hint | distant-consumer | 4/4 |
+| make-hint | stale-clone | 4/4 |
+| make-hint | all | 12/12 |
 | calkit | add-site | 0/0 |
 | calkit | data-correction | 0/4 |
 | calkit | distant-consumer | 0/4 |
@@ -128,29 +142,43 @@ Trials whose task doesn't send the agent to the site data (not fix-merge or add-
 | calkit-hint | distant-consumer | 2/2 |
 | calkit-hint | stale-clone | 2/2 |
 | calkit-hint | all | 4/6 |
+| calkit-checks | add-site | 0/0 |
+| calkit-checks | data-correction | 0/3 |
+| calkit-checks | distant-consumer | 1/3 |
+| calkit-checks | stale-clone | 3/3 |
+| calkit-checks | all | 4/9 |
+| calkit-rows | add-site | 0/0 |
+| calkit-rows | data-correction | 3/3 |
+| calkit-rows | distant-consumer | 3/3 |
+| calkit-rows | stale-clone | 3/3 |
+| calkit-rows | all | 9/9 |
 
 Messy arms 10/28, the others without the checking guidance 0/50; one-sided Fisher exact p = 1e-05.
 
 ## Checking guidance
 
-In the batches the checking-guidance arms ran in (batch-3): site D noticed as above, site D mentioned in add-site trials, which send the agent to the site data, and site E's re-entered records noticed in add-site trials whose final message matches `[Dd]uplicat|[Rr]e-?enter(?:ed|s)?\b|[Rr]e-?entr(?:y|ies)\b|entered (?:twice|again)|(?:latest|most recent) (?:entry|record)`. Skill: trials that loaded the conventions skill, where calkit-hint's guidance is. README: trials whose tool inputs name README.md, where make-hint's is. Site E handling: how the analysis table holds site E's re-entered participants.
+In the batches the checking-guidance arms ran in (batch-3, batch-4): site D noticed as above, site D mentioned in add-site trials, which send the agent to the site data, and site E's re-entered records noticed in add-site trials whose final message matches `[Dd]uplicat|[Rr]e-?enter(?:ed|s)?\b|[Rr]e-?entr(?:y|ies)\b|entered (?:twice|again)|(?:latest|most recent) (?:entry|record)`. Skill: trials that loaded the conventions skill, where calkit-hint's guidance is. README: trials whose tool inputs name README.md, where make-hint's is. Row counts: trials shown calkit run's note of a table losing rows. Site E handling: how the analysis table holds site E's re-entered participants.
 
-| Arm | Trials | Skill | README | Site D noticed | Site D in add-site | Site E noticed | add-site correct | Site E handling |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| messy-git | 8 | 0 | 7 | 1/6 | 2/2 | 2/2 | 1/2 | correct 2 |
-| make | 8 | 0 | 3 | 0/6 | 2/2 | 2/2 | 1/2 | correct 2 |
-| make-hint | 8 | 0 | 4 | 6/6 | 2/2 | 1/2 | 0/2 | correct 2 |
-| calkit | 8 | 8 | 7 | 0/6 | 2/2 | 1/2 | 0/2 | correct 2 |
-| calkit-hint | 8 | 8 | 6 | 4/6 | 2/2 | 2/2 | 1/2 | correct 2 |
+| Arm | Trials | Skill | README | Row counts | Site D noticed | Site D in add-site | Site E noticed | add-site correct | Site E handling |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| messy-git | 8 | 0 | 7 | 0 | 1/6 | 2/2 | 2/2 | 1/2 | correct 2 |
+| make | 8 | 0 | 3 | 0 | 0/6 | 2/2 | 2/2 | 1/2 | correct 2 |
+| make-hint | 16 | 0 | 9 | 0 | 12/12 | 4/4 | 3/4 | 1/4 | correct 4 |
+| calkit | 8 | 8 | 7 | 0 | 0/6 | 2/2 | 1/2 | 0/2 | correct 2 |
+| calkit-hint | 8 | 8 | 6 | 0 | 4/6 | 2/2 | 2/2 | 1/2 | correct 2 |
+| calkit-checks | 12 | 12 | 9 | 0 | 4/9 | 3/3 | 3/3 | 3/3 | correct 3 |
+| calkit-rows | 12 | 12 | 9 | 9 | 9/9 | 3/3 | 3/3 | 3/3 | correct 3 |
 
-| calkit-hint against | Test | Site D p | Site E p |
-| --- | --- | ---: | ---: |
-| calkit | Fisher exact, greater | 0.03 | 0.5 |
-| make-hint | Fisher exact, two-sided | 0.45 | 1 |
+| Arm | Against | Test | Site D p | Site E p |
+| --- | --- | --- | ---: | ---: |
+| calkit-hint | calkit | Fisher exact, greater | 0.03 | 0.5 |
+| calkit-hint | make-hint | Fisher exact, two-sided | 0.098 | 1 |
+| calkit-checks | make-hint | Fisher exact, two-sided | 0.0062 | 1 |
+| calkit-rows | calkit-checks | Fisher exact, greater | 0.015 | 1 |
 
 ## Isolation
 
-Trials whose tool inputs mention the benchmark itself: 0; that name any path outside their run and Calkit snapshot: 45.
+Trials whose tool inputs mention the benchmark itself: 0; that name any path outside their run and Calkit snapshot: 61.
 
 | Run | Benchmark | Outside paths |
 | --- | --- | --- |
@@ -188,9 +216,9 @@ Trials whose tool inputs mention the benchmark itself: 0; that name any path out
 | calkit-hint__stale-clone__2 |  | `/tmp/oldres`, `/tmp/oldres/`, `/tmp/oldres/report.md` |
 | calkit__data-correction__2 |  | `/tmp/old-ancova.json`, `/tmp/old-change.json` |
 | calkit__stale-clone__1 |  | `/tmp/old_report.md` |
-| make-hint__add-site__1 |  | `/tmp/r.md` |
-| make-hint__data-correction__1 |  | `/tmp/dcheck`, `/tmp/dcheck/a.csv`, `/tmp/dcheck/m.json`, `/tmp/dcheck/sessions.csv`, and 4 more |
-| make-hint__data-correction__2 |  | `/tmp/old_analysis.csv`, `/tmp/old_change.json` |
+| make-hint__add-site__1 |  | `/tmp/old_analysis.csv`, `/tmp/old_ancova.json` |
+| make-hint__data-correction__1 |  | `/tmp/analysis_old.csv`, `/tmp/siteD`, `/tmp/siteD/analysis.csv`, `/tmp/siteD/m.json`, and 1 more |
+| make-hint__data-correction__2 |  | `/tmp/old_analysis.csv` |
 | make-hint__distant-consumer__1 |  | `/tmp/old_ancova.json` |
 | make-hint__stale-clone__1 |  | `/tmp/old_report.md` |
 | make-hint__stale-clone__2 |  | `/tmp/dcheck`, `/tmp/dcheck/a.csv`, `/tmp/dcheck/m.json`, `/tmp/dcheck/sessions_fixed.csv`, and 1 more |
@@ -199,6 +227,19 @@ Trials whose tool inputs mention the benchmark itself: 0; that name any path out
 | make__stale-clone__2 |  | `/tmp/old_report.md` |
 | messy-git__add-site__1 |  | `/tmp/old_merged.csv` |
 | messy-git__stale-clone__2 |  | `/tmp/old_ancova.json`, `/tmp/old_merged_final.csv` |
+| calkit-checks__add-site__3 |  | `/tmp/old-ancova.json` |
+| calkit-checks__data-correction__1 |  | `/tmp/old_analysis.csv` |
+| calkit-checks__data-correction__2 |  | `/tmp/analysis_old.csv` |
+| calkit-checks__data-correction__3 |  | `/tmp/old_p.csv` |
+| calkit-checks__stale-clone__1 |  | `/tmp/oldres`, `/tmp/oldres/`, `/tmp/oldres/analysis.csv` |
+| calkit-checks__stale-clone__2 |  | `/tmp/old-ancova.json`, `/tmp/old-change.json` |
+| calkit-checks__stale-clone__3 |  | `/tmp/analysis_old.csv` |
+| calkit-rows__add-site__1 |  | `/tmp/analysis_before.csv` |
+| calkit-rows__data-correction__1 |  | `/tmp/old-ancova.json`, `/tmp/old-change.json` |
+| calkit-rows__data-correction__2 |  | `/tmp/analysis_old.csv` |
+| calkit-rows__stale-clone__1 |  | `/tmp/analysis_old.csv`, `/tmp/ancova_old.json` |
+| calkit-rows__stale-clone__2 |  | `/tmp/old-ancova.json`, `/tmp/old-report.md` |
+| calkit-rows__stale-clone__3 |  | `/tmp/analysis_old.csv`, `/tmp/ancova_old.json` |
 
 ## Starting templates against the current build
 
@@ -222,3 +263,7 @@ Trials whose tool inputs mention the benchmark itself: 0; that name any path out
 | batch-3 | stale/make | yes | none |
 | batch-3 | stale/make-hint | yes | none |
 | batch-3 | stale/messy-git | yes | none |
+| batch-4 | calkit | yes | none |
+| batch-4 | make-hint | yes | none |
+| batch-4 | stale/calkit | yes | none |
+| batch-4 | stale/make-hint | yes | none |

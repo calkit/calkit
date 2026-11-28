@@ -102,9 +102,12 @@ def main() -> None:
     parser.add_argument("--calkit-rev", required=True)
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
+    # Revision arms are calkit's template graded as calkit is, with another
+    # Calkit, so calkit's cases cover them
     cases = [
         (arm, task, variant)
         for arm in arms.ARMS
+        if arm not in arms.REVISION_ARMS
         for task in new_run.TASKS
         for variant in ["template", "solution"]
         if new_run.applies(arm, task)

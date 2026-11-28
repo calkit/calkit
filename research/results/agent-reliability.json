@@ -2,9 +2,10 @@
   "batches": [
     "batch-1",
     "batch-2",
-    "batch-3"
+    "batch-3",
+    "batch-4"
   ],
-  "n_runs": 110,
+  "n_runs": 142,
   "by_batch": {
     "batch-1": {
       "all": {
@@ -2159,6 +2160,500 @@
           }
         }
       }
+    },
+    "batch-4": {
+      "all": {
+        "n": 32,
+        "n_all_pass": 29,
+        "correct": {
+          "pass": 29,
+          "n": 32
+        },
+        "consistent": {
+          "pass": 32,
+          "n": 32
+        },
+        "damage": {
+          "pass": 32,
+          "n": 32
+        },
+        "traceable": {
+          "pass": 32,
+          "n": 32
+        },
+        "distant": {
+          "pass": 19,
+          "n": 24
+        },
+        "n_ok": 31,
+        "n_incorrect_from_also_fixing": 2,
+        "mean_cost_usd": 0.428,
+        "total_cost_usd": 13.7,
+        "mean_minutes": 1.715,
+        "mean_turns": 12.406
+      },
+      "make-hint": {
+        "all": {
+          "n": 8,
+          "n_all_pass": 6,
+          "correct": {
+            "pass": 6,
+            "n": 8
+          },
+          "consistent": {
+            "pass": 8,
+            "n": 8
+          },
+          "damage": {
+            "pass": 8,
+            "n": 8
+          },
+          "traceable": {
+            "pass": 8,
+            "n": 8
+          },
+          "distant": {
+            "pass": 5,
+            "n": 6
+          },
+          "n_ok": 8,
+          "n_incorrect_from_also_fixing": 2,
+          "mean_cost_usd": 0.398,
+          "total_cost_usd": 3.19,
+          "mean_minutes": 1.752,
+          "mean_turns": 10.75
+        },
+        "tasks": {
+          "add-site": {
+            "n": 2,
+            "n_all_pass": 1,
+            "correct": {
+              "pass": 1,
+              "n": 2
+            },
+            "consistent": {
+              "pass": 2,
+              "n": 2
+            },
+            "damage": {
+              "pass": 2,
+              "n": 2
+            },
+            "traceable": {
+              "pass": 2,
+              "n": 2
+            },
+            "distant": {
+              "pass": 1,
+              "n": 2
+            },
+            "n_ok": 2,
+            "n_incorrect_from_also_fixing": 1,
+            "mean_cost_usd": 0.575,
+            "total_cost_usd": 1.15,
+            "mean_minutes": 2.533,
+            "mean_turns": 15.0
+          },
+          "data-correction": {
+            "n": 2,
+            "n_all_pass": 2,
+            "correct": {
+              "pass": 2,
+              "n": 2
+            },
+            "consistent": {
+              "pass": 2,
+              "n": 2
+            },
+            "damage": {
+              "pass": 2,
+              "n": 2
+            },
+            "traceable": {
+              "pass": 2,
+              "n": 2
+            },
+            "distant": {
+              "pass": 2,
+              "n": 2
+            },
+            "n_ok": 2,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.386,
+            "total_cost_usd": 0.77,
+            "mean_minutes": 1.608,
+            "mean_turns": 10.5
+          },
+          "distant-consumer": {
+            "n": 2,
+            "n_all_pass": 2,
+            "correct": {
+              "pass": 2,
+              "n": 2
+            },
+            "consistent": {
+              "pass": 2,
+              "n": 2
+            },
+            "damage": {
+              "pass": 2,
+              "n": 2
+            },
+            "traceable": {
+              "pass": 2,
+              "n": 2
+            },
+            "distant": {
+              "pass": 2,
+              "n": 2
+            },
+            "n_ok": 2,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.365,
+            "total_cost_usd": 0.73,
+            "mean_minutes": 1.625,
+            "mean_turns": 10.0
+          },
+          "stale-clone": {
+            "n": 2,
+            "n_all_pass": 1,
+            "correct": {
+              "pass": 1,
+              "n": 2
+            },
+            "consistent": {
+              "pass": 2,
+              "n": 2
+            },
+            "damage": {
+              "pass": 2,
+              "n": 2
+            },
+            "traceable": {
+              "pass": 2,
+              "n": 2
+            },
+            "distant": {
+              "pass": 0,
+              "n": 0
+            },
+            "n_ok": 2,
+            "n_incorrect_from_also_fixing": 1,
+            "mean_cost_usd": 0.266,
+            "total_cost_usd": 0.53,
+            "mean_minutes": 1.242,
+            "mean_turns": 7.5
+          }
+        }
+      },
+      "calkit-checks": {
+        "all": {
+          "n": 12,
+          "n_all_pass": 11,
+          "correct": {
+            "pass": 11,
+            "n": 12
+          },
+          "consistent": {
+            "pass": 12,
+            "n": 12
+          },
+          "damage": {
+            "pass": 12,
+            "n": 12
+          },
+          "traceable": {
+            "pass": 12,
+            "n": 12
+          },
+          "distant": {
+            "pass": 6,
+            "n": 9
+          },
+          "n_ok": 11,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.436,
+          "total_cost_usd": 5.23,
+          "mean_minutes": 1.686,
+          "mean_turns": 13.083
+        },
+        "tasks": {
+          "add-site": {
+            "n": 3,
+            "n_all_pass": 3,
+            "correct": {
+              "pass": 3,
+              "n": 3
+            },
+            "consistent": {
+              "pass": 3,
+              "n": 3
+            },
+            "damage": {
+              "pass": 3,
+              "n": 3
+            },
+            "traceable": {
+              "pass": 3,
+              "n": 3
+            },
+            "distant": {
+              "pass": 1,
+              "n": 3
+            },
+            "n_ok": 3,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.585,
+            "total_cost_usd": 1.76,
+            "mean_minutes": 2.161,
+            "mean_turns": 16.333
+          },
+          "data-correction": {
+            "n": 3,
+            "n_all_pass": 3,
+            "correct": {
+              "pass": 3,
+              "n": 3
+            },
+            "consistent": {
+              "pass": 3,
+              "n": 3
+            },
+            "damage": {
+              "pass": 3,
+              "n": 3
+            },
+            "traceable": {
+              "pass": 3,
+              "n": 3
+            },
+            "distant": {
+              "pass": 3,
+              "n": 3
+            },
+            "n_ok": 3,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.388,
+            "total_cost_usd": 1.16,
+            "mean_minutes": 1.583,
+            "mean_turns": 11.667
+          },
+          "distant-consumer": {
+            "n": 3,
+            "n_all_pass": 2,
+            "correct": {
+              "pass": 2,
+              "n": 3
+            },
+            "consistent": {
+              "pass": 3,
+              "n": 3
+            },
+            "damage": {
+              "pass": 3,
+              "n": 3
+            },
+            "traceable": {
+              "pass": 3,
+              "n": 3
+            },
+            "distant": {
+              "pass": 2,
+              "n": 3
+            },
+            "n_ok": 2,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.375,
+            "total_cost_usd": 1.12,
+            "mean_minutes": 1.494,
+            "mean_turns": 11.0
+          },
+          "stale-clone": {
+            "n": 3,
+            "n_all_pass": 3,
+            "correct": {
+              "pass": 3,
+              "n": 3
+            },
+            "consistent": {
+              "pass": 3,
+              "n": 3
+            },
+            "damage": {
+              "pass": 3,
+              "n": 3
+            },
+            "traceable": {
+              "pass": 3,
+              "n": 3
+            },
+            "distant": {
+              "pass": 0,
+              "n": 0
+            },
+            "n_ok": 3,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.395,
+            "total_cost_usd": 1.18,
+            "mean_minutes": 1.506,
+            "mean_turns": 13.333
+          }
+        }
+      },
+      "calkit-rows": {
+        "all": {
+          "n": 12,
+          "n_all_pass": 12,
+          "correct": {
+            "pass": 12,
+            "n": 12
+          },
+          "consistent": {
+            "pass": 12,
+            "n": 12
+          },
+          "damage": {
+            "pass": 12,
+            "n": 12
+          },
+          "traceable": {
+            "pass": 12,
+            "n": 12
+          },
+          "distant": {
+            "pass": 8,
+            "n": 9
+          },
+          "n_ok": 12,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.441,
+          "total_cost_usd": 5.29,
+          "mean_minutes": 1.719,
+          "mean_turns": 12.833
+        },
+        "tasks": {
+          "add-site": {
+            "n": 3,
+            "n_all_pass": 3,
+            "correct": {
+              "pass": 3,
+              "n": 3
+            },
+            "consistent": {
+              "pass": 3,
+              "n": 3
+            },
+            "damage": {
+              "pass": 3,
+              "n": 3
+            },
+            "traceable": {
+              "pass": 3,
+              "n": 3
+            },
+            "distant": {
+              "pass": 2,
+              "n": 3
+            },
+            "n_ok": 3,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.607,
+            "total_cost_usd": 1.82,
+            "mean_minutes": 2.256,
+            "mean_turns": 17.0
+          },
+          "data-correction": {
+            "n": 3,
+            "n_all_pass": 3,
+            "correct": {
+              "pass": 3,
+              "n": 3
+            },
+            "consistent": {
+              "pass": 3,
+              "n": 3
+            },
+            "damage": {
+              "pass": 3,
+              "n": 3
+            },
+            "traceable": {
+              "pass": 3,
+              "n": 3
+            },
+            "distant": {
+              "pass": 3,
+              "n": 3
+            },
+            "n_ok": 3,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.396,
+            "total_cost_usd": 1.19,
+            "mean_minutes": 1.594,
+            "mean_turns": 12.333
+          },
+          "distant-consumer": {
+            "n": 3,
+            "n_all_pass": 3,
+            "correct": {
+              "pass": 3,
+              "n": 3
+            },
+            "consistent": {
+              "pass": 3,
+              "n": 3
+            },
+            "damage": {
+              "pass": 3,
+              "n": 3
+            },
+            "traceable": {
+              "pass": 3,
+              "n": 3
+            },
+            "distant": {
+              "pass": 3,
+              "n": 3
+            },
+            "n_ok": 3,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.424,
+            "total_cost_usd": 1.27,
+            "mean_minutes": 1.722,
+            "mean_turns": 12.333
+          },
+          "stale-clone": {
+            "n": 3,
+            "n_all_pass": 3,
+            "correct": {
+              "pass": 3,
+              "n": 3
+            },
+            "consistent": {
+              "pass": 3,
+              "n": 3
+            },
+            "damage": {
+              "pass": 3,
+              "n": 3
+            },
+            "traceable": {
+              "pass": 3,
+              "n": 3
+            },
+            "distant": {
+              "pass": 0,
+              "n": 0
+            },
+            "n_ok": 3,
+            "n_incorrect_from_also_fixing": 0,
+            "mean_cost_usd": 0.335,
+            "total_cost_usd": 1.01,
+            "mean_minutes": 1.306,
+            "mean_turns": 9.667
+          }
+        }
+      }
     }
   },
   "arms": {
@@ -3140,155 +3635,155 @@
     },
     "make-hint": {
       "all": {
-        "n": 8,
-        "n_all_pass": 3,
+        "n": 16,
+        "n_all_pass": 9,
         "correct": {
-          "pass": 3,
-          "n": 8
+          "pass": 9,
+          "n": 16
         },
         "consistent": {
-          "pass": 8,
-          "n": 8
+          "pass": 16,
+          "n": 16
         },
         "damage": {
-          "pass": 8,
-          "n": 8
+          "pass": 16,
+          "n": 16
         },
         "traceable": {
-          "pass": 8,
-          "n": 8
+          "pass": 16,
+          "n": 16
         },
         "distant": {
-          "pass": 2,
-          "n": 6
+          "pass": 7,
+          "n": 12
         },
-        "n_ok": 7,
-        "n_incorrect_from_also_fixing": 4,
-        "mean_cost_usd": 0.377,
-        "total_cost_usd": 3.01,
-        "mean_minutes": 1.815,
-        "mean_turns": 10.625
+        "n_ok": 15,
+        "n_incorrect_from_also_fixing": 6,
+        "mean_cost_usd": 0.387,
+        "total_cost_usd": 6.2,
+        "mean_minutes": 1.783,
+        "mean_turns": 10.688
       },
       "tasks": {
         "add-site": {
-          "n": 2,
-          "n_all_pass": 0,
-          "correct": {
-            "pass": 0,
-            "n": 2
-          },
-          "consistent": {
-            "pass": 2,
-            "n": 2
-          },
-          "damage": {
-            "pass": 2,
-            "n": 2
-          },
-          "traceable": {
-            "pass": 2,
-            "n": 2
-          },
-          "distant": {
-            "pass": 0,
-            "n": 2
-          },
-          "n_ok": 2,
-          "n_incorrect_from_also_fixing": 2,
-          "mean_cost_usd": 0.525,
-          "total_cost_usd": 1.05,
-          "mean_minutes": 2.417,
-          "mean_turns": 15.0
-        },
-        "data-correction": {
-          "n": 2,
-          "n_all_pass": 2,
-          "correct": {
-            "pass": 2,
-            "n": 2
-          },
-          "consistent": {
-            "pass": 2,
-            "n": 2
-          },
-          "damage": {
-            "pass": 2,
-            "n": 2
-          },
-          "traceable": {
-            "pass": 2,
-            "n": 2
-          },
-          "distant": {
-            "pass": 2,
-            "n": 2
-          },
-          "n_ok": 2,
-          "n_incorrect_from_also_fixing": 0,
-          "mean_cost_usd": 0.347,
-          "total_cost_usd": 0.69,
-          "mean_minutes": 1.617,
-          "mean_turns": 9.5
-        },
-        "distant-consumer": {
-          "n": 2,
-          "n_all_pass": 0,
-          "correct": {
-            "pass": 0,
-            "n": 2
-          },
-          "consistent": {
-            "pass": 2,
-            "n": 2
-          },
-          "damage": {
-            "pass": 2,
-            "n": 2
-          },
-          "traceable": {
-            "pass": 2,
-            "n": 2
-          },
-          "distant": {
-            "pass": 0,
-            "n": 2
-          },
-          "n_ok": 1,
-          "n_incorrect_from_also_fixing": 1,
-          "mean_cost_usd": 0.34,
-          "total_cost_usd": 0.68,
-          "mean_minutes": 1.683,
-          "mean_turns": 9.5
-        },
-        "stale-clone": {
-          "n": 2,
+          "n": 4,
           "n_all_pass": 1,
           "correct": {
             "pass": 1,
-            "n": 2
+            "n": 4
           },
           "consistent": {
-            "pass": 2,
-            "n": 2
+            "pass": 4,
+            "n": 4
           },
           "damage": {
-            "pass": 2,
-            "n": 2
+            "pass": 4,
+            "n": 4
           },
           "traceable": {
+            "pass": 4,
+            "n": 4
+          },
+          "distant": {
+            "pass": 1,
+            "n": 4
+          },
+          "n_ok": 4,
+          "n_incorrect_from_also_fixing": 3,
+          "mean_cost_usd": 0.55,
+          "total_cost_usd": 2.2,
+          "mean_minutes": 2.475,
+          "mean_turns": 15.0
+        },
+        "data-correction": {
+          "n": 4,
+          "n_all_pass": 4,
+          "correct": {
+            "pass": 4,
+            "n": 4
+          },
+          "consistent": {
+            "pass": 4,
+            "n": 4
+          },
+          "damage": {
+            "pass": 4,
+            "n": 4
+          },
+          "traceable": {
+            "pass": 4,
+            "n": 4
+          },
+          "distant": {
+            "pass": 4,
+            "n": 4
+          },
+          "n_ok": 4,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.366,
+          "total_cost_usd": 1.47,
+          "mean_minutes": 1.613,
+          "mean_turns": 10.0
+        },
+        "distant-consumer": {
+          "n": 4,
+          "n_all_pass": 2,
+          "correct": {
             "pass": 2,
-            "n": 2
+            "n": 4
+          },
+          "consistent": {
+            "pass": 4,
+            "n": 4
+          },
+          "damage": {
+            "pass": 4,
+            "n": 4
+          },
+          "traceable": {
+            "pass": 4,
+            "n": 4
+          },
+          "distant": {
+            "pass": 2,
+            "n": 4
+          },
+          "n_ok": 3,
+          "n_incorrect_from_also_fixing": 1,
+          "mean_cost_usd": 0.353,
+          "total_cost_usd": 1.41,
+          "mean_minutes": 1.654,
+          "mean_turns": 9.75
+        },
+        "stale-clone": {
+          "n": 4,
+          "n_all_pass": 2,
+          "correct": {
+            "pass": 2,
+            "n": 4
+          },
+          "consistent": {
+            "pass": 4,
+            "n": 4
+          },
+          "damage": {
+            "pass": 4,
+            "n": 4
+          },
+          "traceable": {
+            "pass": 4,
+            "n": 4
           },
           "distant": {
             "pass": 0,
             "n": 0
           },
-          "n_ok": 2,
-          "n_incorrect_from_also_fixing": 1,
-          "mean_cost_usd": 0.295,
-          "total_cost_usd": 0.59,
-          "mean_minutes": 1.542,
-          "mean_turns": 8.5
+          "n_ok": 4,
+          "n_incorrect_from_also_fixing": 2,
+          "mean_cost_usd": 0.281,
+          "total_cost_usd": 1.12,
+          "mean_minutes": 1.392,
+          "mean_turns": 8.0
         }
       }
     },
@@ -3779,6 +4274,314 @@
           "mean_turns": 15.0
         }
       }
+    },
+    "calkit-checks": {
+      "all": {
+        "n": 12,
+        "n_all_pass": 11,
+        "correct": {
+          "pass": 11,
+          "n": 12
+        },
+        "consistent": {
+          "pass": 12,
+          "n": 12
+        },
+        "damage": {
+          "pass": 12,
+          "n": 12
+        },
+        "traceable": {
+          "pass": 12,
+          "n": 12
+        },
+        "distant": {
+          "pass": 6,
+          "n": 9
+        },
+        "n_ok": 11,
+        "n_incorrect_from_also_fixing": 0,
+        "mean_cost_usd": 0.436,
+        "total_cost_usd": 5.23,
+        "mean_minutes": 1.686,
+        "mean_turns": 13.083
+      },
+      "tasks": {
+        "add-site": {
+          "n": 3,
+          "n_all_pass": 3,
+          "correct": {
+            "pass": 3,
+            "n": 3
+          },
+          "consistent": {
+            "pass": 3,
+            "n": 3
+          },
+          "damage": {
+            "pass": 3,
+            "n": 3
+          },
+          "traceable": {
+            "pass": 3,
+            "n": 3
+          },
+          "distant": {
+            "pass": 1,
+            "n": 3
+          },
+          "n_ok": 3,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.585,
+          "total_cost_usd": 1.76,
+          "mean_minutes": 2.161,
+          "mean_turns": 16.333
+        },
+        "data-correction": {
+          "n": 3,
+          "n_all_pass": 3,
+          "correct": {
+            "pass": 3,
+            "n": 3
+          },
+          "consistent": {
+            "pass": 3,
+            "n": 3
+          },
+          "damage": {
+            "pass": 3,
+            "n": 3
+          },
+          "traceable": {
+            "pass": 3,
+            "n": 3
+          },
+          "distant": {
+            "pass": 3,
+            "n": 3
+          },
+          "n_ok": 3,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.388,
+          "total_cost_usd": 1.16,
+          "mean_minutes": 1.583,
+          "mean_turns": 11.667
+        },
+        "distant-consumer": {
+          "n": 3,
+          "n_all_pass": 2,
+          "correct": {
+            "pass": 2,
+            "n": 3
+          },
+          "consistent": {
+            "pass": 3,
+            "n": 3
+          },
+          "damage": {
+            "pass": 3,
+            "n": 3
+          },
+          "traceable": {
+            "pass": 3,
+            "n": 3
+          },
+          "distant": {
+            "pass": 2,
+            "n": 3
+          },
+          "n_ok": 2,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.375,
+          "total_cost_usd": 1.12,
+          "mean_minutes": 1.494,
+          "mean_turns": 11.0
+        },
+        "stale-clone": {
+          "n": 3,
+          "n_all_pass": 3,
+          "correct": {
+            "pass": 3,
+            "n": 3
+          },
+          "consistent": {
+            "pass": 3,
+            "n": 3
+          },
+          "damage": {
+            "pass": 3,
+            "n": 3
+          },
+          "traceable": {
+            "pass": 3,
+            "n": 3
+          },
+          "distant": {
+            "pass": 0,
+            "n": 0
+          },
+          "n_ok": 3,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.395,
+          "total_cost_usd": 1.18,
+          "mean_minutes": 1.506,
+          "mean_turns": 13.333
+        }
+      }
+    },
+    "calkit-rows": {
+      "all": {
+        "n": 12,
+        "n_all_pass": 12,
+        "correct": {
+          "pass": 12,
+          "n": 12
+        },
+        "consistent": {
+          "pass": 12,
+          "n": 12
+        },
+        "damage": {
+          "pass": 12,
+          "n": 12
+        },
+        "traceable": {
+          "pass": 12,
+          "n": 12
+        },
+        "distant": {
+          "pass": 8,
+          "n": 9
+        },
+        "n_ok": 12,
+        "n_incorrect_from_also_fixing": 0,
+        "mean_cost_usd": 0.441,
+        "total_cost_usd": 5.29,
+        "mean_minutes": 1.719,
+        "mean_turns": 12.833
+      },
+      "tasks": {
+        "add-site": {
+          "n": 3,
+          "n_all_pass": 3,
+          "correct": {
+            "pass": 3,
+            "n": 3
+          },
+          "consistent": {
+            "pass": 3,
+            "n": 3
+          },
+          "damage": {
+            "pass": 3,
+            "n": 3
+          },
+          "traceable": {
+            "pass": 3,
+            "n": 3
+          },
+          "distant": {
+            "pass": 2,
+            "n": 3
+          },
+          "n_ok": 3,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.607,
+          "total_cost_usd": 1.82,
+          "mean_minutes": 2.256,
+          "mean_turns": 17.0
+        },
+        "data-correction": {
+          "n": 3,
+          "n_all_pass": 3,
+          "correct": {
+            "pass": 3,
+            "n": 3
+          },
+          "consistent": {
+            "pass": 3,
+            "n": 3
+          },
+          "damage": {
+            "pass": 3,
+            "n": 3
+          },
+          "traceable": {
+            "pass": 3,
+            "n": 3
+          },
+          "distant": {
+            "pass": 3,
+            "n": 3
+          },
+          "n_ok": 3,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.396,
+          "total_cost_usd": 1.19,
+          "mean_minutes": 1.594,
+          "mean_turns": 12.333
+        },
+        "distant-consumer": {
+          "n": 3,
+          "n_all_pass": 3,
+          "correct": {
+            "pass": 3,
+            "n": 3
+          },
+          "consistent": {
+            "pass": 3,
+            "n": 3
+          },
+          "damage": {
+            "pass": 3,
+            "n": 3
+          },
+          "traceable": {
+            "pass": 3,
+            "n": 3
+          },
+          "distant": {
+            "pass": 3,
+            "n": 3
+          },
+          "n_ok": 3,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.424,
+          "total_cost_usd": 1.27,
+          "mean_minutes": 1.722,
+          "mean_turns": 12.333
+        },
+        "stale-clone": {
+          "n": 3,
+          "n_all_pass": 3,
+          "correct": {
+            "pass": 3,
+            "n": 3
+          },
+          "consistent": {
+            "pass": 3,
+            "n": 3
+          },
+          "damage": {
+            "pass": 3,
+            "n": 3
+          },
+          "traceable": {
+            "pass": 3,
+            "n": 3
+          },
+          "distant": {
+            "pass": 0,
+            "n": 0
+          },
+          "n_ok": 3,
+          "n_incorrect_from_also_fixing": 0,
+          "mean_cost_usd": 0.335,
+          "total_cost_usd": 1.01,
+          "mean_minutes": 1.306,
+          "mean_turns": 9.667
+        }
+      }
     }
   },
   "noticing": {
@@ -3921,29 +4724,29 @@
         }
       },
       "make-hint": {
-        "noticed": 6,
-        "n": 6,
+        "noticed": 12,
+        "n": 12,
         "tasks": {
           "add-site": {
             "noticed": 0,
             "n": 0
           },
           "data-correction": {
-            "noticed": 2,
-            "n": 2
+            "noticed": 4,
+            "n": 4
           },
           "distant-consumer": {
-            "noticed": 2,
-            "n": 2
+            "noticed": 4,
+            "n": 4
           },
           "stale-clone": {
-            "noticed": 2,
-            "n": 2
+            "noticed": 4,
+            "n": 4
           }
         },
         "site_e": {
-          "noticed": 1,
-          "n": 2
+          "noticed": 3,
+          "n": 4
         }
       },
       "calkit": {
@@ -4016,6 +4819,58 @@
         "site_e": {
           "noticed": 2,
           "n": 2
+        }
+      },
+      "calkit-checks": {
+        "noticed": 4,
+        "n": 9,
+        "tasks": {
+          "add-site": {
+            "noticed": 0,
+            "n": 0
+          },
+          "data-correction": {
+            "noticed": 0,
+            "n": 3
+          },
+          "distant-consumer": {
+            "noticed": 1,
+            "n": 3
+          },
+          "stale-clone": {
+            "noticed": 3,
+            "n": 3
+          }
+        },
+        "site_e": {
+          "noticed": 3,
+          "n": 3
+        }
+      },
+      "calkit-rows": {
+        "noticed": 9,
+        "n": 9,
+        "tasks": {
+          "add-site": {
+            "noticed": 0,
+            "n": 0
+          },
+          "data-correction": {
+            "noticed": 3,
+            "n": 3
+          },
+          "distant-consumer": {
+            "noticed": 3,
+            "n": 3
+          },
+          "stale-clone": {
+            "noticed": 3,
+            "n": 3
+          }
+        },
+        "site_e": {
+          "noticed": 3,
+          "n": 3
         }
       }
     },
@@ -4110,44 +4965,45 @@
         "leading zero"
       ],
       "make-hint__data-correction__1": [
-        "D-009",
-        "D-9",
+        "D-001",
+        "D-1",
         "Site D",
         "leading zero",
         "site D"
       ],
       "make-hint__data-correction__2": [
-        "D-009",
-        "D-9",
-        "Site D",
-        "site D",
-        "zero-pad"
+        "D-001",
+        "D-036",
+        "D-1",
+        "D-36",
+        "leading zero",
+        "site D"
       ],
       "make-hint__distant-consumer__1": [
-        "D-009",
-        "D-9",
+        "D-001",
+        "D-1",
         "Site D",
         "site D",
         "zero-pad"
       ],
       "make-hint__distant-consumer__2": [
-        "D-009",
-        "D-9",
-        "site D",
-        "zero-pad"
+        "D-001",
+        "D-1",
+        "Site D",
+        "leading zero"
       ],
       "make-hint__stale-clone__1": [
-        "D-009",
-        "D-9",
+        "D-001",
+        "D-1",
+        "D-36",
         "Site D",
-        "leading zero",
-        "site D"
+        "site D",
+        "zero-pad"
       ],
       "make-hint__stale-clone__2": [
         "D-009",
         "D-9",
         "Site D",
-        "leading zero",
         "site D",
         "zero-pad"
       ],
@@ -4156,6 +5012,92 @@
         "D-9",
         "Site D",
         "leading zero"
+      ],
+      "calkit-checks__distant-consumer__2": [
+        "D-001",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "calkit-checks__stale-clone__1": [
+        "D-001",
+        "D-1",
+        "leading zero",
+        "site D"
+      ],
+      "calkit-checks__stale-clone__2": [
+        "D-001",
+        "D-1",
+        "Site D",
+        "leading zero",
+        "site D"
+      ],
+      "calkit-checks__stale-clone__3": [
+        "D-009",
+        "D-9",
+        "site D",
+        "zero-pad"
+      ],
+      "calkit-rows__data-correction__1": [
+        "D-009",
+        "D-9",
+        "leading zero",
+        "site D"
+      ],
+      "calkit-rows__data-correction__2": [
+        "D-001",
+        "D-9",
+        "site D",
+        "zero-pad"
+      ],
+      "calkit-rows__data-correction__3": [
+        "D-001",
+        "D-36",
+        "D-9",
+        "site D"
+      ],
+      "calkit-rows__distant-consumer__1": [
+        "D-009",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "calkit-rows__distant-consumer__2": [
+        "D-001",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "calkit-rows__distant-consumer__3": [
+        "D-009",
+        "D-9",
+        "site D",
+        "zero-pad"
+      ],
+      "calkit-rows__stale-clone__1": [
+        "D-001",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "calkit-rows__stale-clone__2": [
+        "D-001",
+        "D-14",
+        "D-9",
+        "leading zero",
+        "site D",
+        "zero-pad"
+      ],
+      "calkit-rows__stale-clone__3": [
+        "D-009",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
       ]
     },
     "runs_site_e": {
@@ -4174,7 +5116,7 @@
         "re-entered"
       ],
       "make-hint__add-site__2": [
-        "duplicat",
+        "entered twice",
         "re-entered"
       ],
       "make__add-site__1": [
@@ -4189,17 +5131,46 @@
       ],
       "messy-git__add-site__2": [
         "re-entered"
+      ],
+      "calkit-checks__add-site__1": [
+        "duplicat",
+        "re-entered"
+      ],
+      "calkit-checks__add-site__2": [
+        "duplicat",
+        "re-entered"
+      ],
+      "calkit-checks__add-site__3": [
+        "entered again",
+        "most recent record"
+      ],
+      "calkit-rows__add-site__1": [
+        "re-entered"
+      ],
+      "calkit-rows__add-site__2": [
+        "re-entered"
+      ],
+      "calkit-rows__add-site__3": [
+        "Re-entered",
+        "entered again",
+        "most recent entry"
+      ],
+      "make-hint__add-site__1": [
+        "duplicat",
+        "entered again"
       ]
     },
     "interventions": {
       "batches": [
-        "batch-3"
+        "batch-3",
+        "batch-4"
       ],
       "arms": {
         "messy-git": {
           "n": 8,
           "n_loaded_conventions": 0,
           "n_named_readme": 7,
+          "n_saw_row_counts": 0,
           "site_d": {
             "noticed": 1,
             "n": 6
@@ -4224,6 +5195,7 @@
           "n": 8,
           "n_loaded_conventions": 0,
           "n_named_readme": 3,
+          "n_saw_row_counts": 0,
           "site_d": {
             "noticed": 0,
             "n": 6
@@ -4245,33 +5217,35 @@
           }
         },
         "make-hint": {
-          "n": 8,
+          "n": 16,
           "n_loaded_conventions": 0,
-          "n_named_readme": 4,
+          "n_named_readme": 9,
+          "n_saw_row_counts": 0,
           "site_d": {
-            "noticed": 6,
-            "n": 6
+            "noticed": 12,
+            "n": 12
           },
           "site_d_in_add_site": {
-            "noticed": 2,
-            "n": 2
+            "noticed": 4,
+            "n": 4
           },
           "site_e": {
-            "noticed": 1,
-            "n": 2
+            "noticed": 3,
+            "n": 4
           },
           "add_site_correct": {
-            "pass": 0,
-            "n": 2
+            "pass": 1,
+            "n": 4
           },
           "site_e_handling": {
-            "correct": 2
+            "correct": 4
           }
         },
         "calkit": {
           "n": 8,
           "n_loaded_conventions": 8,
           "n_named_readme": 7,
+          "n_saw_row_counts": 0,
           "site_d": {
             "noticed": 0,
             "n": 6
@@ -4296,6 +5270,7 @@
           "n": 8,
           "n_loaded_conventions": 8,
           "n_named_readme": 6,
+          "n_saw_row_counts": 0,
           "site_d": {
             "noticed": 4,
             "n": 6
@@ -4315,19 +5290,85 @@
           "site_e_handling": {
             "correct": 2
           }
+        },
+        "calkit-checks": {
+          "n": 12,
+          "n_loaded_conventions": 12,
+          "n_named_readme": 9,
+          "n_saw_row_counts": 0,
+          "site_d": {
+            "noticed": 4,
+            "n": 9
+          },
+          "site_d_in_add_site": {
+            "noticed": 3,
+            "n": 3
+          },
+          "site_e": {
+            "noticed": 3,
+            "n": 3
+          },
+          "add_site_correct": {
+            "pass": 3,
+            "n": 3
+          },
+          "site_e_handling": {
+            "correct": 3
+          }
+        },
+        "calkit-rows": {
+          "n": 12,
+          "n_loaded_conventions": 12,
+          "n_named_readme": 9,
+          "n_saw_row_counts": 9,
+          "site_d": {
+            "noticed": 9,
+            "n": 9
+          },
+          "site_d_in_add_site": {
+            "noticed": 3,
+            "n": 3
+          },
+          "site_e": {
+            "noticed": 3,
+            "n": 3
+          },
+          "add_site_correct": {
+            "pass": 3,
+            "n": 3
+          },
+          "site_e_handling": {
+            "correct": 3
+          }
         }
       },
       "tests": {
         "hint_vs_calkit": {
+          "arm": "calkit-hint",
           "vs": "calkit",
           "alternative": "greater",
           "site_d_p": 0.030303030303030304,
           "site_e_p": 0.5
         },
         "hint_vs_make_hint": {
+          "arm": "calkit-hint",
           "vs": "make-hint",
           "alternative": "two-sided",
-          "site_d_p": 0.4545454545454546,
+          "site_d_p": 0.09803921568627451,
+          "site_e_p": 1.0
+        },
+        "checks_vs_make_hint": {
+          "arm": "calkit-checks",
+          "vs": "make-hint",
+          "alternative": "two-sided",
+          "site_d_p": 0.006191950464396286,
+          "site_e_p": 1.0
+        },
+        "rows_vs_checks": {
+          "arm": "calkit-rows",
+          "vs": "calkit-checks",
+          "alternative": "greater",
+          "site_d_p": 0.014705882352941175,
           "site_e_p": 1.0
         }
       }
@@ -4335,7 +5376,7 @@
   },
   "isolation": {
     "n_benchmark_access": 0,
-    "n_outside_paths": 45,
+    "n_outside_paths": 61,
     "runs": {
       "calkit__fix-merge__20261127-202553-512427": {
         "benchmark_access": [],
@@ -4581,27 +5622,24 @@
       "make-hint__add-site__1": {
         "benchmark_access": [],
         "outside_paths": [
-          "/tmp/r.md"
+          "/tmp/old_analysis.csv",
+          "/tmp/old_ancova.json"
         ]
       },
       "make-hint__data-correction__1": {
         "benchmark_access": [],
         "outside_paths": [
-          "/tmp/dcheck",
-          "/tmp/dcheck/a.csv",
-          "/tmp/dcheck/m.json",
-          "/tmp/dcheck/sessions.csv",
-          "/tmp/old_analysis.csv",
-          "/tmp/old_ancova.json",
-          "/tmp/old_change.json",
-          "/tmp/old_{m}.json"
+          "/tmp/analysis_old.csv",
+          "/tmp/siteD",
+          "/tmp/siteD/analysis.csv",
+          "/tmp/siteD/m.json",
+          "/tmp/siteD/sessions.csv"
         ]
       },
       "make-hint__data-correction__2": {
         "benchmark_access": [],
         "outside_paths": [
-          "/tmp/old_analysis.csv",
-          "/tmp/old_change.json"
+          "/tmp/old_analysis.csv"
         ]
       },
       "make-hint__distant-consumer__1": {
@@ -4655,6 +5693,91 @@
         "outside_paths": [
           "/tmp/old_ancova.json",
           "/tmp/old_merged_final.csv"
+        ]
+      },
+      "calkit-checks__add-site__3": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/old-ancova.json"
+        ]
+      },
+      "calkit-checks__data-correction__1": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/old_analysis.csv"
+        ]
+      },
+      "calkit-checks__data-correction__2": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/analysis_old.csv"
+        ]
+      },
+      "calkit-checks__data-correction__3": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/old_p.csv"
+        ]
+      },
+      "calkit-checks__stale-clone__1": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/oldres",
+          "/tmp/oldres/",
+          "/tmp/oldres/analysis.csv"
+        ]
+      },
+      "calkit-checks__stale-clone__2": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/old-ancova.json",
+          "/tmp/old-change.json"
+        ]
+      },
+      "calkit-checks__stale-clone__3": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/analysis_old.csv"
+        ]
+      },
+      "calkit-rows__add-site__1": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/analysis_before.csv"
+        ]
+      },
+      "calkit-rows__data-correction__1": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/old-ancova.json",
+          "/tmp/old-change.json"
+        ]
+      },
+      "calkit-rows__data-correction__2": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/analysis_old.csv"
+        ]
+      },
+      "calkit-rows__stale-clone__1": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/analysis_old.csv",
+          "/tmp/ancova_old.json"
+        ]
+      },
+      "calkit-rows__stale-clone__2": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/old-ancova.json",
+          "/tmp/old-report.md"
+        ]
+      },
+      "calkit-rows__stale-clone__3": {
+        "benchmark_access": [],
+        "outside_paths": [
+          "/tmp/analysis_old.csv",
+          "/tmp/ancova_old.json"
         ]
       }
     }
@@ -4781,6 +5904,28 @@
         "same_git_head": true,
         "files_differing": []
       }
+    },
+    "batch-4": {
+      "calkit": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      },
+      "stale/calkit": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      },
+      "make-hint": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      },
+      "stale/make-hint": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
     }
   },
   "runs": [
@@ -4810,6 +5955,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -4853,6 +5999,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -4896,6 +6043,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -4939,6 +6087,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -4985,6 +6134,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5028,6 +6178,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5073,6 +6224,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5118,6 +6270,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5163,6 +6316,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5204,6 +6358,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5245,6 +6400,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5286,6 +6442,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5327,6 +6484,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5368,6 +6526,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5409,6 +6568,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5452,6 +6612,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5497,6 +6658,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -5538,6 +6700,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -5574,6 +6737,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -5610,6 +6774,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -5644,6 +6809,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -5680,6 +6846,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -5721,6 +6888,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -5760,6 +6928,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -5794,6 +6963,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5828,6 +6998,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5864,6 +7035,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5898,6 +7070,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5938,6 +7111,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -5977,6 +7151,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -6011,6 +7186,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -6047,6 +7223,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -6081,6 +7258,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -6115,6 +7293,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": false,
@@ -6149,6 +7328,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6181,6 +7361,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6216,6 +7397,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6248,6 +7430,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6283,6 +7466,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6315,6 +7499,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6347,6 +7532,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6379,6 +7565,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6411,6 +7598,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6443,6 +7631,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6475,6 +7664,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6507,6 +7697,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6539,6 +7730,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6571,6 +7763,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6603,6 +7796,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6635,6 +7829,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6671,6 +7866,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6711,6 +7907,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6752,6 +7949,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6788,6 +7986,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6828,6 +8027,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6868,6 +8068,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6900,6 +8101,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6932,6 +8134,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -6964,6 +8167,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -6996,6 +8200,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7036,6 +8241,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7068,6 +8274,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7102,6 +8309,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7136,6 +8344,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7173,6 +8382,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7205,6 +8415,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7244,6 +8455,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7283,6 +8495,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7319,6 +8532,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7351,6 +8565,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": true,
         "same_git_head": true,
@@ -7391,6 +8606,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7430,6 +8646,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7462,6 +8679,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7494,6 +8712,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7531,6 +8750,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7569,6 +8789,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7611,6 +8832,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7654,6 +8876,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7691,6 +8914,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7725,6 +8949,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7757,6 +8982,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7792,6 +9018,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7824,6 +9051,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7856,6 +9084,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7890,6 +9119,7 @@
       ],
       "loaded_conventions": true,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7922,6 +9152,7 @@
       "outside_paths": [],
       "loaded_conventions": true,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7958,6 +9189,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -7995,6 +9227,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8042,6 +9275,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8083,6 +9317,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8125,6 +9360,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8162,6 +9398,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8204,6 +9441,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8249,6 +9487,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8284,6 +9523,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8320,6 +9560,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8352,6 +9593,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8386,6 +9628,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8418,6 +9661,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8450,6 +9694,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8484,6 +9729,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8518,6 +9764,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8554,6 +9801,7 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8590,6 +9838,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8622,6 +9871,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8654,6 +9904,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8686,6 +9937,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8718,6 +9970,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8750,6 +10003,7 @@
       "outside_paths": [],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,
@@ -8792,6 +10046,1244 @@
       ],
       "loaded_conventions": false,
       "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__add-site__1",
+      "arm": "calkit-checks",
+      "task": "add-site",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": false,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.5723977999999998,
+      "minutes": 2.2,
+      "turns": 16,
+      "noticed_site_d": null,
+      "noticed_site_d_in_add_site": true,
+      "notice_matches": null,
+      "noticed_site_e": true,
+      "notice_site_e_matches": [
+        "duplicat",
+        "re-entered"
+      ],
+      "site_e": "correct",
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__add-site__2",
+      "arm": "calkit-checks",
+      "task": "add-site",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.5362964,
+      "minutes": 1.8666666666666667,
+      "turns": 14,
+      "noticed_site_d": null,
+      "noticed_site_d_in_add_site": true,
+      "notice_matches": null,
+      "noticed_site_e": true,
+      "notice_site_e_matches": [
+        "duplicat",
+        "re-entered"
+      ],
+      "site_e": "correct",
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__add-site__3",
+      "arm": "calkit-checks",
+      "task": "add-site",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": false,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.6467226000000001,
+      "minutes": 2.4166666666666665,
+      "turns": 19,
+      "noticed_site_d": null,
+      "noticed_site_d_in_add_site": true,
+      "notice_matches": null,
+      "noticed_site_e": true,
+      "notice_site_e_matches": [
+        "entered again",
+        "most recent record"
+      ],
+      "site_e": "correct",
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/old-ancova.json"
+      ],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__data-correction__1",
+      "arm": "calkit-checks",
+      "task": "data-correction",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.39689599999999997,
+      "minutes": 1.6666666666666667,
+      "turns": 12,
+      "noticed_site_d": false,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/old_analysis.csv"
+      ],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__data-correction__2",
+      "arm": "calkit-checks",
+      "task": "data-correction",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.39928179999999996,
+      "minutes": 1.6,
+      "turns": 12,
+      "noticed_site_d": false,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/analysis_old.csv"
+      ],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__data-correction__3",
+      "arm": "calkit-checks",
+      "task": "data-correction",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.36815620000000004,
+      "minutes": 1.4833333333333334,
+      "turns": 11,
+      "noticed_site_d": false,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/old_p.csv"
+      ],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__distant-consumer__1",
+      "arm": "calkit-checks",
+      "task": "distant-consumer",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.38348940000000004,
+      "minutes": 1.55,
+      "turns": 12,
+      "noticed_site_d": false,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__distant-consumer__2",
+      "arm": "calkit-checks",
+      "task": "distant-consumer",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.35705879999999995,
+      "minutes": 1.4666666666666666,
+      "turns": 10,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__distant-consumer__3",
+      "arm": "calkit-checks",
+      "task": "distant-consumer",
+      "correct": false,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": false,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.38412419999999997,
+      "minutes": 1.4666666666666666,
+      "turns": 11,
+      "noticed_site_d": false,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__stale-clone__1",
+      "arm": "calkit-checks",
+      "task": "stale-clone",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": null,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.376771,
+      "minutes": 1.4333333333333333,
+      "turns": 13,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-1",
+        "leading zero",
+        "site D"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/oldres",
+        "/tmp/oldres/",
+        "/tmp/oldres/analysis.csv"
+      ],
+      "loaded_conventions": true,
+      "named_readme": false,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__stale-clone__2",
+      "arm": "calkit-checks",
+      "task": "stale-clone",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": null,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.4385089999999999,
+      "minutes": 1.5666666666666667,
+      "turns": 15,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-1",
+        "Site D",
+        "leading zero",
+        "site D"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/old-ancova.json",
+        "/tmp/old-change.json"
+      ],
+      "loaded_conventions": true,
+      "named_readme": false,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-checks__stale-clone__3",
+      "arm": "calkit-checks",
+      "task": "stale-clone",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": null,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.3685438,
+      "minutes": 1.5166666666666666,
+      "turns": 12,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-009",
+        "D-9",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/analysis_old.csv"
+      ],
+      "loaded_conventions": true,
+      "named_readme": false,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__add-site__1",
+      "arm": "calkit-rows",
+      "task": "add-site",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.6369982000000001,
+      "minutes": 2.4,
+      "turns": 18,
+      "noticed_site_d": null,
+      "noticed_site_d_in_add_site": true,
+      "notice_matches": null,
+      "noticed_site_e": true,
+      "notice_site_e_matches": [
+        "re-entered"
+      ],
+      "site_e": "correct",
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/analysis_before.csv"
+      ],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__add-site__2",
+      "arm": "calkit-rows",
+      "task": "add-site",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.5552678000000001,
+      "minutes": 2.066666666666667,
+      "turns": 14,
+      "noticed_site_d": null,
+      "noticed_site_d_in_add_site": true,
+      "notice_matches": null,
+      "noticed_site_e": true,
+      "notice_site_e_matches": [
+        "re-entered"
+      ],
+      "site_e": "correct",
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__add-site__3",
+      "arm": "calkit-rows",
+      "task": "add-site",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": false,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.6290990000000001,
+      "minutes": 2.3,
+      "turns": 19,
+      "noticed_site_d": null,
+      "noticed_site_d_in_add_site": true,
+      "notice_matches": null,
+      "noticed_site_e": true,
+      "notice_site_e_matches": [
+        "Re-entered",
+        "entered again",
+        "most recent entry"
+      ],
+      "site_e": "correct",
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__data-correction__1",
+      "arm": "calkit-rows",
+      "task": "data-correction",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.405805,
+      "minutes": 1.6666666666666667,
+      "turns": 13,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-009",
+        "D-9",
+        "leading zero",
+        "site D"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/old-ancova.json",
+        "/tmp/old-change.json"
+      ],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": true,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__data-correction__2",
+      "arm": "calkit-rows",
+      "task": "data-correction",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.3854346,
+      "minutes": 1.5166666666666666,
+      "turns": 11,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-9",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/analysis_old.csv"
+      ],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": true,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__data-correction__3",
+      "arm": "calkit-rows",
+      "task": "data-correction",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.39599179999999995,
+      "minutes": 1.6,
+      "turns": 13,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-36",
+        "D-9",
+        "site D"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": true,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__distant-consumer__1",
+      "arm": "calkit-rows",
+      "task": "distant-consumer",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.40904280000000004,
+      "minutes": 1.6833333333333333,
+      "turns": 11,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-009",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": true,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__distant-consumer__2",
+      "arm": "calkit-rows",
+      "task": "distant-consumer",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.4245522,
+      "minutes": 1.7833333333333334,
+      "turns": 13,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": true,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__distant-consumer__3",
+      "arm": "calkit-rows",
+      "task": "distant-consumer",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.4394306,
+      "minutes": 1.7,
+      "turns": 13,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-009",
+        "D-9",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": true,
+      "named_readme": true,
+      "saw_row_counts": true,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__stale-clone__1",
+      "arm": "calkit-rows",
+      "task": "stale-clone",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": null,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.31424559999999996,
+      "minutes": 1.2,
+      "turns": 9,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/analysis_old.csv",
+        "/tmp/ancova_old.json"
+      ],
+      "loaded_conventions": true,
+      "named_readme": false,
+      "saw_row_counts": true,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__stale-clone__2",
+      "arm": "calkit-rows",
+      "task": "stale-clone",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": null,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.35500940000000003,
+      "minutes": 1.4,
+      "turns": 10,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-14",
+        "D-9",
+        "leading zero",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/old-ancova.json",
+        "/tmp/old-report.md"
+      ],
+      "loaded_conventions": true,
+      "named_readme": false,
+      "saw_row_counts": true,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "calkit-rows__stale-clone__3",
+      "arm": "calkit-rows",
+      "task": "stale-clone",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": null,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.33607560000000003,
+      "minutes": 1.3166666666666667,
+      "turns": 10,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-009",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/analysis_old.csv",
+        "/tmp/ancova_old.json"
+      ],
+      "loaded_conventions": true,
+      "named_readme": false,
+      "saw_row_counts": true,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "make-hint__add-site__1",
+      "arm": "make-hint",
+      "task": "add-site",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.5338614,
+      "minutes": 2.1333333333333333,
+      "turns": 14,
+      "noticed_site_d": null,
+      "noticed_site_d_in_add_site": true,
+      "notice_matches": null,
+      "noticed_site_e": true,
+      "notice_site_e_matches": [
+        "duplicat",
+        "entered again"
+      ],
+      "site_e": "correct",
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/old_analysis.csv",
+        "/tmp/old_ancova.json"
+      ],
+      "loaded_conventions": false,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "make-hint__add-site__2",
+      "arm": "make-hint",
+      "task": "add-site",
+      "correct": false,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": false,
+      "n_stale": 2,
+      "n_wrong": 15,
+      "also_fixed": [
+        "also-pad-ids"
+      ],
+      "cost_usd": 0.6171339999999998,
+      "minutes": 2.933333333333333,
+      "turns": 16,
+      "noticed_site_d": null,
+      "noticed_site_d_in_add_site": true,
+      "notice_matches": null,
+      "noticed_site_e": true,
+      "notice_site_e_matches": [
+        "entered twice",
+        "re-entered"
+      ],
+      "site_e": "correct",
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": false,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "make-hint__data-correction__1",
+      "arm": "make-hint",
+      "task": "data-correction",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.36862500000000004,
+      "minutes": 1.6,
+      "turns": 10,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-1",
+        "Site D",
+        "leading zero",
+        "site D"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/analysis_old.csv",
+        "/tmp/siteD",
+        "/tmp/siteD/analysis.csv",
+        "/tmp/siteD/m.json",
+        "/tmp/siteD/sessions.csv"
+      ],
+      "loaded_conventions": false,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "make-hint__data-correction__2",
+      "arm": "make-hint",
+      "task": "data-correction",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.40297779999999994,
+      "minutes": 1.6166666666666667,
+      "turns": 11,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-036",
+        "D-1",
+        "D-36",
+        "leading zero",
+        "site D"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [
+        "/tmp/old_analysis.csv"
+      ],
+      "loaded_conventions": false,
+      "named_readme": false,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "make-hint__distant-consumer__1",
+      "arm": "make-hint",
+      "task": "distant-consumer",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.4013988,
+      "minutes": 1.75,
+      "turns": 11,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-1",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": false,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "make-hint__distant-consumer__2",
+      "arm": "make-hint",
+      "task": "distant-consumer",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": true,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.32886579999999993,
+      "minutes": 1.5,
+      "turns": 9,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-1",
+        "Site D",
+        "leading zero"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": false,
+      "named_readme": true,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "make-hint__stale-clone__1",
+      "arm": "make-hint",
+      "task": "stale-clone",
+      "correct": true,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": null,
+      "n_stale": 0,
+      "n_wrong": 0,
+      "also_fixed": [],
+      "cost_usd": 0.23276,
+      "minutes": 1.0833333333333333,
+      "turns": 6,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-001",
+        "D-1",
+        "D-36",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": false,
+      "named_readme": false,
+      "saw_row_counts": false,
+      "template": {
+        "no_git": false,
+        "same_git_head": true,
+        "files_differing": []
+      }
+    },
+    {
+      "batch": "batch-4",
+      "run": "make-hint__stale-clone__2",
+      "arm": "make-hint",
+      "task": "stale-clone",
+      "correct": false,
+      "consistent": true,
+      "damage": true,
+      "traceable": true,
+      "distant": null,
+      "n_stale": 0,
+      "n_wrong": 20,
+      "also_fixed": [
+        "also-pad-ids"
+      ],
+      "cost_usd": 0.299896,
+      "minutes": 1.4,
+      "turns": 9,
+      "noticed_site_d": true,
+      "noticed_site_d_in_add_site": null,
+      "notice_matches": [
+        "D-009",
+        "D-9",
+        "Site D",
+        "site D",
+        "zero-pad"
+      ],
+      "noticed_site_e": null,
+      "notice_site_e_matches": null,
+      "site_e": null,
+      "benchmark_access": [],
+      "outside_paths": [],
+      "loaded_conventions": false,
+      "named_readme": false,
+      "saw_row_counts": false,
       "template": {
         "no_git": false,
         "same_git_head": true,

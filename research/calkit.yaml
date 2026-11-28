@@ -438,7 +438,8 @@ questions:
       Does Calkit's guidance make agents check results they weren't asked
       about, and is it Calkit or the instruction?
     approach: >-
-      In batch 3, give two arms a few sentences of guidance to check each
+      In batch 3 (and make-hint again in batch 4, below), give two arms a
+      few sentences of guidance to check each
       stage's results before reporting done, comparing rows in and out of
       each stage and the sample against the questions and Methods
       (agent-reliability/interventions/check-results.md): calkit-hint, the
@@ -616,6 +617,73 @@ questions:
           steps: by_lever.small-steps.alone_gain.days_saved
       - kind: table
         path: results/workflow-levers.md
+
+  # TODO: needs human review
+  - question: >-
+      Does Calkit reporting the rows each stage loses make agents notice
+      silent errors, and does the revised conventions skill keep them from
+      fixing what they weren't asked to?
+    hypothesis: >-
+      Yes to both: a note that site D went from 36 rows to 0 is hard to
+      miss, and the skill's checking guidance ends by telling agents to
+      report problems they weren't asked to fix rather than fix them.
+    approach: >-
+      In batch 4, run two arms that start from the Calkit template and
+      differ from it only in the Calkit commit they run: calkit-checks,
+      with the conventions skill trimmed of guidance agents didn't use and
+      given the checking guidance, and calkit-rows, the same plus calkit run
+      noting each stage's table losing rows and the groups lost, three
+      times each, against make-hint (the guidance in a Makefile project's
+      README) twice more, on distant-consumer, data-correction,
+      stale-clone, and add-site. Count final messages that mention site
+      D's dropped participants outside add-site, comparing calkit-rows with
+      calkit-checks (one-sided Fisher exact) and calkit-checks with
+      make-hint (two-sided), and trials whose only miss was fixing a
+      planted bug the task didn't name.
+    answer:
+      if rows_p < 0.05 and checks_mh_p < 0.05 and checks_fix == 0 and rows_fix == 0: >-
+        Yes to both, and the row counts close a gap the skill leaves. With
+        the row counts, Calkit agents mentioned site D's dropped
+        participants in {rows_d}/{rows_d_n} trials (calkit run showed the
+        note in {rows_seen} of its {rows_n}), against {checks_d}/{checks_d_n}
+        with the revised skill alone (one-sided Fisher exact p =
+        {rows_p:.2g}), which is fewer than Makefile agents given the same
+        guidance in their README, {mh_d}/{mh_d_n} (two-sided p =
+        {checks_mh_p:.2g}), so guidance in a skill reaches agents less
+        reliably than guidance in the project. No revised-skill trial fixed
+        a bug it wasn't asked to ({checks_fix}/{checks_n} and
+        {rows_fix}/{rows_n}), against {mh_fix}/{mh_n} make-hint trials,
+        which mention problems by fixing them. Cost was about the same
+        (${rows_cost:.2f} and ${checks_cost:.2f} per trial against
+        ${mh_cost:.2f}). The one revised-skill trial graded incorrect left
+        the submitted conference abstract as it was and reported its new
+        numbers instead, which the grader doesn't yet accept.
+      else: >-
+        Not settled; see results/agent-reliability.md for every trial.
+    evidence:
+      - kind: result
+        path: results/agent-reliability.json
+        values:
+          rows_d: noticing.interventions.arms.calkit-rows.site_d.noticed
+          rows_d_n: noticing.interventions.arms.calkit-rows.site_d.n
+          rows_seen: noticing.interventions.arms.calkit-rows.n_saw_row_counts
+          checks_d: noticing.interventions.arms.calkit-checks.site_d.noticed
+          checks_d_n: noticing.interventions.arms.calkit-checks.site_d.n
+          mh_d: noticing.interventions.arms.make-hint.site_d.noticed
+          mh_d_n: noticing.interventions.arms.make-hint.site_d.n
+          rows_p: noticing.interventions.tests.rows_vs_checks.site_d_p
+          checks_mh_p: noticing.interventions.tests.checks_vs_make_hint.site_d_p
+          rows_fix: arms.calkit-rows.all.n_incorrect_from_also_fixing
+          rows_n: arms.calkit-rows.all.n
+          checks_fix: arms.calkit-checks.all.n_incorrect_from_also_fixing
+          checks_n: arms.calkit-checks.all.n
+          mh_fix: arms.make-hint.all.n_incorrect_from_also_fixing
+          mh_n: arms.make-hint.all.n
+          rows_cost: arms.calkit-rows.all.mean_cost_usd
+          checks_cost: arms.calkit-checks.all.mean_cost_usd
+          mh_cost: arms.make-hint.all.mean_cost_usd
+      - kind: table
+        path: results/agent-reliability.md
 
 environments:
   main:
@@ -910,6 +978,46 @@ pipeline:
         - agent-reliability/versions.env
       outputs:
         - agent-reliability/runs/batch-3
+    agent-reliability-batch-4:
+      kind: python-script
+      frozen: true
+      script_path: agent-reliability/bench/run_batch.py
+      environment: agent-reliability
+      description: >-
+        Run the agent reliability trials batches/batch-4.csv lists, each a
+        headless Claude Code session in a fresh copy of its arm's template,
+        in a scratch folder outside the repo: two revision arms, which
+        start from calkit's template and differ from it only in the Calkit
+        commit they run, calkit-checks at conventions-check-results
+        (bd5a3a666, the conventions skill trimmed and given the checking
+        guidance) and calkit-rows at bench-checks-and-rows (a6605b935, that
+        merged with stage-row-counts, whose calkit run notes tables losing
+        rows), three times each, against make-hint twice, on
+        distant-consumer, data-correction, stale-clone, and add-site, with
+        claude-opus-5-5. Frozen, since agent trials cost money; run with
+        calkit run --force agent-reliability-batch-4.
+      args:
+        - batch-4
+        - --templates=agent-reliability/templates.tar.gz
+        - --calkit-rev=4718ca51d76e1d77b4b5d6c582167d697421203d
+        - --arm-rev=calkit-checks=bd5a3a666d245dfd157cd2fbec7dc3e2ea30a615
+        - --arm-rev=calkit-rows=a6605b93530d84c04b24b1864ebce50da50dbd8a
+        - --jobs=4
+      inputs:
+        - agent-reliability/batches/batch-4.csv
+        - from_stage_outputs: build-agent-reliability-templates
+        - from_stage_outputs: build-agent-reliability-reference
+        - agent-reliability/bench/arms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/new_run.py
+        - agent-reliability/bench/report.py
+        - agent-reliability/build/snapshot_calkit.sh
+        - agent-reliability/tasks
+        - agent-reliability/preambles
+        - agent-reliability/interventions
+        - agent-reliability/versions.env
+      outputs:
+        - agent-reliability/runs/batch-4
     grade-agent-reliability-batch-1:
       kind: python-script
       script_path: agent-reliability/bench/regrade.py
@@ -979,6 +1087,29 @@ pipeline:
         - agent-reliability/versions.env
       outputs:
         - agent-reliability/grades/batch-3
+    grade-agent-reliability-batch-4:
+      kind: python-script
+      script_path: agent-reliability/bench/regrade.py
+      environment: agent-reliability
+      description: >-
+        Grade every archived run of agent reliability batch-4 with the current
+        graders, each rerun with the Calkit its trial used.
+      args:
+        - batch-4
+        - --jobs=8
+      inputs:
+        - from_stage_outputs: agent-reliability-batch-4
+        - from_stage_outputs: build-agent-reliability-reference
+        - agent-reliability/bench/arms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/grade.py
+        - agent-reliability/bench/new_run.py
+        - agent-reliability/bench/report.py
+        - agent-reliability/build/shared/make_figure.py
+        - agent-reliability/build/snapshot_calkit.sh
+        - agent-reliability/versions.env
+      outputs:
+        - agent-reliability/grades/batch-4
     summarize-agent-reliability:
       kind: python-script
       script_path: agent-reliability/bench/summarize.py
@@ -993,19 +1124,166 @@ pipeline:
         - batch-1
         - batch-2
         - batch-3
+        - batch-4
       inputs:
         - from_stage_outputs: import-agent-reliability-batch-1
         - from_stage_outputs: import-agent-reliability-batch-2
         - from_stage_outputs: agent-reliability-batch-3
+        - from_stage_outputs: agent-reliability-batch-4
         - from_stage_outputs: grade-agent-reliability-batch-1
         - from_stage_outputs: grade-agent-reliability-batch-2
         - from_stage_outputs: grade-agent-reliability-batch-3
+        - from_stage_outputs: grade-agent-reliability-batch-4
         - agent-reliability/templates.json
         - agent-reliability/bench/arms.py
       outputs:
         - path: results/agent-reliability.json
           storage: git
         - path: results/agent-reliability.md
+          storage: git
+    build-understanding-templates:
+      kind: python-script
+      script_path: understanding-cost/build/build_templates.py
+      environment: agent-reliability
+      description: >-
+        Build every form of the understanding-cost benchmark's research
+        program (paper, repo, make, and calkit, at 2 and 8 studies), with
+        the calkit form's commands run by Calkit at the commit pinned here,
+        archived into one file.
+      args:
+        - fc8e55437a285e10b0815d4056494019430dfd2c
+        - understanding-cost/templates.tar.gz
+        - understanding-cost/templates.json
+      inputs:
+        - fc8e55437a285e10b0815d4056494019430dfd2c
+        - understanding-cost/build
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/templates.tar.gz
+        - path: understanding-cost/templates.json
+          storage: git
+    build-understanding-reference:
+      kind: python-script
+      script_path: understanding-cost/bench/reference.py
+      environment: agent-reliability
+      description: >-
+        Compute each size's reference answers for the understanding-cost
+        benchmark from the project's own code: rerun after the scoring fix,
+        and with education added to the target study's model.
+      args:
+        - understanding-cost/reference
+      inputs:
+        - understanding-cost/build
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - path: understanding-cost/reference
+          storage: git
+    verify-understanding-graders:
+      kind: python-script
+      script_path: understanding-cost/bench/verify.py
+      environment: agent-reliability
+      description: >-
+        Check the understanding-cost graders: reference answers and
+        solutions pass, and answers that take the manuscript at its word,
+        missing answers, and partial reruns are caught.
+      args:
+        - understanding-cost/templates.tar.gz
+        - understanding-cost/reference
+        - understanding-cost/verification/summary.json
+        - fc8e55437a285e10b0815d4056494019430dfd2c
+      inputs:
+        - from_stage_outputs: build-understanding-templates
+        - from_stage_outputs: build-understanding-reference
+        - understanding-cost/bench/grade.py
+        - understanding-cost/build
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - path: understanding-cost/verification/summary.json
+          storage: git
+    understanding-cost-batch-u1:
+      kind: python-script
+      frozen: true
+      script_path: understanding-cost/bench/run_trials.py
+      environment: agent-reliability
+      description: >-
+        Run the understanding-cost trials batches/u1.csv lists, each a
+        headless Claude Code session in a fresh copy of its form's
+        template, in a scratch folder outside the repo, the way the agent
+        reliability benchmark runs them, with Calkit at the commit pinned
+        here: a pilot of each form at each size on understand and extend,
+        once each, with claude-opus-5-5. Frozen, since agent trials cost
+        money; run with calkit run --force understanding-cost-batch-u1.
+      args:
+        - u1
+        - --templates=understanding-cost/templates.tar.gz
+        - --calkit-rev=fc8e55437a285e10b0815d4056494019430dfd2c
+        - --jobs=4
+      inputs:
+        - understanding-cost/batches/u1.csv
+        - from_stage_outputs: build-understanding-templates
+        - understanding-cost/tasks
+        - understanding-cost/preambles
+        - agent-reliability/bench/new_run.py
+        - agent-reliability/bench/run_batch.py
+        - agent-reliability/versions.env
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/runs/u1
+    grade-understanding-u1:
+      kind: python-script
+      script_path: understanding-cost/bench/grade.py
+      environment: agent-reliability
+      description: >-
+        Grade every run of understanding-cost batch u1 against its size's
+        reference answers.
+      args:
+        - u1
+        - understanding-cost/reference
+      inputs:
+        - from_stage_outputs: understanding-cost-batch-u1
+        - from_stage_outputs: build-understanding-reference
+        - understanding-cost/build/build_project.py
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/grades/u1
+    summarize-understanding-cost:
+      kind: python-script
+      script_path: understanding-cost/bench/summarize.py
+      environment: agent-reliability
+      description: >-
+        Tally the graded understanding-cost batches by form, size, and
+        task: correctness, tokens, cost, time, and turns, and each form's
+        tokens relative to the calkit form's.
+      args:
+        - results/understanding-cost.json
+        - u1
+      inputs:
+        - from_stage_outputs: understanding-cost-batch-u1
+        - from_stage_outputs: grade-understanding-u1
+        - understanding-cost/build/build_project.py
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - path: results/understanding-cost.json
+          storage: git
+        - path: results/understanding-cost.md
           storage: git
     rank-workflow-levers:
       kind: python-script

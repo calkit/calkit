@@ -251,6 +251,37 @@ stages:
     frozen: true
     desc: Automatically generated from the 'agent-reliability-batch-3' stage in
       calkit.yaml. Changes made here will be overwritten.
+  agent-reliability-batch-4:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      agent-reliability/bench/run_batch.py batch-4
+      --templates=agent-reliability/templates.tar.gz
+      --calkit-rev=4718ca51d76e1d77b4b5d6c582167d697421203d
+      --arm-rev=calkit-checks=bd5a3a666d245dfd157cd2fbec7dc3e2ea30a615
+      --arm-rev=calkit-rows=a6605b93530d84c04b24b1864ebce50da50dbd8a --jobs=4
+    deps:
+      - agent-reliability/bench/run_batch.py
+      - agent-reliability/batches/batch-4.csv
+      - agent-reliability/bench/arms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/new_run.py
+      - agent-reliability/bench/report.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/tasks
+      - agent-reliability/preambles
+      - agent-reliability/interventions
+      - agent-reliability/versions.env
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - agent-reliability/templates.tar.gz
+      - agent-reliability/templates.json
+      - agent-reliability/incoming/participants_2026-05-20_corrected.csv
+      - agent-reliability/incoming/site-e
+      - agent-reliability/reference
+    outs:
+      - agent-reliability/runs/batch-4
+    frozen: true
+    desc: Automatically generated from the 'agent-reliability-batch-4' stage in
+      calkit.yaml. Changes made here will be overwritten.
   grade-agent-reliability-batch-1:
     cmd: calkit xenv -n agent-reliability --no-check -- python
       agent-reliability/bench/regrade.py batch-1 --jobs=8
@@ -314,9 +345,30 @@ stages:
       - agent-reliability/grades/batch-3
     desc: Automatically generated from the 'grade-agent-reliability-batch-3'
       stage in calkit.yaml. Changes made here will be overwritten.
+  grade-agent-reliability-batch-4:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      agent-reliability/bench/regrade.py batch-4 --jobs=8
+    deps:
+      - agent-reliability/bench/regrade.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/grade.py
+      - agent-reliability/bench/new_run.py
+      - agent-reliability/bench/report.py
+      - agent-reliability/build/shared/make_figure.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/versions.env
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - agent-reliability/runs/batch-4
+      - agent-reliability/reference
+    outs:
+      - agent-reliability/grades/batch-4
+    desc: Automatically generated from the 'grade-agent-reliability-batch-4'
+      stage in calkit.yaml. Changes made here will be overwritten.
   summarize-agent-reliability:
     cmd: calkit xenv -n agent-reliability --no-check -- python
-      agent-reliability/bench/summarize.py batch-1 batch-2 batch-3
+      agent-reliability/bench/summarize.py batch-1 batch-2 batch-3 batch-4
     deps:
       - agent-reliability/bench/summarize.py
       - agent-reliability/templates.json
@@ -326,9 +378,11 @@ stages:
       - agent-reliability/runs/batch-1
       - agent-reliability/runs/batch-2
       - agent-reliability/runs/batch-3
+      - agent-reliability/runs/batch-4
       - agent-reliability/grades/batch-1
       - agent-reliability/grades/batch-2
       - agent-reliability/grades/batch-3
+      - agent-reliability/grades/batch-4
     outs:
       - results/agent-reliability.json:
           cache: false

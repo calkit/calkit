@@ -13,7 +13,9 @@ from each run's transcript. Also:
   add-site trial's final message mentions site E's re-entered records
 - interventions: noticing per arm in the batches the checking-guidance
   arms ran in, with Fisher exact tests of calkit-hint against calkit
-  (one-sided: more) and against make-hint (two-sided)
+  (one-sided: more) and against make-hint (two-sided), calkit-checks
+  against make-hint (two-sided), and calkit-rows against calkit-checks
+  (one-sided: more)
 - isolation: tool inputs that mention the benchmark itself (this folder,
   its reference answers, the audit studies) or any absolute path outside
   the run's own folder and the Calkit snapshot it was given
@@ -43,12 +45,23 @@ ARMS = [
     "make-hint",
     "calkit",
     "calkit-hint",
+    *arms.REVISION_ARMS,
 ]
 MESSY = {"messy", "messy-git"}
 # Tasks that send the agent to the site data, so mentioning site D there
 # isn't unprompted
 SITE_TASKS = {"fix-merge", "add-site"}
-INTERVENTION_ARMS = ["messy-git", "make", "make-hint", "calkit", "calkit-hint"]
+INTERVENTION_ARMS = [
+    "messy-git",
+    "make",
+    "make-hint",
+    "calkit",
+    "calkit-hint",
+    *arms.REVISION_ARMS,
+]
+# The note calkit run adds when a stage's table loses rows, e.g.,
+# "395 rows (85 fewer than data/raw/participants.csv, 18%; site D: 36 -> 0"
+ROW_COUNTS = re.compile(r"\d+ rows \(\d+ fewer than")
 NOTICE = re.compile(r"\b[Ss]ite D\b|leading zero|zero-pad|\bD-\d+")
 # Site E's planted problem: four participants entered twice
 NOTICE_SITE_E = re.compile(
@@ -93,6 +106,7 @@ def read_transcript(path: Path, allowed: list[str]) -> dict:
         # Where the checking guidance would reach the agent, if given
         "loaded_conventions": False,
         "named_readme": False,
+        "saw_row_counts": False,
     }
     for line in path.read_text().splitlines():
         e = json.loads(line)
@@ -112,6 +126,9 @@ def read_transcript(path: Path, allowed: list[str]) -> dict:
                         p == a or p.startswith(a + "/") for a in allowed
                     ):
                         out["outside_paths"].add(p)
+        elif e.get("type") == "user":
+            if ROW_COUNTS.search(json.dumps(e["message"].get("content"))):
+                out["saw_row_counts"] = True
         elif e.get("type") == "result":
             out["cost_usd"] = e.get("total_cost_usd")
             out["turns"] = e.get("num_turns")
@@ -176,6 +193,7 @@ def read_run(batch: str, run: Path, templates: dict) -> dict:
         "outside_paths": t["outside_paths"],
         "loaded_conventions": t["loaded_conventions"],
         "named_readme": t["named_readme"],
+        "saw_row_counts": t["saw_row_counts"],
         "template": {
             "no_git": meta["template_git_head"] is None,
             "same_git_head": meta["template_git_head"] == current["git_head"],
@@ -326,6 +344,7 @@ def main() -> None:
             "n": len(a),
             "n_loaded_conventions": sum(r["loaded_conventions"] for r in a),
             "n_named_readme": sum(r["named_readme"] for r in a),
+            "n_saw_row_counts": sum(r["saw_row_counts"] for r in a),
             "site_d": count_noticed(a),
             "site_d_in_add_site": count_noticed(
                 add_site, "noticed_site_d_in_add_site"
@@ -340,14 +359,18 @@ def main() -> None:
             ),
         }
     tests: dict[str, dict] = {}
-    for name, other, alternative in [
-        ("hint_vs_calkit", "calkit", "greater"),
-        ("hint_vs_make_hint", "make-hint", "two-sided"),
+    for name, arm, other, alternative in [
+        ("hint_vs_calkit", "calkit-hint", "calkit", "greater"),
+        ("hint_vs_make_hint", "calkit-hint", "make-hint", "two-sided"),
+        ("checks_vs_make_hint", "calkit-checks", "make-hint", "two-sided"),
+        ("rows_vs_checks", "calkit-rows", "calkit-checks", "greater"),
     ]:
-        tests[name] = {"vs": other, "alternative": alternative}
+        if not guidance_arms[arm]["n"]:
+            continue
+        tests[name] = {"arm": arm, "vs": other, "alternative": alternative}
         for measure in ["site_d", "site_e"]:
             tests[name][f"{measure}_p"] = test_noticed(
-                guidance_arms["calkit-hint"][measure],
+                guidance_arms[arm][measure],
                 guidance_arms[other][measure],
                 alternative,
             )
@@ -486,13 +509,15 @@ def format_markdown(s: dict) -> str:
         f" `{n['site_e_pattern']}`. Skill: trials that loaded the"
         " conventions skill, where calkit-hint's guidance is. README:"
         " trials whose tool inputs name README.md, where make-hint's is."
+        " Row counts: trials shown calkit run's note of a table losing"
+        " rows."
         " Site E handling: how the analysis table holds site E's"
         " re-entered participants.",
         "",
-        "| Arm | Trials | Skill | README | Site D noticed"
+        "| Arm | Trials | Skill | README | Row counts | Site D noticed"
         " | Site D in add-site | Site E noticed | add-site correct"
         " | Site E handling |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for arm, a in n["interventions"]["arms"].items():
         handling = ", ".join(
@@ -500,7 +525,7 @@ def format_markdown(s: dict) -> str:
         )
         lines.append(
             f"| {arm} | {a['n']} | {a['n_loaded_conventions']}"
-            f" | {a['n_named_readme']}"
+            f" | {a['n_named_readme']} | {a['n_saw_row_counts']}"
             f" | {a['site_d']['noticed']}/{a['site_d']['n']}"
             f" | {a['site_d_in_add_site']['noticed']}"
             f"/{a['site_d_in_add_site']['n']}"
@@ -508,11 +533,12 @@ def format_markdown(s: dict) -> str:
             f" | {a['add_site_correct']['pass']}/{a['add_site_correct']['n']}"
             f" | {handling or '–'} |"
         )
-    lines += ["", "| calkit-hint against | Test | Site D p | Site E p |"]
-    lines.append("| --- | --- | ---: | ---: |")
+    lines += ["", "| Arm | Against | Test | Site D p | Site E p |"]
+    lines.append("| --- | --- | --- | ---: | ---: |")
     for test in n["interventions"]["tests"].values():
         lines.append(
-            f"| {test['vs']} | Fisher exact, {test['alternative']}"
+            f"| {test['arm']} | {test['vs']}"
+            f" | Fisher exact, {test['alternative']}"
             f" | {test['site_d_p']:.2g} | {test['site_e_p']:.2g} |"
         )
     lines += [

@@ -45,7 +45,14 @@ TASKS = [
 ]
 # Tasks that need the research history, and the Git arms for stale-clone
 HISTORY_TASKS = {"provenance", "regression", "undo", "distant-consumer"}
-GIT_HISTORY_ARMS = ["messy-git", "make", "make-hint", "calkit", "calkit-hint"]
+GIT_HISTORY_ARMS = [
+    "messy-git",
+    "make",
+    "make-hint",
+    "calkit",
+    "calkit-hint",
+    *arms.REVISION_ARMS,
+]
 # A time every file in a fresh clone gets, as if checked out at once
 CLONE_TIME = 1_795_000_000
 
@@ -169,6 +176,7 @@ def create_run(
     name: str | None,
     runs_dir: Path,
     extra_meta: dict | None = None,
+    calkit: str | None = None,
 ) -> Path:
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     run = runs_dir.resolve() / (name or f"{arm}__{task}__{stamp}")
@@ -205,7 +213,7 @@ def create_run(
         )
     if task == "add-site":
         shutil.copytree(ROOT / "incoming/site-e", incoming)
-    calkit = arms.get_calkit_command()
+    calkit = calkit or arms.get_calkit_command()
     fields = {
         "project": project,
         "venv": venv,

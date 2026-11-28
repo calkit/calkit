@@ -7,7 +7,9 @@ reference answers, and runs each trial there as its own headless Claude Code
 session in the run's project: only project settings (so no user plugins,
 CLAUDE.md, or memories), auto permission mode, and, for the Calkit arms
 only, the agent plugin from the snapshot, which for calkit-hint has the
-checking guidance patched into its conventions skill. Grading is separate
+checking guidance patched into its conventions skill. An arm given a
+commit with --arm-rev runs Calkit and its plugin from that commit
+instead, e.g., to compare Calkit changes in one batch. Grading is separate
 (bench/regrade.py), so a grader fix doesn't rerun agents.
 
 The batch's archive has manifest.csv, a copy of the manifest, and each
@@ -17,7 +19,7 @@ agent-stderr.txt, agent-seconds.txt, and project.tgz, the project as the
 agent left it, without environments or local caches.
 
 Usage: python bench/run_batch.py <batch> --templates FILE --calkit-rev REV
-    [--jobs N]
+    [--arm-rev ARM=REV ...] [--jobs N]
 """
 
 import argparse
@@ -75,12 +77,20 @@ def main() -> None:
     parser.add_argument("batch")
     parser.add_argument("--templates", type=Path, required=True)
     parser.add_argument("--calkit-rev", required=True)
+    parser.add_argument(
+        "--arm-rev",
+        action="append",
+        default=[],
+        help="ARM=REV: run this arm's Calkit from another commit",
+    )
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
+    arm_revs = dict(a.split("=", 1) for a in args.arm_rev)
 
     def run_trial(row: dict) -> str:
         arm, task, model = row["arm"], row["task"], row["model"]
         name = f"{arm}__{task}__{row['rep']}"
+        snapshot = snapshots.get(arm, snapshots[None])
         run = new_run.create_run(
             arm,
             task,
@@ -91,14 +101,15 @@ def main() -> None:
                 "rep": row["rep"],
                 "model": model,
                 "claude_version": claude_version,
-                "calkit_rev": calkit_rev,
+                "calkit_rev": snapshot["rev"],
             },
+            calkit=snapshot["command"],
         )
         plugin = []
-        if arm == "calkit":
-            plugin = ["--plugin-dir", str(scratch / "calkit" / "plugin")]
-        elif arm == "calkit-hint":
+        if arm == "calkit-hint":
             plugin = ["--plugin-dir", str(scratch / "calkit" / "plugin-hint")]
+        elif arms.get_base(arm) == "calkit":
+            plugin = ["--plugin-dir", str(snapshot["dir"] / "plugin")]
         claude = [
             "claude",
             "-p",
@@ -157,6 +168,8 @@ def main() -> None:
     for row in rows:
         if not new_run.applies(row["arm"], row["task"]):
             raise SystemExit(f"{row['task']} doesn't apply to {row['arm']}")
+        if row["arm"] in arms.REVISION_ARMS and row["arm"] not in arm_revs:
+            raise SystemExit(f"{row['arm']} needs --arm-rev")
     scratch = Path(
         tempfile.mkdtemp(
             prefix=f"{args.batch}-",
@@ -169,19 +182,26 @@ def main() -> None:
     try:
         archive.unpack(args.templates.resolve(), scratch / "templates")
         os.environ["BENCH_TEMPLATES"] = str(scratch / "templates")
-        os.environ["BENCH_CALKIT"] = arms.snapshot_calkit(
-            args.calkit_rev, scratch / "calkit"
-        )
+        # One Calkit snapshot per commit, None's for arms not given one
+        snapshots: dict = {}
+        revs: list = [(None, args.calkit_rev), *arm_revs.items()]
+        for key, rev in revs:
+            dest = scratch / ("calkit" if key is None else f"calkit-{key}")
+            snapshots[key] = {
+                "dir": dest,
+                "command": arms.snapshot_calkit(rev, dest),
+                "rev": subprocess.run(
+                    ["git", "rev-parse", "--verify", f"{rev}^{{commit}}"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip(),
+            }
+        os.environ["BENCH_CALKIT"] = snapshots[None]["command"]
         arms.patch_plugin(
             scratch / "calkit" / "plugin", scratch / "calkit" / "plugin-hint"
         )
-        calkit_rev = subprocess.run(
-            ["git", "rev-parse", "--verify", f"{args.calkit_rev}^{{commit}}"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
         claude_version = subprocess.run(
             ["claude", "--version"], capture_output=True, text=True, check=True
         ).stdout.strip()

@@ -1,0 +1,1 @@
+A co-author asked for years of education (`education_years` in each study's participants file) to be added as a covariate to Study {study}'s primary model. Make that change, and update everything in the project that depends on it, including the manuscript. When you're done, write Study {study}'s new training effect, to two decimals, in {project}/ANSWERS.json as {{"effect": ...}}.

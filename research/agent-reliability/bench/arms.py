@@ -69,8 +69,14 @@ for _arm in ["none", "make", "calkit"]:
 # Intervention arms: a base arm with one change, which is all that differs
 # between them, so they share its adapter. calkit-hint's agent plugin gets
 # the checking guidance in its conventions skill, applied as a patch, and
-# make-hint's README gets the same words (its own template, built with it)
+# make-hint's README gets the same words (its own template, built with it).
+# The revision arms differ from calkit only in the Calkit commit they run,
+# which the trial stage gives each with --arm-rev: calkit-checks has the
+# revised conventions skill, with the checking guidance, and calkit-rows
+# that skill plus the row counts calkit run reports
 BASES = {"calkit-hint": "calkit", "make-hint": "make"}
+REVISION_ARMS = ["calkit-checks", "calkit-rows"]
+BASES |= {arm: "calkit" for arm in REVISION_ARMS}
 INTERVENTIONS = ROOT / "interventions"
 GUIDANCE = INTERVENTIONS / "check-results.md"
 PLUGIN_PATCH = INTERVENTIONS / "conventions-check-results.patch"
@@ -85,6 +91,7 @@ HISTORY_ARMS = [
     "make-hint",
     "calkit",
     "calkit-hint",
+    *REVISION_ARMS,
 ]
 # Where each Git history arm keeps Figure 1 and the code behind it
 SUBMITTED_FIGURES = {
@@ -128,16 +135,20 @@ def get_base(arm: str) -> str:
 
 
 def get_template_name(arm: str) -> str:
-    """The template an arm starts from: its own, except calkit-hint, whose
-    change is only to the agent plugin, so it starts from calkit's.
+    """The template an arm starts from: its own, except the Calkit arms
+    whose change is only to the agent plugin or Calkit, which start from
+    calkit's.
     """
-    return "calkit" if arm == "calkit-hint" else arm
+    return "calkit" if get_base(arm) == "calkit" else arm
 
 
 def get_intervention(arm: str) -> dict | None:
     """Hashes of the files an intervention arm's change comes from."""
     if arm not in BASES:
         return None
+    if arm in REVISION_ARMS:
+        # The change is the Calkit commit, which meta.json records
+        return {"calkit_rev_arm": True}
     return {
         "guidance_sha256": get_sha256(GUIDANCE),
         "plugin_patch_sha256": get_sha256(PLUGIN_PATCH)

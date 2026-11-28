@@ -21,8 +21,7 @@ stages:
       md5: df42206b92f58bee9822430cf38f0769
       size: 81
   analysis:
-    cmd: calkit doc quarto render -e quarto --no-check analysis.ipynb -- 
-      --execute
+    cmd: calkit quarto render -e quarto --no-check analysis.ipynb -- --execute
     deps:
     - path: .calkit/notebooks/cleaned/analysis.ipynb
       hash: md5
@@ -51,8 +50,8 @@ stages:
     outs:
     - path: analysis.html
       hash: md5
-      md5: 10a7163fd4e83664edc6b10e561f97ec
-      size: 4103353
+      md5: be325f9ebe6501b87146e7ef661dd764
+      size: 4103098
     - path: figures/peaks.svg
       hash: md5
       md5: 75507941e5eb876589ec9df1f1786fb0
@@ -66,12 +65,12 @@ stages:
       md5: dfbe599da148cc4165dd7d2d96ec3a70
       size: 280
   report:
-    cmd: calkit doc quarto render -e quarto --no-check report.qmd
+    cmd: calkit quarto render -e quarto --no-check report.qmd
     deps:
     - path: analysis.html
       hash: md5
-      md5: 10a7163fd4e83664edc6b10e561f97ec
-      size: 4103353
+      md5: be325f9ebe6501b87146e7ef661dd764
+      size: 4103098
     - path: analysis.ipynb
       hash: md5
       md5: e1191231e25dbbd1d63d8f402f109fea
@@ -107,8 +106,8 @@ stages:
     outs:
     - path: report.html
       hash: md5
-      md5: 8313bc0e3d9da2bc5dee7e7155e0d45b
-      size: 4274063
+      md5: 6529a61e623a3c292bc7c3f59b64e065
+      size: 4270429
   energy:
     cmd: calkit xenv -n quarto --no-check -- python scripts/energy.py
     deps:

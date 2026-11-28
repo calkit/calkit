@@ -111,8 +111,6 @@ def render(
     first, where they and the figures, tables, and files it shows with
     'ckfigure', 'cktable', and 'ckinclude' came from is worked out, and the
     Quarto extension that shows them is written.
-
-    Also available as `calkit doc build`.
     """
     import calkit
     import calkit.environments

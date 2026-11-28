@@ -491,7 +491,7 @@ def test_provenance_records(tmp_path: Path) -> None:
         },
         "fit": {"cmd": "calkit nb execute fit.ipynb", "outs": [values_path]},
         "report": {
-            "cmd": "calkit doc quarto render report.qmd",
+            "cmd": "calkit quarto render report.qmd",
             "wdir": "pub",
         },
     }
@@ -520,7 +520,7 @@ def test_provenance_records(tmp_path: Path) -> None:
             "outs": [get_entry(values_path)],
         },
         "report": {
-            "cmd": "calkit doc quarto render report.qmd",
+            "cmd": "calkit quarto render report.qmd",
             "deps": [get_entry("report.qmd"), get_entry("own.png")],
             "outs": [get_entry("report.html"), get_entry("own.png")],
         },

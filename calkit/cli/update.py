@@ -2468,11 +2468,10 @@ def get_repo_url_and_path(
                 "connect"
             )
         if remote is not None:
-            url = remote.url
-            # The hub identifies repos by their https URL
-            if url.startswith("git@github.com:"):
-                url = "https://github.com/" + url.split(":", 1)[1]
-            git_repo_url = url.removesuffix(".git")
+            # The hub identifies repos by their https URL, without any
+            # credentials a remote carries
+            git_repo_url = calkit.normalize_git_url(remote.url)
+            git_repo_url = git_repo_url.removesuffix(".git")
     return git_repo_url, project_path
 
 
@@ -2484,11 +2483,45 @@ def hub_project_is_here(
     """
 
     def normalize(url: object) -> str:
-        return str(url or "").lower().rstrip("/").removesuffix(".git")
+        url = calkit.normalize_git_url(str(url or ""))
+        return url.lower().rstrip("/").removesuffix(".git")
 
     return (
         normalize(info.get("git_repo_url")) == normalize(git_repo_url)
         and (info.get("path") or None) == project_path
+    )
+
+
+def find_hub_project(
+    git_repo_url: str | None, project_path: str | None
+) -> dict | None:
+    """Return the project the hub has for this repo and folder, or None if
+    it has none, or it couldn't be asked, e.g., offline.
+    """
+    import calkit.hub
+
+    if git_repo_url is None or not git_repo_url.startswith(
+        "https://github.com/"
+    ):
+        return None
+    try:
+        found = calkit.hub.get(
+            "/projects",
+            params=dict(
+                github_repo=git_repo_url.removeprefix("https://github.com/")
+            ),
+            max_retries=1,
+        )
+    except Exception:
+        return None
+    # A repo can hold a project in each of its folders
+    return next(
+        (
+            p
+            for p in found.get("data") or []
+            if (p.get("path") or None) == project_path
+        ),
+        None,
     )
 
 
@@ -2547,16 +2580,22 @@ def update_hub(
     from calkit.dvc import configure_remote, set_remote_auth
 
     ck_info = calkit.load_calkit_info()
-    # A subproject is on the hub as part of its superproject
+    # A subproject is on the hub as part of its superproject, unless it was
+    # made a project of its own there
     try:
         hub_name = calkit.hub.get_project_name()
     except Exception:
         hub_name = ""
     if "~" in hub_name:
-        raise_error(
-            "This is a subproject, so it's on the hub with its superproject; "
-            "connect that one instead"
-        )
+        try:
+            on_hub = find_hub_project(*get_repo_url_and_path(ck_info))
+        except ValueError:
+            on_hub = None
+        if on_hub is None or "~" in str(on_hub.get("name", "~")):
+            raise_error(
+                "This is a subproject, so it's on the hub with its "
+                "superproject; connect that one instead"
+            )
     # Connecting a project that is already connected is nothing to do, so
     # running this a second time costs no requests and changes no files.
     # Naming a hub is how someone asks to move, which is a real change.
@@ -2642,24 +2681,7 @@ def update_hub(
     if git_repo_url is not None and git_repo_url.startswith(
         "https://github.com/"
     ):
-        github_repo = git_repo_url.removeprefix("https://github.com/")
-        try:
-            found = calkit.hub.get(
-                "/projects",
-                params=dict(github_repo=github_repo),
-                max_retries=1,
-            )
-            # A repo can hold a project in each of its folders
-            project = next(
-                (
-                    p
-                    for p in found.get("data") or []
-                    if p.get("path") == project_path
-                ),
-                None,
-            )
-        except Exception:
-            pass
+        project = find_hub_project(git_repo_url, project_path)
     elif owner is not None:
         try:
             project = calkit.hub.get(
@@ -2704,10 +2726,18 @@ def update_hub(
                 f"'{owner}/{name}' on {hub_url} is another project; give "
                 "this one a different 'name' in calkit.yaml"
             )
-        if "already exists" in str(e).lower():
-            typer.echo("Project already exists on the hub")
-        else:
+        if "already exists" not in str(e).lower():
             raise_error(f"Failed to create the project on the hub: {e}")
+        # Its folder of the repo already has a project, e.g., one a push
+        # added, which this connects to only if it's the same
+        if project is None:
+            project = find_hub_project(git_repo_url, project_path)
+            if project is None:
+                raise_error(
+                    f"{hub_url} already has a project for this folder of "
+                    "the repo, but it couldn't be found"
+                )
+        typer.echo("Project already exists on the hub")
     # A repository the hub made for us is no use until the project points
     # at it, and this is the only moment we know its URL
     if isinstance(resp, dict) and resp.get("git_repo_url"):

@@ -2821,6 +2821,7 @@ def _ensure_on_declared_hub() -> bool:
     """
     import calkit.hub
     from calkit.cli.update import (
+        find_hub_project,
         get_repo_url_and_path,
         hub_project_is_here,
         update_hub,
@@ -2831,15 +2832,35 @@ def _ensure_on_declared_hub() -> bool:
         answer = typer.prompt(question, default="y", show_default=False)
         return answer.strip().lower() in ("", "y", "yes")
 
+    def names_project(url: str) -> bool:
+        # A remote for this project's storage, not one whose name only
+        # starts the same, e.g., 'o/paper' for 'o/paper-figs'
+        url = url.rstrip("/")
+        return (
+            url.endswith(f"/{project}")
+            or f"/{project}/" in url
+            or url == f"ck://{project}"
+        )
+
     try:
         ck_info = calkit.load_calkit_info()
         declared = ck_info.get("hub")
         project = calkit.hub.get_project_name()
     except Exception:
         return True
-    # A subproject goes on the hub when its superproject is pushed
-    if not declared or not isinstance(declared, str) or "~" in project:
+    if not declared or not isinstance(declared, str):
         return True
+    try:
+        git_repo_url, project_path = get_repo_url_and_path(ck_info)
+    except ValueError:
+        git_repo_url, project_path = None, None
+    # A subproject goes on the hub when its superproject is pushed, unless
+    # it was made a project of its own there
+    if "~" in project:
+        on_hub = find_hub_project(git_repo_url, project_path)
+        if on_hub is None or "~" in str(on_hub.get("name", "~")):
+            return True
+        project = f"{on_hub['owner_account_name']}/{on_hub['name']}"
     hub_url = calkit.hub.get_hub_url()
     # Logged out is asked about once, then the lookup is tried again
     for attempt in range(2):
@@ -2879,22 +2900,23 @@ def _ensure_on_declared_hub() -> bool:
                 return False
             continue
         # Found, but the same name on another repo or folder is another
-        # project, and pushing as this one would mix them up
-        try:
-            git_repo_url, project_path = get_repo_url_and_path(ck_info)
-        except ValueError:
-            return True
-        if not hub_project_is_here(info, git_repo_url, project_path):
-            raise_error(
-                f"'{project}' on {hub_url} is another project; give this "
-                "one a different 'name' in calkit.yaml"
+        # project, e.g., the one this was forked from, so its storage isn't
+        # pushed to, while the code still goes to Git
+        if git_repo_url is not None and not hub_project_is_here(
+            info, git_repo_url, project_path
+        ):
+            warn(
+                f"'{project}' on {hub_url} is another project, so this one "
+                "isn't pushed there; give this one a different 'name' in "
+                "calkit.yaml"
             )
+            return False
         return True
     # Data on this project's storage on the hub means it was there before
     try:
         was_there = any(
             calkit.dvc.detect_calkit_remote_type(name, url) is not None
-            and project in url
+            and names_project(url)
             for name, url in calkit.dvc.get_remotes().items()
         )
     except Exception:
@@ -2908,8 +2930,15 @@ def _ensure_on_declared_hub() -> bool:
         if not is_tty() or not say_yes("Recreate it? [Y/n]"):
             warn(not_recreating)
             return False
-    # Failing to, e.g., since another project has its name, stops the push
-    update_hub(hub=declared)
+    # Failing to, e.g., since another project has its name, leaves the hub
+    # out of this push, and says why
+    try:
+        update_hub(hub=declared)
+    except typer.Exit:
+        warn(
+            f"Not pushing to {hub_url}, since {project} couldn't be put on it"
+        )
+        return False
     return True
 
 

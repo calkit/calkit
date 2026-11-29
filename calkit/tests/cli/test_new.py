@@ -3146,3 +3146,18 @@ def test_new_subproject(tmp_dir):
     res = new_subproject("other")
     assert res.exit_code != 0
     assert "No calkit.yaml here" in res.output
+    # From a project in a folder of the repo, its files are committed, and
+    # a name too short for a hub has to be given
+    repo.git.commit(["-am", "Keep existing"])
+    os.chdir("sub_1")
+    res = new_subproject("ab")
+    assert res.exit_code != 0
+    assert "--name" in res.output
+    assert not os.path.exists("ab")
+    res = new_subproject("ab", "--name", "abc")
+    assert res.exit_code == 0, res.output
+    assert repo.head.commit.message.strip() == "Add subproject ab"
+    assert sorted(
+        repo.git.show("--name-only", "--format=", "HEAD").split()
+    ) == ["studies/sub_1/ab/calkit.yaml", "studies/sub_1/calkit.yaml"]
+    assert not repo.is_dirty(untracked_files=True)

@@ -702,3 +702,16 @@ def test_get_project_name(tmp_dir):
     # or their folder's without one
     assert hub.get_project_name("paper") == "o/top~paper"
     assert hub.get_project_name("paper/figs") == "o/top~paper~figs"
+    # A Git submodule is a repo of its own, so it's never nested, even when
+    # listed as a subproject
+    import git
+
+    git.Repo.init(".")
+    os.makedirs("code")
+    with open("code/calkit.yaml", "w") as f:
+        f.write("owner: o2\nname: code\n")
+    git.Repo.init("code")
+    with open("calkit.yaml", "a") as f:
+        f.write("  - path: code\n")
+    assert hub.get_project_name("code") == "o2/code"
+    assert hub.get_project_name("paper") == "o/top~paper"

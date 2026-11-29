@@ -4237,6 +4237,9 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     def fail_to_connect(hub):
         raise typer.Exit(1)
 
+    def connect(hub):
+        connected.append(hub)
+
     monkeypatch.setattr(calkit.hub, "get", get)
     monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "http://hub")
     monkeypatch.setattr(
@@ -4262,11 +4265,21 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     assert cli_core._ensure_on_declared_hub()
     assert connected == []
     # A subproject goes on the hub with its superproject, so nothing's
-    # looked up or created for it
-    monkeypatch.setattr(calkit, "load_calkit_info", lambda: {"hub": "hub"})
+    # created for it
+    repo_info = {"hub": "hub", "git_repo_url": "https://github.com/o/p"}
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: repo_info)
     monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p~sub")
+    lookups[:] = [{"data": []}]
     assert cli_core._ensure_on_declared_hub()
-    assert connected == []
+    assert connected == [] and lookups == []
+    # Unless the hub has it as a project of its own, which is then looked
+    # up like any other
+    lookups[:] = [
+        {"data": [{"owner_account_name": "o", "name": "sub", "path": None}]},
+        {"git_repo_url": "https://github.com/o/p"},
+    ]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == [] and lookups == []
     monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
     # Already on the hub it names, there's nothing to do
     monkeypatch.setattr(calkit, "load_calkit_info", lambda: {"hub": "hub"})
@@ -4311,16 +4324,33 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     lookups[:] = [http_error(500)]
     assert not cli_core._ensure_on_declared_hub()
     assert connected == []
-    # The same name on another repo is another project, and stops the push
+    # The same repo, however its URL is written, is this project
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: repo_info)
+    for url in [
+        "ssh://git@github.com/O/P.git",
+        "https://token:x@github.com/o/p/",
+    ]:
+        lookups[:] = [{"git_repo_url": url}]
+        assert cli_core._ensure_on_declared_hub()
+    # The same name on another repo is another project, e.g., the one this
+    # was forked from, so the hub is left out of the push, which goes on
     lookups[:] = [{"git_repo_url": "https://github.com/o/other"}]
-    with pytest.raises(typer.Exit):
-        cli_core._ensure_on_declared_hub()
-    # As does failing to create it, e.g., since the name is taken
+    assert not cli_core._ensure_on_declared_hub()
+    # As is failing to create it, e.g., since the name is taken
     monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
     monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
     lookups[:] = [http_error(404)]
-    with pytest.raises(typer.Exit):
-        cli_core._ensure_on_declared_hub()
+    assert not cli_core._ensure_on_declared_hub()
+    # A remote for a project whose name only starts the same isn't this
+    # one's storage, so it was never on the hub, and is created
+    monkeypatch.setattr(calkit.cli.update, "update_hub", connect)
+    monkeypatch.setattr(
+        calkit.dvc, "get_remotes", lambda: {"calkit": "ck://o/p-figs"}
+    )
+    lookups[:] = [http_error(404)]
+    connected.clear()
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == ["hub"]
 
 
 def test_save_offers_hub_before_committing(

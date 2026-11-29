@@ -1715,6 +1715,16 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
             return {"data": list(on_hub), "count": len(on_hub)}
         raise RuntimeError("404: Not found")
 
+    def get_late(path, params=None, allow_login=True, **kwargs):
+        if path == "/projects" and lookups_left[0] == 0:
+            lookups_left[0] += 1
+            return {"data": [], "count": 0}
+        return get(path, params=params, allow_login=allow_login, **kwargs)
+
+    def post_occupied(path, json=None, **kwargs):
+        posted.append(json)
+        raise RuntimeError(f"409: A project already exists at '{folder}'")
+
     monkeypatch.setattr(calkit.hub, "post", post)
     monkeypatch.setattr(calkit.hub, "get", get)
     monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "https://hub.test")
@@ -1802,3 +1812,27 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
     assert result.exit_code != 0
     assert "subproject" in result.output
     assert len(posted) == n_posted
+    # Unless the hub has it as a project of its own, e.g., one made before
+    # subprojects were nested, which it's connected to
+    on_hub.append(
+        {
+            "owner_account_name": "someone",
+            "name": "demo",
+            "path": folder,
+            "git_repo_url": mono,
+        }
+    )
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert len(posted) == n_posted
+    # A folder the hub has a project for, e.g., one a push just added, which
+    # the first lookup missed, is connected to once creating it says so
+    with open(os.path.join(top, "calkit.yaml"), "w") as f:
+        f.write("name: root\ntitle: Root\n")
+    lookups_left = [0]
+    monkeypatch.setattr(calkit.hub, "get", get_late)
+    monkeypatch.setattr(calkit.hub, "post", post_occupied)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert "already exists" in result.output
+    assert calkit.load_calkit_info()["name"] == "demo"

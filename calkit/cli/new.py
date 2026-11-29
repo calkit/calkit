@@ -1059,7 +1059,6 @@ def new_subproject(
             "name": calkit.to_kebab_case(folder),
             "title": folder.replace("-", " ").replace("_", " ").capitalize(),
         }
-        os.makedirs(path, exist_ok=True)
         typer.echo(f"Creating subproject in '{path}'")
     for key, value in [
         ("name", name),
@@ -1068,6 +1067,16 @@ def new_subproject(
     ]:
         if value is not None:
             sub_info[key] = value
+    # The name is part of the subproject's URL on a hub, under this one's
+    sub_name = str(sub_info.get("name") or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", sub_name):
+        raise_error(
+            f"'{sub_name}' can't be a subproject's name; give one with "
+            "--name, at least 3 letters, numbers, dots, dashes, or "
+            "underscores, starting with a letter or number"
+        )
+    if not exists:
+        os.makedirs(path, exist_ok=True)
     if not exists or name or title or description is not None:
         with open(sub_ck_fpath, "w") as f:
             ryaml.dump(sub_info, f)
@@ -1081,10 +1090,17 @@ def new_subproject(
         ryaml.dump(ck_info, f)
     if not no_commit:
         repo = calkit.git.get_repo()
-        repo.git.add(["calkit.yaml", sub_ck_fpath])
-        repo.git.commit(
-            ["-m", f"Add subproject {path}", "--", "calkit.yaml", sub_ck_fpath]
-        )
+        # Git runs from the top of the repo, which this project may be in a
+        # folder of
+        here = os.path.relpath(
+            os.getcwd(), str(repo.working_tree_dir)
+        ).replace(os.sep, "/")
+        fpaths = [
+            posixpath.normpath(posixpath.join(here, f))
+            for f in ["calkit.yaml", posixpath.join(path, "calkit.yaml")]
+        ]
+        repo.git.add(fpaths)
+        repo.git.commit(["-m", f"Add subproject {path}", "--", *fpaths])
 
 
 @new_app.command(name="ref-value")

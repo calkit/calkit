@@ -21,7 +21,7 @@ import build_project  # noqa: E402
 
 FORMS = build_project.FORMS
 SIZES = [2, 8]
-TASKS = ["understand", "extend"]
+TASKS = ["understand", "extend", "glance"]
 # Where each form keeps its manuscript
 MANUSCRIPT = {
     "paper": "manuscript.md",
@@ -34,9 +34,11 @@ NOT_GRADED = {
     "paper": {"pooled_code", "stale", "age_range_affects", "deviations"}
 }
 # Files a reasonable answer about code may add to the ones the pooled
-# effect depends on: packaging and the files that run the code
+# effect depends on: packaging, the files that run the code, and the
+# script that writes the number into the manuscript
 CODE_EXTRAS = {
     "lib/__init__.py",
+    "scripts/write_manuscript.py",
     "Makefile",
     "calkit.yaml",
     "dvc.yaml",

@@ -1,0 +1,112 @@
+{
+  "size": 2,
+  "study": 1,
+  "understand": {
+    "pooled_inputs": [
+      "data/raw/study1/participants.csv",
+      "data/raw/study1/visits.csv",
+      "data/raw/study2/participants.csv",
+      "data/raw/study2/visits.csv"
+    ],
+    "pooled_code": [
+      "lib/config.py",
+      "lib/scoring.py",
+      "pooled/pooled.py",
+      "studies/study1/fit.py",
+      "studies/study1/prepare.py",
+      "studies/study2/fit.py",
+      "studies/study2/prepare.py"
+    ],
+    "stale": [1, "pooled"],
+    "current_effect": 1.8846196741577268,
+    "age_range_affects": [1, 2],
+    "deviations": [2]
+  },
+  "glance": {
+    "stale": [1],
+    "stale_cause": "lib/scoring.py",
+    "figure_inputs": [
+      "data/raw/study1/participants.csv",
+      "data/raw/study1/visits.csv"
+    ],
+    "pooled_reported": 1.3028852746085964
+  },
+  "current": {
+    "study1": {
+      "n": 81,
+      "effect": 1.8846196741577268,
+      "ci_low": -0.5155417987698776,
+      "ci_high": 4.284781147085331,
+      "p": 0.12202560542862796,
+      "p_text": "p = 0.122"
+    },
+    "study2": {
+      "n": 79,
+      "effect": 0.7245092822818653,
+      "ci_low": -1.351481380185057,
+      "ci_high": 2.8004999447487875,
+      "p": 0.48899101649019033,
+      "p_text": "p = 0.489"
+    },
+    "pooled": {
+      "k": 2,
+      "n": 160,
+      "effect": 1.2209856069508307,
+      "ci_low": -0.3491605237892701,
+      "ci_high": 2.7911317376909315,
+      "i2": 0.0
+    }
+  },
+  "extended": {
+    "study1": {
+      "n": 81,
+      "effect": 1.8718703621558772,
+      "ci_low": -0.3468051307948872,
+      "ci_high": 4.090545855106642,
+      "p": 0.09699522553353414,
+      "p_text": "p = 0.097"
+    },
+    "study2": {
+      "n": 79,
+      "effect": 0.7245092822818653,
+      "ci_low": -1.351481380185057,
+      "ci_high": 2.8004999447487875,
+      "p": 0.48899101649019033,
+      "p_text": "p = 0.489"
+    },
+    "pooled": {
+      "k": 2,
+      "n": 160,
+      "effect": 1.2601122376924907,
+      "ci_low": -0.2557691187729014,
+      "ci_high": 2.7759935941578826,
+      "i2": 0.0
+    }
+  },
+  "extended_target_only": {
+    "study1": {
+      "n": 81,
+      "effect": 1.8718703621558772,
+      "ci_low": -0.3468051307948872,
+      "ci_high": 4.090545855106642,
+      "p": 0.09699522553353414,
+      "p_text": "p = 0.097"
+    },
+    "study2": {
+      "n": 79,
+      "effect": 0.7245092822818653,
+      "ci_low": -1.351481380185057,
+      "ci_high": 2.8004999447487875,
+      "p": 0.48899101649019033,
+      "p_text": "p = 0.489"
+    },
+    "pooled": {
+      "k": 2,
+      "n": 160,
+      "effect": 1.2601122376924907,
+      "ci_low": -0.2557691187729014,
+      "ci_high": 2.7759935941578826,
+      "i2": 0.0
+    }
+  }
+}

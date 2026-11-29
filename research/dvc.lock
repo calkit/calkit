@@ -1038,3 +1038,871 @@ stages:
       md5: 47d06357e705c726c31fce81358e52b1.dir
       size: 443331
       nfiles: 32
+  build-understanding-templates:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/build/build_templates.py 
+      fc8e55437a285e10b0815d4056494019430dfd2c 
+      understanding-cost/templates.tar.gz understanding-cost/templates.json
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/build
+      hash: md5
+      md5: ccef9954904ecfbe4ce7eca9c8b71d80.dir
+      size: 297770
+      nfiles: 5
+    - path: understanding-cost/build/build_templates.py
+      hash: md5
+      md5: aa25f798d6333d64c861812c9886f87f
+      size: 2878
+    outs:
+    - path: understanding-cost/templates.json
+      hash: md5
+      md5: e506f0bddfc8a18d24809dd3b4c46ccd
+      size: 41593
+    - path: understanding-cost/templates.tar.gz
+      hash: md5
+      md5: 6bca66ee80fc451e40f186ee3ccf18c2
+      size: 2277254
+  build-understanding-reference:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/reference.py understanding-cost/reference
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/bench/reference.py
+      hash: md5
+      md5: d7502572fe80ae1c9d74e677221d53b2
+      size: 5056
+    - path: understanding-cost/build
+      hash: md5
+      md5: ccef9954904ecfbe4ce7eca9c8b71d80.dir
+      size: 297770
+      nfiles: 5
+    outs:
+    - path: understanding-cost/reference
+      hash: md5
+      md5: d4f36a1d20873b9473fe707868642043.dir
+      size: 10233
+      nfiles: 2
+  verify-understanding-graders:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/verify.py understanding-cost/templates.tar.gz 
+      understanding-cost/reference understanding-cost/verification/summary.json 
+      fc8e55437a285e10b0815d4056494019430dfd2c
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/bench/grade.py
+      hash: md5
+      md5: ceb0a849f074fc849c406cbef8c81366
+      size: 9562
+    - path: understanding-cost/bench/verify.py
+      hash: md5
+      md5: f8417c9d16d9aececf8d05d92d6fb218
+      size: 9638
+    - path: understanding-cost/build
+      hash: md5
+      md5: ccef9954904ecfbe4ce7eca9c8b71d80.dir
+      size: 297770
+      nfiles: 5
+    - path: understanding-cost/reference
+      hash: md5
+      md5: d4f36a1d20873b9473fe707868642043.dir
+      size: 10233
+      nfiles: 2
+    - path: understanding-cost/templates.json
+      hash: md5
+      md5: e506f0bddfc8a18d24809dd3b4c46ccd
+      size: 41593
+    - path: understanding-cost/templates.tar.gz
+      hash: md5
+      md5: 6bca66ee80fc451e40f186ee3ccf18c2
+      size: 2277254
+    outs:
+    - path: understanding-cost/verification/summary.json
+      hash: md5
+      md5: 5680f270ee1a85d3d18bb36dd5d58966
+      size: 23917
+  understanding-cost-batch-u1:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/run_trials.py u1 
+      --templates=understanding-cost/templates.tar.gz 
+      --calkit-rev=fc8e55437a285e10b0815d4056494019430dfd2c --jobs=4
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/bench/new_run.py
+      hash: md5
+      md5: 2485b76c7214b1770708130c849da283
+      size: 9400
+    - path: agent-reliability/bench/run_batch.py
+      hash: md5
+      md5: d1532fbf7ccb67eff28a56b6465d89f7
+      size: 7833
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: agent-reliability/versions.env
+      hash: md5
+      md5: 60a2a9eb8835a0bd46ab5b75fe4a0f62
+      size: 545
+    - path: understanding-cost/batches/u1.csv
+      hash: md5
+      md5: 887d1501d8880e5c55d70e44dfec8b79
+      size: 581
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 1c753326e6b6763f620fbf2aaad6466c
+      size: 2032
+    - path: understanding-cost/bench/run_trials.py
+      hash: md5
+      md5: bb29cdb7561cdacb6ebb3d043b56c3ee
+      size: 6624
+    - path: understanding-cost/preambles
+      hash: md5
+      md5: 23d837e7ea805ecbd8056ccddd391c5d.dir
+      size: 1332
+      nfiles: 4
+    - path: understanding-cost/tasks
+      hash: md5
+      md5: c252ac8cd16a83963a517f11883e5f7f.dir
+      size: 1481
+      nfiles: 2
+    - path: understanding-cost/templates.json
+      hash: md5
+      md5: fc70705cb5cb7de631f967e6d2a219a4
+      size: 41593
+    - path: understanding-cost/templates.tar.gz
+      hash: md5
+      md5: dfcb44ac1fcf6fb708c609a333e777cc
+      size: 2277424
+    outs:
+    - path: understanding-cost/runs/u1
+      hash: md5
+      md5: f0a75d58ad1f4aee14fdf630f8032060.dir
+      size: 7225738
+      nfiles: 113
+  grade-understanding-u1:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/grade.py u1 understanding-cost/reference
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 25570e20f8d5861c955915ced136e01b
+      size: 2125
+    - path: understanding-cost/bench/grade.py
+      hash: md5
+      md5: 205b478ec1c1a9576a02699e73afdf8e
+      size: 8772
+    - path: understanding-cost/build/build_project.py
+      hash: md5
+      md5: b749cfa2bd3eba18ee7031d316153583
+      size: 37035
+    - path: understanding-cost/reference
+      hash: md5
+      md5: 711bf6dda5bf8da53ace0dcd5956a485.dir
+      size: 9727
+      nfiles: 2
+    - path: understanding-cost/runs/u1
+      hash: md5
+      md5: f0a75d58ad1f4aee14fdf630f8032060.dir
+      size: 7225738
+      nfiles: 113
+    outs:
+    - path: understanding-cost/grades/u1
+      hash: md5
+      md5: 39a57cad63fb5bbbf955617fd70d3151.dir
+      size: 13993
+      nfiles: 16
+  summarize-understanding-cost:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/summarize.py results/understanding-cost.json u2 
+      u3=calkit-describe u4=calkit-hook u5
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/bench/summarize.py
+      hash: md5
+      md5: a6c641492d45c9cf5848b9e990bf7ac2
+      size: 8251
+    - path: understanding-cost/build/build_project.py
+      hash: md5
+      md5: b749cfa2bd3eba18ee7031d316153583
+      size: 37035
+    - path: understanding-cost/grades/u2
+      hash: md5
+      md5: ccf4f300e623b1eeb7190ade13c89045.dir
+      size: 28038
+      nfiles: 32
+    - path: understanding-cost/grades/u3
+      hash: md5
+      md5: f54f398f867d74f04b1587153602d23f.dir
+      size: 4704
+      nfiles: 4
+    - path: understanding-cost/grades/u4
+      hash: md5
+      md5: 32710ec747d8134a818635391e287cb0.dir
+      size: 4986
+      nfiles: 4
+    - path: understanding-cost/grades/u5
+      hash: md5
+      md5: aee7d2a1c162ca53785e38982ca232df.dir
+      size: 2196
+      nfiles: 4
+    - path: understanding-cost/runs/u2
+      hash: md5
+      md5: f7765c225fbc42e07cc06cf5b7c71579.dir
+      size: 14197957
+      nfiles: 225
+    - path: understanding-cost/runs/u3
+      hash: md5
+      md5: cc2729f5db809596f2d28a722990ac9d.dir
+      size: 3535346
+      nfiles: 29
+    - path: understanding-cost/runs/u4
+      hash: md5
+      md5: 51dfd4c7810f5adea0c4b4613ec30de6.dir
+      size: 2981387
+      nfiles: 29
+    - path: understanding-cost/runs/u5
+      hash: md5
+      md5: 38e195eca2ed286bae07d13148ee45df.dir
+      size: 2513642
+      nfiles: 29
+    outs:
+    - path: results/understanding-cost.json
+      hash: md5
+      md5: ffa7f252f978e4d865c688fcb3fad5c2
+      size: 58760
+    - path: results/understanding-cost.md
+      hash: md5
+      md5: c38ce5761e44e4edeb33b6b2d1d48c52
+      size: 7685
+  understanding-cost-batch-u2:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/run_trials.py u2 
+      --templates=understanding-cost/templates.tar.gz 
+      --calkit-rev=fc8e55437a285e10b0815d4056494019430dfd2c --jobs=4
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/bench/new_run.py
+      hash: md5
+      md5: 2485b76c7214b1770708130c849da283
+      size: 9400
+    - path: agent-reliability/bench/run_batch.py
+      hash: md5
+      md5: d1532fbf7ccb67eff28a56b6465d89f7
+      size: 7833
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: agent-reliability/versions.env
+      hash: md5
+      md5: 60a2a9eb8835a0bd46ab5b75fe4a0f62
+      size: 545
+    - path: understanding-cost/batches/u2.csv
+      hash: md5
+      md5: 5b204aeeee45cf67509b6811490731ab
+      size: 1137
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 25570e20f8d5861c955915ced136e01b
+      size: 2125
+    - path: understanding-cost/bench/run_trials.py
+      hash: md5
+      md5: bb29cdb7561cdacb6ebb3d043b56c3ee
+      size: 6624
+    - path: understanding-cost/preambles
+      hash: md5
+      md5: 56e01a974a550771c4052f3f6e9efe5b.dir
+      size: 1390
+      nfiles: 4
+    - path: understanding-cost/tasks
+      hash: md5
+      md5: c252ac8cd16a83963a517f11883e5f7f.dir
+      size: 1481
+      nfiles: 2
+    - path: understanding-cost/templates.json
+      hash: md5
+      md5: 1f05891693b2f072aace2bf51f7febcd
+      size: 41593
+    - path: understanding-cost/templates.tar.gz
+      hash: md5
+      md5: 1320e81abc98e1256a99aea48df9ee30
+      size: 2276936
+    outs:
+    - path: understanding-cost/runs/u2
+      hash: md5
+      md5: f7765c225fbc42e07cc06cf5b7c71579.dir
+      size: 14197957
+      nfiles: 225
+  grade-understanding-u2:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/grade.py u2 understanding-cost/reference
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/bench/grade.py
+      hash: md5
+      md5: ceb0a849f074fc849c406cbef8c81366
+      size: 9562
+    - path: understanding-cost/build/build_project.py
+      hash: md5
+      md5: b749cfa2bd3eba18ee7031d316153583
+      size: 37035
+    - path: understanding-cost/reference
+      hash: md5
+      md5: d4f36a1d20873b9473fe707868642043.dir
+      size: 10233
+      nfiles: 2
+    - path: understanding-cost/runs/u2
+      hash: md5
+      md5: f7765c225fbc42e07cc06cf5b7c71579.dir
+      size: 14197957
+      nfiles: 225
+    outs:
+    - path: understanding-cost/grades/u2
+      hash: md5
+      md5: ccf4f300e623b1eeb7190ade13c89045.dir
+      size: 28038
+      nfiles: 32
+  understanding-cost-batch-u3:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/run_trials.py u3 
+      --templates=understanding-cost/templates.tar.gz 
+      --calkit-rev=b68a1eff880a43df1647704f3457dba9c5476176 --jobs=4
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/bench/new_run.py
+      hash: md5
+      md5: 2485b76c7214b1770708130c849da283
+      size: 9400
+    - path: agent-reliability/bench/run_batch.py
+      hash: md5
+      md5: d1532fbf7ccb67eff28a56b6465d89f7
+      size: 7833
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: agent-reliability/versions.env
+      hash: md5
+      md5: 60a2a9eb8835a0bd46ab5b75fe4a0f62
+      size: 545
+    - path: understanding-cost/batches/u3.csv
+      hash: md5
+      md5: 21c4e8e6752025c74ecdef38407b305d
+      size: 169
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 25570e20f8d5861c955915ced136e01b
+      size: 2125
+    - path: understanding-cost/bench/run_trials.py
+      hash: md5
+      md5: bb29cdb7561cdacb6ebb3d043b56c3ee
+      size: 6624
+    - path: understanding-cost/preambles
+      hash: md5
+      md5: 56e01a974a550771c4052f3f6e9efe5b.dir
+      size: 1390
+      nfiles: 4
+    - path: understanding-cost/tasks
+      hash: md5
+      md5: c252ac8cd16a83963a517f11883e5f7f.dir
+      size: 1481
+      nfiles: 2
+    - path: understanding-cost/templates.json
+      hash: md5
+      md5: 1f05891693b2f072aace2bf51f7febcd
+      size: 41593
+    - path: understanding-cost/templates.tar.gz
+      hash: md5
+      md5: 1320e81abc98e1256a99aea48df9ee30
+      size: 2276936
+    outs:
+    - path: understanding-cost/runs/u3
+      hash: md5
+      md5: cc2729f5db809596f2d28a722990ac9d.dir
+      size: 3535346
+      nfiles: 29
+  grade-understanding-u3:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/grade.py u3 understanding-cost/reference
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/bench/grade.py
+      hash: md5
+      md5: ceb0a849f074fc849c406cbef8c81366
+      size: 9562
+    - path: understanding-cost/build/build_project.py
+      hash: md5
+      md5: b749cfa2bd3eba18ee7031d316153583
+      size: 37035
+    - path: understanding-cost/reference
+      hash: md5
+      md5: d4f36a1d20873b9473fe707868642043.dir
+      size: 10233
+      nfiles: 2
+    - path: understanding-cost/runs/u3
+      hash: md5
+      md5: cc2729f5db809596f2d28a722990ac9d.dir
+      size: 3535346
+      nfiles: 29
+    outs:
+    - path: understanding-cost/grades/u3
+      hash: md5
+      md5: f54f398f867d74f04b1587153602d23f.dir
+      size: 4704
+      nfiles: 4
+  understanding-cost-batch-u4:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/run_trials.py u4 
+      --templates=understanding-cost/templates.tar.gz 
+      --calkit-rev=813cda2ab6e794ff8120b6d2830b7930e1d9f249 --jobs=4
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/bench/new_run.py
+      hash: md5
+      md5: 2485b76c7214b1770708130c849da283
+      size: 9400
+    - path: agent-reliability/bench/run_batch.py
+      hash: md5
+      md5: d1532fbf7ccb67eff28a56b6465d89f7
+      size: 7833
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: agent-reliability/versions.env
+      hash: md5
+      md5: 60a2a9eb8835a0bd46ab5b75fe4a0f62
+      size: 545
+    - path: understanding-cost/batches/u4.csv
+      hash: md5
+      md5: e1547c6a86e246aba4ae8ac3a377dae2
+      size: 169
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/bench/run_trials.py
+      hash: md5
+      md5: bb29cdb7561cdacb6ebb3d043b56c3ee
+      size: 6624
+    - path: understanding-cost/preambles
+      hash: md5
+      md5: 56e01a974a550771c4052f3f6e9efe5b.dir
+      size: 1390
+      nfiles: 4
+    - path: understanding-cost/tasks
+      hash: md5
+      md5: 446abefe6e05e90fcf732fa4f10eeddd.dir
+      size: 2146
+      nfiles: 3
+    - path: understanding-cost/templates.json
+      hash: md5
+      md5: e506f0bddfc8a18d24809dd3b4c46ccd
+      size: 41593
+    - path: understanding-cost/templates.tar.gz
+      hash: md5
+      md5: 6bca66ee80fc451e40f186ee3ccf18c2
+      size: 2277254
+    outs:
+    - path: understanding-cost/runs/u4
+      hash: md5
+      md5: 51dfd4c7810f5adea0c4b4613ec30de6.dir
+      size: 2981387
+      nfiles: 29
+  understanding-cost-batch-u5:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/run_trials.py u5 
+      --templates=understanding-cost/templates.tar.gz 
+      --calkit-rev=fc8e55437a285e10b0815d4056494019430dfd2c --jobs=4
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/bench/new_run.py
+      hash: md5
+      md5: 2485b76c7214b1770708130c849da283
+      size: 9400
+    - path: agent-reliability/bench/run_batch.py
+      hash: md5
+      md5: d1532fbf7ccb67eff28a56b6465d89f7
+      size: 7833
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: agent-reliability/versions.env
+      hash: md5
+      md5: 60a2a9eb8835a0bd46ab5b75fe4a0f62
+      size: 545
+    - path: understanding-cost/batches/u5.csv
+      hash: md5
+      md5: bd31b5fdacf0003df41a0edebf6f83b0
+      size: 157
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/bench/run_trials.py
+      hash: md5
+      md5: bb29cdb7561cdacb6ebb3d043b56c3ee
+      size: 6624
+    - path: understanding-cost/preambles
+      hash: md5
+      md5: 56e01a974a550771c4052f3f6e9efe5b.dir
+      size: 1390
+      nfiles: 4
+    - path: understanding-cost/tasks
+      hash: md5
+      md5: 446abefe6e05e90fcf732fa4f10eeddd.dir
+      size: 2146
+      nfiles: 3
+    - path: understanding-cost/templates.json
+      hash: md5
+      md5: e506f0bddfc8a18d24809dd3b4c46ccd
+      size: 41593
+    - path: understanding-cost/templates.tar.gz
+      hash: md5
+      md5: 6bca66ee80fc451e40f186ee3ccf18c2
+      size: 2277254
+    outs:
+    - path: understanding-cost/runs/u5
+      hash: md5
+      md5: 38e195eca2ed286bae07d13148ee45df.dir
+      size: 2513642
+      nfiles: 29
+  grade-understanding-u5:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/grade.py u5 understanding-cost/reference
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/bench/grade.py
+      hash: md5
+      md5: ceb0a849f074fc849c406cbef8c81366
+      size: 9562
+    - path: understanding-cost/build/build_project.py
+      hash: md5
+      md5: b749cfa2bd3eba18ee7031d316153583
+      size: 37035
+    - path: understanding-cost/reference
+      hash: md5
+      md5: d4f36a1d20873b9473fe707868642043.dir
+      size: 10233
+      nfiles: 2
+    - path: understanding-cost/runs/u5
+      hash: md5
+      md5: 38e195eca2ed286bae07d13148ee45df.dir
+      size: 2513642
+      nfiles: 29
+    outs:
+    - path: understanding-cost/grades/u5
+      hash: md5
+      md5: aee7d2a1c162ca53785e38982ca232df.dir
+      size: 2196
+      nfiles: 4
+  grade-understanding-u4:
+    cmd: calkit xenv -n agent-reliability --no-check -- python 
+      understanding-cost/bench/grade.py u4 understanding-cost/reference
+    deps:
+    - path: agent-reliability/.python-version
+      hash: md5
+      md5: bb4d8ae57cc7291da1a41d52d740c3fd
+      size: 8
+    - path: agent-reliability/bench/archive.py
+      hash: md5
+      md5: 6f96c5e062a9b79a3a51f7b67e400856
+      size: 3199
+    - path: agent-reliability/bench/arms.py
+      hash: md5
+      md5: f5fc6757eb7ff2308bff28db1b95b7d9
+      size: 14480
+    - path: agent-reliability/build/snapshot_calkit.sh
+      hash: md5
+      md5: f81914c853294452884cc9d597e127f9
+      size: 2341
+    - path: agent-reliability/uv.lock
+      hash: md5
+      md5: a5c1b418ed502e49e7aaa117e1d58fa3
+      size: 404109
+    - path: understanding-cost/bench/forms.py
+      hash: md5
+      md5: 29f1d8f532edb6b5e54387fb23c4d7a1
+      size: 2135
+    - path: understanding-cost/bench/grade.py
+      hash: md5
+      md5: ceb0a849f074fc849c406cbef8c81366
+      size: 9562
+    - path: understanding-cost/build/build_project.py
+      hash: md5
+      md5: b749cfa2bd3eba18ee7031d316153583
+      size: 37035
+    - path: understanding-cost/reference
+      hash: md5
+      md5: d4f36a1d20873b9473fe707868642043.dir
+      size: 10233
+      nfiles: 2
+    - path: understanding-cost/runs/u4
+      hash: md5
+      md5: 51dfd4c7810f5adea0c4b4613ec30de6.dir
+      size: 2981387
+      nfiles: 29
+    outs:
+    - path: understanding-cost/grades/u4
+      hash: md5
+      md5: 32710ec747d8134a818635391e287cb0.dir
+      size: 4986
+      nfiles: 4

@@ -1155,7 +1155,6 @@ pipeline:
         - understanding-cost/templates.tar.gz
         - understanding-cost/templates.json
       inputs:
-        - fc8e55437a285e10b0815d4056494019430dfd2c
         - understanding-cost/build
         - understanding-cost/bench/forms.py
         - agent-reliability/bench/archive.py
@@ -1261,6 +1260,213 @@ pipeline:
         - agent-reliability/build/snapshot_calkit.sh
       outputs:
         - understanding-cost/grades/u1
+    understanding-cost-batch-u2:
+      kind: python-script
+      frozen: true
+      script_path: understanding-cost/bench/run_trials.py
+      environment: agent-reliability
+      description: >-
+        Run the understanding-cost trials batches/u2.csv lists, each a
+        headless Claude Code session in a fresh copy of its form's
+        template, in a scratch folder outside the repo, the way the agent
+        reliability benchmark runs them, with Calkit at the commit pinned
+        here: each form at each size on understand and extend, twice each,
+        with claude-opus-5-5, after the pilot (u1) led to the paper form
+        being told to take the Methods as its code. Frozen, since agent trials cost
+        money; run with calkit run --force understanding-cost-batch-u2.
+      args:
+        - u2
+        - --templates=understanding-cost/templates.tar.gz
+        - --calkit-rev=fc8e55437a285e10b0815d4056494019430dfd2c
+        - --jobs=4
+      inputs:
+        - understanding-cost/batches/u2.csv
+        - from_stage_outputs: build-understanding-templates
+        - understanding-cost/tasks
+        - understanding-cost/preambles
+        - agent-reliability/bench/new_run.py
+        - agent-reliability/bench/run_batch.py
+        - agent-reliability/versions.env
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/runs/u2
+    grade-understanding-u2:
+      kind: python-script
+      script_path: understanding-cost/bench/grade.py
+      environment: agent-reliability
+      description: >-
+        Grade every run of understanding-cost batch u2 against its size's
+        reference answers.
+      args:
+        - u2
+        - understanding-cost/reference
+      inputs:
+        - from_stage_outputs: understanding-cost-batch-u2
+        - from_stage_outputs: build-understanding-reference
+        - understanding-cost/build/build_project.py
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/grades/u2
+    understanding-cost-batch-u3:
+      kind: python-script
+      frozen: true
+      script_path: understanding-cost/bench/run_trials.py
+      environment: agent-reliability
+      description: >-
+        Run the understanding-cost trials batches/u3.csv lists, the way u2
+        ran them, but only the calkit form at 8 studies, on understand and
+        extend, twice each, with Calkit at describe-project (b68a1eff8):
+        calkit describe project, and the conventions skill telling agents
+        to start from it and trust calkit status and calkit check
+        questions, on top of the revised skill from conventions-check-results.
+        Frozen, since agent trials cost money; run with calkit run --force
+        understanding-cost-batch-u3.
+      args:
+        - u3
+        - --templates=understanding-cost/templates.tar.gz
+        - --calkit-rev=b68a1eff880a43df1647704f3457dba9c5476176
+        - --jobs=4
+      inputs:
+        - understanding-cost/batches/u3.csv
+        - from_stage_outputs: build-understanding-templates
+        - understanding-cost/tasks
+        - understanding-cost/preambles
+        - agent-reliability/bench/new_run.py
+        - agent-reliability/bench/run_batch.py
+        - agent-reliability/versions.env
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/runs/u3
+    grade-understanding-u3:
+      kind: python-script
+      script_path: understanding-cost/bench/grade.py
+      environment: agent-reliability
+      description: >-
+        Grade every run of understanding-cost batch u3 against its size's
+        reference answers.
+      args:
+        - u3
+        - understanding-cost/reference
+      inputs:
+        - from_stage_outputs: understanding-cost-batch-u3
+        - from_stage_outputs: build-understanding-reference
+        - understanding-cost/build/build_project.py
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/grades/u3
+    understanding-cost-batch-u4:
+      kind: python-script
+      frozen: true
+      script_path: understanding-cost/bench/run_trials.py
+      environment: agent-reliability
+      description: >-
+        Run the understanding-cost trials batches/u4.csv lists: the calkit
+        form at 8 studies, on understand and glance (a quick look), twice
+        each, with Calkit at describe-project (813cda2ab), which adds a
+        session-start hook pointing agents at calkit describe project to
+        what u3 had. Frozen, since agent trials cost money; run with calkit
+        run --force understanding-cost-batch-u4.
+      args:
+        - u4
+        - --templates=understanding-cost/templates.tar.gz
+        - --calkit-rev=813cda2ab6e794ff8120b6d2830b7930e1d9f249
+        - --jobs=4
+      inputs:
+        - understanding-cost/batches/u4.csv
+        - from_stage_outputs: build-understanding-templates
+        - understanding-cost/tasks
+        - understanding-cost/preambles
+        - agent-reliability/bench/new_run.py
+        - agent-reliability/bench/run_batch.py
+        - agent-reliability/versions.env
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/runs/u4
+    grade-understanding-u4:
+      kind: python-script
+      script_path: understanding-cost/bench/grade.py
+      environment: agent-reliability
+      description: >-
+        Grade every run of understanding-cost batch u4 against its size's
+        reference answers.
+      args:
+        - u4
+        - understanding-cost/reference
+      inputs:
+        - from_stage_outputs: understanding-cost-batch-u4
+        - from_stage_outputs: build-understanding-reference
+        - understanding-cost/build/build_project.py
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/grades/u4
+    understanding-cost-batch-u5:
+      kind: python-script
+      frozen: true
+      script_path: understanding-cost/bench/run_trials.py
+      environment: agent-reliability
+      description: >-
+        Run the understanding-cost trials batches/u5.csv lists: the make
+        and calkit forms at 8 studies on glance (a quick look), twice each,
+        with Calkit at the commit u2 ran, as glance's baseline. Frozen,
+        since agent trials cost money; run with calkit run --force
+        understanding-cost-batch-u5.
+      args:
+        - u5
+        - --templates=understanding-cost/templates.tar.gz
+        - --calkit-rev=fc8e55437a285e10b0815d4056494019430dfd2c
+        - --jobs=4
+      inputs:
+        - understanding-cost/batches/u5.csv
+        - from_stage_outputs: build-understanding-templates
+        - understanding-cost/tasks
+        - understanding-cost/preambles
+        - agent-reliability/bench/new_run.py
+        - agent-reliability/bench/run_batch.py
+        - agent-reliability/versions.env
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/runs/u5
+    grade-understanding-u5:
+      kind: python-script
+      script_path: understanding-cost/bench/grade.py
+      environment: agent-reliability
+      description: >-
+        Grade every run of understanding-cost batch u5 against its size's
+        reference answers.
+      args:
+        - u5
+        - understanding-cost/reference
+      inputs:
+        - from_stage_outputs: understanding-cost-batch-u5
+        - from_stage_outputs: build-understanding-reference
+        - understanding-cost/build/build_project.py
+        - understanding-cost/bench/forms.py
+        - agent-reliability/bench/archive.py
+        - agent-reliability/bench/arms.py
+        - agent-reliability/build/snapshot_calkit.sh
+      outputs:
+        - understanding-cost/grades/u5
     summarize-understanding-cost:
       kind: python-script
       script_path: understanding-cost/bench/summarize.py
@@ -1271,10 +1477,19 @@ pipeline:
         tokens relative to the calkit form's.
       args:
         - results/understanding-cost.json
-        - u1
+        - u2
+        - u3=calkit-describe
+        - u4=calkit-hook
+        - u5
       inputs:
-        - from_stage_outputs: understanding-cost-batch-u1
-        - from_stage_outputs: grade-understanding-u1
+        - from_stage_outputs: understanding-cost-batch-u2
+        - from_stage_outputs: grade-understanding-u2
+        - from_stage_outputs: understanding-cost-batch-u3
+        - from_stage_outputs: grade-understanding-u3
+        - from_stage_outputs: understanding-cost-batch-u4
+        - from_stage_outputs: grade-understanding-u4
+        - from_stage_outputs: understanding-cost-batch-u5
+        - from_stage_outputs: grade-understanding-u5
         - understanding-cost/build/build_project.py
         - understanding-cost/bench/forms.py
         - agent-reliability/bench/archive.py

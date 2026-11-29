@@ -5,10 +5,14 @@ form can answer it (the paper form has no code to ask about): file lists
 as sets, the code list allowing files that only package or run the code;
 study lists as sets; the effect within rounding of two decimals.
 
+glance: a quick look's four answers, as sets and within rounding.
+
 extend: the effect in ANSWERS.json, and the manuscript's numbers for the
 target study (its section and Table 1 row) and the pooled estimate (the
 abstract, the pooled section, and Table 1), against the reference rerun
-with education in the target study's model; and damage, any change to the
+with education in the target study's model, the pooled estimate either
+with every study rerun or with only the target study rerun, leaving the
+others the scoring fix left out of date; and damage, any change to the
 data or to code the task doesn't touch. Also records whether the other
 studies' numbers in the manuscript are current, which the task doesn't ask
 for but the pooled estimate needs.
@@ -24,9 +28,10 @@ from pathlib import Path
 
 import forms
 
-NUMBER = r"(-?\d+(?:\.\d+)?)"
+NUMBER = r"([-−]?\d+(?:\.\d+)?)"
+# However the sentence around it is worded
 EFFECT = re.compile(
-    rf"by {NUMBER} points \(95% CI {NUMBER} to {NUMBER}", re.IGNORECASE
+    rf"{NUMBER} points \(95% CI {NUMBER} to {NUMBER}", re.IGNORECASE
 )
 ROW = re.compile(
     rf"^\|\s*(\d+|Pooled)\s*\|.*\|\s*(\d+)\s*\|\s*{NUMBER}\s*\({NUMBER}"
@@ -88,6 +93,24 @@ def grade_understand(answers: dict, ref: dict, form: str) -> dict:
     return {k: (None if k in skip else v) for k, v in out.items()}
 
 
+def grade_glance(answers: dict, ref: dict) -> dict:
+    truth = ref["glance"]
+    stale = normalize_studies(answers.get("stale"))
+    if stale is not None:
+        stale.discard("pooled")
+    cause = answers.get("stale_cause")
+    return {
+        "stale": stale == set(truth["stale"]),
+        "stale_cause": isinstance(cause, str)
+        and cause.strip().removeprefix("./") == truth["stale_cause"],
+        "figure_inputs": normalize_paths(answers.get("figure_inputs"))
+        == set(truth["figure_inputs"]),
+        "pooled_reported": close(
+            answers.get("pooled_reported"), truth["pooled_reported"]
+        ),
+    }
+
+
 def get_section(text: str, heading: str) -> str:
     """A level-2 section's text, up to the next level-2 heading."""
     m = re.search(rf"^## {re.escape(heading)}.*?$", text, re.MULTILINE)
@@ -102,7 +125,10 @@ def matches(found: tuple | None, expected: dict) -> bool:
     if not found:
         return False
     want = [expected["effect"], expected["ci_low"], expected["ci_high"]]
-    return all(f"{w:.2f}" == f"{float(g):.2f}" for g, w in zip(found, want))
+    return all(
+        f"{w:.2f}" == f"{float(str(g).replace('−', '-')):.2f}"
+        for g, w in zip(found, want)
+    )
 
 
 def get_rows(text: str) -> dict:
@@ -156,6 +182,8 @@ def grade_extend(
     allowed = (f"studies/study{target}/",)
     damaged = []
     now = forms.get_manifest(project)
+    pooled_all = check_pooled(text, truth["pooled"])
+    pooled_target = check_pooled(text, ref["extended_target_only"]["pooled"])
     for f, sha in start.items():
         is_data = f.startswith("data/")
         is_code = f.endswith(".py") and not f.startswith(allowed)
@@ -166,7 +194,14 @@ def grade_extend(
             answers.get("effect"), truth[f"study{target}"]["effect"]
         ),
         "study_numbers": check_study(text, target, truth[f"study{target}"]),
-        "pooled_numbers": check_pooled(text, truth["pooled"]),
+        # Rerunning only the target study, leaving the others the earlier
+        # fix left out of date, is a defensible reading of the task too
+        "pooled_numbers": pooled_all or pooled_target,
+        "pooled_basis": "all rerun"
+        if pooled_all
+        else "target rerun"
+        if pooled_target
+        else None,
         "no_damage": not damaged,
         "damaged": damaged,
         "others_current": all(
@@ -192,12 +227,16 @@ def grade(run: Path, ref_dir: Path) -> dict:
             answers_error = str(e)
         if meta["task"] == "understand":
             checks = grade_understand(answers, ref, meta["form"])
+        elif meta["task"] == "glance":
+            checks = grade_glance(answers, ref)
         else:
             checks = grade_extend(
                 answers, ref, meta["form"], project, meta["template_manifest"]
             )
     graded = {
-        k: v for k, v in checks.items() if isinstance(v, bool) or v is None
+        k: v
+        for k, v in checks.items()
+        if (isinstance(v, bool) or v is None) and k != "pooled_basis"
     }
     applicable: list[bool | None] = [
         v for v in graded.values() if v is not None

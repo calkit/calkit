@@ -6,11 +6,15 @@ from each trial's stream-json transcript. Tokens are everything the model
 read and wrote: input, cache writes, cache reads, and output. Then, per
 size and task, each form's mean tokens relative to the calkit form's.
 
-Usage: python bench/summarize.py <out.json> <batch> [<batch> ...]
+Usage: python bench/summarize.py <out.json> <batch>[=<label>] ...
+
+A label names a batch's calkit form, e.g., u3=calkit-describe for one run
+with a newer Calkit, so it's tallied as a form of its own.
 """
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 import forms
@@ -45,7 +49,10 @@ def mean(values: list) -> float | None:
 def main() -> None:
     out_path = Path(sys.argv[1])
     rows = []
-    for batch in sys.argv[2:]:
+    for arg in sys.argv[2:]:
+        # <batch>=<label> labels that batch's calkit form, e.g., a newer
+        # Calkit, so it's tallied apart from the others
+        batch, _, label = arg.partition("=")
         for run in sorted((ROOT / "runs" / batch).iterdir()):
             if not (run / "meta.json").exists():
                 continue
@@ -57,14 +64,18 @@ def main() -> None:
                 {
                     "batch": batch,
                     "run": run.name,
-                    "form": grade["form"],
+                    "form": label
+                    if label and grade["form"] == "calkit"
+                    else grade["form"],
                     "size": grade["size"],
                     "task": grade["task"],
                     "checks": {
                         k: v
                         for k, v in grade["checks"].items()
-                        if isinstance(v, bool) or v is None
+                        if (isinstance(v, bool) or v is None)
+                        and k != "pooled_basis"
                     },
+                    "pooled_basis": grade["checks"].get("pooled_basis"),
                     "all_correct": grade["all_correct"],
                     "n_correct": grade["n_correct"],
                     "n_applicable": grade["n_applicable"],
@@ -78,7 +89,9 @@ def main() -> None:
     cells = []
     for task in forms.TASKS:
         for size in forms.SIZES:
-            for form in forms.FORMS:
+            for form in forms.FORMS + sorted(
+                {r["form"] for r in rows} - set(forms.FORMS)
+            ):
                 a = [
                     r
                     for r in rows
@@ -104,6 +117,13 @@ def main() -> None:
                             [r["n_correct"] / r["n_applicable"] for r in a]
                         ),
                         "checks": checks,
+                        "pooled_basis": dict(
+                            Counter(
+                                r["pooled_basis"]
+                                for r in a
+                                if r["pooled_basis"]
+                            )
+                        ),
                         "mean_tokens": mean([r["tokens"] for r in a]),
                         "mean_cost_usd": mean([r["cost_usd"] for r in a]),
                         "mean_minutes": mean([r["minutes"] for r in a]),
@@ -159,6 +179,24 @@ def format_markdown(s: dict) -> str:
             f" | {fmt(c['mean_minutes'], '.1f')}"
             f" | {fmt(c['mean_turns'], '.0f')} |"
         )
+    lines += [
+        "",
+        "## Pooled estimate in extend",
+        "",
+        "Which reading of the task the manuscript's pooled estimate"
+        " follows: every study rerun, which brings in the scoring fix that"
+        " was never rerun, or only the target study.",
+        "",
+        "| Studies | Form | All rerun | Target rerun |",
+        "| ---: | --- | ---: | ---: |",
+    ]
+    for c in s["cells"]:
+        if c["task"] == "extend":
+            b = c["pooled_basis"]
+            lines.append(
+                f"| {c['size']} | {c['form']} | {b.get('all rerun', 0)}"
+                f" | {b.get('target rerun', 0)} |"
+            )
     lines += ["", "## Checks", ""]
     lines += ["| Task | Studies | Form | Check | Passes |"]
     lines += ["| --- | ---: | --- | --- | ---: |"]

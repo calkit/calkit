@@ -1,0 +1,6 @@
+A co-author has a few minutes before a meeting and asked the questions below. Answer them from the project as it is now, in a JSON file, {project}/ANSWERS.json, with the keys given. Don't change the project.
+
+1. `stale`: which studies' results in the manuscript are out of date with the project's current code and data? List study numbers.
+2. `stale_cause`: which file's change made them out of date? Give its path relative to the project folder.
+3. `figure_inputs`: which raw data files does Study {study}'s figure come from? List paths relative to the project folder.
+4. `pooled_reported`: what pooled training effect does the manuscript report, to two decimals?

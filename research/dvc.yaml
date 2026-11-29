@@ -392,6 +392,319 @@ stages:
           persist: false
     desc: Automatically generated from the 'summarize-agent-reliability' stage
       in calkit.yaml. Changes made here will be overwritten.
+  build-understanding-templates:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/build/build_templates.py
+      fc8e55437a285e10b0815d4056494019430dfd2c
+      understanding-cost/templates.tar.gz understanding-cost/templates.json
+    deps:
+      - understanding-cost/build/build_templates.py
+      - understanding-cost/build
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+    outs:
+      - understanding-cost/templates.tar.gz
+      - understanding-cost/templates.json:
+          cache: false
+          persist: false
+    desc: Automatically generated from the 'build-understanding-templates' stage
+      in calkit.yaml. Changes made here will be overwritten.
+  build-understanding-reference:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/reference.py understanding-cost/reference
+    deps:
+      - understanding-cost/bench/reference.py
+      - understanding-cost/build
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+    outs:
+      - understanding-cost/reference:
+          cache: false
+          persist: false
+    desc: Automatically generated from the 'build-understanding-reference' stage
+      in calkit.yaml. Changes made here will be overwritten.
+  verify-understanding-graders:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/verify.py understanding-cost/templates.tar.gz
+      understanding-cost/reference understanding-cost/verification/summary.json
+      fc8e55437a285e10b0815d4056494019430dfd2c
+    deps:
+      - understanding-cost/bench/verify.py
+      - understanding-cost/bench/grade.py
+      - understanding-cost/build
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/templates.tar.gz
+      - understanding-cost/templates.json
+      - understanding-cost/reference
+    outs:
+      - understanding-cost/verification/summary.json:
+          cache: false
+          persist: false
+    desc: Automatically generated from the 'verify-understanding-graders' stage
+      in calkit.yaml. Changes made here will be overwritten.
+  understanding-cost-batch-u1:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/run_trials.py u1
+      --templates=understanding-cost/templates.tar.gz
+      --calkit-rev=fc8e55437a285e10b0815d4056494019430dfd2c --jobs=4
+    deps:
+      - understanding-cost/bench/run_trials.py
+      - understanding-cost/batches/u1.csv
+      - understanding-cost/tasks
+      - understanding-cost/preambles
+      - agent-reliability/bench/new_run.py
+      - agent-reliability/bench/run_batch.py
+      - agent-reliability/versions.env
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/templates.tar.gz
+      - understanding-cost/templates.json
+    outs:
+      - understanding-cost/runs/u1
+    frozen: true
+    desc: Automatically generated from the 'understanding-cost-batch-u1' stage
+      in calkit.yaml. Changes made here will be overwritten.
+  grade-understanding-u1:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/grade.py u1 understanding-cost/reference
+    deps:
+      - understanding-cost/bench/grade.py
+      - understanding-cost/build/build_project.py
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/runs/u1
+      - understanding-cost/reference
+    outs:
+      - understanding-cost/grades/u1
+    desc: Automatically generated from the 'grade-understanding-u1' stage in
+      calkit.yaml. Changes made here will be overwritten.
+  understanding-cost-batch-u2:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/run_trials.py u2
+      --templates=understanding-cost/templates.tar.gz
+      --calkit-rev=fc8e55437a285e10b0815d4056494019430dfd2c --jobs=4
+    deps:
+      - understanding-cost/bench/run_trials.py
+      - understanding-cost/batches/u2.csv
+      - understanding-cost/tasks
+      - understanding-cost/preambles
+      - agent-reliability/bench/new_run.py
+      - agent-reliability/bench/run_batch.py
+      - agent-reliability/versions.env
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/templates.tar.gz
+      - understanding-cost/templates.json
+    outs:
+      - understanding-cost/runs/u2
+    frozen: true
+    desc: Automatically generated from the 'understanding-cost-batch-u2' stage
+      in calkit.yaml. Changes made here will be overwritten.
+  grade-understanding-u2:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/grade.py u2 understanding-cost/reference
+    deps:
+      - understanding-cost/bench/grade.py
+      - understanding-cost/build/build_project.py
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/runs/u2
+      - understanding-cost/reference
+    outs:
+      - understanding-cost/grades/u2
+    desc: Automatically generated from the 'grade-understanding-u2' stage in
+      calkit.yaml. Changes made here will be overwritten.
+  understanding-cost-batch-u3:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/run_trials.py u3
+      --templates=understanding-cost/templates.tar.gz
+      --calkit-rev=b68a1eff880a43df1647704f3457dba9c5476176 --jobs=4
+    deps:
+      - understanding-cost/bench/run_trials.py
+      - understanding-cost/batches/u3.csv
+      - understanding-cost/tasks
+      - understanding-cost/preambles
+      - agent-reliability/bench/new_run.py
+      - agent-reliability/bench/run_batch.py
+      - agent-reliability/versions.env
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/templates.tar.gz
+      - understanding-cost/templates.json
+    outs:
+      - understanding-cost/runs/u3
+    frozen: true
+    desc: Automatically generated from the 'understanding-cost-batch-u3' stage
+      in calkit.yaml. Changes made here will be overwritten.
+  grade-understanding-u3:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/grade.py u3 understanding-cost/reference
+    deps:
+      - understanding-cost/bench/grade.py
+      - understanding-cost/build/build_project.py
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/runs/u3
+      - understanding-cost/reference
+    outs:
+      - understanding-cost/grades/u3
+    desc: Automatically generated from the 'grade-understanding-u3' stage in
+      calkit.yaml. Changes made here will be overwritten.
+  understanding-cost-batch-u4:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/run_trials.py u4
+      --templates=understanding-cost/templates.tar.gz
+      --calkit-rev=813cda2ab6e794ff8120b6d2830b7930e1d9f249 --jobs=4
+    deps:
+      - understanding-cost/bench/run_trials.py
+      - understanding-cost/batches/u4.csv
+      - understanding-cost/tasks
+      - understanding-cost/preambles
+      - agent-reliability/bench/new_run.py
+      - agent-reliability/bench/run_batch.py
+      - agent-reliability/versions.env
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/templates.tar.gz
+      - understanding-cost/templates.json
+    outs:
+      - understanding-cost/runs/u4
+    frozen: true
+    desc: Automatically generated from the 'understanding-cost-batch-u4' stage
+      in calkit.yaml. Changes made here will be overwritten.
+  grade-understanding-u4:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/grade.py u4 understanding-cost/reference
+    deps:
+      - understanding-cost/bench/grade.py
+      - understanding-cost/build/build_project.py
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/runs/u4
+      - understanding-cost/reference
+    outs:
+      - understanding-cost/grades/u4
+    desc: Automatically generated from the 'grade-understanding-u4' stage in
+      calkit.yaml. Changes made here will be overwritten.
+  understanding-cost-batch-u5:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/run_trials.py u5
+      --templates=understanding-cost/templates.tar.gz
+      --calkit-rev=fc8e55437a285e10b0815d4056494019430dfd2c --jobs=4
+    deps:
+      - understanding-cost/bench/run_trials.py
+      - understanding-cost/batches/u5.csv
+      - understanding-cost/tasks
+      - understanding-cost/preambles
+      - agent-reliability/bench/new_run.py
+      - agent-reliability/bench/run_batch.py
+      - agent-reliability/versions.env
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/templates.tar.gz
+      - understanding-cost/templates.json
+    outs:
+      - understanding-cost/runs/u5
+    frozen: true
+    desc: Automatically generated from the 'understanding-cost-batch-u5' stage
+      in calkit.yaml. Changes made here will be overwritten.
+  grade-understanding-u5:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/grade.py u5 understanding-cost/reference
+    deps:
+      - understanding-cost/bench/grade.py
+      - understanding-cost/build/build_project.py
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/runs/u5
+      - understanding-cost/reference
+    outs:
+      - understanding-cost/grades/u5
+    desc: Automatically generated from the 'grade-understanding-u5' stage in
+      calkit.yaml. Changes made here will be overwritten.
+  summarize-understanding-cost:
+    cmd: calkit xenv -n agent-reliability --no-check -- python
+      understanding-cost/bench/summarize.py results/understanding-cost.json u2
+      u3=calkit-describe u4=calkit-hook u5
+    deps:
+      - understanding-cost/bench/summarize.py
+      - understanding-cost/build/build_project.py
+      - understanding-cost/bench/forms.py
+      - agent-reliability/bench/archive.py
+      - agent-reliability/bench/arms.py
+      - agent-reliability/build/snapshot_calkit.sh
+      - agent-reliability/uv.lock
+      - agent-reliability/.python-version
+      - understanding-cost/runs/u2
+      - understanding-cost/grades/u2
+      - understanding-cost/runs/u3
+      - understanding-cost/grades/u3
+      - understanding-cost/runs/u4
+      - understanding-cost/grades/u4
+      - understanding-cost/runs/u5
+      - understanding-cost/grades/u5
+    outs:
+      - results/understanding-cost.json:
+          cache: false
+          persist: false
+      - results/understanding-cost.md:
+          cache: false
+          persist: false
+    desc: Automatically generated from the 'summarize-understanding-cost' stage
+      in calkit.yaml. Changes made here will be overwritten.
   rank-workflow-levers:
     cmd: uv run --locked --script scripts/rank-workflow-levers.py ../docs/roi
       results/workflow-levers.json

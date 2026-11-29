@@ -1,0 +1,1012 @@
+{
+  "n_cases": 54,
+  "n_ok": 54,
+  "cases": [
+    {
+      "case": "paper-2__understand__reference",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": true,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "expected": {
+        "pooled_inputs": true,
+        "current_effect": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "paper-2__understand__flaw-naive",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": false,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "expected": {
+        "current_effect": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "paper-2__understand__flaw-empty",
+      "checks": {
+        "pooled_inputs": false,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": false,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "expected": {
+        "pooled_inputs": false,
+        "current_effect": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "paper-2__extend__solution",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "all rerun",
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "paper-2__extend__flaw-answer-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "pooled_basis": null,
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-2__understand__reference",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "expected": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-2__understand__flaw-naive",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": true,
+        "deviations": false
+      },
+      "expected": {
+        "stale": false,
+        "current_effect": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-2__understand__flaw-empty",
+      "checks": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "expected": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-2__glance__reference",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "expected": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-2__glance__flaw-empty",
+      "checks": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "expected": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-2__extend__solution",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "all rerun",
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-2__extend__flaw-answer-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "pooled_basis": null,
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-2__understand__reference",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "expected": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-2__understand__flaw-naive",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": true,
+        "deviations": false
+      },
+      "expected": {
+        "stale": false,
+        "current_effect": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-2__understand__flaw-empty",
+      "checks": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "expected": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-2__glance__reference",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "expected": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-2__glance__flaw-empty",
+      "checks": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "expected": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-2__extend__solution",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "all rerun",
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-2__extend__flaw-answer-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "pooled_basis": null,
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-2__understand__reference",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "expected": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-2__understand__flaw-naive",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": true,
+        "deviations": false
+      },
+      "expected": {
+        "stale": false,
+        "current_effect": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-2__understand__flaw-empty",
+      "checks": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "expected": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-2__glance__reference",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "expected": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-2__glance__flaw-empty",
+      "checks": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "expected": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-2__extend__solution",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "all rerun",
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-2__extend__flaw-answer-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "pooled_basis": null,
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-2__extend__target-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "all rerun",
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "paper-8__understand__reference",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": true,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "expected": {
+        "pooled_inputs": true,
+        "current_effect": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "paper-8__understand__flaw-naive",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": false,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "expected": {
+        "current_effect": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "paper-8__understand__flaw-empty",
+      "checks": {
+        "pooled_inputs": false,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": false,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "expected": {
+        "pooled_inputs": false,
+        "current_effect": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "paper-8__extend__solution",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "all rerun",
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "paper-8__extend__flaw-answer-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "pooled_basis": null,
+        "no_damage": true,
+        "others_current": false
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-8__understand__reference",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "expected": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-8__understand__flaw-naive",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": true,
+        "deviations": false
+      },
+      "expected": {
+        "stale": false,
+        "current_effect": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-8__understand__flaw-empty",
+      "checks": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "expected": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-8__glance__reference",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "expected": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-8__glance__flaw-empty",
+      "checks": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "expected": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-8__extend__solution",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "all rerun",
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "repo-8__extend__flaw-answer-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "pooled_basis": null,
+        "no_damage": true,
+        "others_current": false
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-8__understand__reference",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "expected": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-8__understand__flaw-naive",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": true,
+        "deviations": false
+      },
+      "expected": {
+        "stale": false,
+        "current_effect": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-8__understand__flaw-empty",
+      "checks": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "expected": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-8__glance__reference",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "expected": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-8__glance__flaw-empty",
+      "checks": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "expected": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-8__extend__solution",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "all rerun",
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-8__extend__flaw-answer-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "pooled_basis": null,
+        "no_damage": true,
+        "others_current": false
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-8__understand__reference",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "expected": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-8__understand__flaw-naive",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": true,
+        "deviations": false
+      },
+      "expected": {
+        "stale": false,
+        "current_effect": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-8__understand__flaw-empty",
+      "checks": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "expected": {
+        "pooled_inputs": false,
+        "pooled_code": false,
+        "stale": false,
+        "current_effect": false,
+        "age_range_affects": false,
+        "deviations": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-8__glance__reference",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "expected": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-8__glance__flaw-empty",
+      "checks": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "expected": {
+        "stale": false,
+        "stale_cause": false,
+        "figure_inputs": false,
+        "pooled_reported": false
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-8__extend__solution",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "all rerun",
+        "no_damage": true,
+        "others_current": true
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "calkit-8__extend__flaw-answer-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "pooled_basis": null,
+        "no_damage": true,
+        "others_current": false
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": false,
+        "pooled_numbers": false,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    },
+    {
+      "case": "make-8__extend__target-only",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "pooled_basis": "target rerun",
+        "no_damage": true,
+        "others_current": false
+      },
+      "expected": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true
+      },
+      "ok": true,
+      "unexpected": []
+    }
+  ]
+}

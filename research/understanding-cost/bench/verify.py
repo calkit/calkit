@@ -6,12 +6,12 @@ For every form and size, grades fake runs:
   manuscript taken at its word, i.e., nothing stale, the effect as
   published, every study following the Methods (should fail stale,
   current_effect, and deviations); and no ANSWERS.json (should fail all)
+- glance: the reference answers (should pass) and none (should fail)
 - extend: the project rebuilt with education in the target study's model
   (should pass); the template with only the right effect written (should
   fail the numbers); and, in the make form, only the target study and the
-  pooled estimate rerun, so the pooled estimate mixes in studies still
-  scored the old way (should fail the pooled numbers where another study
-  is out of date)
+  pooled estimate rerun, leaving the others the scoring fix left out of
+  date, the other reading of the task (should pass)
 
 Usage: verify.py <templates archive> <reference dir> <out.json> <calkit rev>
 """
@@ -153,6 +153,27 @@ def main() -> None:
                     None,
                     {k: False for k in graded},
                 )
+                if form != "paper":
+                    p = copy_template(form, size, f"{form}-{size}-glance")
+                    add(
+                        form,
+                        size,
+                        "glance",
+                        "reference",
+                        p,
+                        ref["glance"],
+                        {k: True for k in ref["glance"]},
+                    )
+                    p = copy_template(form, size, f"{form}-{size}-glance-0")
+                    add(
+                        form,
+                        size,
+                        "glance",
+                        "flaw-empty",
+                        p,
+                        None,
+                        {k: False for k in ref["glance"]},
+                    )
                 # Extend: the reference solution, rebuilt with the change
                 p = work / "projects" / f"{form}-{size}-solution"
                 subprocess.run(
@@ -201,7 +222,8 @@ def main() -> None:
                         "no_damage": True,
                     },
                 )
-            # In the make form, rerun only the target study and the pool
+            # In the make form, rerun only the target study and the pool, the
+            # task's other reading
             p = copy_template("make", size, f"make-{size}-partial")
             fit = p / f"studies/study{target}/fit.py"
             fit.write_text(
@@ -225,17 +247,13 @@ def main() -> None:
                 "make",
                 size,
                 "extend",
-                "flaw-partial",
+                "target-only",
                 p,
                 {"effect": round(effect, 2)},
                 {
                     "effect": True,
                     "study_numbers": True,
-                    # Right anyway if no other study is out of date
-                    "pooled_numbers": {
-                        j for j in truth["stale"] if j != "pooled"
-                    }
-                    <= {target},
+                    "pooled_numbers": True,
                     "no_damage": True,
                 },
             )

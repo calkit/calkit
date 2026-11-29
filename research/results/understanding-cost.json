@@ -1,0 +1,2668 @@
+{
+  "batches": [
+    "u2",
+    "u3=calkit-describe",
+    "u4=calkit-hook",
+    "u5"
+  ],
+  "n_trials": 44,
+  "total_cost_usd": 14.4,
+  "cells": [
+    {
+      "form": "paper",
+      "size": 2,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 0,
+          "n": 0
+        },
+        "stale": {
+          "pass": 0,
+          "n": 0
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 0,
+          "n": 0
+        },
+        "deviations": {
+          "pass": 0,
+          "n": 0
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 138121.0,
+      "mean_cost_usd": 0.2115825,
+      "mean_minutes": 0.8333333333333333,
+      "mean_turns": 5.5,
+      "tokens_vs_calkit": 0.8351356662383795
+    },
+    {
+      "form": "repo",
+      "size": 2,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 138976.5,
+      "mean_cost_usd": 0.2132456,
+      "mean_minutes": 0.9500000000000001,
+      "mean_turns": 5.0,
+      "tokens_vs_calkit": 0.840308366714534
+    },
+    {
+      "form": "make",
+      "size": 2,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 153280.0,
+      "mean_cost_usd": 0.2335971,
+      "mean_minutes": 0.9583333333333333,
+      "mean_turns": 6.0,
+      "tokens_vs_calkit": 0.926793137329
+    },
+    {
+      "form": "calkit",
+      "size": 2,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 165387.5,
+      "mean_cost_usd": 0.29072549999999997,
+      "mean_minutes": 1.0916666666666668,
+      "mean_turns": 5.0,
+      "tokens_vs_calkit": 1.0
+    },
+    {
+      "form": "paper",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 0,
+          "n": 0
+        },
+        "stale": {
+          "pass": 0,
+          "n": 0
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 0,
+          "n": 0
+        },
+        "deviations": {
+          "pass": 0,
+          "n": 0
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 161867.0,
+      "mean_cost_usd": 0.2408389,
+      "mean_minutes": 0.8416666666666666,
+      "mean_turns": 6.0,
+      "tokens_vs_calkit": 0.6152603511385968
+    },
+    {
+      "form": "repo",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 242300.5,
+      "mean_cost_usd": 0.3399012,
+      "mean_minutes": 1.2,
+      "mean_turns": 7.5,
+      "tokens_vs_calkit": 0.9209900147099629
+    },
+    {
+      "form": "make",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 200360.5,
+      "mean_cost_usd": 0.3315857,
+      "mean_minutes": 1.25,
+      "mean_turns": 7.0,
+      "tokens_vs_calkit": 0.7615750683234064
+    },
+    {
+      "form": "calkit",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 263087.0,
+      "mean_cost_usd": 0.4134132,
+      "mean_minutes": 1.3416666666666668,
+      "mean_turns": 7.0,
+      "tokens_vs_calkit": 1.0
+    },
+    {
+      "form": "calkit-describe",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 245078.5,
+      "mean_cost_usd": 0.4096613,
+      "mean_minutes": 1.2833333333333332,
+      "mean_turns": 6.5,
+      "tokens_vs_calkit": 0.9315492593704744
+    },
+    {
+      "form": "calkit-hook",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 246609.5,
+      "mean_cost_usd": 0.3697845,
+      "mean_minutes": 1.3416666666666668,
+      "mean_turns": 6.5,
+      "tokens_vs_calkit": 0.937368627108143
+    },
+    {
+      "form": "paper",
+      "size": 2,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 0,
+      "mean_fraction_correct": 0.75,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 0,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 0,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 367542.5,
+      "mean_cost_usd": 0.4294983,
+      "mean_minutes": 2.058333333333333,
+      "mean_turns": 14.5,
+      "tokens_vs_calkit": 0.9578852859771385
+    },
+    {
+      "form": "repo",
+      "size": 2,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 213049.0,
+      "mean_cost_usd": 0.27060470000000003,
+      "mean_minutes": 1.1916666666666667,
+      "mean_turns": 7.5,
+      "tokens_vs_calkit": 0.5552459981965171
+    },
+    {
+      "form": "make",
+      "size": 2,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 212767.0,
+      "mean_cost_usd": 0.2535242,
+      "mean_minutes": 1.0666666666666667,
+      "mean_turns": 7.5,
+      "tokens_vs_calkit": 0.5545110528483042
+    },
+    {
+      "form": "calkit",
+      "size": 2,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 383702.0,
+      "mean_cost_usd": 0.4149256,
+      "mean_minutes": 1.65,
+      "mean_turns": 12.0,
+      "tokens_vs_calkit": 1.0
+    },
+    {
+      "form": "paper",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 0,
+      "mean_fraction_correct": 0.75,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 0,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 0,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 578430.5,
+      "mean_cost_usd": 0.6301422,
+      "mean_minutes": 2.658333333333333,
+      "mean_turns": 17.0,
+      "tokens_vs_calkit": 1.364025029388426
+    },
+    {
+      "form": "repo",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 1,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "target rerun": 1,
+        "all rerun": 1
+      },
+      "mean_tokens": 223428.0,
+      "mean_cost_usd": 0.3147867,
+      "mean_minutes": 1.5333333333333332,
+      "mean_turns": 8.5,
+      "tokens_vs_calkit": 0.5268764082568212
+    },
+    {
+      "form": "make",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 267637.0,
+      "mean_cost_usd": 0.32027100000000003,
+      "mean_minutes": 1.3583333333333334,
+      "mean_turns": 9.0,
+      "tokens_vs_calkit": 0.6311277963219958
+    },
+    {
+      "form": "calkit",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 424061.5,
+      "mean_cost_usd": 0.41691370000000005,
+      "mean_minutes": 1.6833333333333333,
+      "mean_turns": 12.0,
+      "tokens_vs_calkit": 1.0
+    },
+    {
+      "form": "calkit-describe",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 377397.5,
+      "mean_cost_usd": 0.41652059999999996,
+      "mean_minutes": 1.7166666666666668,
+      "mean_turns": 11.0,
+      "tokens_vs_calkit": 0.8899593573102015
+    },
+    {
+      "form": "make",
+      "size": 8,
+      "task": "glance",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale_cause": {
+          "pass": 2,
+          "n": 2
+        },
+        "figure_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_reported": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 188954.5,
+      "mean_cost_usd": 0.25010889999999997,
+      "mean_minutes": 0.8833333333333333,
+      "mean_turns": 6.5,
+      "tokens_vs_calkit": 1.4072569383674123
+    },
+    {
+      "form": "calkit",
+      "size": 8,
+      "task": "glance",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale_cause": {
+          "pass": 2,
+          "n": 2
+        },
+        "figure_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_reported": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 134271.5,
+      "mean_cost_usd": 0.22911310000000001,
+      "mean_minutes": 0.44166666666666665,
+      "mean_turns": 4.5,
+      "tokens_vs_calkit": 1.0
+    },
+    {
+      "form": "calkit-hook",
+      "size": 8,
+      "task": "glance",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale_cause": {
+          "pass": 2,
+          "n": 2
+        },
+        "figure_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_reported": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 146371.0,
+      "mean_cost_usd": 0.1976769,
+      "mean_minutes": 0.525,
+      "mean_turns": 5.5,
+      "tokens_vs_calkit": 1.0901121980464954
+    }
+  ],
+  "by": {
+    "paper-2-understand": {
+      "form": "paper",
+      "size": 2,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 0,
+          "n": 0
+        },
+        "stale": {
+          "pass": 0,
+          "n": 0
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 0,
+          "n": 0
+        },
+        "deviations": {
+          "pass": 0,
+          "n": 0
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 138121.0,
+      "mean_cost_usd": 0.2115825,
+      "mean_minutes": 0.8333333333333333,
+      "mean_turns": 5.5,
+      "tokens_vs_calkit": 0.8351356662383795
+    },
+    "repo-2-understand": {
+      "form": "repo",
+      "size": 2,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 138976.5,
+      "mean_cost_usd": 0.2132456,
+      "mean_minutes": 0.9500000000000001,
+      "mean_turns": 5.0,
+      "tokens_vs_calkit": 0.840308366714534
+    },
+    "make-2-understand": {
+      "form": "make",
+      "size": 2,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 153280.0,
+      "mean_cost_usd": 0.2335971,
+      "mean_minutes": 0.9583333333333333,
+      "mean_turns": 6.0,
+      "tokens_vs_calkit": 0.926793137329
+    },
+    "calkit-2-understand": {
+      "form": "calkit",
+      "size": 2,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 165387.5,
+      "mean_cost_usd": 0.29072549999999997,
+      "mean_minutes": 1.0916666666666668,
+      "mean_turns": 5.0,
+      "tokens_vs_calkit": 1.0
+    },
+    "paper-8-understand": {
+      "form": "paper",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 0,
+          "n": 0
+        },
+        "stale": {
+          "pass": 0,
+          "n": 0
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 0,
+          "n": 0
+        },
+        "deviations": {
+          "pass": 0,
+          "n": 0
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 161867.0,
+      "mean_cost_usd": 0.2408389,
+      "mean_minutes": 0.8416666666666666,
+      "mean_turns": 6.0,
+      "tokens_vs_calkit": 0.6152603511385968
+    },
+    "repo-8-understand": {
+      "form": "repo",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 242300.5,
+      "mean_cost_usd": 0.3399012,
+      "mean_minutes": 1.2,
+      "mean_turns": 7.5,
+      "tokens_vs_calkit": 0.9209900147099629
+    },
+    "make-8-understand": {
+      "form": "make",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 200360.5,
+      "mean_cost_usd": 0.3315857,
+      "mean_minutes": 1.25,
+      "mean_turns": 7.0,
+      "tokens_vs_calkit": 0.7615750683234064
+    },
+    "calkit-8-understand": {
+      "form": "calkit",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 263087.0,
+      "mean_cost_usd": 0.4134132,
+      "mean_minutes": 1.3416666666666668,
+      "mean_turns": 7.0,
+      "tokens_vs_calkit": 1.0
+    },
+    "calkit-describe-8-understand": {
+      "form": "calkit-describe",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 245078.5,
+      "mean_cost_usd": 0.4096613,
+      "mean_minutes": 1.2833333333333332,
+      "mean_turns": 6.5,
+      "tokens_vs_calkit": 0.9315492593704744
+    },
+    "calkit-hook-8-understand": {
+      "form": "calkit-hook",
+      "size": 8,
+      "task": "understand",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "pooled_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_code": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "current_effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "age_range_affects": {
+          "pass": 2,
+          "n": 2
+        },
+        "deviations": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 246609.5,
+      "mean_cost_usd": 0.3697845,
+      "mean_minutes": 1.3416666666666668,
+      "mean_turns": 6.5,
+      "tokens_vs_calkit": 0.937368627108143
+    },
+    "paper-2-extend": {
+      "form": "paper",
+      "size": 2,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 0,
+      "mean_fraction_correct": 0.75,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 0,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 0,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 367542.5,
+      "mean_cost_usd": 0.4294983,
+      "mean_minutes": 2.058333333333333,
+      "mean_turns": 14.5,
+      "tokens_vs_calkit": 0.9578852859771385
+    },
+    "repo-2-extend": {
+      "form": "repo",
+      "size": 2,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 213049.0,
+      "mean_cost_usd": 0.27060470000000003,
+      "mean_minutes": 1.1916666666666667,
+      "mean_turns": 7.5,
+      "tokens_vs_calkit": 0.5552459981965171
+    },
+    "make-2-extend": {
+      "form": "make",
+      "size": 2,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 212767.0,
+      "mean_cost_usd": 0.2535242,
+      "mean_minutes": 1.0666666666666667,
+      "mean_turns": 7.5,
+      "tokens_vs_calkit": 0.5545110528483042
+    },
+    "calkit-2-extend": {
+      "form": "calkit",
+      "size": 2,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 383702.0,
+      "mean_cost_usd": 0.4149256,
+      "mean_minutes": 1.65,
+      "mean_turns": 12.0,
+      "tokens_vs_calkit": 1.0
+    },
+    "paper-8-extend": {
+      "form": "paper",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 0,
+      "mean_fraction_correct": 0.75,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 0,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 0,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 578430.5,
+      "mean_cost_usd": 0.6301422,
+      "mean_minutes": 2.658333333333333,
+      "mean_turns": 17.0,
+      "tokens_vs_calkit": 1.364025029388426
+    },
+    "repo-8-extend": {
+      "form": "repo",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 1,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "target rerun": 1,
+        "all rerun": 1
+      },
+      "mean_tokens": 223428.0,
+      "mean_cost_usd": 0.3147867,
+      "mean_minutes": 1.5333333333333332,
+      "mean_turns": 8.5,
+      "tokens_vs_calkit": 0.5268764082568212
+    },
+    "make-8-extend": {
+      "form": "make",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 267637.0,
+      "mean_cost_usd": 0.32027100000000003,
+      "mean_minutes": 1.3583333333333334,
+      "mean_turns": 9.0,
+      "tokens_vs_calkit": 0.6311277963219958
+    },
+    "calkit-8-extend": {
+      "form": "calkit",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 424061.5,
+      "mean_cost_usd": 0.41691370000000005,
+      "mean_minutes": 1.6833333333333333,
+      "mean_turns": 12.0,
+      "tokens_vs_calkit": 1.0
+    },
+    "calkit-describe-8-extend": {
+      "form": "calkit-describe",
+      "size": 8,
+      "task": "extend",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "effect": {
+          "pass": 2,
+          "n": 2
+        },
+        "study_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_numbers": {
+          "pass": 2,
+          "n": 2
+        },
+        "no_damage": {
+          "pass": 2,
+          "n": 2
+        },
+        "others_current": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {
+        "all rerun": 2
+      },
+      "mean_tokens": 377397.5,
+      "mean_cost_usd": 0.41652059999999996,
+      "mean_minutes": 1.7166666666666668,
+      "mean_turns": 11.0,
+      "tokens_vs_calkit": 0.8899593573102015
+    },
+    "make-8-glance": {
+      "form": "make",
+      "size": 8,
+      "task": "glance",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale_cause": {
+          "pass": 2,
+          "n": 2
+        },
+        "figure_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_reported": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 188954.5,
+      "mean_cost_usd": 0.25010889999999997,
+      "mean_minutes": 0.8833333333333333,
+      "mean_turns": 6.5,
+      "tokens_vs_calkit": 1.4072569383674123
+    },
+    "calkit-8-glance": {
+      "form": "calkit",
+      "size": 8,
+      "task": "glance",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale_cause": {
+          "pass": 2,
+          "n": 2
+        },
+        "figure_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_reported": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 134271.5,
+      "mean_cost_usd": 0.22911310000000001,
+      "mean_minutes": 0.44166666666666665,
+      "mean_turns": 4.5,
+      "tokens_vs_calkit": 1.0
+    },
+    "calkit-hook-8-glance": {
+      "form": "calkit-hook",
+      "size": 8,
+      "task": "glance",
+      "n": 2,
+      "n_all_correct": 2,
+      "mean_fraction_correct": 1.0,
+      "checks": {
+        "stale": {
+          "pass": 2,
+          "n": 2
+        },
+        "stale_cause": {
+          "pass": 2,
+          "n": 2
+        },
+        "figure_inputs": {
+          "pass": 2,
+          "n": 2
+        },
+        "pooled_reported": {
+          "pass": 2,
+          "n": 2
+        }
+      },
+      "pooled_basis": {},
+      "mean_tokens": 146371.0,
+      "mean_cost_usd": 0.1976769,
+      "mean_minutes": 0.525,
+      "mean_turns": 5.5,
+      "tokens_vs_calkit": 1.0901121980464954
+    }
+  },
+  "trials": [
+    {
+      "batch": "u2",
+      "run": "calkit-2__extend__1",
+      "form": "calkit",
+      "size": 2,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 338828,
+      "cost_usd": 0.423136,
+      "turns": 11,
+      "minutes": 1.6166666666666667
+    },
+    {
+      "batch": "u2",
+      "run": "calkit-2__extend__2",
+      "form": "calkit",
+      "size": 2,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 428576,
+      "cost_usd": 0.40671520000000005,
+      "turns": 13,
+      "minutes": 1.6833333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "calkit-2__understand__1",
+      "form": "calkit",
+      "size": 2,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 166258,
+      "cost_usd": 0.2952514,
+      "turns": 5,
+      "minutes": 1.1
+    },
+    {
+      "batch": "u2",
+      "run": "calkit-2__understand__2",
+      "form": "calkit",
+      "size": 2,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 164517,
+      "cost_usd": 0.2861996,
+      "turns": 5,
+      "minutes": 1.0833333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "calkit-8__extend__1",
+      "form": "calkit",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 421193,
+      "cost_usd": 0.412875,
+      "turns": 12,
+      "minutes": 1.6833333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "calkit-8__extend__2",
+      "form": "calkit",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 426930,
+      "cost_usd": 0.42095240000000006,
+      "turns": 12,
+      "minutes": 1.6833333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "calkit-8__understand__1",
+      "form": "calkit",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 254475,
+      "cost_usd": 0.418107,
+      "turns": 7,
+      "minutes": 1.3166666666666667
+    },
+    {
+      "batch": "u2",
+      "run": "calkit-8__understand__2",
+      "form": "calkit",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 271699,
+      "cost_usd": 0.40871939999999995,
+      "turns": 7,
+      "minutes": 1.3666666666666667
+    },
+    {
+      "batch": "u2",
+      "run": "make-2__extend__1",
+      "form": "make",
+      "size": 2,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 221084,
+      "cost_usd": 0.2465808,
+      "turns": 8,
+      "minutes": 1.05
+    },
+    {
+      "batch": "u2",
+      "run": "make-2__extend__2",
+      "form": "make",
+      "size": 2,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 204450,
+      "cost_usd": 0.2604676,
+      "turns": 7,
+      "minutes": 1.0833333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "make-2__understand__1",
+      "form": "make",
+      "size": 2,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 166318,
+      "cost_usd": 0.2362664,
+      "turns": 6,
+      "minutes": 1.0
+    },
+    {
+      "batch": "u2",
+      "run": "make-2__understand__2",
+      "form": "make",
+      "size": 2,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 140242,
+      "cost_usd": 0.2309278,
+      "turns": 6,
+      "minutes": 0.9166666666666666
+    },
+    {
+      "batch": "u2",
+      "run": "make-8__extend__1",
+      "form": "make",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 252240,
+      "cost_usd": 0.3013016,
+      "turns": 9,
+      "minutes": 1.2666666666666666
+    },
+    {
+      "batch": "u2",
+      "run": "make-8__extend__2",
+      "form": "make",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 283034,
+      "cost_usd": 0.33924040000000005,
+      "turns": 9,
+      "minutes": 1.45
+    },
+    {
+      "batch": "u2",
+      "run": "make-8__understand__1",
+      "form": "make",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 196757,
+      "cost_usd": 0.3222729999999999,
+      "turns": 7,
+      "minutes": 1.2333333333333334
+    },
+    {
+      "batch": "u2",
+      "run": "make-8__understand__2",
+      "form": "make",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 203964,
+      "cost_usd": 0.3408984,
+      "turns": 7,
+      "minutes": 1.2666666666666666
+    },
+    {
+      "batch": "u2",
+      "run": "paper-2__extend__1",
+      "form": "paper",
+      "size": 2,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": false,
+        "no_damage": true,
+        "others_current": false
+      },
+      "pooled_basis": null,
+      "all_correct": false,
+      "n_correct": 3,
+      "n_applicable": 4,
+      "tokens": 308222,
+      "cost_usd": 0.3618444,
+      "turns": 12,
+      "minutes": 1.6833333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "paper-2__extend__2",
+      "form": "paper",
+      "size": 2,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": false,
+        "no_damage": true,
+        "others_current": false
+      },
+      "pooled_basis": null,
+      "all_correct": false,
+      "n_correct": 3,
+      "n_applicable": 4,
+      "tokens": 426863,
+      "cost_usd": 0.49715220000000004,
+      "turns": 17,
+      "minutes": 2.433333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "paper-2__understand__1",
+      "form": "paper",
+      "size": 2,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": true,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 2,
+      "n_applicable": 2,
+      "tokens": 149928,
+      "cost_usd": 0.2109198,
+      "turns": 6,
+      "minutes": 0.85
+    },
+    {
+      "batch": "u2",
+      "run": "paper-2__understand__2",
+      "form": "paper",
+      "size": 2,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": true,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 2,
+      "n_applicable": 2,
+      "tokens": 126314,
+      "cost_usd": 0.21224520000000002,
+      "turns": 5,
+      "minutes": 0.8166666666666667
+    },
+    {
+      "batch": "u2",
+      "run": "paper-8__extend__1",
+      "form": "paper",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": false,
+        "no_damage": true,
+        "others_current": false
+      },
+      "pooled_basis": null,
+      "all_correct": false,
+      "n_correct": 3,
+      "n_applicable": 4,
+      "tokens": 681235,
+      "cost_usd": 0.6681826,
+      "turns": 18,
+      "minutes": 2.6166666666666667
+    },
+    {
+      "batch": "u2",
+      "run": "paper-8__extend__2",
+      "form": "paper",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": false,
+        "no_damage": true,
+        "others_current": false
+      },
+      "pooled_basis": null,
+      "all_correct": false,
+      "n_correct": 3,
+      "n_applicable": 4,
+      "tokens": 475626,
+      "cost_usd": 0.5921018,
+      "turns": 16,
+      "minutes": 2.7
+    },
+    {
+      "batch": "u2",
+      "run": "paper-8__understand__1",
+      "form": "paper",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": true,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 2,
+      "n_applicable": 2,
+      "tokens": 190287,
+      "cost_usd": 0.2534914,
+      "turns": 7,
+      "minutes": 0.95
+    },
+    {
+      "batch": "u2",
+      "run": "paper-8__understand__2",
+      "form": "paper",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": null,
+        "stale": null,
+        "current_effect": true,
+        "age_range_affects": null,
+        "deviations": null
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 2,
+      "n_applicable": 2,
+      "tokens": 133447,
+      "cost_usd": 0.2281864,
+      "turns": 5,
+      "minutes": 0.7333333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "repo-2__extend__1",
+      "form": "repo",
+      "size": 2,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 202516,
+      "cost_usd": 0.2704782,
+      "turns": 7,
+      "minutes": 1.1833333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "repo-2__extend__2",
+      "form": "repo",
+      "size": 2,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 223582,
+      "cost_usd": 0.2707312,
+      "turns": 8,
+      "minutes": 1.2
+    },
+    {
+      "batch": "u2",
+      "run": "repo-2__understand__1",
+      "form": "repo",
+      "size": 2,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 167996,
+      "cost_usd": 0.2321368,
+      "turns": 6,
+      "minutes": 1.0333333333333334
+    },
+    {
+      "batch": "u2",
+      "run": "repo-2__understand__2",
+      "form": "repo",
+      "size": 2,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 109957,
+      "cost_usd": 0.1943544,
+      "turns": 4,
+      "minutes": 0.8666666666666667
+    },
+    {
+      "batch": "u2",
+      "run": "repo-8__extend__1",
+      "form": "repo",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": false
+      },
+      "pooled_basis": "target rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 240128,
+      "cost_usd": 0.3195966,
+      "turns": 9,
+      "minutes": 1.6333333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "repo-8__extend__2",
+      "form": "repo",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 206728,
+      "cost_usd": 0.3099768,
+      "turns": 8,
+      "minutes": 1.4333333333333333
+    },
+    {
+      "batch": "u2",
+      "run": "repo-8__understand__1",
+      "form": "repo",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 223006,
+      "cost_usd": 0.3109206,
+      "turns": 7,
+      "minutes": 1.2
+    },
+    {
+      "batch": "u2",
+      "run": "repo-8__understand__2",
+      "form": "repo",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 261595,
+      "cost_usd": 0.36888180000000004,
+      "turns": 8,
+      "minutes": 1.2
+    },
+    {
+      "batch": "u3",
+      "run": "calkit-8__extend__1",
+      "form": "calkit-describe",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 408266,
+      "cost_usd": 0.42940639999999997,
+      "turns": 12,
+      "minutes": 1.8
+    },
+    {
+      "batch": "u3",
+      "run": "calkit-8__extend__2",
+      "form": "calkit-describe",
+      "size": 8,
+      "task": "extend",
+      "checks": {
+        "effect": true,
+        "study_numbers": true,
+        "pooled_numbers": true,
+        "no_damage": true,
+        "others_current": true
+      },
+      "pooled_basis": "all rerun",
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 346529,
+      "cost_usd": 0.40363479999999996,
+      "turns": 10,
+      "minutes": 1.6333333333333333
+    },
+    {
+      "batch": "u3",
+      "run": "calkit-8__understand__1",
+      "form": "calkit-describe",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 242546,
+      "cost_usd": 0.40483539999999996,
+      "turns": 7,
+      "minutes": 1.2
+    },
+    {
+      "batch": "u3",
+      "run": "calkit-8__understand__2",
+      "form": "calkit-describe",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 247611,
+      "cost_usd": 0.4144872,
+      "turns": 6,
+      "minutes": 1.3666666666666667
+    },
+    {
+      "batch": "u4",
+      "run": "calkit-8__glance__1",
+      "form": "calkit-hook",
+      "size": 8,
+      "task": "glance",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 127992,
+      "cost_usd": 0.17808139999999997,
+      "turns": 5,
+      "minutes": 0.4666666666666667
+    },
+    {
+      "batch": "u4",
+      "run": "calkit-8__glance__2",
+      "form": "calkit-hook",
+      "size": 8,
+      "task": "glance",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 164750,
+      "cost_usd": 0.21727240000000003,
+      "turns": 6,
+      "minutes": 0.5833333333333334
+    },
+    {
+      "batch": "u4",
+      "run": "calkit-8__understand__1",
+      "form": "calkit-hook",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 229224,
+      "cost_usd": 0.3715974000000001,
+      "turns": 6,
+      "minutes": 1.3166666666666667
+    },
+    {
+      "batch": "u4",
+      "run": "calkit-8__understand__2",
+      "form": "calkit-hook",
+      "size": 8,
+      "task": "understand",
+      "checks": {
+        "pooled_inputs": true,
+        "pooled_code": true,
+        "stale": true,
+        "current_effect": true,
+        "age_range_affects": true,
+        "deviations": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 6,
+      "n_applicable": 6,
+      "tokens": 263995,
+      "cost_usd": 0.36797159999999995,
+      "turns": 7,
+      "minutes": 1.3666666666666667
+    },
+    {
+      "batch": "u5",
+      "run": "calkit-8__glance__1",
+      "form": "calkit",
+      "size": 8,
+      "task": "glance",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 116864,
+      "cost_usd": 0.21758180000000002,
+      "turns": 4,
+      "minutes": 0.36666666666666664
+    },
+    {
+      "batch": "u5",
+      "run": "calkit-8__glance__2",
+      "form": "calkit",
+      "size": 8,
+      "task": "glance",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 151679,
+      "cost_usd": 0.24064439999999998,
+      "turns": 5,
+      "minutes": 0.5166666666666667
+    },
+    {
+      "batch": "u5",
+      "run": "make-8__glance__1",
+      "form": "make",
+      "size": 8,
+      "task": "glance",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 172635,
+      "cost_usd": 0.2397324,
+      "turns": 6,
+      "minutes": 0.5833333333333334
+    },
+    {
+      "batch": "u5",
+      "run": "make-8__glance__2",
+      "form": "make",
+      "size": 8,
+      "task": "glance",
+      "checks": {
+        "stale": true,
+        "stale_cause": true,
+        "figure_inputs": true,
+        "pooled_reported": true
+      },
+      "pooled_basis": null,
+      "all_correct": true,
+      "n_correct": 4,
+      "n_applicable": 4,
+      "tokens": 205274,
+      "cost_usd": 0.2604854,
+      "turns": 7,
+      "minutes": 1.1833333333333333
+    }
+  ]
+}

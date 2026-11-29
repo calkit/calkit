@@ -624,7 +624,7 @@ function ProjectLayout() {
                 </Box>
                 {/* GitHub link, to the project's folder when it's in one */}
                 {project?.git_repo_url ? (
-                  <Box mr={2}>
+                  <Box mr={2} pb={0.5} alignSelf="center">
                     <Link
                       href={safeHref(
                         project.path
@@ -633,14 +633,12 @@ function ProjectLayout() {
                       )}
                       isExternal
                     >
-                      <Flex alignItems="center">
-                        <Icon as={FaGithub} pt={0.5} />
+                      <Flex alignItems="center" gap={1}>
+                        <Icon as={FaGithub} />
                         {project.path && (
-                          <Code fontSize="xs" ml={1}>
-                            {project.path}
-                          </Code>
+                          <Text fontSize="sm">{project.path}</Text>
                         )}
-                        <Icon as={ExternalLinkIcon} />
+                        <Icon as={ExternalLinkIcon} boxSize={3} />
                       </Flex>
                     </Link>
                   </Box>

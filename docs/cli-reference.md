@@ -892,6 +892,7 @@ Create a new Calkit object.
 | [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                             |
 | [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                       |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                               |
+| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                  |
 | [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                        |
 | [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX or Markdown document, printing its ID. |
 | [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                               |
@@ -1071,6 +1072,35 @@ Options:
 | Option     | Type    | Required | Default | Description |
 | ---------- | ------- | -------- | ------- | ----------- |
 | `--commit` | boolean | no       | False   |             |
+
+<a id="subcommand-new-create-subproject"></a>
+
+#### `calkit new|create subproject`
+
+Create a subproject in a folder of this project.
+
+A subproject's pipeline runs and is checked with this project's, and it shares this project's Git repo and DVC storage. A folder that already holds a project is made a subproject, keeping its calkit.yaml.
+
+Usage:
+
+```text
+calkit new|create subproject [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                 |
+| -------- | ---- | -------- | ------- | ------------------------------------------- |
+| `path`   | str  | yes      |         | Folder for the subproject, in this project. |
+
+Options:
+
+| Option                | Type    | Required | Default | Description                                             |
+| --------------------- | ------- | -------- | ------- | ------------------------------------------------------- |
+| `--name`, `-n`        | str     | no       |         | Name, unique in this project; defaults to the folder's. |
+| `--title`, `-t`       | str     | no       |         | Title; defaults to the folder's name.                   |
+| `--description`, `-d` | str     | no       |         | Description.                                            |
+| `--no-commit`         | boolean | no       | False   | Do not commit the changes.                              |
 
 <a id="subcommand-new-create-ref-value"></a>
 

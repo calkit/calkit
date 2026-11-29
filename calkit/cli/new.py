@@ -992,6 +992,101 @@ def new_question(
         repo.git.commit(["-m", "Add question"])
 
 
+@new_app.command(name="subproject")
+def new_subproject(
+    path: Annotated[
+        str,
+        typer.Argument(help="Folder for the subproject, in this project."),
+    ],
+    name: Annotated[
+        str | None,
+        typer.Option(
+            "--name",
+            "-n",
+            help="Name, unique in this project; defaults to the folder's.",
+        ),
+    ] = None,
+    title: Annotated[
+        str | None,
+        typer.Option(
+            "--title", "-t", help="Title; defaults to the folder's name."
+        ),
+    ] = None,
+    description: Annotated[
+        str | None,
+        typer.Option("--description", "-d", help="Description."),
+    ] = None,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit the changes.")
+    ] = False,
+) -> None:
+    """Create a subproject in a folder of this project.
+
+    A subproject's pipeline runs and is checked with this project's, and it
+    shares this project's Git repo and DVC storage. A folder that already
+    holds a project is made a subproject, keeping its calkit.yaml.
+    """
+    import posixpath
+
+    import calkit.schema
+
+    if not os.path.isfile("calkit.yaml"):
+        raise_error(
+            "No calkit.yaml here; run this from the folder of the project "
+            "the subproject belongs to"
+        )
+    path = posixpath.normpath(path.replace("\\", "/"))
+    if posixpath.isabs(path) or path in (".", "..") or path.startswith("../"):
+        raise_error(f"'{path}' isn't a folder in this project")
+    ck_info = calkit.load_calkit_info()
+    subprojects = ck_info.get("subprojects") or []
+    listed = [
+        posixpath.normpath(s["path"] if isinstance(s, dict) else str(s))
+        for s in subprojects
+    ]
+    if path in listed:
+        raise_error(f"'{path}' is already a subproject")
+    # A folder that already holds a project keeps what its calkit.yaml says,
+    # apart from what's given here
+    sub_ck_fpath = os.path.join(path, "calkit.yaml")
+    exists = os.path.isfile(sub_ck_fpath)
+    if exists:
+        sub_info = calkit.load_calkit_info(wdir=path)
+        typer.echo(f"Making the project in '{path}' a subproject")
+    else:
+        folder = posixpath.basename(path)
+        sub_info = {
+            "name": calkit.to_kebab_case(folder),
+            "title": folder.replace("-", " ").replace("_", " ").capitalize(),
+        }
+        os.makedirs(path, exist_ok=True)
+        typer.echo(f"Creating subproject in '{path}'")
+    for key, value in [
+        ("name", name),
+        ("title", title),
+        ("description", description),
+    ]:
+        if value is not None:
+            sub_info[key] = value
+    if not exists or name or title or description is not None:
+        with open(sub_ck_fpath, "w") as f:
+            ryaml.dump(sub_info, f)
+        calkit.schema.ensure_modeline(sub_ck_fpath)
+    entry = {"path": path}
+    if description is not None:
+        entry["description"] = description
+    subprojects.append(entry)
+    ck_info["subprojects"] = subprojects
+    with open("calkit.yaml", "w") as f:
+        ryaml.dump(ck_info, f)
+    if not no_commit:
+        repo = calkit.git.get_repo()
+        repo.git.add(["calkit.yaml", sub_ck_fpath])
+        repo.git.commit(
+            ["-m", f"Add subproject {path}", "--", "calkit.yaml", sub_ck_fpath]
+        )
+
+
 @new_app.command(name="ref-value")
 def new_ref_value(
     key: Annotated[str, typer.Argument(help="Citation key of the reference.")],

@@ -49,6 +49,6 @@ and each stage's environment, script, last run, and inputs,
 with links to them on GitHub.
 Each value shown with `ckvalue` is underlined;
 selecting it shows the same for the value.
-Edit `scripts/simulate.jl` and render the report with
-`calkit quarto render report.qmd`, without running the
+Edit `scripts/simulate.jl` and render only the report with
+`calkit run -s -f report`, without running the rest of the
 pipeline, to see them say they're out of date while collapsed.

@@ -106,8 +106,8 @@ stages:
     outs:
     - path: report.html
       hash: md5
-      md5: 6529a61e623a3c292bc7c3f59b64e065
-      size: 4270429
+      md5: 7ffb393887832656a3c0f587f1477bfc
+      size: 4274063
   energy:
     cmd: calkit xenv -n quarto --no-check -- python scripts/energy.py
     deps:

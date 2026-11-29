@@ -60,17 +60,12 @@ that look like results but have nothing recorded behind them.
 
 <!-- TODO: needs human review -->
 
-Each tool has its own commands, e.g.:
-
-```sh
-calkit latex build paper/main.tex
-calkit quarto render report.qmd
-calkit office word-to-pdf letter.docx
-calkit export pptx slides.pptx -o slides.pdf
-```
-
-A LaTeX or Quarto document a pipeline stage builds is built as that stage
-does, in its environment and with its options, unless an environment is
-given.
-See the [CLI reference](../cli-reference.md) for each tool's commands and
-their options.
+A document is built by the pipeline stage for it, with `calkit run`,
+in the stage's environment and with its options,
+so it's built again whenever what it shows changes.
+To build only one, e.g., `report`, run `calkit run report`.
+A LaTeX document can also be built on its own with `calkit latex build`,
+which builds it as its stage does unless an environment is given,
+and Word documents and PowerPoint decks with `calkit office word-to-pdf`
+and `calkit export pptx`.
+See the [CLI reference](../cli-reference.md) for their options.

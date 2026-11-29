@@ -1,0 +1,89 @@
+# Design notes: the CLI
+
+<!-- prettier-ignore -->
+!!! note
+    This document was written by Anthropic's Claude Code.
+
+<!-- TODO: needs human review -->
+
+Why the CLI is shaped the way it is.
+Not user-facing.
+
+## Keep it flat
+
+A command for a tool or a job goes at the top level, e.g., `calkit latex`,
+not under a grouping level, e.g., `calkit doc latex`.
+A level is only worth adding if it helps people understand or find things.
+The tool's name is what someone guesses first.
+A `calkit doc` group, with commands that picked the tool from a document's
+path and the tools' groups nested under it, was added in #2210 and removed
+in #2201 for that reason.
+The docs nav can group pages without moving their files,
+and without the CLI following it.
+
+## People build documents with the pipeline
+
+A document is built by its pipeline stage with `calkit run`,
+so commands for a tool are only worth having for what people do with it
+directly.
+`calkit latex` has those, e.g., `diff`, `to-docx`, `merge-docx`,
+`comments`, and `from-json`, so it's visible.
+
+## Commands stages run
+
+`calkit latex build` and `calkit quarto render` are what LaTeX and Quarto
+stages compile to, rather than the tools themselves run with
+`calkit xenv`, because some of Calkit's work has to happen after the stages
+before them in the same `calkit run`, and before the tool runs:
+
+- checking the values a document shows against the results files just
+  written
+- writing values a tool can't read itself, e.g., LaTeX's
+  `_calkit/values.tex`
+- copying the files a LaTeX document includes into `_calkit/`
+- writing what Quarto's provenance views show, e.g., the files' hashes and
+  when each stage last ran
+
+When the pipeline compiles is too early for those, since the stages they
+depend on haven't run yet.
+
+Quarto and MyST read the files a document shows where they are, by paths
+relative to the document, so unlike LaTeX, nothing's copied.
+MyST copies them into what it builds, even from above its project's
+folder.
+Quarto doesn't for a website project: one in a subfolder showing a file
+above it links to where the file isn't, without a warning.
+That would take copying them into the Quarto project, as for LaTeX.
+
+What doesn't depend on another stage's outputs is done when the pipeline
+compiles instead, if it's cheap, since that runs before every
+`calkit status` and `calkit run`, e.g., writing `calkit.sty` or the Quarto
+extension.
+
+That work doesn't belong in `calkit xenv`, which runs a command in an
+environment: it would take something like a `--before` option.
+Nor can it be a separate command before the tool, e.g.,
+`calkit prepare report && quarto render report.qmd`,
+since a stage sent to a job scheduler or another machine wraps only the
+first command.
+
+## Hidden commands
+
+`calkit quarto` is hidden at the top level, since it's what stages run,
+not something for people to use,
+so nobody comes to depend on it as an API.
+Hidden at the top level, rather than under a hidden `calkit internal`
+group, it keeps its name without another level, and nothing else will want
+that name.
+
+## Compiled commands don't change
+
+The commands a stage compiles to are written into `dvc.yaml`, which is
+kept in Git, so changing one reruns the stage everywhere, and collaborators
+on different versions of Calkit would keep changing it back and forth.
+A command a stage runs keeps its name, and one renamed for people keeps
+the old name as a hidden alias.
+Keeping a stage's command the same also lets what it does change without
+touching `dvc.yaml`.
+`calkit/tests/pipeline/test_core.py::test_to_dvc_calkit_commands_exist`
+checks every command stages compile to still exists.

@@ -2599,6 +2599,17 @@ def push(
             has_data = False
         if has_data and not offer_dvc_remote():
             selected.discard("dvc")
+    # The hub has to exist before its storage can take the data
+    if selected & {"git", "dvc"} and not _ensure_on_declared_hub():
+        try:
+            on_hub_storage = any(
+                calkit.dvc.detect_calkit_remote_type(name, url) is not None
+                for name, url in calkit.dvc.get_remotes().items()
+            )
+        except Exception:
+            on_hub_storage = False
+        if on_hub_storage:
+            selected.discard("dvc")
     if "dvc" in selected:
         remotes = dvc_remotes or calkit.dvc.get_remotes()
         if not no_check_auth:
@@ -2792,6 +2803,93 @@ def _offer_to_connect() -> bool:
         warn(skipping)
         return False
     update_hub()
+    return True
+
+
+def _ensure_on_declared_hub() -> bool:
+    """Put a project that names a hub in ``calkit.yaml`` on it, if missing.
+
+    Naming the hub is the consent, so a project that was never there is
+    created without asking. One that stores data on the hub but is gone
+    was likely deleted on purpose, so recreating it is asked first. False
+    if the project should be on its hub but isn't, so the hub's storage
+    can't be pushed to.
+    """
+    import calkit.hub
+    from calkit.cli.update import update_hub
+    from calkit.core import is_tty
+
+    def say_yes(question: str) -> bool:
+        answer = typer.prompt(question, default="y", show_default=False)
+        return answer.strip().lower() in ("", "y", "yes")
+
+    try:
+        declared = calkit.load_calkit_info().get("hub")
+        project = calkit.detect_project_name()
+    except Exception:
+        return True
+    if not declared or not isinstance(declared, str):
+        return True
+    hub_url = calkit.hub.get_hub_url()
+    # Logged out is asked about once, then the lookup is tried again
+    for attempt in range(2):
+        try:
+            calkit.hub.get(
+                f"/projects/{project}", allow_login=False, max_retries=0
+            )
+            return True
+        except Exception as e:
+            status_code = getattr(
+                getattr(e, "response", None), "status_code", 0
+            )
+            if status_code == 404:
+                break
+            # No token raises ValueError; a rejected one, 401 or 403
+            if not isinstance(e, ValueError) and status_code not in (
+                401,
+                403,
+            ):
+                warn(f"Failed to reach {hub_url}: {e}")
+                return False
+            not_logged_in = f"Not logged in to {hub_url}"
+            if (
+                attempt
+                or not is_tty()
+                or not calkit.hub.is_interactive_login_allowed()
+            ):
+                warn(f"{not_logged_in}; run 'calkit hub login'")
+                return False
+            typer.echo(not_logged_in)
+            if not say_yes("Log in now? [Y/n]"):
+                warn(f"{not_logged_in}; run 'calkit hub login'")
+                return False
+            try:
+                calkit.hub.run_device_flow()
+            except Exception as e:
+                warn(f"Failed to log in to {hub_url}: {e}")
+                return False
+    # Data on the hub's storage means it was there before
+    try:
+        was_there = any(
+            calkit.dvc.detect_calkit_remote_type(name, url) is not None
+            for name, url in calkit.dvc.get_remotes().items()
+        )
+    except Exception:
+        was_there = False
+    if was_there:
+        typer.echo(f"{project} isn't on {hub_url}; it may have been deleted")
+        not_recreating = (
+            "Not recreating it; run 'calkit update hub' to recreate it, or "
+            "remove 'hub' from calkit.yaml to disconnect"
+        )
+        if not is_tty() or not say_yes("Recreate it? [Y/n]"):
+            warn(not_recreating)
+            return False
+    try:
+        update_hub(hub=declared)
+    except typer.Exit:
+        warn(f"Failed to put {project} on {hub_url}")
+        return False
     return True
 
 

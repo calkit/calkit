@@ -4210,6 +4210,99 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
     assert sent[-1]["targets"] == ["dvc", "docker", "git"]
 
 
+def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
+    import requests
+    import typer
+
+    import calkit.cli.main.core as cli_core
+    import calkit.cli.update
+    import calkit.core
+
+    def http_error(status_code: int) -> requests.HTTPError:
+        response = requests.Response()
+        response.status_code = status_code
+        return requests.HTTPError(response=response)
+
+    lookups: list[Exception | None] = []
+    connected: list[str] = []
+    answers: list[str] = []
+    logins: list[bool] = []
+
+    def get(path, **kw):
+        error = lookups.pop(0)
+        if error is not None:
+            raise error
+        return {}
+
+    monkeypatch.setattr(calkit.hub, "get", get)
+    monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "http://hub")
+    monkeypatch.setattr(
+        calkit.hub, "is_interactive_login_allowed", lambda: True
+    )
+    monkeypatch.setattr(
+        calkit.hub, "run_device_flow", lambda: logins.append(True)
+    )
+    monkeypatch.setattr(calkit, "detect_project_name", lambda: "o/p")
+    monkeypatch.setattr(
+        calkit.cli.update, "update_hub", lambda hub: connected.append(hub)
+    )
+    monkeypatch.setattr(typer, "prompt", lambda *a, **kw: answers.pop(0))
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
+    monkeypatch.setattr(
+        calkit.dvc,
+        "detect_calkit_remote_type",
+        lambda name, url: "ck" if url.startswith("ck://") else None,
+    )
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    # Naming no hub asks nothing of any hub
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: {})
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == []
+    # Already on the hub it names, there's nothing to do
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: {"hub": "hub"})
+    lookups[:] = [None]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == []
+    # Never on it, it's created without asking, even with no terminal
+    lookups[:] = [http_error(404)]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == ["hub"]
+    # Gone from the hub whose storage it uses, it was likely deleted, so
+    # it's only recreated when someone says to
+    connected.clear()
+    monkeypatch.setattr(
+        calkit.dvc, "get_remotes", lambda: {"calkit": "ck://o/p"}
+    )
+    lookups[:] = [http_error(404)]
+    assert not cli_core._ensure_on_declared_hub()
+    assert connected == []
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    lookups[:] = [http_error(404)]
+    answers[:] = ["n"]
+    assert not cli_core._ensure_on_declared_hub()
+    assert connected == []
+    lookups[:] = [http_error(404)]
+    answers[:] = ["y"]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == ["hub"]
+    # Logged out, logging in is offered, then the lookup tried again
+    connected.clear()
+    lookups[:] = [ValueError("No token found"), None]
+    answers[:] = [""]
+    assert cli_core._ensure_on_declared_hub()
+    assert logins == [True]
+    assert connected == []
+    # Without a terminal, it says how to log in instead
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    lookups[:] = [http_error(401)]
+    assert not cli_core._ensure_on_declared_hub()
+    assert logins == [True]
+    # A hub that can't be reached isn't taken to be missing the project
+    lookups[:] = [http_error(500)]
+    assert not cli_core._ensure_on_declared_hub()
+    assert connected == []
+
+
 def test_save_offers_hub_before_committing(
     tmp_dir, tmp_path_factory, monkeypatch
 ):

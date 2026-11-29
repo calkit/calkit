@@ -14,6 +14,19 @@ interface over Git (source control) and DVC (data versioning), and adds
 environment management and pipeline orchestration on top. The central artifact
 is `calkit.yaml`, the project's metadata database.
 
+## Getting oriented
+
+<!-- TODO: needs human review -->
+
+To understand a project, or before changing one, run
+`calkit describe project` rather than reading `calkit.yaml` or the code.
+It shows each question's answer and what backs it, which stages are out of
+date and why, and the figures and documents.
+Read code only where the task needs it, starting from the stages it names.
+`calkit status` and `calkit check questions` are deterministic:
+what they call current is current,
+so don't rerun stages or reread code to confirm it.
+
 ## The `calkit.yaml` file
 
 `calkit.yaml` lives at the repo root and contains:
@@ -236,6 +249,7 @@ stages:
 | ------------------------------- | ------------------------------------------------------ |
 | `calkit run`                    | Run the pipeline (skips unchanged stages)              |
 | `calkit run --force`            | Force re-run all stages                                |
+| `calkit describe project`       | Questions, answers, evidence, and what's out of date   |
 | `calkit status`                 | Show which stages are stale                            |
 | `calkit xr <file>`              | Auto-detect stage type, env, I/O, add to pipeline      |
 | `calkit xenv -n <env> -- <cmd>` | Run a command in a named environment                   |

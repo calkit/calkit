@@ -5479,7 +5479,7 @@ def test_post_project_in_repo_subfolder(
     # The repo's calkit.yaml files, by folder; the root lists one subproject
     ck_files = {
         "": "name: root\nsubprojects:\n  - path: paper\n",
-        "paper/": "name: paper\n",
+        "paper/": "name: paper\ntitle: The paper\ndescription: What we found\n",
         "examples/demo/": "name: demo\n",
     }
 
@@ -5536,12 +5536,18 @@ def test_post_project_in_repo_subfolder(
     resp = post("paper", "paper/")
     assert resp.status_code == 200, resp.text
     assert resp.json()["path"] == "paper"
+    # Called what its calkit.yaml says, over the form's guess, and without a
+    # description of its own, the repo's
+    assert resp.json()["title"] == "The paper"
+    assert resp.json()["description"] == "What we found"
     resp = post("root", None)
     assert resp.status_code == 200, resp.text
     assert resp.json()["path"] is None
     resp = post("demo", "./examples/demo")
     assert resp.status_code == 200, resp.text
     assert resp.json()["path"] == "examples/demo"
+    assert resp.json()["title"] == "Project demo"
+    assert resp.json()["description"] == "A repo of projects"
     # But only one per folder
     for name, path in [("root-again", "."), ("demo-again", "examples/demo")]:
         resp = post(name, path)
@@ -5621,7 +5627,7 @@ def test_post_project_in_repo_subfolder(
         for s in root["subprojects"]
     ] == [
         ("notes", "Notes", f"{gh_name}/root~notes", True, "notes"),
-        ("paper", "Project paper", f"{gh_name}/paper", False, "paper"),
+        ("paper", "The paper", f"{gh_name}/paper", False, "paper"),
     ]
     notes = get_extended("root~notes")
     assert (notes["superproject"], notes["repo_project"]) == (

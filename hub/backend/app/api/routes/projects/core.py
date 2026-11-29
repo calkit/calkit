@@ -1397,6 +1397,32 @@ def post_project(
                 )
         # Make public visibility match that on GitHub
         project_in.is_public = not repo.get("private", True)
+        # The project's calkit.yaml is the source of truth for what it's
+        # called, over the form, which only guesses from the repo
+        ck_yaml_path = (
+            f"{project_in.path}/calkit.yaml"
+            if project_in.path
+            else "calkit.yaml"
+        )
+        try:
+            ck_resp = requests.get(
+                f"{repo_api_url}/contents/{ck_yaml_path}",
+                headers={**headers, "Accept": "application/vnd.github.raw"},
+                timeout=15,
+            )
+            ck_info = (
+                load_yaml_fast(ck_resp.text)
+                if ck_resp.status_code == 200
+                else None
+            )
+        except Exception as e:
+            logger.info(f"Can't read {ck_yaml_path} from GitHub: {e}")
+            ck_info = None
+        if isinstance(ck_info, dict):
+            if isinstance(ck_info.get("title"), str) and ck_info["title"]:
+                project_in.title = ck_info["title"]
+            if isinstance(ck_info.get("description"), str):
+                project_in.description = ck_info["description"] or None
         if not project_in.description:
             project_in.description = repo.get("description", None)
         project = Project.model_validate(

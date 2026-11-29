@@ -187,6 +187,36 @@ and easy to understand and use:
   People work with only the context they need,
   and the connections carry the rest.
 
+<!-- TODO: needs human review -->
+
+## The project is the source of truth
+
+People stay in control of their projects in their own repos.
+A change is applied by committing it to the project and pushing,
+not by editing a record on the Calkit Hub.
+The hub's database is an index:
+when a project is pushed,
+the hub reads what it declares,
+e.g., its questions, datasets, publications, and subprojects,
+so they can be searched across projects.
+Nobody edits the index directly,
+and it never holds the only copy.
+
+This can make some things slower,
+e.g., a new subproject shows up on the hub once its superproject is
+pushed,
+but it keeps control distributed.
+Centralizing scientific research in one service is a risk,
+whether that's the Calkit Hub,
+or GitHub, which already hosts much of it.
+
+The hub does connect what a project can't define and share,
+e.g., people, their accounts on external services,
+and the credentials the hub uses on their behalf.
+So collaborators stay on the hub,
+while comments and issues still kept there or on GitHub are moving into
+projects (#2223).
+
 ## Integration by default
 
 People do the best they can with the tools they have.

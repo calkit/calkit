@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 # A MyST plugin, written beside myst.yml, which lists it under
 # project.plugins, in the folder Calkit writes Quarto's extension to
-PLUGIN_PATH = "_extensions/calkit/myst.mjs"
+PLUGIN_PATH = "calkit.mjs"
 # What myst.yml lists to load the plugin
 PLUGIN_CONFIG = f"project:\n  plugins:\n    - {PLUGIN_PATH}\n"
 # A role showing a value, e.g., {ckvalue}`results/fit.json slope .2f`
@@ -1170,7 +1170,7 @@ details.ck-provenance[open] > .details-body {
   font-size: 0.9rem;
 }
 """
-PLUGIN_CSS_PATH = "_extensions/calkit/myst.css"
+PLUGIN_CSS_PATH = "calkit.css"
 
 
 def write_plugin(myst_dir: str, wdir: str | None = None) -> None:

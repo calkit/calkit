@@ -362,6 +362,53 @@ def _token_is_expiring(token: str) -> bool:
     return time.time() >= exp - _REFRESH_BUFFER_SECONDS
 
 
+def get_project_name(wdir: str | None = None) -> str:
+    """Return the project's owner and name on its hub, e.g., 'owner/name'.
+
+    A subproject is on the hub under its superproject, named, e.g.,
+    'parent~sub', rather than by the name in its own calkit.yaml.
+    """
+    import posixpath
+    from pathlib import Path
+
+    import calkit
+
+    def get_own_name(project_dir: str) -> str:
+        info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
+        name = info.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip().lower()
+        return os.path.basename(project_dir).lower()
+
+    project_dir = os.path.realpath(wdir or ".")
+    own_names: list[str] = []
+    while True:
+        # The nearest project above, which only nests this one if it lists
+        # it as a subproject
+        parent = os.path.dirname(project_dir)
+        while parent != os.path.dirname(parent) and not os.path.isfile(
+            os.path.join(parent, "calkit.yaml")
+        ):
+            parent = os.path.dirname(parent)
+        if not os.path.isfile(os.path.join(parent, "calkit.yaml")):
+            break
+        superproject_info = calkit.load_calkit_info(
+            wdir=parent, read_only=True
+        )
+        listed = {
+            posixpath.normpath(
+                s.get("path", "") if isinstance(s, dict) else str(s)
+            )
+            for s in superproject_info.get("subprojects") or []
+        }
+        if Path(project_dir).relative_to(parent).as_posix() not in listed:
+            break
+        own_names.insert(0, get_own_name(project_dir))
+        project_dir = parent
+    top = calkit.detect_project_name(wdir=project_dir)
+    return "~".join([top, *own_names])
+
+
 def get_token() -> str:
     """Return a valid bearer token.
 

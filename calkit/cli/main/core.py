@@ -2834,10 +2834,11 @@ def _ensure_on_declared_hub() -> bool:
     try:
         ck_info = calkit.load_calkit_info()
         declared = ck_info.get("hub")
-        project = calkit.detect_project_name()
+        project = calkit.hub.get_project_name()
     except Exception:
         return True
-    if not declared or not isinstance(declared, str):
+    # A subproject goes on the hub when its superproject is pushed
+    if not declared or not isinstance(declared, str) or "~" in project:
         return True
     hub_url = calkit.hub.get_hub_url()
     # Logged out is asked about once, then the lookup is tried again
@@ -2972,7 +2973,7 @@ def _tell_hub_we_pushed(targets: list[str], git_args: list[str]) -> None:
     if not _is_connected_to_a_hub():
         return
     try:
-        project = calkit.detect_project_name()
+        project = calkit.hub.get_project_name()
     except Exception:
         return
     # What was pushed and where. The hub reads the repo itself to find the

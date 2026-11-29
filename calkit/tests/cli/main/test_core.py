@@ -4149,7 +4149,7 @@ def test_push_only_reports_to_a_connected_hub(monkeypatch, tmp_dir):
     monkeypatch.setattr(
         calkit.hub, "post", lambda path, **kw: posted.append(path)
     )
-    monkeypatch.setattr(calkit, "detect_project_name", lambda: "o/p")
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
     monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
 
     # A project that names no hub and stores nothing on one is not connected,
@@ -4196,7 +4196,7 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
     monkeypatch.setattr(
         calkit.hub, "post", lambda path, **kw: sent.append(kw["json"])
     )
-    monkeypatch.setattr(calkit, "detect_project_name", lambda: "o/p")
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
     monkeypatch.setattr(
         calkit, "load_calkit_info", lambda: {"hub": "https://calkit.io"}
     )
@@ -4245,7 +4245,7 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     monkeypatch.setattr(
         calkit.hub, "run_device_flow", lambda: logins.append(True)
     )
-    monkeypatch.setattr(calkit, "detect_project_name", lambda: "o/p")
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
     monkeypatch.setattr(
         calkit.cli.update, "update_hub", lambda hub: connected.append(hub)
     )
@@ -4261,6 +4261,13 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     monkeypatch.setattr(calkit, "load_calkit_info", lambda: {})
     assert cli_core._ensure_on_declared_hub()
     assert connected == []
+    # A subproject goes on the hub with its superproject, so nothing's
+    # looked up or created for it
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: {"hub": "hub"})
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p~sub")
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == []
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
     # Already on the hub it names, there's nothing to do
     monkeypatch.setattr(calkit, "load_calkit_info", lambda: {"hub": "hub"})
     lookups[:] = [None]

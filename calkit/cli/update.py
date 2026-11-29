@@ -2547,6 +2547,16 @@ def update_hub(
     from calkit.dvc import configure_remote, set_remote_auth
 
     ck_info = calkit.load_calkit_info()
+    # A subproject is on the hub as part of its superproject
+    try:
+        hub_name = calkit.hub.get_project_name()
+    except Exception:
+        hub_name = ""
+    if "~" in hub_name:
+        raise_error(
+            "This is a subproject, so it's on the hub with its superproject; "
+            "connect that one instead"
+        )
     # Connecting a project that is already connected is nothing to do, so
     # running this a second time costs no requests and changes no files.
     # Naming a hub is how someone asks to move, which is a real change.

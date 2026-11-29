@@ -1793,3 +1793,12 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
     result = runner.invoke(update_app, ["hub", "https://hub.test"])
     assert result.exit_code != 0
     assert "is another project" in result.output
+    # Listed as a subproject of the repo's root, it's on the hub with that
+    taken.clear()
+    with open(os.path.join(top, "calkit.yaml"), "a") as f:
+        f.write("subprojects:\n  - path: examples/demo\n")
+    n_posted = len(posted)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "subproject" in result.output
+    assert len(posted) == n_posted

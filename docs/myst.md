@@ -169,13 +169,12 @@ from three stages in Python.
 <!-- TODO: needs human review -->
 
 The directives and roles come from a MyST plugin Calkit writes beside
-`myst.yml`, as `calkit.mjs`, a single file, as MyST's own examples keep
-their plugins, which `myst.yml` lists:
+`myst.yml`, in `_plugins/calkit.mjs`, which `myst.yml` lists:
 
 ```yaml
 project:
   plugins:
-    - calkit.mjs
+    - _plugins/calkit.mjs
 ```
 
 The build fails if it's not listed, saying so.
@@ -184,14 +183,14 @@ since without it MyST builds the site anyway,
 without what the directives and roles show.
 It isn't an input of the build stage,
 since Calkit writes it when the pipeline compiles and when it builds.
-Calkit also writes `calkit.css`, which makes
+Calkit also writes `_plugins/calkit.css`, which makes
 book-theme show each collapsed section as a small, muted line, as in
 Quarto, keeping what's wrong in a warning color, if `myst.yml` lists it:
 
 ```yaml
 site:
   options:
-    style: calkit.css
+    style: _plugins/calkit.css
 ```
 
 Each time it builds, it works out where everything came from,

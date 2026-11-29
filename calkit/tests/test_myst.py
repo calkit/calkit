@@ -195,10 +195,10 @@ def test_directives(tmp_path: Path) -> None:
         (None, False),
         ("version: 1\nproject:\n  title: T\n", False),
         ("project:\n  plugins:\n    - other.mjs\n", False),
-        ("project:\n  plugins:\n    - ./calkit.mjs\n", True),
+        ("project:\n  plugins:\n    - ./_plugins/calkit.mjs\n", True),
         (
             "project:\n  plugins:\n    - type: javascript\n"
-            "      path: calkit.mjs\n",
+            "      path: _plugins/calkit.mjs\n",
             True,
         ),
     ]:

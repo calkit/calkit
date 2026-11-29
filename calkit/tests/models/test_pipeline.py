@@ -795,7 +795,7 @@ def test_myststage(tmp_path):
         assert ("site/page.md" in deps or "page.md" in deps) == (
             "index.md" not in stage["target_path"]
         )
-    assert (site / "calkit.mjs").is_file()
+    assert (site / "_plugins" / "calkit.mjs").is_file()
     # What it builds can be kept in Git instead
     s.output_storage = "git"
     assert s.dvc_outs == [{"_build/site": {"cache": False}}]

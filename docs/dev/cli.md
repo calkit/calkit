@@ -87,9 +87,11 @@ adapter putting an API of its own in front of each.
   `calkit myst build`, the command the tool chose for its own API, with
   Calkit's work done first, and passes the tool's arguments through.
 - Files go where the tool's docs put them: Quarto's extension in
-  `_extensions/calkit/`, as Quarto extensions are, and the MyST plugin as
-  one file, `calkit.mjs`, beside `myst.yml`, as MyST's examples keep
-  theirs, since MyST has no folder for plugins.
+  `_extensions/calkit/`, as Quarto extensions are, and the MyST plugin in
+  `_plugins/calkit.mjs` beside `myst.yml`. MyST has no folder for
+  plugins, but projects keep theirs as single files in `plugins/`,
+  `_plugins/`, or `src/`, or beside `myst.yml`, and `_plugins/` keeps it
+  apart from content, as `_build/` is.
   MyST can also load a plugin from a URL, e.g., one attached to a GitHub
   release, but the plugin has to match what the installed Calkit records,
   which a URL pinned to a release wouldn't after an upgrade, and building

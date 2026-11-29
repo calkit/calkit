@@ -3,8 +3,8 @@ project:
   title: Exponential decay
   # Shows figures, tables, and values with where they came from
   plugins:
-    - calkit.mjs
+    - _plugins/calkit.mjs
 site:
   template: book-theme
   options:
-    style: calkit.css
+    style: _plugins/calkit.css

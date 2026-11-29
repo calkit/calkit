@@ -176,7 +176,7 @@ def test_build(tmp_path: Path) -> None:
     assert res.returncode != 0
     assert calkit.myst.PLUGIN_CONFIG in res.stdout + res.stderr
     (tmp_path / "site" / "myst.yml").write_text(
-        config + "  plugins:\n    - calkit.mjs\n"
+        config + "  plugins:\n    - _plugins/calkit.mjs\n"
     )
     # What it shows, values included, has to be among the stage's inputs,
     # so it rebuilds

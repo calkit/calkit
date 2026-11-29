@@ -29,8 +29,8 @@ and `pdf` builds `paper/paper.pdf` with Typst,
 as the export in `paper/index.md`'s front matter says.
 Building works out where each figure, table, and value came from,
 and writes the MyST plugin that shows them,
-`paper/calkit.mjs`, kept in Git,
-which `paper/myst.yml` lists along with its stylesheet, `paper/calkit.css`.
+`paper/_plugins/calkit.mjs`, kept in Git,
+which `paper/myst.yml` lists along with its stylesheet.
 To preview the site as you edit it, start MyST's preview server in
 `paper/`, in the project's environment:
 

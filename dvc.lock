@@ -199,10 +199,18 @@ stages:
       md5: b2d28555a90965646645402d6964aa46.dir
       size: 2832
       nfiles: 2
-    - path: .calkit/local/calkit-yaml/one-pager_pdf-4be1d05e.json
+    - path: .calkit/local/file-parts/calkit.yaml/hub.json
       hash: md5
-      md5: cc7a3def651ea7247c097a01adacf4a4
-      size: 523
+      md5: 33424427f4b5d03f505be5d5fd31ab58
+      size: 20
+    - path: .calkit/local/file-parts/calkit.yaml/name.json
+      hash: md5
+      md5: 15d55694ea7c741189bcf6160fc12433
+      size: 9
+    - path: .calkit/local/file-parts/calkit.yaml/owner.json
+      hash: md5
+      md5: 15d55694ea7c741189bcf6160fc12433
+      size: 9
     - path: docs/img/2027-budget.png
       hash: md5
       md5: 82bcb90f669de1dab0f793ed24682a25

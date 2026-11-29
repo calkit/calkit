@@ -162,7 +162,9 @@ stages:
     deps:
       - docs/one-pager/main.md
       - docs/one-pager/one-pager.lua
-      - .calkit/local/calkit-yaml/one-pager_pdf-4be1d05e.json
+      - .calkit/local/file-parts/calkit.yaml/owner.json
+      - .calkit/local/file-parts/calkit.yaml/name.json
+      - .calkit/local/file-parts/calkit.yaml/hub.json
       - results/traction.json
       - results/2027-budget.json
       - docs/img/pipeline.png

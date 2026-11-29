@@ -321,27 +321,6 @@ function ProjectView() {
           )}
         </Box>
         <Box width={"35%"}>
-          {/* Subprojects, each to its own page, which for one nested here is
-              under this one's URL */}
-          {projectRequest.data?.subprojects?.length ? (
-            <Box py={4} px={6} mb={4} borderRadius="lg" bg={secBgColor}>
-              <Heading size="md" mb={2}>
-                Subprojects
-              </Heading>
-              {projectRequest.data.subprojects.map((sub) => (
-                <Box key={sub.project} py={1}>
-                  <Link as={RouterLink} to={`/${sub.project}`}>
-                    {sub.title}
-                  </Link>
-                  {sub.description && sub.description.length <= 120 ? (
-                    <Text fontSize="sm" color="gray.500" noOfLines={2}>
-                      {sub.description}
-                    </Text>
-                  ) : null}
-                </Box>
-              ))}
-            </Box>
-          ) : null}
           {/* Questions  */}
           <Box py={4} px={6} mb={4} borderRadius="lg" bg={secBgColor}>
             <Flex>

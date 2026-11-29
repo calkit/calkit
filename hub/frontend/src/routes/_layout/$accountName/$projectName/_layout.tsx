@@ -1,8 +1,13 @@
-import { ExternalLinkIcon } from "@chakra-ui/icons"
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  ExternalLinkIcon,
+} from "@chakra-ui/icons"
 import {
   Badge,
   Box,
   Code,
+  Collapse,
   Container,
   Drawer,
   DrawerBody,
@@ -510,6 +515,7 @@ function ProjectLayout() {
   }
   const projectStatusModal = useDisclosure()
   const projectPublicModal = useDisclosure()
+  const subprojectsList = useDisclosure()
 
   return (
     <>
@@ -635,6 +641,31 @@ function ProjectLayout() {
                     ""
                   )}
                 </Box>
+                {/* Subprojects, listed below the description when opened */}
+                {project?.subprojects?.length ? (
+                  <Box mr={2} display="flex" alignItems="center">
+                    <Badge
+                      as="button"
+                      color="purple.400"
+                      cursor="pointer"
+                      onClick={subprojectsList.onToggle}
+                      aria-expanded={subprojectsList.isOpen}
+                      display="flex"
+                      alignItems="center"
+                      gap={1}
+                    >
+                      {project.subprojects.length}{" "}
+                      {project.subprojects.length === 1
+                        ? "subproject"
+                        : "subprojects"}
+                      {subprojectsList.isOpen ? (
+                        <ChevronUpIcon />
+                      ) : (
+                        <ChevronDownIcon />
+                      )}
+                    </Badge>
+                  </Box>
+                ) : null}
                 {/* GitHub link, to the project's folder when it's in one */}
                 {project?.git_repo_url ? (
                   <Box mr={2} display="flex" alignItems="center">
@@ -687,6 +718,27 @@ function ProjectLayout() {
                     ""
                   )}
                 </Box>
+                {project?.subprojects?.length ? (
+                  <Box flexBasis="100%">
+                    <Collapse in={subprojectsList.isOpen} animateOpacity>
+                      <VStack align="start" spacing={1} pt={2}>
+                        {project.subprojects.map((sub) => (
+                          <Text key={sub.project} fontSize="sm" noOfLines={1}>
+                            <Link as={RouterLink} to={`/${sub.project}`}>
+                              {sub.title}
+                            </Link>
+                            {sub.description ? (
+                              <Text as="span" color="gray.500">
+                                {" "}
+                                · {sub.description}
+                              </Text>
+                            ) : null}
+                          </Text>
+                        ))}
+                      </VStack>
+                    </Collapse>
+                  </Box>
+                ) : null}
               </>
             )}
           </Container>

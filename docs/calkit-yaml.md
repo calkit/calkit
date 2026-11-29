@@ -46,6 +46,13 @@ Datasets can be pulled into another project with
 [`calkit import dataset`](cli-reference.md), keeping a chain of reference
 back to where they came from.
 
+<!-- TODO: needs human review -->
+
+Declaring is also what makes an artifact searchable on a
+[Calkit hub](hub/index.md#searching):
+the hub indexes the figures, datasets, and publications a project
+declares, not ones it only detects.
+
 An artifact can also be released on its own to get its own DOI, rather than
 only as part of a whole-project release:
 

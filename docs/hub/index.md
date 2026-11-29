@@ -74,6 +74,21 @@ Pushing never creates a Git repo without asking.
 A project that doesn't name a hub is never added to one,
 and pushing it only pushes to its Git and DVC remotes.
 
+<!-- TODO: needs human review -->
+
+## Searching
+
+Searching the hub finds projects, and the figures, datasets,
+publications, and subprojects that projects declare in their
+`calkit.yaml` files.
+Files Calkit only detects, e.g., an image in a `figures` folder,
+show on the project's own pages,
+but aren't searchable across projects.
+To make one searchable, declare it,
+e.g., a dataset under `datasets`,
+and push.
+See [declaring artifacts](../calkit-yaml.md#declaring-artifacts).
+
 ## Using DVC remotes other than a Calkit hub
 
 It's possible to configure DVC to use a different remote storage location,

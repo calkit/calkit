@@ -4773,7 +4773,7 @@ def test_push_and_pull_data_in_folder_with_ignored_contents(
     assert any(p.is_file() for p in dvc_remote.rglob("*"))
     # It comes back on a pull
     os.remove("data/raw.bin")
-    calkit.overleaf.rmtree(".dvc/cache")
+    calkit.git.rmtree(".dvc/cache")
     subprocess.check_call(["calkit", "pull", "--no-git", "--no-check-auth"])
     with open("data/raw.bin") as f:
         assert f.read() == "raw data"

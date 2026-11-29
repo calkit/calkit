@@ -2714,3 +2714,173 @@ def check_references(
         calkit.echo(format_check(check, verbose=verbose))
     if not check.ok:
         raise typer.Exit(1)
+
+
+@check_app.command(name="kit")
+def check_kit(
+    path: Annotated[str, typer.Argument(help="Path of a file with a calkit.")],
+    dest_dir: Annotated[
+        str | None,
+        typer.Argument(
+            help=(
+                "Directory to unpack it into, or where it was unpacked "
+                "before; defaults to a temporary one, removed if the file "
+                "is reproduced."
+            )
+        ),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes", "-y", help="Run without asking first what it runs."
+        ),
+    ] = False,
+) -> None:
+    """Unpack the kit embedded in a file, rerun its pipeline, and check
+    the file comes out the same.
+
+    Inputs left out of the kit are pulled from the original project's
+    storage first, which needs access to it. The pipeline is code, so look
+    at what it runs before running a kit from someone you don't trust.
+    """
+    import hashlib
+    import subprocess
+    import sys
+    import tempfile
+
+    import calkit
+    import calkit.kits
+    import calkit.pipeline
+    from calkit.core import is_tty
+
+    def fail(message: str) -> None:
+        # Keep what ran, to look at why
+        if is_temp:
+            typer.echo(f"Left in {dest_dir}")
+        raise_error(message)
+
+    def get_printable(text: object) -> str:
+        # What a kit says comes from whoever made it, so escapes, e.g., to
+        # overwrite a line, are shown rather than sent to the terminal
+        return "".join(
+            c if c.isprintable() else repr(c)[1:-1] for c in str(text)
+        )
+
+    try:
+        kit = calkit.kits.get_embedded_kit(path)
+    except ValueError as e:
+        raise_error(str(e))
+    is_temp = dest_dir is None
+    if dest_dir is None:
+        dest_dir = tempfile.mkdtemp(
+            prefix=calkit.kits.get_project_dir_name(path, kit) + "-"
+        )
+    # Only reuse a folder this kit was unpacked into, since a pipeline
+    # run in any other could be someone's own project
+    if calkit.kits.unpacked_in(kit, dest_dir):
+        typer.echo(f"Using kit unpacked in {dest_dir}")
+    else:
+        try:
+            kit = calkit.kits.unpack(path, dest_dir)
+        except ValueError as e:
+            raise_error(str(e))
+        typer.echo(f"Unpacked into {dest_dir}")
+    if not kit.artifact_unchanged:
+        warn(
+            f"{kit.manifest.artifact.path} was modified since kit was created"
+        )
+    # The pipeline is someone else's code, so say what it runs before pulling
+    # or running anything. Compile calkit.yaml into dvc.yaml as 'calkit run'
+    # does, and list what DVC will then run: every stage in every dvc.yaml,
+    # since compiling keeps stages it didn't make.
+    ck_info = (
+        calkit.load_calkit_info(wdir=dest_dir)
+        if os.path.isfile(os.path.join(dest_dir, "calkit.yaml"))
+        else {}
+    )
+    if (ck_info.get("pipeline") or {}).get("stages"):
+        try:
+            calkit.pipeline.to_dvc(
+                ck_info=ck_info,
+                wdir=dest_dir,
+                write=True,
+                manage_gitignore=False,
+            )
+        except Exception as e:
+            raise_error(f"Can't read kit's pipeline: {e}")
+    dvc_stages = {}
+    for root, dirs, files in os.walk(dest_dir):
+        dirs[:] = sorted(d for d in dirs if d not in (".git", ".dvc"))
+        if "dvc.yaml" not in files:
+            continue
+        with open(os.path.join(root, "dvc.yaml")) as f:
+            stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+        rel_dir = os.path.relpath(root, dest_dir).replace(os.sep, "/")
+        for name, stage in stages.items():
+            key = name if rel_dir == "." else f"{rel_dir}/dvc.yaml:{name}"
+            dvc_stages[key] = stage if isinstance(stage, dict) else {}
+    if not dvc_stages:
+        raise_error("Kit has no pipeline to run")
+    envs = ck_info.get("environments") or {}
+    if envs:
+        typer.echo(
+            "Environments: " + ", ".join(get_printable(e) for e in envs)
+        )
+    typer.echo("Stages to run:")
+    for name, stage in dvc_stages.items():
+        cmd = stage.get("cmd") or (stage.get("do") or {}).get("cmd")
+        typer.echo(f"  {get_printable(name)}: {get_printable(cmd)}")
+    missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+    if missing:
+        typer.echo(
+            f"Inputs to pull ({calkit.kits.get_n_files_text(len(missing))}): "
+            + ", ".join(get_printable(p) for p in missing)
+        )
+    if not yes and (
+        not is_tty() or not typer.confirm("Run them?", default=False)
+    ):
+        # Nothing ran, so there's nothing to look at
+        if is_temp:
+            calkit.git.rmtree(dest_dir)
+        if not is_tty():
+            raise_error("Rerun with --yes to run these")
+        raise typer.Exit(1)
+    # Rerunning needs every input that no stage makes
+    if missing:
+        typer.echo(
+            f"Pulling {calkit.kits.get_n_files_text(len(missing))} left out"
+        )
+        subprocess.run(
+            [sys.executable, "-m", "calkit", "pull", "--no-git"],
+            cwd=dest_dir,
+            check=False,
+        )
+        missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+        if missing:
+            fail(
+                "Missing inputs: "
+                + ", ".join(get_printable(p) for p in missing)
+                + "; pull them, or create kit with a larger --max-size"
+            )
+    typer.echo("Rerunning pipeline")
+    res = subprocess.run(
+        [sys.executable, "-m", "calkit", "run", "--force"], cwd=dest_dir
+    )
+    if res.returncode != 0:
+        fail("Pipeline failed")
+    artifact_path = os.path.join(dest_dir, kit.manifest.artifact.path)
+    with open(artifact_path, "rb") as artifact_file:
+        sha256 = hashlib.sha256(artifact_file.read()).hexdigest()
+    if sha256 != kit.manifest.artifact.sha256:
+        fail(
+            f"Reran, but {kit.manifest.artifact.path} differs from the "
+            "shared file"
+        )
+    if not kit.artifact_unchanged:
+        fail(
+            f"Reproduced {kit.manifest.artifact.path} as kit was created, "
+            f"but {path} was modified since"
+        )
+    typer.echo(f"Reproduced {kit.manifest.artifact.path}: identical")
+    if is_temp:
+        calkit.git.rmtree(dest_dir)

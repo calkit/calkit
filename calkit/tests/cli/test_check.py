@@ -2603,3 +2603,154 @@ def test_check_storage_stage_output_dvc_file(tmp_dir):
     )
     assert problem["kind"] == "stage-output-in-dvc-dir"
     assert problem["dvc_file"] == "data.dvc"
+
+
+def test_check_kit(kit_project, tmp_path):
+    import io
+    import tempfile
+    import zipfile
+
+    from typer.testing import CliRunner
+
+    import calkit.kits
+    from calkit.cli.main import app
+
+    runner = CliRunner()
+
+    kit_path = str(tmp_path / "fig.png")
+    calkit.kits.write_copy("figures/fig.png", kit_path, up_to_date=True)
+    small_path = str(tmp_path / "small.png")
+    calkit.kits.write_copy(
+        "figures/fig.png", small_path, up_to_date=True, max_size=1000
+    )
+    # Inputs left out can be pulled from the project's DVC remote when
+    # rerunning, even though the unpacked repo has no Git origin
+    dvc_remote = tmp_path / "dvc-remote"
+    dvc_remote.mkdir()
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-d", "local", str(dvc_remote)]
+    )
+    subprocess.check_call(["dvc", "push", "-q", "data/raw.csv"])
+    pullable_path = str(tmp_path / "pullable.png")
+    calkit.kits.write_copy(
+        "figures/fig.png", pullable_path, up_to_date=True, max_size=1000
+    )
+    # Running reruns the pipeline and checks the file comes out the same, in
+    # a temporary folder removed once it does
+    res = runner.invoke(app, ["check", "kit", kit_path, "--yes"])
+    assert res.exit_code == 0, res.stdout
+    assert "Reproduced figures/fig.png: identical" in res.stdout
+    temp_dir = res.stdout.split("Unpacked into ")[1].split("\n")[0]
+    assert os.path.basename(temp_dir).startswith("kit-test-")
+    assert not os.path.exists(temp_dir)
+    # A folder given is kept and reused for the same calkit, but one with
+    # anything else in it isn't used
+    for _ in range(2):
+        res = runner.invoke(app, ["check", "kit", kit_path, "rerun", "--yes"])
+        assert res.exit_code == 0, res.stdout
+        assert "Reproduced figures/fig.png: identical" in res.stdout
+    assert "Using kit unpacked in rerun" in res.stdout
+    res = runner.invoke(app, ["check", "kit", small_path, "rerun", "--yes"])
+    assert res.exit_code != 0
+    assert "isn't empty" in res.stdout + str(res.stderr)
+    # Without --yes on a non-TTY, it previews stages and stops before pulling
+    res = runner.invoke(app, ["check", "kit", pullable_path, "no-yes"])
+    assert res.exit_code != 0
+    assert "Rerun with --yes" in res.stdout + str(res.stderr)
+    assert not os.path.exists("no-yes/data/raw.csv")
+    # With --yes, it pulls the missing input via DVC and reproduces the file
+    res = runner.invoke(
+        app, ["check", "kit", pullable_path, "rerun-pulled", "--yes"]
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Reproduced figures/fig.png: identical" in res.stdout
+    # It can't without inputs that weren't included and can't be pulled
+    res = runner.invoke(
+        app, ["check", "kit", small_path, "rerun-small", "--yes"]
+    )
+    assert res.exit_code != 0
+    assert "Missing inputs: data/raw.csv" in res.stdout + str(res.stderr)
+    # Tampering with the shared artifact's bytes is caught on rerun, though
+    # the pipeline reproduces what the calkit was created from
+    with open(kit_path, "rb") as f:
+        kit_bytes = f.read()
+    with open("tampered.png", "wb") as f:
+        f.write(kit_bytes[:16] + b"\x00\x00\x01\x00" + kit_bytes[20:])
+    res = runner.invoke(
+        app, ["check", "kit", "tampered.png", "rerun-tampered", "--yes"]
+    )
+    assert res.exit_code != 0
+    assert "tampered.png was modified since" in res.stdout + str(res.stderr)
+    # A file that comes out different from the shared one is reported
+    kit = calkit.kits.read(kit_path)
+    assert kit is not None
+    changed = kit.manifest.model_copy(deep=True)
+    changed.artifact.sha256 = "0" * 64
+    changed.source.name = "../evil"
+    with zipfile.ZipFile(io.BytesIO(kit.kit)) as z:
+        entries = {name: (z.read(name), False) for name in z.namelist()}
+    entries[calkit.kits.MANIFEST_NAME] = (
+        changed.model_dump_json(by_alias=True).encode(),
+        False,
+    )
+    with open("changed.png", "wb") as f:
+        f.write(
+            calkit.kits.embed(
+                kit.artifact, "changed.png", calkit.kits.write_zip(entries)
+            )
+        )
+    res = runner.invoke(app, ["check", "kit", "changed.png", "--yes"])
+    assert res.exit_code != 0
+    assert "differs from the shared file" in res.stdout + str(res.stderr)
+    # Its temporary folder is kept to look at, and the name, from whoever
+    # made it, only names that folder
+    temp_dir = res.stdout.split("Unpacked into ")[1].split("\n")[0]
+    assert f"Left in {temp_dir}" in res.stdout
+    assert os.path.basename(temp_dir).startswith("evil-")
+    assert os.path.dirname(temp_dir) == tempfile.gettempdir()
+    calkit.git.rmtree(temp_dir)
+    # Every stage DVC would run is listed before asking, including ones in
+    # dvc.yaml that calkit.yaml doesn't declare, with escapes in them shown
+    # rather than sent to the terminal
+    hidden = kit.manifest.model_copy(deep=True)
+    entries = {}
+    with zipfile.ZipFile(io.BytesIO(kit.kit)) as z:
+        entries = {name: (z.read(name), False) for name in z.namelist()}
+    dvc_yaml = calkit.ryaml.load(
+        entries[calkit.kits.PROJECT_DIR + "dvc.yaml"][0].decode()
+    )
+    dvc_yaml["stages"]["x"] = {"cmd": "echo hidden\r\x1b[2K  make: ok"}
+    sub_dvc_yaml = {"stages": {"y": {"cmd": "echo sub"}}}
+    for rel_path, data in [
+        ("dvc.yaml", dvc_yaml),
+        ("sub/dvc.yaml", sub_dvc_yaml),
+    ]:
+        buf = io.StringIO()
+        calkit.ryaml.dump(data, buf)
+        content = buf.getvalue().encode()
+        entries[calkit.kits.PROJECT_DIR + rel_path] = (content, False)
+        hidden.files = [f for f in hidden.files if f.path != rel_path] + [
+            calkit.kits.KitFile(
+                path=rel_path,
+                size=len(content),
+                storage="git",
+                included=True,
+                sha256=hashlib.sha256(content).hexdigest(),
+            )
+        ]
+    entries[calkit.kits.MANIFEST_NAME] = (
+        hidden.model_dump_json(by_alias=True).encode(),
+        False,
+    )
+    with open("hidden.png", "wb") as f:
+        f.write(
+            calkit.kits.embed(
+                kit.artifact, "hidden.png", calkit.kits.write_zip(entries)
+            )
+        )
+    res = runner.invoke(app, ["check", "kit", "hidden.png"])
+    assert res.exit_code != 0
+    assert "  make: " in res.stdout
+    assert "  x: echo hidden\\r\\x1b[2K  make: ok" in res.stdout
+    assert "  sub/dvc.yaml:y: echo sub" in res.stdout
+    assert "Rerun with --yes" in res.stdout + str(res.stderr)

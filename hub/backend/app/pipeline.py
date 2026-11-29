@@ -343,8 +343,11 @@ def _stage_status_cache_put(cache_key: str, value: _CachedStatuses) -> None:
     )
 
 
-def _build_outs_index(lock_stages: dict) -> dict[str, str | None]:
-    """Map out path -> md5 across the given lock stages.
+def _build_outs_index(
+    lock_stages: dict, wdirs: dict[str, str | None] | None = None
+) -> dict[str, str | None]:
+    """Map out path, from the project root, -> md5 across the given lock
+    stages, with each stage's out paths taken from its ``wdirs`` entry.
 
     Pass only the stages that belong to the current pipeline (see
     ``calkit.pipeline.get_live_lock_stages``). A dead entry left in the lock often claims the
@@ -353,11 +356,14 @@ def _build_outs_index(lock_stages: dict) -> dict[str, str | None]:
     a hash nothing has produced in a while and flags its consumers stale.
     """
     out_map: dict[str, str | None] = {}
-    for stage in lock_stages.values():
+    for name, stage in lock_stages.items():
+        wdir = (wdirs or {}).get(name) or ""
         for out in stage.get("outs") or []:
             p = out.get("path")
             if p:
-                out_map[p] = out.get("md5")
+                out_map[posixpath.normpath(posixpath.join(wdir, p))] = out.get(
+                    "md5"
+                )
     return out_map
 
 
@@ -550,7 +556,13 @@ def compute_stage_statuses(
     live_lock_stages = calkit.pipeline.get_live_lock_stages(
         lock_stages, yaml_stages
     )
-    outs_index = _build_outs_index(live_lock_stages)
+    # Lock paths are from each stage's wdir
+    stage_wdirs: dict[str, str | None] = {}
+    for name in live_lock_stages:
+        yaml_stage = yaml_stages.get(_get_base_stage_name(name))
+        if isinstance(yaml_stage, dict):
+            stage_wdirs[name] = yaml_stage.get("wdir")
+    outs_index = _build_outs_index(live_lock_stages, stage_wdirs)
     storage_start = time.perf_counter()
     presence = _precompute_storage_presence(
         {"stages": live_lock_stages},
@@ -626,7 +638,7 @@ def compute_stage_statuses(
                 # prove it changed -- don't flag stale (same rationale as the
                 # unobservable file-dep case below).
                 continue
-            current = _resolve_current_dep_md5(dep_path, tree, outs_index)
+            current = _resolve_current_dep_md5(project_path, tree, outs_index)
             if current is None:
                 # The hub can't observe this dep: it's not in the git tree,
                 # has no .dvc pointer, isn't another stage's out, and isn't in
@@ -663,20 +675,24 @@ def compute_stage_statuses(
             lock_md5 = out.get("md5") or out.get("hash")
             if not out_path:
                 continue
-            zip_stored = out_path.rstrip("/") in zip_workspace_paths
+            # Where it is from the project root, for a stage with a wdir
+            tree_path = posixpath.normpath(
+                posixpath.join(str(stage_wdir or ""), out_path)
+            )
+            zip_stored = tree_path.rstrip("/") in zip_workspace_paths
             cache_false = out_path in cache_false_outs
             if _is_dir_md5(lock_md5):
                 if presence.get(lock_md5, False) or zip_stored:
                     continue
-                if not tree.exists(out_path) and not cache_false:
+                if not tree.exists(tree_path) and not cache_false:
                     missing_outputs.append(out_path)
                     missing_md5s.add(lock_md5)
                 continue
             available_md5: str | None = None
-            if tree.is_file(out_path):
-                available_md5 = _hash_tree_file(tree, out_path)
+            if tree.is_file(tree_path):
+                available_md5 = _hash_tree_file(tree, tree_path)
             else:
-                ptr = _read_dvc_pointer_md5(tree, out_path)
+                ptr = _read_dvc_pointer_md5(tree, tree_path)
                 if ptr is not None:
                     available_md5 = ptr
             if available_md5 is None:

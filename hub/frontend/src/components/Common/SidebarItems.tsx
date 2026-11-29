@@ -76,6 +76,7 @@ export const projectNavItems: ProjectNavItem[] = [
     title: "Collaborators",
     path: "/collaborators",
     requiresLogin: true,
+    more: true,
   },
   { icon: IoLibraryOutline, title: "References", path: "/references" },
   { icon: FiFolder, title: "All files", path: "/files" },

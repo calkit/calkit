@@ -1313,8 +1313,8 @@ def get_status(
         # hashes its input differently there and looks stale, e.g., in CI
         if pipeline_status and pipeline_status.ignored_files_in_inputs:
             warn(
-                "Stage inputs contain Git-ignored files, which can make "
-                "stages stale on other machines, e.g., in CI:"
+                "Git-ignored files in stage inputs, so these stages will be "
+                "stale on other machines, e.g., in CI:"
             )
             for (
                 stage_name,

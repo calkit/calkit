@@ -1493,22 +1493,18 @@ def expand_ck_info(
             pdf = md_stage.pdf
             with open(read_path, encoding="utf-8") as f:
                 text = f.read()
-            # What it shows, and calkit.yaml for the questions its values
-            # link to, and for the values it quotes from references, so not
-            # the file Calkit writes those to, which isn't there without any
+            # What it shows, but not the file of values quoted from
+            # references, which isn't there without any: those, and the
+            # questions its values link to, are in its part of calkit.yaml
             from calkit.references.values import is_values_path
 
-            inputs = (
-                list(md_cfg.get("inputs") or [])
-                + [
-                    p
-                    for p in pdf_inputs(
-                        text, md_path, results=results_by_name(ck_info)
-                    )
-                    if not is_values_path(p)
-                ]
-                + ["calkit.yaml"]
-            )
+            inputs = list(md_cfg.get("inputs") or []) + [
+                p
+                for p in pdf_inputs(
+                    text, md_path, results=results_by_name(ck_info)
+                )
+                if not is_values_path(p)
+            ]
             sub = {
                 "kind": "markdown-pdf",
                 "environment": pdf.environment,
@@ -2637,6 +2633,68 @@ def _value_attrs(attrs_text: str, path: str | None, line: int) -> dict:
         return parse_attrs(attrs_text)
     except ValueError as e:
         raise MarkdownParseError(str(e), path=path, line=line)
+
+
+def get_project_url(ck_info: dict) -> str | None:
+    """The project's page on its hub, if ``calkit.yaml`` says whose it is."""
+    if not (ck_info.get("owner") and ck_info.get("name")):
+        return None
+    hub = str(ck_info.get("hub") or "calkit.io").rstrip("/")
+    if "://" not in hub:
+        hub = "https://" + hub
+    return f"{hub}/{ck_info['owner']}/{ck_info['name']}"
+
+
+def get_question_url(
+    value: MarkdownValue, ck_info: dict, project_url: str | None
+) -> str | None:
+    """The page of the question whose evidence cites a value, or failing
+    that, the first to cite its file."""
+    if project_url is None:
+        return None
+    first = None
+    for n, q in enumerate(ck_info.get("questions") or [], start=1):
+        evidence = q.get("evidence") if isinstance(q, dict) else None
+        for ev in evidence or []:
+            if not isinstance(ev, dict) or ev.get("path") != value.path:
+                continue
+            keys = [ev.get("key"), *(ev.get("values") or {}).values()]
+            if value.key in keys:
+                return f"{project_url}/questions/{n}"
+            first = first or n
+    return f"{project_url}/questions/{first}" if first else None
+
+
+def get_pdf_calkit_yaml_extract(
+    text: str, markdown_path: str, ck_info: dict
+) -> dict:
+    """What building a Markdown file into a PDF reads from ``calkit.yaml``:
+    the project's URL, where each value links, and the values it quotes
+    from references."""
+    from calkit.references.values import get_values_by_key
+
+    try:
+        text, _ = heal_markers(text)
+        values = extract_values(
+            text, markdown_path, results=results_by_name(ck_info)
+        )
+    except Exception:
+        # The build says what's wrong
+        values = []
+    project_url = get_project_url(ck_info)
+    quoted = get_values_by_key(ck_info)
+    return {
+        "project_url": project_url,
+        "links": {
+            f"{v.path}#{v.key}": get_question_url(v, ck_info, project_url)
+            for v in values
+        },
+        "quoted": {
+            f"{v.ref[0]}#{v.ref[1]}": quoted.get(v.ref[0], {}).get(v.ref[1])
+            for v in values
+            if v.ref is not None
+        },
+    }
 
 
 def results_by_name(ck_info: dict) -> dict[str, str]:

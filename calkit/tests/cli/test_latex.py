@@ -1944,12 +1944,16 @@ def test_from_questions(tmp_dir):
     }
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
-    # The compiled stage reads calkit.yaml and the evidence
+    # The compiled stage reads its part of calkit.yaml and the evidence
     stage = calkit.pipeline.to_dvc()["qa"]
     assert stage["cmd"] == (
         "calkit latex from-questions --output paper/qa.tex --command qa"
     )
-    assert set(stage["deps"]) >= {"calkit.yaml", "results.json"}
+    assert set(stage["deps"]) >= {
+        ".calkit/local/calkit-yaml/qa.json",
+        "results.json",
+    }
+    assert "calkit.yaml" not in stage["deps"]
     subprocess.check_call(["calkit", "run"])
     with open("paper/qa.tex") as f:
         tex = f.read()
@@ -1964,6 +1968,20 @@ def test_from_questions(tmp_dir):
     with open("paper/qa.tex") as f:
         # json2latex braces a hyphen so it can't form a ligature
         assert "Yes, by {-}0.10" in f.read()
+    # Editing another part of calkit.yaml leaves it up to date, but editing
+    # a question doesn't, which shows as calkit.yaml, since that's what was
+    # edited
+    ck_info["description"] = "Edited"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    status = calkit.pipeline.get_status(check_environments=False)
+    assert "qa" not in status.stale_stages
+    ck_info["questions"][0]["notes"] = "Checked twice."
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    status = calkit.pipeline.get_status(check_environments=False)
+    assert status.stale_stages["qa"].modified_inputs == ["calkit.yaml"]
+    subprocess.check_call(["calkit", "run"])
     # A template that can't render fails rather than writing a placeholder
     ck_info["questions"][0]["answer"] = "Up {missing}."
     with open("calkit.yaml", "w") as f:

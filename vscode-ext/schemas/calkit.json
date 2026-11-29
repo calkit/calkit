@@ -8908,7 +8908,7 @@
     },
     "QuestionsToLatexStage": {
       "additionalProperties": false,
-      "description": "The project's questions and answers, rendered for a LaTeX document.\n\nIts inputs are ``calkit.yaml`` and every file the questions cite as\nevidence, added when the pipeline is compiled, so the output reruns\nwhen an answer or a value it reads changes.",
+      "description": "The project's questions and answers, rendered for a LaTeX document.\n\nIts inputs are the questions from ``calkit.yaml`` and every file they\ncite as evidence, added when the pipeline is compiled, so the output\nreruns when an answer or a value it reads changes.",
       "properties": {
         "always_run": {
           "default": false,

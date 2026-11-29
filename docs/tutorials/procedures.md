@@ -133,9 +133,9 @@ run, since earlier runs are data rather than stale output.
 A procedure that also writes something else, e.g., a file the instrument
 saves, declares that in `outputs` as usual.
 
-The stage depends on `calkit.yaml`, and on the procedure's own file when
-it is kept in one, so editing the steps means the procedure needs
-carrying out again --- the old run was of a different procedure.
+The stage depends on the procedure's entry in `calkit.yaml`, and on its
+own file when it is kept in one, so editing the steps means the procedure
+needs carrying out again --- the old run was of a different procedure.
 
 With this pipeline, when we execute `calkit run`,
 if our procedure has never been executed, it will begin right then.

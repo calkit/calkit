@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 import typer
@@ -261,19 +262,39 @@ def test_procedure_pipeline_stage(tmp_dir):
         "data/raw.csv": {"cache": True, "persist": False}
     }
     # A change to what the person is asked to do means the old run no
-    # longer stands for it
-    assert dvc["deps"] == ["calkit.yaml"]
+    # longer stands for it, but not a change to the rest of calkit.yaml,
+    # so the stage depends on its procedure's entry, written on its own
+    extract = ".calkit/local/calkit-yaml/collect.json"
+    ck_info = {
+        "description": "A rig",
+        "procedures": {"measure-rig": {"title": "Measure", "steps": []}},
+    }
+    pipeline.set_calkit_yaml_extracts(ck_info)
+    assert stage.to_dvc()["deps"] == [extract]
+    stage.write_calkit_yaml_extract()
+    written = Path(extract).read_bytes()
+    assert json.loads(written) == {
+        "procedure": {"title": "Measure", "steps": []}
+    }
+    ck_info["description"] = "Another rig"
+    pipeline.set_calkit_yaml_extracts(ck_info)
+    stage.write_calkit_yaml_extract()
+    assert Path(extract).read_bytes() == written
+    ck_info["procedures"]["measure-rig"]["title"] = "Measure again"
+    pipeline.set_calkit_yaml_extracts(ck_info)
+    stage.write_calkit_yaml_extract()
+    assert Path(extract).read_bytes() != written
     pipeline.resolve_procedure_paths(
         {"measure-rig": {"path": "procedures/measure-rig.yaml"}}
     )
     assert stage.to_dvc()["deps"] == [
-        "calkit.yaml",
         "procedures/measure-rig.yaml",
+        extract,
     ]
     # A procedure moved back inline has nothing extra to depend on, and
     # must not leave the stage depending on a file that is no longer there
     pipeline.resolve_procedure_paths({"measure-rig": {"title": "x"}})
-    assert stage.to_dvc()["deps"] == ["calkit.yaml"]
+    assert stage.to_dvc()["deps"] == [extract]
     # Declaring the log directory as an output is redundant but harmless;
     # it must not end up in the compiled stage twice
     declared = Pipeline.model_validate(

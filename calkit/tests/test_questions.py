@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ import pytest
 
 import calkit
 from calkit.models.core import ProjectInfo, Question
+from calkit.models.pipeline import Pipeline
 from calkit.pipeline import (
     frozen_tainted_stage_names,
     get_downstream_stage_names,
@@ -1439,8 +1441,8 @@ def test_latex_values(tmp_dir):
     ProjectInfo.model_validate(
         {"questions": [{"name": "a", "question": "One?"}, "Two?"]}
     )
-    # The stage gains calkit.yaml and the evidence, keeping declared
-    # inputs and listing nothing twice
+    # The stage gains the evidence, keeping declared inputs and listing
+    # nothing twice
     ck_info["pipeline"] = {
         "stages": {
             "qa": {
@@ -1452,11 +1454,28 @@ def test_latex_values(tmp_dir):
         }
     }
     stages = expand_questions_stages(ck_info)["pipeline"]["stages"]
-    assert stages["qa"]["inputs"] == [
-        "results.json",
-        "extra.txt",
-        "calkit.yaml",
-    ]
+    assert stages["qa"]["inputs"] == ["results.json", "extra.txt"]
+    # And its part of calkit.yaml, the questions as the LaTeX quotes them,
+    # so editing anything else, e.g., the description or a sign-off, doesn't
+    # make it stale, but editing an answer does
+    other = dict(stages["other"], environment="_system")
+    pipeline = Pipeline.model_validate(
+        {"stages": {"qa": stages["qa"], "other": other}}
+    )
+    qa = pipeline.stages["qa"]
+    pipeline.set_calkit_yaml_extracts(ck_info)
+    extract = qa._calkit_yaml_extract
+    assert extract["questions"][1] == "Is this a bare question?"
+    assert ".calkit/local/calkit-yaml/qa.json" in qa.dvc_deps
+    assert pipeline.stages["other"].calkit_yaml_extract_path is None
+    edited = copy.deepcopy(ck_info)
+    edited["description"] = "Edited"
+    edited["questions"][0]["reviews"] = [{"by": "someone", "status": "ok"}]
+    pipeline.set_calkit_yaml_extracts(edited)
+    assert qa._calkit_yaml_extract == extract
+    edited["questions"][0]["answer"] = "Maybe."
+    pipeline.set_calkit_yaml_extracts(edited)
+    assert qa._calkit_yaml_extract != extract
     assert "inputs" not in stages["other"]
     assert "inputs" not in ck_info["pipeline"]["stages"]["other"]
     assert ck_info["pipeline"]["stages"]["qa"]["inputs"] == [

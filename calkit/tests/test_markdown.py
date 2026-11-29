@@ -557,9 +557,44 @@ def test_markdown_pdf(tmp_path, monkeypatch):
         "docs/img/p.png",
         "docs/doc/plots/p.png",
         "docs/img/q.png",
-        "calkit.yaml",
     ]
-    compiled = Pipeline.model_validate({"stages": stages}).stages["doc/pdf"]
+    pipeline = Pipeline.model_validate({"stages": stages})
+    compiled = pipeline.stages["doc/pdf"]
+    # Rather than all of calkit.yaml, it depends on its part: the project's
+    # URL, where its values link, and what they quote, so editing, e.g., the
+    # description doesn't make it stale, but a question citing a value does
+    info = {
+        "owner": "o",
+        "name": "p",
+        "description": "A project",
+        "questions": [
+            {
+                "question": "Faster?",
+                "evidence": [{"path": "results/r.json", "key": "gain"}],
+            }
+        ],
+    }
+    pipeline.set_calkit_yaml_extracts(info, project_dir=str(tmp_path))
+    extract = compiled._calkit_yaml_extract
+    assert extract == {
+        "project_url": "https://calkit.io/o/p",
+        "links": {"results/r.json#gain": "https://calkit.io/o/p/questions/1"},
+        "quoted": {},
+    }
+    assert any(
+        d.startswith(".calkit/local/calkit-yaml/doc_pdf-")
+        for d in compiled.dvc_deps
+    )
+    pipeline.set_calkit_yaml_extracts(
+        info | {"description": "Edited"}, project_dir=str(tmp_path)
+    )
+    assert compiled._calkit_yaml_extract == extract
+    pipeline.set_calkit_yaml_extracts(
+        info | {"questions": []}, project_dir=str(tmp_path)
+    )
+    assert compiled._calkit_yaml_extract["links"] == {
+        "results/r.json#gain": None
+    }
     assert compiled.dvc_cmd.startswith(
         "calkit latex from-markdown docs/doc/main.md -o docs/doc/main.pdf"
         " -e tex --no-check --template docs/doc/template.tex"

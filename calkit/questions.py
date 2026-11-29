@@ -59,6 +59,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, computed_field
 
 import calkit
+import calkit.file_parts
 from calkit.conditions import (
     evaluate_condition,
     is_conditional,
@@ -638,10 +639,11 @@ def evidence_paths(ck_info: dict) -> list[str]:
 def expand_questions_stages(ck_info: dict) -> dict:
     """Give each ``questions-to-latex`` stage the files its output reads.
 
-    Its text comes from ``calkit.yaml`` and its numbers from the evidence
-    files, so the stage has to rerun when either changes. The evidence is
-    listed once here, from the questions themselves, rather than repeated
-    by hand in the stage.
+    Its text comes from ``calkit.yaml``, which the stage depends on through
+    its part of it, and its numbers from the evidence files, so the stage
+    has to rerun when either changes. The evidence is listed once here,
+    from the questions themselves, rather than repeated by hand in the
+    stage.
     """
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     if not any(
@@ -649,7 +651,7 @@ def expand_questions_stages(ck_info: dict) -> dict:
         for st in stages.values()
     ):
         return ck_info
-    derived = ["calkit.yaml", *evidence_paths(ck_info)]
+    derived = evidence_paths(ck_info)
     expanded = {}
     for name, stage in stages.items():
         if (
@@ -1840,8 +1842,14 @@ def check_sign_offs(
                         stage_wdir = stage_wdirs.get(base, "")
                         deps[posixpath.join(stage_wdir, str(d["path"]))] = None
         # Every sign-off is written into calkit.yaml, and what a stage reads
-        # from it, its definition and the approach, is compared above
-        deps = {posixpath.normpath(p): None for p in deps}
+        # from it, its definition and the approach, is compared above, so
+        # neither it nor the parts of it stages read, which Git doesn't
+        # carry, are compared as evidence
+        deps = {
+            posixpath.normpath(p): None
+            for p in deps
+            if calkit.file_parts.parse_path(p) is None
+        }
         deps.pop(CALKIT_YAML, None)
         for path in deps:
             change = evidence_change(

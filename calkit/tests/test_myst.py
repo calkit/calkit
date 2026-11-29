@@ -92,7 +92,7 @@ def test_directives(tmp_path: Path) -> None:
         (
             "ckrefval",
             "liu2025 sigma",
-            ".calkit/reference-values/liu2025.json",
+            ".calkit/local/file-parts/calkit.yaml/reference-values/liu2025.json",
             "sigma",
             None,
             ("liu2025", "sigma"),

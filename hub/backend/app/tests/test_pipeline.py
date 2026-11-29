@@ -1,6 +1,7 @@
 """Tests for app.pipeline (pipeline staleness detection)."""
 
 import hashlib
+import json
 import uuid
 
 import git
@@ -117,6 +118,101 @@ def test_up_to_date_stage(tmp_path):
     )
     assert statuses["run"].status == "up-to-date"
     assert calc_overall_pipeline_status(statuses) == "up-to-date"
+
+
+def test_compile_time_inputs(tmp_path):
+    import calkit.file_parts as file_parts
+
+    def part_md5(ck_info: dict, section: str, item: str | None) -> str:
+        data = file_parts.get_calkit_yaml_data(ck_info, section, item)
+        return _md5(file_parts.dump(data))
+
+    repo = _init_repo(tmp_path / "repo")
+    ck_info = {
+        "description": "First",
+        "questions": [{"name": "q1", "question": "Q?"}],
+    }
+    sub_info = {"pipeline": {"stages": {"s": {"kind": "command"}}}}
+    question = file_parts.get_path("calkit.yaml", "questions", "q1")
+    pipeline = file_parts.get_path("sub/calkit.yaml", "pipeline")
+    period = ".calkit/local/current-periods/1-day-utc.txt"
+    _commit(
+        repo,
+        {
+            "calkit.yaml": json.dumps(ck_info),
+            "sub/calkit.yaml": json.dumps(sub_info),
+            "qa.tex": "qa\n",
+            "sub/out.txt": "out\n",
+        },
+        "init",
+    )
+    dvc_yaml = {
+        "stages": {
+            "qa": {"cmd": "q", "deps": [question, period], "outs": ["qa.tex"]},
+            "sub": {
+                "cmd": "s",
+                "wdir": "sub",
+                "deps": [f"../{pipeline}"],
+                "outs": ["out.txt"],
+            },
+        }
+    }
+    dvc_lock = {
+        "stages": {
+            "qa": {
+                "cmd": "q",
+                "deps": [
+                    {
+                        "path": question,
+                        "md5": part_md5(ck_info, "questions", "q1"),
+                    },
+                    # A schedule's period, which the hub can't check
+                    {"path": period, "md5": _md5("2026-11-28\n")},
+                ],
+                "outs": [{"path": "qa.tex", "md5": _md5("qa\n")}],
+            },
+            "sub": {
+                "cmd": "s",
+                "deps": [
+                    {
+                        "path": f"../{pipeline}",
+                        "md5": part_md5(sub_info, "pipeline", None),
+                    }
+                ],
+                "outs": [{"path": "out.txt", "md5": _md5("out\n")}],
+            },
+        }
+    }
+
+    def statuses() -> dict:
+        tree = get_repo_tree_for_ref(repo, None)
+        return compute_stage_statuses(
+            dvc_yaml,
+            dvc_lock,
+            tree,
+            "o",
+            "p",
+            _make_storage_locations(FakeFS()),
+        )
+
+    # Parts aren't committed, so they're worked out from the file they're
+    # part of, and anything else written at compile time isn't missing
+    got = statuses()
+    assert got["qa"].status == "up-to-date", got["qa"]
+    assert got["sub"].status == "up-to-date", got["sub"]
+    # Editing another part of calkit.yaml leaves it up to date
+    ck_info["description"] = "Second"
+    _commit(repo, {"calkit.yaml": json.dumps(ck_info)}, "describe")
+    assert statuses()["qa"].status == "up-to-date"
+    # Editing the part it reads doesn't
+    ck_info["questions"][0]["question"] = "Q again?"
+    _commit(repo, {"calkit.yaml": json.dumps(ck_info)}, "edit question")
+    got = statuses()
+    assert got["qa"].status == "stale"
+    assert got["qa"].modified_inputs == [question]
+    sub_info["pipeline"]["stages"]["s"]["command"] = "true"
+    _commit(repo, {"sub/calkit.yaml": json.dumps(sub_info)}, "edit sub")
+    assert statuses()["sub"].modified_inputs == [f"../{pipeline}"]
 
 
 def test_modified_command(tmp_path):

@@ -602,6 +602,9 @@ class Stage(Model):
     # environment depends on their values, resolved when the pipeline is
     # compiled
     _item_environments: list[str] = PrivateAttr(default_factory=list)
+    # The parts of files the stage reads, which it depends on rather than the
+    # whole files, set when the pipeline is compiled; see calkit.file_parts
+    _file_parts: list[str] = PrivateAttr(default_factory=list)
     # Declared so the published schema accepts what the validator below
     # already migrates; without it an editor flags a ``slurm:`` stage that
     # runs fine.
@@ -789,6 +792,15 @@ class Stage(Model):
         )
         return rel_path
 
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        """The parts of files the stage reads, as their paths, which it
+        depends on rather than the whole files, so it goes out of date when
+        what it reads changes and not when, e.g., the project's description
+        does. None for most kinds."""
+        return []
+
     @property
     def env_var_file_path(self) -> str | None:
         """Where hashes of the env vars this stage depends on are written.
@@ -884,6 +896,8 @@ class Stage(Model):
         env_var_file = self.env_var_file_path
         if env_var_file is not None:
             deps.append(self.path_from_wdir(env_var_file))
+        for part in self._file_parts:
+            deps.append(self.path_from_wdir(part))
         for i in self.inputs:
             if isinstance(i, ScheduleInput):
                 period_file = self.path_from_wdir(i.period_file_path)
@@ -2476,9 +2490,9 @@ class JsonToLatexStage(Stage):
 class QuestionsToLatexStage(Stage):
     """The project's questions and answers, rendered for a LaTeX document.
 
-    Its inputs are ``calkit.yaml`` and every file the questions cite as
-    evidence, added when the pipeline is compiled, so the output reruns
-    when an answer or a value it reads changes.
+    Its inputs are the questions from ``calkit.yaml`` and every file they
+    cite as evidence, added when the pipeline is compiled, so the output
+    reruns when an answer or a value it reads changes.
     """
 
     kind: Literal["questions-to-latex"] = "questions-to-latex"
@@ -2503,6 +2517,20 @@ class QuestionsToLatexStage(Stage):
             out_path = out if isinstance(out, str) else out.path
             cmd += f" --output {shlex.quote(out_path)}"
         return cmd + f" --command {shlex.quote(self.command_name)}"
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts as file_parts
+
+        return [
+            file_parts.get_path(
+                file_parts.CALKIT_YAML,
+                "questions",
+                file_parts.get_question_item(n, q),
+            )
+            for n, q in enumerate(ck_info.get("questions") or [], start=1)
+        ]
 
     @property
     def dvc_outs(self) -> list[str | dict]:
@@ -2632,11 +2660,25 @@ class ReferencesCheckStage(Stage):
         # Empty for _system, but dispatches to a remote or scheduler env
         return f"{self.xenv_cmd} {cmd}".strip()
 
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts as file_parts
+
+        # Only a document naming no bibliography reads calkit.yaml, for the
+        # collections it declares
+        if "calkit.yaml" not in self._found_paths:
+            return []
+        return [
+            file_parts.get_path(
+                file_parts.CALKIT_YAML, "reference-collections"
+            )
+        ]
+
     @property
     def dvc_deps(self) -> list[str]:
-        return _unique_paths(
-            [self.target_path] + super().dvc_deps + self._found_paths
-        )
+        found = [p for p in self._found_paths if p != "calkit.yaml"]
+        return _unique_paths([self.target_path] + super().dvc_deps + found)
 
     @property
     def dvc_outs(self) -> list[str | dict]:
@@ -3875,11 +3917,22 @@ class ProcedureStage(Stage):
             cmd += " --no-commit"
         return cmd
 
-    @property
-    def dvc_deps(self) -> list[str]:
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts as file_parts
+
         # A change to what the person is asked to do means it is a
         # different procedure, and the old run no longer stands for it
-        deps = ["calkit.yaml"]
+        return [
+            file_parts.get_path(
+                file_parts.CALKIT_YAML, "procedures", self.procedure_name
+            )
+        ]
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = []
         if self._procedure_path is not None:
             deps.append(self._procedure_path)
         return deps + super().dvc_deps
@@ -3977,6 +4030,21 @@ class _MarkdownPdfStage(Stage):
         for arg in self.pandoc_args:
             cmd += f" --pandoc-arg={q(arg)}"
         return cmd
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.markdown
+
+        fpath = os.path.join(project_dir or ".", self.target_path)
+        try:
+            with open(fpath, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        return calkit.markdown.get_pdf_file_parts(
+            text, self.target_path, ck_info
+        )
 
     @property
     def dvc_deps(self) -> list[str]:
@@ -4501,6 +4569,19 @@ class Pipeline(Model):
                     out = executed.get(path)
                     if out is not None and out not in stage._embedded_paths:
                         stage._embedded_paths.append(out)
+
+    def set_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        """Work out the parts of files each stage reads, returning them
+        all, each once."""
+        parts: list[str] = []
+        for stage in self.stages.values():
+            stage._file_parts = stage.get_file_parts(
+                ck_info, project_dir=project_dir
+            )
+            parts += [p for p in stage._file_parts if p not in parts]
+        return parts
 
     def resolve_procedure_paths(self, procedures: dict) -> None:
         """Tell procedure stages where their procedure is written down.

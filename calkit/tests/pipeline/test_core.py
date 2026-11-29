@@ -3528,6 +3528,13 @@ def test_get_status_ignored_files_in_inputs(tmp_dir):
     subprocess.check_call(
         [sys.executable, "-m", "dvc", "add", "mixed_dir/big.bin"]
     )
+    # What Calkit copies a document's components into, ignored but written
+    # on every machine, so nothing to warn about
+    os.makedirs("paper/_calkit")
+    with open("paper/_calkit/fig.png", "w") as f:
+        f.write("png")
+    with open("paper/_calkit/.gitignore", "w") as f:
+        f.write("*\n")
     subprocess.check_call(["git", "add", "-A"])
     subprocess.check_call(["git", "commit", "-m", "Add data"])
     ck_info = {
@@ -3554,6 +3561,13 @@ def test_get_status_ignored_files_in_inputs(tmp_dir):
                     "inputs": ["tracked_dir", "mixed_dir"],
                     "outputs": ["out3.txt"],
                 },
+                "process-components": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "echo ok > out4.txt",
+                    "inputs": ["paper/_calkit"],
+                    "outputs": ["out4.txt"],
+                },
             }
         },
     }
@@ -3567,12 +3581,16 @@ def test_get_status_ignored_files_in_inputs(tmp_dir):
         "process-data",
         "process-clean",
         "process-tracked",
+        "process-components",
     }
     stale = status.stale_stages["process-data"]
     assert "data" in stale.modified_inputs
     assert stale.ignored_files_in_inputs == {"data": ["data/ignored.txt"]}
     assert not status.stale_stages["process-clean"].ignored_files_in_inputs
     assert not status.stale_stages["process-tracked"].ignored_files_in_inputs
+    assert not status.stale_stages[
+        "process-components"
+    ].ignored_files_in_inputs
     assert status.ignored_files_in_inputs == {}
     # Once run, the pipeline is up to date, but the ignored file is still in
     # the hash, so a fresh checkout would see process-data as stale

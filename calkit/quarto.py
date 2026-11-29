@@ -1360,7 +1360,8 @@ return {
     local file = key:gsub("[^A-Za-z0-9_%.~%-]", function(c)
       return string.format("%%%02X", string.byte(c))
     end)
-    local values_path = ".calkit/reference-values/" .. file .. ".json"
+    local values_path = ".calkit/local/file-parts/calkit.yaml/reference-values/"
+      .. file .. ".json"
     local data = load_data(values_path)
     local value = nil
     if type(data) == "table" then

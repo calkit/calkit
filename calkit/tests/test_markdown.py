@@ -557,9 +557,35 @@ def test_markdown_pdf(tmp_path, monkeypatch):
         "docs/img/p.png",
         "docs/doc/plots/p.png",
         "docs/img/q.png",
-        "calkit.yaml",
     ]
-    compiled = Pipeline.model_validate({"stages": stages}).stages["doc/pdf"]
+    pipeline = Pipeline.model_validate({"stages": stages})
+    compiled = pipeline.stages["doc/pdf"]
+    # Rather than all of calkit.yaml, it depends on the parts it reads:
+    # whose project it is, for links to it, and the questions citing what
+    # its values show, which they link to, so editing, e.g., the
+    # description doesn't make it stale, but a question citing a value does
+    info = {
+        "owner": "o",
+        "name": "p",
+        "description": "A project",
+        "questions": [
+            "Unrelated?",
+            {
+                "name": "speed",
+                "question": "Faster?",
+                "evidence": [{"path": "results/r.json", "key": "gain"}],
+            },
+        ],
+    }
+    parts = ".calkit/local/file-parts/calkit.yaml"
+    assert pipeline.set_file_parts(info, project_dir=str(tmp_path)) == [
+        f"{parts}/owner.json",
+        f"{parts}/name.json",
+        f"{parts}/hub.json",
+        f"{parts}/questions/speed.json",
+    ]
+    assert f"{parts}/questions/speed.json" in compiled.dvc_deps
+    assert "calkit.yaml" not in compiled.dvc_deps
     assert compiled.dvc_cmd.startswith(
         "calkit latex from-markdown docs/doc/main.md -o docs/doc/main.pdf"
         " -e tex --no-check --template docs/doc/template.tex"

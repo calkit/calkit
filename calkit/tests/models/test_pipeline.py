@@ -2125,6 +2125,9 @@ def test_references_check_stage(tmp_path, monkeypatch):
         "paper/refs.bib",
         "paper/results.tex",
     ]
+    # So it reads nothing from calkit.yaml
+    declared = {"description": "A paper", "references": ["declared.bib"]}
+    assert stage.get_file_parts(declared) == []
     # A file \import brings in is read, so it's an input too
     (tmp_path / "paper" / "sections").mkdir()
     (tmp_path / "paper" / "sections" / "methods.tex").write_text("\\cite{b}\n")
@@ -2133,10 +2136,15 @@ def test_references_check_stage(tmp_path, monkeypatch):
     )
     stage.preprocess(str(tmp_path), is_output=lambda p: False)
     assert "paper/sections/methods.tex" in stage.dvc_deps
-    # A document naming no bibliography falls back to the declared ones
+    # A document naming no bibliography falls back to the declared ones, so
+    # it depends on which those are, rather than all of calkit.yaml
     (tmp_path / "paper" / "main.tex").write_text("\\cite{a}\n")
     stage.preprocess(str(tmp_path), is_output=lambda p: False)
-    assert stage.dvc_deps == ["paper/main.tex", "calkit.yaml", "declared.bib"]
+    assert stage.dvc_deps == ["paper/main.tex", "declared.bib"]
+    part = ".calkit/local/file-parts/calkit.yaml/reference-collections.json"
+    assert stage.get_file_parts(declared) == [part]
+    stage._file_parts = stage.get_file_parts(declared)
+    assert stage.dvc_deps == ["paper/main.tex", part, "declared.bib"]
     # A PDF depends on the source a stage builds it from, and a .bib on
     # nothing else
     (tmp_path / "calkit.yaml").write_text(
@@ -2156,7 +2164,6 @@ def test_references_check_stage(tmp_path, monkeypatch):
     assert pdf.dvc_deps == [
         "paper/main.pdf",
         "paper/main.tex",
-        "calkit.yaml",
         "declared.bib",
     ]
     bib = ReferencesCheckStage(

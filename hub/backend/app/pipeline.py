@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import logging
+import posixpath
 import re
 import threading
 import time
@@ -27,6 +28,7 @@ from typing import Any, Literal, NamedTuple
 import ruamel.yaml
 from pydantic import BaseModel, Field, ValidationError
 
+import calkit.file_parts
 import calkit.notebooks
 import calkit.pipeline
 from app import cache
@@ -386,6 +388,45 @@ def _resolve_current_dep_md5(
 
 
 CLEANED_NOTEBOOKS_DIR = ".calkit/notebooks/cleaned/"
+#: Where Calkit writes files every compile makes on each machine, which are
+#: never committed, e.g., parts of files and schedules' current periods
+LOCAL_DIR = ".calkit/local/"
+
+
+def _is_local_dep(path: str) -> bool:
+    return path.startswith(LOCAL_DIR) or f"/{LOCAL_DIR}" in path
+
+
+def _file_part_md5(
+    path: str, tree: RepoTree, sources: dict[str, dict | None]
+) -> str | None:
+    """The md5 a part of a file would have, worked out from that file at
+    the ref, since parts are written by every compile and never committed,
+    or None for anything else under ``.calkit/local``, e.g., a schedule's
+    current period, which the hub can't check. ``sources`` keeps each file
+    read, since a stage can read many parts of one.
+    """
+    parsed = calkit.file_parts.parse_path(path)
+    if parsed is None:
+        return None
+    source, section, item = parsed
+    if posixpath.basename(source) != calkit.file_parts.CALKIT_YAML:
+        return None
+    if source not in sources:
+        sources[source] = (
+            _safe_yaml_load(tree.read_bytes(source))
+            if tree.is_file(source)
+            else None
+        )
+    ck_info = sources[source]
+    if ck_info is None:
+        return None
+    data = calkit.file_parts.get_calkit_yaml_data(ck_info, section, item)
+    # A reference with no values has no part, so nothing to compare
+    if section == calkit.file_parts.REFERENCE_VALUES and data is None:
+        return None
+    text = calkit.file_parts.dump(data)
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
 
 
 def _cleaned_notebook_md5(path: str, tree: RepoTree) -> str | None:
@@ -541,6 +582,8 @@ def compute_stage_statuses(
             result[stage_name] = StageStatus(status="not-run")
     # What a later call has to look for in storage to trust a cached result
     missing_md5s: set[str] = set()
+    # Files parts of which stages read, as read at the ref
+    ck_sources: dict[str, dict | None] = {}
     for stage_name, lock_stage in live_lock_stages.items():
         base = _get_base_stage_name(stage_name)
         yaml_stage = yaml_stages[base]
@@ -559,10 +602,23 @@ def compute_stage_statuses(
             and yaml_cmd != lock_cmd
         ):
             modified_command = True
+        stage_wdir = (
+            yaml_stage.get("wdir") if isinstance(yaml_stage, dict) else None
+        )
         for dep in lock_stage.get("deps") or []:
             dep_path = dep.get("path")
             lock_md5 = dep.get("md5") or dep.get("hash")
             if not dep_path:
+                continue
+            project_path = posixpath.normpath(
+                posixpath.join(str(stage_wdir or ""), dep_path)
+            )
+            if _is_local_dep(project_path):
+                # Not in the checkout, so never missing: a part of a file is
+                # worked out from the file, and anything else can't be checked
+                current = _file_part_md5(project_path, tree, ck_sources)
+                if current is not None and lock_md5 not in (None, current):
+                    modified_inputs.append(dep_path)
                 continue
             if _is_dir_md5(lock_md5):
                 # Directory dep: trust object storage, otherwise assume current

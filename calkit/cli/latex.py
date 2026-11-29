@@ -284,21 +284,7 @@ def from_markdown(
     import calkit.markdown
 
     def question_url(value: calkit.markdown.MarkdownValue) -> str | None:
-        # The question whose evidence cites this value, or failing that,
-        # the first to cite its file
-        if project_url is None:
-            return None
-        first = None
-        for n, q in enumerate(ck_info.get("questions") or [], start=1):
-            evidence = q.get("evidence") if isinstance(q, dict) else None
-            for ev in evidence or []:
-                if not isinstance(ev, dict) or ev.get("path") != value.path:
-                    continue
-                keys = [ev.get("key"), *(ev.get("values") or {}).values()]
-                if value.key in keys:
-                    return f"{project_url}/questions/{n}"
-                first = first or n
-        return f"{project_url}/questions/{first}" if first else None
+        return calkit.markdown.get_question_url(value, ck_info, project_url)
 
     def to_latex(tex_path: str) -> None:
         # Images are pointed at from where the LaTeX is, by a filter that
@@ -358,12 +344,7 @@ def from_markdown(
     md_dir = os.path.dirname(md_path) or "."
     ck_info = calkit.load_calkit_info()
     results = calkit.markdown.results_by_name(ck_info)
-    project_url = None
-    if ck_info.get("owner") and ck_info.get("name"):
-        hub = str(ck_info.get("hub") or "calkit.io").rstrip("/")
-        if "://" not in hub:
-            hub = "https://" + hub
-        project_url = f"{hub}/{ck_info['owner']}/{ck_info['name']}"
+    project_url = calkit.markdown.get_project_url(ck_info)
     # A local version's commit is the project's own, which isn't Calkit's,
     # and a development build's count of commits since the last release
     # changes with every commit, which would change the PDF on every rebuild

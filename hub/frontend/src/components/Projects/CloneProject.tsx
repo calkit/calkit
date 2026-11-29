@@ -1,5 +1,5 @@
+/** Dialog with the commands to clone a project to this machine. */
 import {
-  Code,
   Link,
   Modal,
   ModalBody,
@@ -10,15 +10,29 @@ import {
   Text,
 } from "@chakra-ui/react"
 
-import type { ProjectPublic } from "../../client"
+import type { ProjectOptionalExtended } from "../../client"
+import CommandBlock from "../Onboarding/CommandBlock"
 
 interface CloneProjectProps {
-  project: ProjectPublic
+  project: ProjectOptionalExtended
   isOpen: boolean
   onClose: () => void
 }
 
 const CloneProject = ({ project, isOpen, onClose }: CloneProjectProps) => {
+  // A project in a folder is cloned with its whole repo, by the repo's root
+  // project if it's on the hub, then the folder is where to work
+  const repoName = (project.git_repo_url ?? "")
+    .replace(/\/$/, "")
+    .split("/")
+    .pop()
+    ?.replace(/\.git$/, "")
+  const command = project.path
+    ? `calkit clone ${
+        project.repo_project ??
+        project.git_repo_url?.replace(/^https?:\/\//, "")
+      }\ncd ${repoName}/${project.path}`
+    : `calkit clone ${project.owner_account_name}/${project.name}`
   return (
     <>
       <Modal
@@ -34,8 +48,7 @@ const CloneProject = ({ project, isOpen, onClose }: CloneProjectProps) => {
           <ModalCloseButton />
           <ModalBody pb={6} maxW="100%">
             <Text mb={4}>
-              To clone the project to your local machine, first ensure you have
-              the{" "}
+              To clone the project to your machine, first ensure you have the{" "}
               <Link
                 target="_blank"
                 variant="blue"
@@ -43,11 +56,9 @@ const CloneProject = ({ project, isOpen, onClose }: CloneProjectProps) => {
               >
                 Calkit CLI installed
               </Link>
-              , then execute:
+              , then run:
             </Text>
-            <Code whiteSpace="pre" overflow="auto" p={2} width="100%">
-              calkit clone {project.owner_account_name}/{project.name}
-            </Code>
+            <CommandBlock command={command} />
           </ModalBody>
         </ModalContent>
       </Modal>

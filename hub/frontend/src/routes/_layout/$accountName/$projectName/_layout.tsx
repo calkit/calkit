@@ -548,8 +548,8 @@ function ProjectLayout() {
                 {/* Only a superproject's calkit.yaml makes this a part of
                     it; sharing a repo with it doesn't */}
                 {project?.superproject && (
-                  <Box mr={2} pb={0.5} alignSelf="center">
-                    <Text fontSize="sm">
+                  <Box mr={2} display="flex" alignItems="center">
+                    <Text fontSize="sm" lineHeight={1}>
                       Part of{" "}
                       <Link as={RouterLink} to={`/${project.superproject}`}>
                         {project.superproject}
@@ -561,8 +561,8 @@ function ProjectLayout() {
                     the hub, unless that's what it's part of already */}
                 {project?.repo_project &&
                   project.repo_project !== project.superproject && (
-                    <Box mr={2} pb={0.5} alignSelf="center">
-                      <Text fontSize="sm">
+                    <Box mr={2} display="flex" alignItems="center">
+                      <Text fontSize="sm" lineHeight={1}>
                         In{" "}
                         <Link as={RouterLink} to={`/${project.repo_project}`}>
                           {project.repo_project}
@@ -571,7 +571,7 @@ function ProjectLayout() {
                     </Box>
                   )}
                 {currentRef && currentRef !== defaultBranch?.name && (
-                  <Box mr={2} pb={0.5} alignSelf="center">
+                  <Box mr={2} display="flex" alignItems="center">
                     <Code
                       fontSize="xs"
                       cursor="pointer"
@@ -587,7 +587,7 @@ function ProjectLayout() {
                   </Box>
                 )}
                 {/* Public/private badge */}
-                <Box mr={2} pb={0.5}>
+                <Box mr={2} display="flex" alignItems="center">
                   <Badge
                     color={project?.is_public ? "green.500" : "yellow.500"}
                     onClick={() => {
@@ -608,8 +608,8 @@ function ProjectLayout() {
                   )}
                 </Box>
                 {/* Status badge */}
-                <Box mr={2} pb={0.5}>
-                  <Link>
+                <Box mr={2} display="flex" alignItems="center">
+                  <Link display="flex">
                     <Badge
                       color={
                         project?.status === "in-progress"
@@ -637,7 +637,7 @@ function ProjectLayout() {
                 </Box>
                 {/* GitHub link, to the project's folder when it's in one */}
                 {project?.git_repo_url ? (
-                  <Box mr={2}>
+                  <Box mr={2} display="flex" alignItems="center">
                     <Link
                       href={safeHref(
                         project.path
@@ -647,11 +647,7 @@ function ProjectLayout() {
                       isExternal
                     >
                       <Flex alignItems="center" gap={1}>
-                        {/* Down a pixel to center with the badges */}
-                        <Icon as={FaGithub} position="relative" top="1px" />
-                        {project.path && (
-                          <Text fontSize="sm">{project.path}</Text>
-                        )}
+                        <Icon as={FaGithub} />
                         <Icon as={ExternalLinkIcon} boxSize={3} />
                       </Flex>
                     </Link>
@@ -659,7 +655,7 @@ function ProjectLayout() {
                 ) : (
                   ""
                 )}
-                <Box mr={2}>
+                <Box mr={2} display="flex" alignItems="center">
                   <Flex>
                     {project ? (
                       <ProjectMenu

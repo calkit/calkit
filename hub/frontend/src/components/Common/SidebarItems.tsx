@@ -84,12 +84,14 @@ export const projectNavItems: ProjectNavItem[] = [
     title: "Workspaces",
     path: "/workspaces",
     requiresLogin: true,
+    more: true,
   },
   {
     icon: FiSettings,
     title: "Settings",
     path: "/settings",
     requiresLogin: true,
+    more: true,
   },
 ]
 
@@ -268,14 +270,9 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
       </Flex>
     )
   }
-  // More goes after the project's own pages, before Workspaces and Settings
-  const mainItems = finalItems.filter((item) => !item.more)
-  const nMainBeforeMore = mainItems.findIndex(
-    (item) => item.title === "Workspaces",
-  )
   return (
     <Box>
-      {mainItems.slice(0, nMainBeforeMore).map(renderItem)}
+      {finalItems.filter((item) => !item.more).map(renderItem)}
       <Flex
         as="button"
         w="100%"
@@ -300,7 +297,6 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
           {finalItems.filter((item) => item.more).map(renderItem)}
         </Box>
       </Collapse>
-      {mainItems.slice(nMainBeforeMore).map(renderItem)}
     </Box>
   )
 }

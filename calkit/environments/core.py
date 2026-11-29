@@ -2924,11 +2924,17 @@ def get_venv_activate_cmd(prefix: str, system: str | None = None) -> str:
     of a switch, so it takes ``.calkit/envs/x/.venv`` for a command named
     ``.calkit``. Hand Windows native separators instead.
     """
+    import shlex
+
     if system is None:
         system = platform.system()
     if system == "Windows":
-        return prefix.replace("/", "\\") + "\\Scripts\\activate"
-    return f". {prefix}/bin/activate"
+        script_path = prefix.replace("/", "\\") + "\\Scripts\\activate"
+        # Quoted only when needed, e.g., a project in "My Drive"
+        if any(c in script_path for c in " &()^"):
+            return f'"{script_path}"'
+        return script_path
+    return f". {shlex.quote(prefix + '/bin/activate')}"
 
 
 def env_from_name_or_path(

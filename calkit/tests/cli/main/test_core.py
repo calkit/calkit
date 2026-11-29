@@ -322,7 +322,11 @@ def test_run_in_env(tmp_dir):
     assert "my-new-dir" in out.split("\n")
 
 
-def test_run_in_venv(tmp_dir):
+def test_run_in_venv(tmp_dir, monkeypatch):
+    # In a folder with a space, e.g., "My Drive", so absolute prefixes are
+    # quoted
+    os.makedirs("my project")
+    monkeypatch.chdir("my project")
     subprocess.check_call("calkit init", shell=True)
     # Test uv venv
     subprocess.check_call(
@@ -421,6 +425,49 @@ def test_run_in_venv(tmp_dir):
         .strip()
     )
     assert out == "2.0.0"
+    # From a folder inside the project, or given one with --wdir, each runs
+    # there in the project's environment
+    os.makedirs("sub")
+    for env_name, module in [
+        ("uv1", "polars"),
+        ("venv1", "polars"),
+        ("my-pixi", "pandas"),
+    ]:
+        for cwd, args in [("sub", []), (".", ["--wdir", "sub"])]:
+            out = (
+                subprocess.check_output(
+                    ["calkit", "xenv", "-n", env_name, *args, "--"]
+                    + [
+                        "python",
+                        "-c",
+                        f"import os, {module}; print(os.getcwd())",
+                    ],
+                    cwd=cwd,
+                )
+                .decode()
+                .strip()
+                .split("\n")[-1]
+            )
+            assert os.path.samefile(out, "sub"), (env_name, cwd)
+    # So a stage with a wdir runs in its environment
+    with open("sub/s.py", "w") as f:
+        f.write("import polars\nopen('out.txt', 'w').write('ran')\n")
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "s": {
+                "kind": "python-script",
+                "wdir": "sub",
+                "script_path": "s.py",
+                "environment": "venv1",
+                "outputs": [{"path": "out.txt", "storage": "git"}],
+            }
+        }
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "run"])
+    with open("sub/out.txt") as f:
+        assert f.read() == "ran"
 
 
 @pytest.mark.skipif(

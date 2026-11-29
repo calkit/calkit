@@ -149,6 +149,8 @@ def test_subprojects_are_told_apart_from_repo_neighbors(db: Session) -> None:
 
 
 def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
+    from urllib.parse import urlparse
+
     from app.config import settings
 
     suffix = uuid.uuid4().hex[:8]
@@ -190,6 +192,12 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
         "examples/demo/calkit.yaml": (
             f"name: Demo-{suffix}\nhub: {this_hub}/\n"
         ),
+        # Same hub, written as its host alone, e.g., 'localhost' for one
+        # whose web app is on another port
+        "bare-host/calkit.yaml": (
+            f"name: bare-{suffix}\n"
+            f"hub: {urlparse(settings.frontend_host).hostname}\n"
+        ),
         "other-hub/calkit.yaml": (
             f"name: other-{suffix}\nhub: https://hub.example.org\n"
         ),
@@ -210,13 +218,17 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     result = app.projects.sync_repo_projects(
         session=db, project=root, repo=repo
     )
-    assert sorted(result.added) == [f"demo-{suffix}", f"paper-{suffix}"]
+    assert sorted(result.added) == [
+        f"bare-{suffix}",
+        f"demo-{suffix}",
+        f"paper-{suffix}",
+    ]
     assert len(result.skipped) == 1
     assert "taken" in result.skipped[0] and "already used" in result.skipped[0]
     assert result.lead_name is None
     db.expire_all()
     by_path = {p.path: p for p in app.projects.get_repo_projects(db, url)}
-    assert set(by_path) == {None, "paper", "examples/demo"}
+    assert set(by_path) == {None, "paper", "examples/demo", "bare-host"}
     assert by_path[None].title == "New title"
     assert by_path[None].description == "From calkit.yaml"
     paper = by_path["paper"]

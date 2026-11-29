@@ -4223,16 +4223,19 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
         response.status_code = status_code
         return requests.HTTPError(response=response)
 
-    lookups: list[Exception | None] = []
+    lookups: list[Exception | dict | None] = []
     connected: list[str] = []
     answers: list[str] = []
     logins: list[bool] = []
 
     def get(path, **kw):
-        error = lookups.pop(0)
-        if error is not None:
-            raise error
-        return {}
+        result = lookups.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result or {}
+
+    def fail_to_connect(hub):
+        raise typer.Exit(1)
 
     monkeypatch.setattr(calkit.hub, "get", get)
     monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "http://hub")
@@ -4301,6 +4304,16 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     lookups[:] = [http_error(500)]
     assert not cli_core._ensure_on_declared_hub()
     assert connected == []
+    # The same name on another repo is another project, and stops the push
+    lookups[:] = [{"git_repo_url": "https://github.com/o/other"}]
+    with pytest.raises(typer.Exit):
+        cli_core._ensure_on_declared_hub()
+    # As does failing to create it, e.g., since the name is taken
+    monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
+    lookups[:] = [http_error(404)]
+    with pytest.raises(typer.Exit):
+        cli_core._ensure_on_declared_hub()
 
 
 def test_save_offers_hub_before_committing(

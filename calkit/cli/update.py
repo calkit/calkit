@@ -2430,6 +2430,68 @@ def is_connected_to_hub() -> bool:
     )
 
 
+def get_repo_url_and_path(
+    ck_info: dict,
+) -> tuple[str | None, str | None]:
+    """Return the Git repo URL the hub knows this project by, and its
+    folder in that repo, None at the repo root.
+
+    The URL is whatever the project already pushes to, so the hub adopts
+    that repo instead of creating a second one for the same work. Raises
+    ``ValueError`` if that's ambiguous.
+    """
+    from pathlib import Path
+
+    try:
+        repo = calkit.git.get_repo()
+        top_dir = repo.working_tree_dir
+        remotes = list(repo.remotes)
+    except Exception:
+        top_dir = None
+        remotes = []
+    repo_path = (
+        Path(os.getcwd()).resolve().relative_to(Path(top_dir).resolve())
+        if top_dir is not None
+        else Path(".")
+    ).as_posix()
+    project_path = None if repo_path == "." else repo_path
+    git_repo_url = ck_info.get("git_repo_url")
+    if git_repo_url is None:
+        # A project with one remote pushes there, whatever it's called
+        remote = next((r for r in remotes if r.name == "origin"), None)
+        if remote is None and len(remotes) == 1:
+            remote = remotes[0]
+        if remote is None and remotes:
+            raise ValueError(
+                "This project has several Git remotes and none named "
+                "'origin'; set 'git_repo_url' in calkit.yaml to the one to "
+                "connect"
+            )
+        if remote is not None:
+            url = remote.url
+            # The hub identifies repos by their https URL
+            if url.startswith("git@github.com:"):
+                url = "https://github.com/" + url.split(":", 1)[1]
+            git_repo_url = url.removesuffix(".git")
+    return git_repo_url, project_path
+
+
+def hub_project_is_here(
+    info: dict, git_repo_url: str | None, project_path: str | None
+) -> bool:
+    """Whether a project on the hub is this one, i.e., the same repo and
+    folder, rather than another that has the same owner and name.
+    """
+
+    def normalize(url: object) -> str:
+        return str(url or "").lower().rstrip("/").removesuffix(".git")
+
+    return (
+        normalize(info.get("git_repo_url")) == normalize(git_repo_url)
+        and (info.get("path") or None) == project_path
+    )
+
+
 @update_app.command(name="remote", help="Alias for 'hub'.")
 @update_app.command(name="hub")
 def update_hub(
@@ -2478,7 +2540,6 @@ def update_hub(
     """
     import posixpath
     import subprocess
-    from pathlib import Path
 
     from git.exc import InvalidGitRepositoryError
 
@@ -2500,41 +2561,10 @@ def update_hub(
     name = ck_info.get("name") or os.path.basename(
         os.path.abspath(os.getcwd())
     )
-    # Where the project is in its repo, for one in a folder of a larger one
     try:
-        top_dir = calkit.git.get_repo().working_tree_dir
-    except Exception:
-        top_dir = None
-    repo_path = (
-        Path(os.getcwd()).resolve().relative_to(Path(top_dir).resolve())
-        if top_dir is not None
-        else Path(".")
-    ).as_posix()
-    project_path = None if repo_path == "." else repo_path
-    # Whatever the project already pushes to, so the hub adopts that
-    # repository instead of creating a second one for the same work
-    git_repo_url = ck_info.get("git_repo_url")
-    if git_repo_url is None:
-        try:
-            remotes = list(calkit.git.get_repo().remotes)
-        except Exception:
-            remotes = []
-        # A project with one remote pushes there, whatever it's called
-        remote = next((r for r in remotes if r.name == "origin"), None)
-        if remote is None and len(remotes) == 1:
-            remote = remotes[0]
-        if remote is None and remotes:
-            raise_error(
-                "This project has several Git remotes and none named "
-                "'origin'; set 'git_repo_url' in calkit.yaml to the one to "
-                "connect"
-            )
-        if remote is not None:
-            url = remote.url
-            # The hub identifies repos by their https URL
-            if url.startswith("git@github.com:"):
-                url = "https://github.com/" + url.split(":", 1)[1]
-            git_repo_url = url.removesuffix(".git")
+        git_repo_url, project_path = get_repo_url_and_path(ck_info)
+    except ValueError as e:
+        raise_error(str(e))
     # A new repo would hold only this folder, cut off from the rest
     if git_repo_url is None and project_path is not None:
         raise_error(
@@ -2627,6 +2657,15 @@ def update_hub(
             )
         except Exception:
             pass
+        # Found by name, the same name on another repo or folder is another
+        # project, whose storage this one's data must not go to
+        if project is not None and not hub_project_is_here(
+            project, git_repo_url, project_path
+        ):
+            raise_error(
+                f"'{owner}/{name}' on {hub_url} is another project; give "
+                "this one a different 'name' in calkit.yaml"
+            )
     # Creating it is the step that can already be done, so a project that
     # exists is not an error: the point is to end up connected
     resp = None
@@ -2650,6 +2689,11 @@ def update_hub(
         )
         typer.echo("Created project on the hub")
     except Exception as e:
+        if "already used" in str(e).lower():
+            raise_error(
+                f"'{owner}/{name}' on {hub_url} is another project; give "
+                "this one a different 'name' in calkit.yaml"
+            )
         if "already exists" in str(e).lower():
             typer.echo("Project already exists on the hub")
         else:

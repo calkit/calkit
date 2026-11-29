@@ -706,6 +706,7 @@ def sync_repo_projects(
     returned.
     """
     import calkit.config
+    import calkit.hub
 
     sha = repo.head.commit.hexsha
     tree = get_repo_tree_for_ref(repo, sha)
@@ -759,7 +760,11 @@ def sync_repo_projects(
     )
     added: list[str] = []
     if lead.id == project.id:
-        this_hub = calkit.config.normalize_hub_url(settings.frontend_host)
+        # A hub is known by its API URL, so, e.g., 'localhost' is this
+        # hub whatever port its web app is on, as the CLI takes it
+        this_hub = calkit.hub.get_api_url(
+            calkit.config.normalize_hub_url(settings.frontend_host)
+        )
         occupied = {p.path for p in repo_projects}
         for folder, ck_info in sorted(
             ck_infos.items(), key=lambda item: item[0] or ""
@@ -774,7 +779,10 @@ def sync_repo_projects(
             # or a test fixture isn't put on the hub by accident
             if not isinstance(hub, str) or not hub.strip():
                 continue
-            if calkit.config.normalize_hub_url(hub.strip()) != this_hub:
+            hub_api = calkit.hub.get_api_url(
+                calkit.config.normalize_hub_url(hub.strip())
+            )
+            if hub_api != this_hub:
                 continue
             name = name.strip().lower()
             if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", name):

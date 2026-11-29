@@ -5525,6 +5525,10 @@ def test_post_project_in_repo_subfolder(
     for name, path in [("root-again", "."), ("demo-again", "examples/demo")]:
         resp = post(name, path)
         assert resp.status_code == 409, resp.text
+    # And a name is in a project's URL, so its owner can use it only once
+    resp = post("paper", "elsewhere")
+    assert resp.status_code == 409, resp.text
+    assert "already used" in resp.json()["detail"]
     # A folder has to be in the repo, and a project in a subfolder can't be
     # scaffolded into a new repo
     for name, path, exists, detail in [

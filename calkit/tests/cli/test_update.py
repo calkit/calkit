@@ -911,7 +911,7 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
             }
         if path not in existing:
             raise RuntimeError("404: Not found")
-        return {}
+        return {"git_repo_url": remote["url"]}
 
     remote_names: list[str] = []
 
@@ -1700,9 +1700,12 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
 
     posted: list[dict] = []
     on_hub: list[dict] = []
+    taken: set[str] = set()
 
     def post(path, json=None, **kwargs):
         posted.append(json)
+        if json["name"] in taken:
+            raise RuntimeError(f"409: Name '{json['name']}' is already used")
         return {"owner_account_name": "someone", "name": json["name"]}
 
     def get(path, params=None, allow_login=True, **kwargs):
@@ -1742,7 +1745,10 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
     # With one, the hub adopts it, and is told which folder the project is
     # in, even though the repo's root project is already there
     git("remote", "add", "origin", "git@github.com:someone/mono.git")
-    on_hub.append({"owner_account_name": "someone", "name": "root"})
+    mono = "https://github.com/someone/mono"
+    on_hub.append(
+        {"owner_account_name": "someone", "name": "root", "git_repo_url": mono}
+    )
     result = runner.invoke(update_app, ["hub", "https://hub.test"])
     assert result.exit_code == 0, result.output
     assert posted[-1]["path"] == "examples/demo"
@@ -1758,7 +1764,12 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
         assert f.read() == "name: root\ntitle: Root\n"
     # Once the folder's project is on the hub it's connected to, not made
     on_hub.append(
-        {"owner_account_name": "someone", "name": "demo", "path": folder}
+        {
+            "owner_account_name": "someone",
+            "name": "demo",
+            "path": folder,
+            "git_repo_url": mono,
+        }
     )
     with open("calkit.yaml", "w") as f:
         f.write("name: demo\ntitle: Demo\n")
@@ -1775,3 +1786,10 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
     )
     assert result.exit_code == 0, result.output
     assert "path" not in posted[-1]
+    # A name its owner already uses elsewhere is another project's, so
+    # connecting fails rather than sharing that project's storage
+    os.chdir(folder)
+    taken.add("demo")
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "is another project" in result.output

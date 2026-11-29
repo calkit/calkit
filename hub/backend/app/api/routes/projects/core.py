@@ -1034,6 +1034,26 @@ def post_project(
         logger.info("Git repo folder is already occupied by another project")
         where = f"'{project_in.path}'" if project_in.path else "the repo root"
         raise HTTPException(409, f"A project already exists at {where}")
+    # A name is in the project's URL, so its owner can use it only once
+    if is_user_org:
+        name_org = orgs.get_org_by_github_name(
+            session=session, github_name=owner_name
+        )
+        name_account_id = name_org.account.id if name_org else None
+    else:
+        name_account_id = current_user.account.id
+    if (
+        name_account_id is not None
+        and session.exec(
+            select(Project).where(
+                Project.owner_account_id == name_account_id,
+                Project.name == project_in.name,
+            )
+        ).first()
+    ):
+        raise HTTPException(
+            409, f"Name '{project_in.name}' is already used by another project"
+        )
     elif resp.status_code == 404:
         if project_in.git_repo_exists:
             raise HTTPException(404, "GitHub repo not found")

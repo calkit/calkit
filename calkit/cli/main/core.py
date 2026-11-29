@@ -2816,7 +2816,11 @@ def _ensure_on_declared_hub() -> bool:
     can't be pushed to.
     """
     import calkit.hub
-    from calkit.cli.update import update_hub
+    from calkit.cli.update import (
+        get_repo_url_and_path,
+        hub_project_is_here,
+        update_hub,
+    )
     from calkit.core import is_tty
 
     def say_yes(question: str) -> bool:
@@ -2824,7 +2828,8 @@ def _ensure_on_declared_hub() -> bool:
         return answer.strip().lower() in ("", "y", "yes")
 
     try:
-        declared = calkit.load_calkit_info().get("hub")
+        ck_info = calkit.load_calkit_info()
+        declared = ck_info.get("hub")
         project = calkit.detect_project_name()
     except Exception:
         return True
@@ -2834,10 +2839,9 @@ def _ensure_on_declared_hub() -> bool:
     # Logged out is asked about once, then the lookup is tried again
     for attempt in range(2):
         try:
-            calkit.hub.get(
+            info = calkit.hub.get(
                 f"/projects/{project}", allow_login=False, max_retries=0
             )
-            return True
         except Exception as e:
             status_code = getattr(
                 getattr(e, "response", None), "status_code", 0
@@ -2868,10 +2872,24 @@ def _ensure_on_declared_hub() -> bool:
             except Exception as e:
                 warn(f"Failed to log in to {hub_url}: {e}")
                 return False
-    # Data on the hub's storage means it was there before
+            continue
+        # Found, but the same name on another repo or folder is another
+        # project, and pushing as this one would mix them up
+        try:
+            git_repo_url, project_path = get_repo_url_and_path(ck_info)
+        except ValueError:
+            return True
+        if not hub_project_is_here(info, git_repo_url, project_path):
+            raise_error(
+                f"'{project}' on {hub_url} is another project; give this "
+                "one a different 'name' in calkit.yaml"
+            )
+        return True
+    # Data on this project's storage on the hub means it was there before
     try:
         was_there = any(
             calkit.dvc.detect_calkit_remote_type(name, url) is not None
+            and project in url
             for name, url in calkit.dvc.get_remotes().items()
         )
     except Exception:
@@ -2885,11 +2903,8 @@ def _ensure_on_declared_hub() -> bool:
         if not is_tty() or not say_yes("Recreate it? [Y/n]"):
             warn(not_recreating)
             return False
-    try:
-        update_hub(hub=declared)
-    except typer.Exit:
-        warn(f"Failed to put {project} on {hub_url}")
-        return False
+    # Failing to, e.g., since another project has its name, stops the push
+    update_hub(hub=declared)
     return True
 
 

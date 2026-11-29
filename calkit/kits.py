@@ -1,7 +1,7 @@
-"""Calkits: figures and documents that carry the part of a project that made
+"""Kits: figures and documents that carry the part of a project that made
 them.
 
-A calkit, short for calculation kit, is a ZIP holding a manifest,
+A kit, short for calculation kit, is a ZIP holding a manifest,
 ``calkit-kit.json``, a ``README.md`` saying what it is, and the project files
 that make one artifact, under ``project/``. It's embedded in a copy of the
 artifact, so wherever the file goes, what made it goes with it. See
@@ -37,7 +37,7 @@ MEDIA_TYPE = "application/vnd.calkit+zip"
 DOCS_URL = "https://docs.calkit.org/kits"
 SCHEMA_URL = "https://docs.calkit.org/schemas/calkit-kit.json"
 SCHEMA_REPO_PATH = "docs/schemas/calkit-kit.json"
-# A calkit may grow its artifact to this size, or double it if that's
+# A kit may grow its artifact to this size, or double it if that's
 # bigger, with files left out smallest first once it's full
 DEFAULT_MAX_SIZE = 1_000_000
 # A fixed timestamp keeps a calkit's bytes the same for the same project state
@@ -52,9 +52,9 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # drops the calkit rather than carrying a claim that no longer holds
 PNG_CHUNK_TYPE = b"caLK"
 PDF_ATTACHMENT_NAME = "calkit.zip"
-# Tags recording calkits are named, e.g., kit/figures/plot.png/DATE-HASH
+# Tags recording kits are named, e.g., kit/figures/plot.png/DATE-HASH
 RECORD_TAG_PREFIX = "kit/"
-# What wraps a calkit's base64 in text formats, by format, and the tag it
+# What wraps a kit's base64 in text formats, by format, and the tag it
 # goes before
 MARKUP_COMMENT = (
     b"<!-- Calkit: what made this file; " + DOCS_URL.encode() + b" -->"

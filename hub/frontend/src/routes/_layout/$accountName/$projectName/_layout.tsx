@@ -557,6 +557,19 @@ function ProjectLayout() {
                     </Text>
                   </Box>
                 )}
+                {/* A project in a folder of a repo whose root project is on
+                    the hub, unless that's what it's part of already */}
+                {project?.repo_project &&
+                  project.repo_project !== project.superproject && (
+                    <Box mr={2} pb={0.5} alignSelf="center">
+                      <Text fontSize="sm">
+                        In{" "}
+                        <Link as={RouterLink} to={`/${project.repo_project}`}>
+                          {project.repo_project}
+                        </Link>
+                      </Text>
+                    </Box>
+                  )}
                 {currentRef && currentRef !== defaultBranch?.name && (
                   <Box mr={2} pb={0.5} alignSelf="center">
                     <Code
@@ -650,12 +663,22 @@ function ProjectLayout() {
                   <Box mr={2} pb={0.5} alignSelf="center">
                     <Text fontSize="sm">
                       Subprojects:{" "}
-                      {project.subprojects.map((name, i) => (
-                        <span key={name}>
+                      {/* To its own page if it has one, else its folder or
+                          repo on GitHub */}
+                      {project.subprojects.map((sub, i) => (
+                        <span key={sub.path || sub.name}>
                           {i > 0 && ", "}
-                          <Link as={RouterLink} to={`/${name}`}>
-                            {name}
-                          </Link>
+                          {sub.project ? (
+                            <Link as={RouterLink} to={`/${sub.project}`}>
+                              {sub.title ?? sub.name}
+                            </Link>
+                          ) : sub.url ? (
+                            <Link href={safeHref(sub.url)} isExternal>
+                              {sub.title ?? sub.name}
+                            </Link>
+                          ) : (
+                            sub.title ?? sub.name
+                          )}
                         </span>
                       ))}
                     </Text>

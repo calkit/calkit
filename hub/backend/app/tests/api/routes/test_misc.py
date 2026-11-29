@@ -18,9 +18,11 @@ from app.config import settings
 from app.core import utcnow
 from app.models import (
     ROLE_IDS,
+    Account,
     Machine,
     Project,
     RefreshToken,
+    Subproject,
     User,
     UserCreate,
     UserExternalCredential,
@@ -750,3 +752,52 @@ def test_get_hub_stats(
         assert "download_events_csv" in warning.call_args.args[0]
         assert stats["analytics"] is None
         assert stats["projects"] == base["projects"]
+
+
+def test_global_search_finds_subprojects(
+    client: TestClient, db: Session
+) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    account = Account(
+        name=f"subsearch{suffix}", github_name=f"subsearch{suffix}"
+    )
+    db.add(account)
+    db.commit()
+    projects = [
+        Project(
+            name=f"{name}-{suffix}",
+            title=name,
+            git_repo_url=f"https://github.com/subsearch{suffix}/{name}",
+            is_public=is_public,
+            owner_account_id=account.id,
+        )
+        for name, is_public in [("open", True), ("closed", False)]
+    ]
+    db.add_all(projects)
+    db.commit()
+    for project in projects:
+        db.add(
+            Subproject(
+                project_id=project.id,
+                path="analysis",
+                name=f"analysis-{project.name}",
+                title=f"Wake analysis {suffix}",
+            )
+        )
+    db.commit()
+    # Found by its title, leading to the project it's part of, and only
+    # where that project can be seen
+    resp = client.get("/search", params={"q": f"wake analysis {suffix}"})
+    assert resp.status_code == 200, resp.text
+    subs = [r for r in resp.json()["results"] if r["kind"] == "subproject"]
+    assert [(r["name"], r["owner_name"], r["project_name"]) for r in subs] == [
+        (
+            f"analysis-open-{suffix}",
+            account.name,
+            f"open-{suffix}",
+        )
+    ]
+    for project in projects:
+        db.delete(project)
+    db.delete(account)
+    db.commit()

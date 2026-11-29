@@ -1453,6 +1453,29 @@ class Question(SQLModel, table=True):
     project: Project = Relationship(back_populates="questions")
 
 
+class Subproject(SQLModel, table=True):
+    """A subproject a project lists in its calkit.yaml, indexed on push so
+    it can be found across projects.
+
+    It's shown on its superproject's page rather than one of its own. One
+    that is also a hub project, e.g., a submodule that's its own repo, is
+    linked to its superproject by ``Project.superproject_id`` as well.
+    """
+
+    __table_args__ = (sqlalchemy.UniqueConstraint("project_id", "path"),)
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(
+        foreign_key="project.id", index=True, ondelete="CASCADE"
+    )
+    # Its folder in the superproject's repo, from the top of the repo
+    path: str = Field(max_length=512)
+    name: str = Field(max_length=255)
+    title: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2048)
+    # The repo it's a submodule of, for one that is
+    git_repo_url: str | None = Field(default=None, max_length=2048)
+
+
 class Figure(SQLModel):
     path: str
     title: str

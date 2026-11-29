@@ -4755,7 +4755,11 @@ export type ProjectOptionalExtended = {
   /**
    * Subprojects
    */
-  subprojects?: Array<string> | null
+  subprojects?: Array<SubprojectPublic> | null
+  /**
+   * Repo Project
+   */
+  repo_project?: string | null
 }
 
 /**
@@ -6934,7 +6938,7 @@ export type SearchResultItem = {
   /**
    * Kind
    */
-  kind: "project" | "org" | "dataset"
+  kind: "project" | "org" | "dataset" | "subproject"
   /**
    * Name
    */
@@ -7367,6 +7371,38 @@ export type StorageUsage = {
    * Used Gb
    */
   used_gb: number
+}
+
+/**
+ * SubprojectPublic
+ *
+ * A subproject a project lists in its calkit.yaml.
+ */
+export type SubprojectPublic = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Project
+   */
+  project?: string | null
+  /**
+   * Url
+   */
+  url?: string | null
 }
 
 /**

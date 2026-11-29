@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
 
@@ -5445,7 +5446,7 @@ def test_post_project_org_repo_collaborator(
 
 
 def test_post_project_in_repo_subfolder(
-    client: TestClient, db: Session
+    client: TestClient, db: Session, tmp_path: Path
 ) -> None:
     suffix = uuid.uuid4().hex[:8]
     gh_name = f"mono{suffix}"
@@ -5560,6 +5561,69 @@ def test_post_project_in_repo_subfolder(
     resp = post("figs", "paper/figs")
     assert resp.status_code == 200, resp.text
     assert resp.json()["superproject_id"] == str(projects["paper"].id)
+    # A project's page lists the subprojects indexed from its calkit.yaml,
+    # leading to the hub project of one that has its own, and otherwise to
+    # its folder on GitHub, or its repo for a submodule
+    projects_module.index_subprojects(
+        db,
+        projects["root"],
+        ck_info={"subprojects": ["paper", "notes", "code"]},
+        ck_infos={
+            "paper": {"name": "paper", "title": "The paper"},
+            "notes": {"name": "notes", "title": "Notes"},
+        },
+        submodule_urls={"code": f"git@github.com:{gh_name}/code.git"},
+    )
+    repo = git.Repo.init(tmp_path / "checkout")
+    repo.git.config(["user.name", "CI Test"])
+    repo.git.config(["user.email", "ci-test@example.com"])
+    (tmp_path / "checkout" / "calkit.yaml").write_text("name: root\n")
+    repo.git.add(["calkit.yaml"])
+    repo.git.commit(["-m", "Start"])
+
+    def get_extended(name: str) -> dict:
+        with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+            resp = client.get(
+                f"/projects/{gh_name}/{name}",
+                headers=headers,
+                params={"get_extended_info": True},
+            )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    root = get_extended("root")
+    assert root["repo_project"] is None
+    assert [
+        (s["path"], s["title"], s["project"], s["url"])
+        for s in root["subprojects"]
+    ] == [
+        ("code", None, None, f"https://github.com/{gh_name}/code"),
+        (
+            "notes",
+            "Notes",
+            None,
+            f"https://github.com/{gh_name}/repo/tree/HEAD/notes",
+        ),
+        (
+            "paper",
+            "The paper",
+            f"{gh_name}/paper",
+            f"https://github.com/{gh_name}/repo/tree/HEAD/paper",
+        ),
+    ]
+    # A project in a folder names the repo's root project, and a subproject
+    # its superproject too; a neighbor names only the root
+    paper = get_extended("paper")
+    assert (paper["superproject"], paper["repo_project"]) == (
+        f"{gh_name}/root",
+        f"{gh_name}/root",
+    )
+    assert [s["project"] for s in paper["subprojects"]] == [f"{gh_name}/figs"]
+    demo = get_extended("demo")
+    assert (demo["superproject"], demo["repo_project"]) == (
+        None,
+        f"{gh_name}/root",
+    )
 
 
 def test_post_project_dataset_provenance(

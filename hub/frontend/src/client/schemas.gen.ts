@@ -8101,7 +8101,7 @@ export const ProjectOptionalExtendedSchema = {
       anyOf: [
         {
           items: {
-            type: "string",
+            $ref: "#/components/schemas/SubprojectPublic",
           },
           type: "array",
         },
@@ -8110,6 +8110,17 @@ export const ProjectOptionalExtendedSchema = {
         },
       ],
       title: "Subprojects",
+    },
+    repo_project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Repo Project",
     },
   },
   type: "object",
@@ -12148,7 +12159,7 @@ export const SearchResultItemSchema = {
   properties: {
     kind: {
       type: "string",
-      enum: ["project", "org", "dataset"],
+      enum: ["project", "org", "dataset", "subproject"],
       title: "Kind",
     },
     name: {
@@ -12882,6 +12893,67 @@ export const StorageUsageSchema = {
   type: "object",
   required: ["limit_gb", "used_gb"],
   title: "StorageUsage",
+} as const
+
+export const SubprojectPublicSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Project",
+    },
+    url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Url",
+    },
+  },
+  type: "object",
+  required: ["path", "name"],
+  title: "SubprojectPublic",
+  description: "A subproject a project lists in its calkit.yaml.",
 } as const
 
 export const SubscriptionPlanSchema = {

@@ -149,54 +149,56 @@ def test_subprojects_are_told_apart_from_repo_neighbors(db: Session) -> None:
 
 
 def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
-    from urllib.parse import urlparse
-
     from app.config import settings
+    from app.models import Subproject
 
     suffix = uuid.uuid4().hex[:8]
     account = Account(
         id=uuid.uuid4(), name=f"sync{suffix}", github_name=f"sync{suffix}"
     )
     url = f"https://github.com/sync{suffix}/repo"
-    root = Project(
-        id=uuid.uuid4(),
-        name=f"root-{suffix}",
-        title="Old title",
-        git_repo_url=url,
-        is_public=True,
-        owner_account_id=account.id,
-        owner_account=account,
-    )
+
+    def make_project(name: str, **kwargs) -> Project:
+        return Project(
+            id=uuid.uuid4(),
+            name=f"{name}-{suffix}",
+            owner_account_id=account.id,
+            owner_account=account,
+            **({"git_repo_url": url, "title": name} | kwargs),
+        )
+
+    root = make_project("root", title="Old title", is_public=True)
     # A name the owner already uses, for a project in another repo
-    elsewhere = Project(
-        id=uuid.uuid4(),
-        name=f"taken-{suffix}",
-        title="Elsewhere",
-        git_repo_url=f"https://github.com/sync{suffix}/other",
-        owner_account_id=account.id,
-        owner_account=account,
+    elsewhere = make_project(
+        "taken", git_repo_url=f"https://github.com/sync{suffix}/other"
+    )
+    # A listed folder that was made a project of its own before subprojects
+    # were kept off the hub, and a submodule's repo that's its own project
+    kept = make_project("kept", path="kept")
+    code = make_project(
+        "code", git_repo_url=f"https://github.com/Sync{suffix}/Code"
     )
     db.add(account)
-    db.add_all([root, elsewhere])
+    db.add_all([root, elsewhere, kept, code])
     db.commit()
     this_hub = settings.frontend_host.split("://", 1)[-1]
     files = {
         "calkit.yaml": (
             f"name: root-{suffix}\ntitle: New title\n"
-            "description: From calkit.yaml\nsubprojects:\n  - path: paper\n"
+            "description: From calkit.yaml\nsubprojects:\n"
+            "  - path: paper\n  - path: kept\n"
+            "  - path: code\n    description: The model\n"
+            "  - path: ../outside\n"
         ),
+        # A subproject isn't a project of its own, whatever its hub says
         "paper/calkit.yaml": (
-            f"name: paper-{suffix}\ntitle: The paper\nhub: {settings.frontend_host}\n"
+            f"name: paper-{suffix}\ntitle: The paper\n"
+            f"hub: {settings.frontend_host}\n"
         ),
-        # Same hub, written without a scheme
+        "kept/calkit.yaml": f"name: kept-{suffix}\ntitle: Kept\n",
+        # A neighbor on the same hub, written without a scheme
         "examples/demo/calkit.yaml": (
             f"name: Demo-{suffix}\nhub: {this_hub}/\n"
-        ),
-        # Same hub, written as its host alone, e.g., 'localhost' for one
-        # whose web app is on another port
-        "bare-host/calkit.yaml": (
-            f"name: bare-{suffix}\n"
-            f"hub: {urlparse(settings.frontend_host).hostname}\n"
         ),
         "other-hub/calkit.yaml": (
             f"name: other-{suffix}\nhub: https://hub.example.org\n"
@@ -206,6 +208,10 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
         # Without a hub, e.g., a copied example or a test fixture
         "fixture/calkit.yaml": f"name: fixture-{suffix}\n",
         "not-a-mapping/calkit.yaml": "- a list\n",
+        ".gitmodules": (
+            '[submodule "code"]\n\tpath = code\n'
+            f"\turl = git@github.com:sync{suffix}/code.git\n"
+        ),
     }
     repo = git.Repo.init(tmp_path / "repo")
     repo.git.config(["user.name", "CI Test"])
@@ -214,57 +220,91 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
         (tmp_path / "repo" / fpath).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "repo" / fpath).write_text(text)
     repo.git.add(["-A"])
+    repo.git.update_index("--add", "--cacheinfo", f"160000,{'a' * 40},code")
     repo.git.commit(["-m", "Add projects"])
     result = app.projects.sync_repo_projects(
         session=db, project=root, repo=repo
     )
-    assert sorted(result.added) == [
-        f"bare-{suffix}",
-        f"demo-{suffix}",
-        f"paper-{suffix}",
-    ]
+    # Only the neighbor is added
+    assert result.added == [f"demo-{suffix}"]
     assert len(result.skipped) == 1
     assert "taken" in result.skipped[0] and "already used" in result.skipped[0]
     assert result.lead_name is None
     db.expire_all()
     by_path = {p.path: p for p in app.projects.get_repo_projects(db, url)}
-    assert set(by_path) == {None, "paper", "examples/demo", "bare-host"}
+    assert set(by_path) == {None, "kept", "examples/demo"}
     assert by_path[None].title == "New title"
     assert by_path[None].description == "From calkit.yaml"
-    paper = by_path["paper"]
-    assert paper.title == "The paper"
-    assert paper.is_public is True
-    assert paper.owner_account_id == account.id
-    assert paper.superproject_id == root.id
+    demo = by_path["examples/demo"]
+    assert demo.is_public is True
+    assert demo.owner_account_id == account.id
     # Without a title of its own, a project is titled by its name
-    assert by_path["examples/demo"].title == f"demo-{suffix}"
-    assert by_path["examples/demo"].superproject_id is None
-    # Syncing again adds nothing, and only the lead adds projects
+    assert demo.title == f"demo-{suffix}"
+    assert demo.superproject_id is None
+    # The listed project of its own is kept and linked, and so is the
+    # submodule's repo's project
+    assert by_path["kept"].superproject_id == root.id
+    db.refresh(code)
+    assert code.superproject_id == root.id
+    # Every subproject is indexed under the root, described by its own
+    # calkit.yaml, or for the submodule, by its repo's project
+    subs = {
+        s.path: s
+        for s in db.exec(
+            select(Subproject).where(Subproject.project_id == root.id)
+        ).all()
+    }
+    assert set(subs) == {"paper", "kept", "code"}
+    assert (subs["paper"].name, subs["paper"].title) == (
+        f"paper-{suffix}",
+        "The paper",
+    )
+    assert subs["paper"].git_repo_url is None
+    assert subs["code"].name == code.name
+    assert subs["code"].description == "The model"
+    assert subs["code"].git_repo_url == f"git@github.com:sync{suffix}/code.git"
+    # Only the lead adds and indexes, and a name is reported, not applied
     (tmp_path / "repo" / "later").mkdir()
     (tmp_path / "repo" / "later" / "calkit.yaml").write_text(
         f"name: later-{suffix}\nhub: {this_hub}\n"
     )
-    # A name is in the project's URL, so a new one is reported, not applied
-    (tmp_path / "repo" / "paper" / "calkit.yaml").write_text(
-        f"name: renamed-{suffix}\ntitle: The paper, revised\n"
+    (tmp_path / "repo" / "examples" / "demo" / "calkit.yaml").write_text(
+        f"name: renamed-{suffix}\ntitle: The demo, revised\nhub: {this_hub}\n"
+    )
+    (tmp_path / "repo" / "calkit.yaml").write_text(
+        f"name: root-{suffix}\ntitle: New title\nsubprojects:\n"
+        "  - path: paper\n"
     )
     repo.git.add(["-A"])
     repo.git.commit(["-m", "Add another"])
     result = app.projects.sync_repo_projects(
-        session=db, project=paper, repo=repo
+        session=db, project=demo, repo=repo
     )
     assert result.added == []
     assert result.lead_name == root.name
     assert len(result.skipped) == 1
     assert f"renamed-{suffix}" in result.skipped[0]
-    db.refresh(paper)
-    assert paper.title == "The paper, revised"
-    assert paper.name == f"paper-{suffix}"
+    db.refresh(demo)
+    assert demo.title == "The demo, revised"
+    assert demo.name == f"demo-{suffix}"
     result = app.projects.sync_repo_projects(
         session=db, project=root, repo=repo
     )
     assert result.added == [f"later-{suffix}"]
-    for project in app.projects.get_repo_projects(db, url) + [elsewhere]:
+    # Dropped from the list, the others are unlinked and unindexed
+    db.expire_all()
+    assert db.get(Project, kept.id).superproject_id is None
+    assert db.get(Project, code.id).superproject_id is None
+    assert [
+        s.path
+        for s in db.exec(
+            select(Subproject).where(Subproject.project_id == root.id)
+        ).all()
+    ] == ["paper"]
+    for project in app.projects.get_repo_projects(db, url) + [
+        elsewhere,
+        db.get(Project, code.id),
+    ]:
         db.delete(project)
     db.delete(account)
     db.commit()

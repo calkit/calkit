@@ -175,6 +175,7 @@ from app.models import (
     QuestionSignOff,
     Result,
     StageStatus,
+    Subproject,
     Table,
     User,
     UserOrgMembership,
@@ -1429,13 +1430,30 @@ def _clear_template_pipeline_outputs(repo_dir: str) -> list[str]:
     return removed
 
 
+class SubprojectPublic(BaseModel):
+    """A subproject a project lists in its calkit.yaml."""
+
+    # Its folder from the top of the superproject's repo
+    path: str
+    name: str
+    title: str | None = None
+    description: str | None = None
+    # As "owner/name", for one that's also a hub project
+    project: str | None = None
+    # Its folder on GitHub, or its own repo for a submodule
+    url: str | None = None
+
+
 class ProjectOptionalExtended(ProjectPublic):
     calkit_info_keys: list[str] | None = None
     readme_content: str | None = None
     # As "owner/name", from the superproject's calkit.yaml; a project that
     # only shares a repo with others has neither
     superproject: str | None = None
-    subprojects: list[str] | None = None
+    subprojects: list[SubprojectPublic] | None = None
+    # As "owner/name", the project at the root of the repo this one is in a
+    # folder of, if it's on the hub
+    repo_project: str | None = None
 
 
 @router.get("/projects/{owner_name}/{project_name}")
@@ -1481,18 +1499,107 @@ def get_project(
             ref=ref,
         )
         resp.calkit_info_keys = list(ck_info.keys())
-        if project.superproject_id is not None:
-            superproject = session.get(Project, project.superproject_id)
-            if superproject is not None:
-                resp.superproject = (
-                    f"{superproject.owner_account_name}/{superproject.name}"
+        from app.github import parse_github_repo
+
+        def get_readable_name(other: Project | None) -> str | None:
+            # Named only to someone who can open it
+            if other is None:
+                return None
+            try:
+                app.projects.get_project(
+                    session=session,
+                    owner_name=other.owner_account_name,
+                    project_name=other.name,
+                    current_user=current_user,
+                    min_access_level="read",
                 )
-        resp.subprojects = sorted(
-            f"{p.owner_account_name}/{p.name}"
-            for p in session.exec(
+            except HTTPException:
+                return None
+            return f"{other.owner_account_name}/{other.name}"
+
+        if project.superproject_id is not None:
+            resp.superproject = get_readable_name(
+                session.get(Project, project.superproject_id)
+            )
+        if project.path is not None:
+            resp.repo_project = get_readable_name(
+                next(
+                    (
+                        p
+                        for p in app.projects.get_repo_projects(
+                            session, project.git_repo_url
+                        )
+                        if p.path is None
+                    ),
+                    None,
+                )
+            )
+        # Those listed in calkit.yaml, then any linked before they were
+        # indexed, e.g., by adding a project in a folder through the API
+        linked = list(
+            session.exec(
                 select(Project).where(Project.superproject_id == project.id)
             ).all()
         )
+        subprojects: list[SubprojectPublic] = []
+        for sub in session.exec(
+            select(Subproject)
+            .where(Subproject.project_id == project.id)
+            .order_by(Subproject.path)  # type: ignore[arg-type]
+        ).all():
+            sub_repo = (
+                parse_github_repo(sub.git_repo_url)
+                if sub.git_repo_url
+                else None
+            )
+            match = next(
+                (
+                    p
+                    for p in linked
+                    if (
+                        sub.git_repo_url is None
+                        and p.path == sub.path
+                        and p.git_repo_url == project.git_repo_url
+                    )
+                    or (
+                        sub_repo is not None
+                        and p.path is None
+                        and parse_github_repo(p.git_repo_url) == sub_repo
+                    )
+                ),
+                None,
+            )
+            if match is not None:
+                linked.remove(match)
+            if sub.git_repo_url is None:
+                url = f"{project.git_repo_url}/tree/HEAD/{sub.path}"
+            elif sub_repo is not None:
+                url = f"https://github.com/{sub_repo}"
+            else:
+                url = None
+            subprojects.append(
+                SubprojectPublic(
+                    path=sub.path,
+                    name=sub.name,
+                    title=sub.title,
+                    description=sub.description,
+                    project=get_readable_name(match),
+                    url=url,
+                )
+            )
+        for other in linked:
+            name = get_readable_name(other)
+            if name is not None:
+                subprojects.append(
+                    SubprojectPublic(
+                        path=other.path or "",
+                        name=other.name,
+                        title=other.title,
+                        description=other.description,
+                        project=name,
+                    )
+                )
+        resp.subprojects = subprojects
         # Read status if present
         status_fpath = os.path.join(
             get_project_dir(repo, project.path), ".calkit", "status.csv"

@@ -3221,7 +3221,8 @@ export class MiscService {
   /**
    * Global Search
    *
-   * Search projects, orgs, and datasets visible to the current user.
+   * Search projects, orgs, datasets, and subprojects visible to the
+   * current user.
    *
    * Parameters
    * ----------

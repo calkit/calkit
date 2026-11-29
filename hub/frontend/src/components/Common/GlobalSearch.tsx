@@ -15,7 +15,13 @@ import {
 import { useQuery } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
-import { FaDatabase, FaFlask, FaSearch, FaUsers } from "react-icons/fa"
+import {
+  FaDatabase,
+  FaFlask,
+  FaFolderOpen,
+  FaSearch,
+  FaUsers,
+} from "react-icons/fa"
 
 import { MiscService, type SearchResults } from "../../client"
 
@@ -25,12 +31,14 @@ const KIND_ICON = {
   project: FaFlask,
   org: FaUsers,
   dataset: FaDatabase,
+  subproject: FaFolderOpen,
 }
 
 const KIND_LABEL = {
   project: "Projects",
   org: "Orgs",
   dataset: "Datasets",
+  subproject: "Subprojects",
 }
 
 function useDebounce(value: string, delay: number) {
@@ -101,8 +109,9 @@ export default function GlobalSearch() {
   }, [])
 
   const results = data?.results ?? []
-  const kinds: Array<"project" | "org" | "dataset"> = [
+  const kinds: Array<"project" | "org" | "dataset" | "subproject"> = [
     "project",
+    "subproject",
     "org",
     "dataset",
   ]
@@ -123,6 +132,10 @@ export default function GlobalSearch() {
     }
     if (item.kind === "org") {
       return `/${item.name}`
+    }
+    // A subproject's page is the project it's part of
+    if (item.kind === "subproject") {
+      return `/${item.owner_name}/${item.project_name}`
     }
     // dataset: navigate to the project's datasets tab
     return `/${item.owner_name}/${item.project_name}/datasets`
@@ -284,7 +297,8 @@ export default function GlobalSearch() {
                               {item.title}
                             </Text>
                           )}
-                          {item.kind === "dataset" && (
+                          {(item.kind === "dataset" ||
+                            item.kind === "subproject") && (
                             <Text
                               fontSize="xs"
                               color={labelColor}

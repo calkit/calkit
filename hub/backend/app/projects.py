@@ -69,6 +69,7 @@ from app.models import (
     OverleafLink,
     Project,
     Publication,
+    Subproject,
     User,
     UserOrgMembership,
     UserProjectAccess,
@@ -633,36 +634,88 @@ def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
     )
 
 
-def link_subprojects(
-    session: Session, project: Project, ck_info: dict
-) -> None:
-    """Point the projects *ck_info* lists under ``subprojects`` at
-    *project* as their superproject, and unlink any it no longer lists.
+def get_subproject_entries(
+    project_path: str | None, ck_info: dict
+) -> list[tuple[str, dict]]:
+    """Return each subproject *ck_info* lists, as its folder from the top
+    of the repo and its entry, for the project at *project_path*.
 
-    Only projects in the same repo can be linked, since a subproject's path
-    is relative to its superproject's folder. Sharing a repo isn't enough:
-    a project in a subfolder that its neighbor doesn't list stays unlinked.
+    A subproject is inside its superproject's folder, so one listed outside
+    it, e.g., with ``..``, is left out.
     """
-    listed: set[str] = set()
+    entries: list[tuple[str, dict]] = []
     for sub in ck_info.get("subprojects") or []:
-        sub_path = sub.get("path") if isinstance(sub, dict) else sub
+        entry = sub if isinstance(sub, dict) else {"path": sub}
+        sub_path = entry.get("path")
         if not isinstance(sub_path, str):
             continue
         try:
             full = normalize_project_path(
-                posixpath.join(project.path or "", sub_path)
+                posixpath.join(project_path or "", sub_path)
             )
         except ValueError:
             continue
-        if full is not None:
-            listed.add(full)
+        if full is None or (
+            project_path is not None
+            and not full.startswith(project_path + "/")
+        ):
+            continue
+        entries.append((full, entry))
+    return entries
+
+
+def link_subprojects(
+    session: Session,
+    project: Project,
+    ck_info: dict,
+    submodule_urls: dict[str, str] | None = None,
+) -> None:
+    """Point the projects *ck_info* lists under ``subprojects`` at
+    *project* as their superproject, and unlink any it no longer lists.
+
+    A subproject in a folder of the same repo is linked if it has a hub
+    project of its own, e.g., one made before subprojects were kept off
+    the hub. One that's a Git submodule, whose URL *submodule_urls* gives
+    by folder, is linked to the hub project at the root of that repo.
+    Sharing a repo isn't enough: a project in a subfolder that its neighbor
+    doesn't list stays unlinked.
+    """
+    from app.github import parse_github_repo
+
+    def get_repo_key(url: str) -> str:
+        return parse_github_repo(url) or url.lower().removesuffix(".git")
+
+    urls = submodule_urls or {}
+    entries = get_subproject_entries(project.path, ck_info)
+    listed_paths = {full for full, _ in entries if full not in urls}
+    listed_repos = {
+        get_repo_key(urls[full]) for full, _ in entries if full in urls
+    }
+    candidates = {
+        p.id: p for p in get_repo_projects(session, project.git_repo_url)
+    }
+    for other in session.exec(
+        select(Project).where(Project.superproject_id == project.id)
+    ).all():
+        candidates[other.id] = other
+    for full, _ in entries:
+        if full in urls:
+            key = parse_github_repo(urls[full])
+            lookup_url = f"https://github.com/{key}" if key else urls[full]
+            for other in get_repo_projects(session, lookup_url):
+                candidates[other.id] = other
+    project_repo = get_repo_key(project.git_repo_url)
     changed = False
-    for other in get_repo_projects(session, project.git_repo_url):
+    for other in candidates.values():
         if other.id == project.id:
             continue
-        if other.path in listed and other.superproject_id != project.id:
+        other_repo = get_repo_key(other.git_repo_url)
+        listed = (
+            other_repo == project_repo and other.path in listed_paths
+        ) or (other.path is None and other_repo in listed_repos)
+        if listed and other.superproject_id != project.id:
             other.superproject_id = project.id
-        elif other.path not in listed and other.superproject_id == project.id:
+        elif not listed and other.superproject_id == project.id:
             other.superproject_id = None
         else:
             continue
@@ -670,6 +723,82 @@ def link_subprojects(
         changed = True
     if changed:
         session.commit()
+
+
+def index_subprojects(
+    session: Session,
+    project: Project,
+    ck_info: dict,
+    ck_infos: dict[str | None, dict],
+    submodule_urls: dict[str, str],
+) -> None:
+    """Index the subprojects *ck_info* lists, so they can be found across
+    projects and listed on *project*'s page.
+
+    Each is described by its own calkit.yaml, from *ck_infos* by folder, or
+    for a submodule, by its repo's hub project if it has one. Rows are kept
+    by folder, so a subproject's stays put while it's edited.
+    """
+    from app.github import parse_github_repo
+
+    existing = {
+        sub.path: sub
+        for sub in session.exec(
+            select(Subproject).where(Subproject.project_id == project.id)
+        ).all()
+    }
+    seen: set[str] = set()
+    for full, entry in get_subproject_entries(project.path, ck_info):
+        if full in seen:
+            continue
+        seen.add(full)
+        own = ck_infos.get(full) or {}
+        url = submodule_urls.get(full)
+        if url is not None and not own:
+            key = parse_github_repo(url)
+            linked = next(
+                (
+                    p
+                    for p in get_repo_projects(
+                        session, f"https://github.com/{key}" if key else url
+                    )
+                    if p.path is None
+                ),
+                None,
+            )
+            if linked is not None:
+                own = {
+                    "name": linked.name,
+                    "title": linked.title,
+                    "description": linked.description,
+                }
+        name = own.get("name")
+        title = own.get("title")
+        description = own.get("description") or entry.get("description")
+        sub = existing.get(full) or Subproject(
+            project_id=project.id, path=full
+        )
+        sub.name = (
+            name.strip()[:255]
+            if isinstance(name, str) and name.strip()
+            else posixpath.basename(full)
+        )
+        sub.title = (
+            title.strip()[:255]
+            if isinstance(title, str) and title.strip()
+            else None
+        )
+        sub.description = (
+            description.strip()[:2048] or None
+            if isinstance(description, str)
+            else None
+        )
+        sub.git_repo_url = url
+        session.add(sub)
+    for path, sub in existing.items():
+        if path not in seen:
+            session.delete(sub)
+    session.commit()
 
 
 class RepoSync(NamedTuple):
@@ -701,9 +830,10 @@ def sync_repo_projects(
     Only the repo's lead project, the one at the root or else the
     shallowest folder, adds projects, so two warms of the same push can't
     both add one. It adds one for each folder whose calkit.yaml has a
-    ``name`` and sets ``hub`` to this hub, owned and shown like the lead. A
-    name its owner already uses is skipped. What isn't done is logged and
-    returned.
+    ``name`` and sets ``hub`` to this hub, owned and shown like the lead,
+    unless another project lists the folder as a subproject: subprojects
+    are indexed under their superproject instead. A name its owner already
+    uses is skipped. What isn't done is logged and returned.
     """
     import calkit.config
     import calkit.hub
@@ -721,6 +851,35 @@ def sync_repo_projects(
             continue
         if isinstance(ck_info, dict):
             ck_infos[posixpath.dirname(fpath) or None] = ck_info
+    # Submodules' URLs by folder, so a subproject that's one can be linked
+    # to its own repo's project
+    submodule_urls: dict[str, str] = {}
+    try:
+        config = repo.git.config(
+            "--blob",
+            f"{sha}:.gitmodules",
+            "--get-regexp",
+            r"^submodule\..*\.(path|url)$",
+        )
+    except git.GitCommandError:
+        config = ""
+    submodules: dict[str, dict[str, str]] = {}
+    for line in config.splitlines():
+        key, _, value = line.partition(" ")
+        section, _, field = key.rpartition(".")
+        submodules.setdefault(section, {})[field] = value.strip()
+    for submodule in submodules.values():
+        if submodule.get("path") and submodule.get("url"):
+            submodule_urls[posixpath.normpath(submodule["path"])] = submodule[
+                "url"
+            ]
+    # A folder another project lists as a subproject is part of it, so it
+    # isn't added as a project of its own
+    subproject_folders = {
+        full
+        for folder, ck_info in ck_infos.items()
+        for full, _ in get_subproject_entries(folder, ck_info)
+    }
     repo_projects = get_repo_projects(session, project.git_repo_url)
     skipped: list[str] = []
     # Titles and descriptions
@@ -770,6 +929,8 @@ def sync_repo_projects(
             ck_infos.items(), key=lambda item: item[0] or ""
         ):
             if folder is None or folder in occupied:
+                continue
+            if folder in subproject_folders:
                 continue
             name = ck_info.get("name")
             hub = ck_info.get("hub")
@@ -831,10 +992,15 @@ def sync_repo_projects(
             added.append(name)
     for reason in skipped:
         logger.warning(f"Not applied for {project.github_repo}: {reason}")
-    # Subprojects
+    # Subprojects, indexed by the lead for the same reason it adds projects
     for other in repo_projects:
+        ck_info = ck_infos.get(other.path) or {}
+        if lead.id == project.id:
+            index_subprojects(
+                session, other, ck_info, ck_infos, submodule_urls
+            )
         if other.path in ck_infos:
-            link_subprojects(session, other, ck_infos[other.path])
+            link_subprojects(session, other, ck_info, submodule_urls)
     return RepoSync(
         added=added,
         skipped=skipped,

@@ -1540,6 +1540,7 @@ export type {
   StorageResourcePublic,
   StorageTransferStatus,
   StorageUsage,
+  SubprojectPublic,
   SubscriptionPlan,
   SubscriptionUpdate,
   Table,

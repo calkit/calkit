@@ -1394,7 +1394,7 @@ def test_redeem_revoked_invitation_fails(
     assert r.status_code == 410
 
 
-def test_get_project_results_declared_only_and_reads_ref(
+def test_get_project_results_autodetects_and_reads_ref(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
@@ -1403,13 +1403,22 @@ def test_get_project_results_declared_only_and_reads_ref(
         owner_account_name="test-owner",
         name="test-project",
     )
-    # Files that look like results aren't listed unless declared
-    undeclared_paths = [
-        "results/data.csv",
-        "results/deep/nested/out.parquet",
+    # Object-like files under a results-style directory, or named results.*
+    detected_paths = [
+        "results/summary.json",
+        "results/deep/nested/out.yaml",
+        "result/single.toml",
         "results.json",
     ]
-    blobs = [_make_fake_blob(p) for p in undeclared_paths]
+    ignored_paths = [
+        "data/output.json",  # parent dir not a results dir
+        "summary.json",  # no results directory and not named results.*
+        ".results/hidden.json",  # hidden directory
+        "results/plot.png",  # not a result extension
+        "results/data.csv",  # rows are a table, not a result
+        "results/runs.parquet",
+    ]
+    blobs = [_make_fake_blob(p) for p in detected_paths + ignored_paths]
     fake_commit = SimpleNamespace(
         tree=SimpleNamespace(traverse=lambda: iter(blobs))
     )
@@ -1437,7 +1446,6 @@ def test_get_project_results_declared_only_and_reads_ref(
                     {"path": "results/mean-velocity.json"},
                     # A title someone wrote is left exactly as it is
                     {"path": "results/rmse.json", "title": "RMSE by run"},
-                    {"path": "results/summary.json"},
                 ]
             },
         ) as mock_ck_for_ref,
@@ -1472,18 +1480,24 @@ def test_get_project_results_declared_only_and_reads_ref(
         )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert [res["path"] for res in body] == [
+    paths = [res["path"] for res in body]
+    # Declared ones lead, in the order they're declared
+    assert paths[:3] == [
         "results/stats.json",
         "results/mean-velocity.json",
         "results/rmse.json",
-        "results/summary.json",
     ]
+    for path in detected_paths:
+        assert path in paths, f"Expected {path!r} to be detected"
+    for path in ignored_paths:
+        assert path not in paths, f"Expected {path!r} to be ignored"
     titles = {res["path"]: res["title"] for res in body}
     # A derived title reads as a title, whether it came from the name or
     # the path; one the user wrote is never rewritten
     assert titles["results/stats.json"] == "R squared"
     assert titles["results/mean-velocity.json"] == "Mean velocity"
     assert titles["results/rmse.json"] == "RMSE by run"
+    assert titles["results/deep/nested/out.yaml"] == "Out"
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
     assert mock_ck_for_ref.call_args.kwargs["ref"] == "some-branch"
     by_path = {res["path"]: res for res in body}
@@ -4015,9 +4029,13 @@ def test_get_project_tables_declares_detects_and_resolves(
         "table/one.ndjson",
         "tables/summary.tex",  # a bare tabular fragment
         "tables/standalone.tex",  # one table in its own standalone document
+        "data/output.csv",  # data, not just outputs, can be a table
+        "data/deep/events.parquet",
+        "results/runs.h5",
     ]
     ignored_paths = [
-        "data/output.csv",  # not under a tables or results directory
+        "scripts/output.csv",  # not under a tables, results, or data directory
+        "data/notes.tex",  # TeX only counts in a tables or results directory
         "tables/notes.md",  # not a tabular format
         ".tables/hidden.csv",  # hidden directory
         "tables/notes.tex",  # TeX with no tabular environment
@@ -4123,7 +4141,11 @@ def test_get_project_tables_declares_detects_and_resolves(
         assert path not in paths, f"Expected {path!r} to be ignored"
     # Nothing is listed twice, however many ways it was found
     assert len(paths) == len(set(paths))
-    assert all(tbl["content"] == "Y29sCjEK" for tbl in tables)
+    # Binary tables are read by the dataset viewer, not inlined as text
+    binary = {"data/deep/events.parquet", "results/runs.h5"}
+    for tbl in tables:
+        expected = None if tbl["path"] in binary else "Y29sCjEK"
+        assert tbl["content"] == expected, tbl["path"]
     assert resolved_calls == len(paths)
     # Metadata-only listings cover the same tables without touching storage
     assert [tbl["path"] for tbl in metadata_only.json()] == paths

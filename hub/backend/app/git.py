@@ -2613,6 +2613,28 @@ def resolve_commit_sha(repo: git.Repo, ref: str | None) -> str | None:
         return None
 
 
+def iter_blobs(
+    repo: git.Repo, ref: str | None, path: str | None = None
+) -> Iterator[tuple[str, git.Blob]]:
+    """Yield each file at *ref* in the folder *path*, or the whole repo,
+    with its path relative to that folder.
+    """
+    commit = repo.commit(ref) if ref else repo.head.commit
+    tree: Any = commit.tree
+    prefix = ""
+    if path:
+        try:
+            tree = commit.tree[path]
+        except KeyError:
+            return
+        if tree.type != "tree":
+            return
+        prefix = path.rstrip("/") + "/"
+    for item in tree.traverse():
+        if item.type == "blob":
+            yield item.path[len(prefix) :], item
+
+
 def get_repo_tree_for_ref(
     repo: git.Repo, ref: str | None, path: str | None = None
 ) -> RepoTree:

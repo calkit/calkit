@@ -355,6 +355,32 @@ def test_get_ck_info_from_repo_malformed_yaml(tmp_path):
     assert app.git.get_ck_info_from_repo(repo) == {}
 
 
+def test_iter_blobs(tmp_path):
+    repo_dir = tmp_path / "repo"
+    repo, ref_v1 = _init_repo(repo_dir)
+    (repo_dir / "sub" / "results").mkdir(parents=True)
+    (repo_dir / "sub" / "results" / "fit.json").write_text("{}")
+    (repo_dir / "sub-other.txt").write_text("x")
+    repo.git.add(["sub", "sub-other.txt"])
+    repo.git.commit(["-m", "Add folder project"])
+    # The whole repo, with paths from its root
+    paths = {path for path, _ in app.git.iter_blobs(repo, None)}
+    assert paths == {
+        "notes.txt",
+        "new-file.txt",
+        "sub/results/fit.json",
+        "sub-other.txt",
+    }
+    # A folder, with paths relative to it, and nothing from a sibling whose
+    # name starts the same
+    blobs = dict(app.git.iter_blobs(repo, None, "sub"))
+    assert list(blobs) == ["results/fit.json"]
+    assert blobs["results/fit.json"].data_stream.read() == b"{}"
+    # A folder that isn't there at a ref, or is a file, has nothing in it
+    assert list(app.git.iter_blobs(repo, ref_v1, "sub")) == []
+    assert list(app.git.iter_blobs(repo, None, "notes.txt")) == []
+
+
 def test_git_tree_is_thread_safe(tmp_path):
     """Concurrent reads through one GitTree return uncorrupted content.
 

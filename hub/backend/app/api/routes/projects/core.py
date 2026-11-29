@@ -119,6 +119,7 @@ from app.git import (
     get_repo,
     get_repo_tree_for_ref,
     get_zip_path_map_from_repo,
+    iter_blobs,
     push_and_expire,
     read_overleaf_title,
     record_project_update,
@@ -237,7 +238,9 @@ FULL_HISTORY_REPO_TTL = 10 * 60  # Seconds; history changes infrequently
 FIGURE_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".gif", ".pdf"}
 FIGURE_DIRS = {"figures", "figure", "figs", "fig", "plots", "images"}
 
-# Results-style directories, where tables are detected too
+# A result is an object-like file in a results-style directory; data in
+# rows is a table
+RESULT_EXTS = {".json", ".yaml", ".yml", ".toml"}
 RESULT_DIRS = {"results", "result"}
 
 
@@ -268,8 +271,12 @@ def _normalize_artifact_file_path(path: str) -> str:
 # and results are detected. HTML tables (great_tables and friends) are
 # deliberately left out for now: they are a rendered document rather than
 # data, so they need a different viewer than the row/column one.
-TABLE_EXTS = {".csv", ".tsv", ".jsonl", ".ndjson"}
+TABLE_EXTS = {".csv", ".tsv", ".jsonl", ".ndjson", ".parquet", ".h5", ".hdf5"}
+# Read by the dataset viewer's paged endpoints rather than inlined as text
+BINARY_TABLE_EXTS = {".parquet", ".h5", ".hdf5"}
 TABLE_DIRS = {"tables", "table"}
+# Where data files that aren't outputs usually live; tables only, not .tex
+DATA_DIRS = {"data"}
 # A .tex file only counts if it actually contains a tabular environment, so
 # unlike the extensions above it's detected by content rather than name.
 # ``\begin{table}`` is deliberately not here: a table float can hold a
@@ -3016,7 +3023,8 @@ def _build_question_evidence(
         elif item.kind in ("result", "value", "table"):
             # A declared table answers table evidence first; a result at
             # the same path answers result evidence. Falling through to
-            # results covers a table declared as a result.
+            # results covers a table nobody declared, which is still worth
+            # resolving from an auto-detected data file.
             #
             # For results, the exact (path, key) pair or nothing: falling
             # back to the whole-file result would put its title and
@@ -3695,7 +3703,9 @@ def _looks_like_figure(path: str) -> bool:
     )
 
 
-def _tree_figure_paths(repo: git.Repo, ref: str | None) -> list[str]:
+def _tree_figure_paths(
+    repo: git.Repo, ref: str | None, path: str | None = None
+) -> list[str]:
     """Figure-looking paths in the tree, including via `.dvc` pointers.
 
     A full tree walk plus a YAML parse of every `.dvc` file, which is tens
@@ -3703,18 +3713,14 @@ def _tree_figure_paths(repo: git.Repo, ref: str | None) -> list[str]:
     of a commit, so it is cached against that commit and warmed on push.
     """
     sha = resolve_commit_sha(repo, ref)
-    key = cache.make_key("figpaths", sha) if sha else None
+    key = cache.make_key("figpaths", sha, path or "") if sha else None
     if key is not None:
         cached = cache.get_json(key)
         if isinstance(cached, list):
             return cached
     paths: list[str] = []
     try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            blob_path: str = blob.path  # type: ignore[union-attr]
+        for blob_path, blob in iter_blobs(repo, ref, path):
             if _looks_like_figure(blob_path):
                 paths.append(blob_path)
             # Figures stored via standalone `.dvc` pointer files (tracked
@@ -3723,7 +3729,7 @@ def _tree_figure_paths(repo: git.Repo, ref: str | None) -> list[str]:
                 continue
             actual_path = blob_path[:-4]
             try:
-                dvc_data = yaml.safe_load(blob.data_stream.read())  # type: ignore[union-attr]
+                dvc_data = yaml.safe_load(blob.data_stream.read())
                 outs = (
                     dvc_data.get("outs")
                     if isinstance(dvc_data, dict)
@@ -3819,7 +3825,7 @@ def _discover_figures(
             figures.append({"path": path, "title": title_from_path(path)})
             declared_paths.add(path)
 
-    for path in _tree_figure_paths(repo, ref):
+    for path in _tree_figure_paths(repo, ref, project.path):
         _maybe_add_figure(path)
     # And images calkit.yaml says the origin of, wherever they are
     for path in calkit.pipeline.get_figure_paths_with_origins(ck_info_full):
@@ -4115,10 +4121,11 @@ def _build_results(
     repo: git.Repo,
     ref: str | None,
 ) -> list[Result]:
-    """Build the list of results the project declares in calkit.yaml.
+    """Build the list of project results, declared and auto-detected.
 
-    Files that only look like results aren't listed, so the list is what the
-    project says its results are. Results carry no base64 content.
+    An undeclared result is an object-like file, e.g., JSON, under a
+    results-style directory, or named ``results.<ext>``. Results carry no
+    base64 content.
     """
     ck_info = app.projects.get_ck_info_for_ref(
         project=project,
@@ -4137,6 +4144,36 @@ def _build_results(
             # ``r_squared_quadratic`` rather than something written to read.
             res["title"] = title_from_path(res.get("name") or res["path"])
         results.append(res)
+    declared_paths = {res["path"] for res in results}
+
+    def _maybe_add_result(path: str) -> None:
+        if path in declared_paths:
+            return
+        parts = path.split("/")
+        if any(p.startswith(".") for p in parts):
+            return
+        name = PurePosixPath(path)
+        if name.suffix.lower() not in RESULT_EXTS:
+            return
+        dir_parts = [p.lower() for p in parts[:-1]]
+        if any(d in RESULT_DIRS for d in dir_parts) or name.stem == "results":
+            results.append({"path": path, "title": title_from_path(path)})
+            declared_paths.add(path)
+
+    # Auto-detect results from the project's folder in the repo
+    try:
+        for path, _ in iter_blobs(repo, ref, project.path):
+            _maybe_add_result(path)
+    except Exception as e:
+        logger.warning(f"Failed to auto-detect results from the tree: {e}")
+    # Also from DVC lock outs (files stored with DVC)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
+    dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
+        project, tree
+    ).dvc_lock_outs
+    for dvc_path, dvc_out in dvc_lock_outs.items():
+        if dvc_out.get("type") != "dir":
+            _maybe_add_result(dvc_path)
     return [Result.model_validate(res) for res in results]
 
 
@@ -4189,7 +4226,10 @@ def _is_table_path(path: str) -> bool:
     if PurePosixPath(path).suffix.lower() not in TABLE_EXTS:
         return False
     dir_parts = [p.lower() for p in parts[:-1]]
-    return any(d in TABLE_DIRS or d in RESULT_DIRS for d in dir_parts)
+    return any(
+        d in TABLE_DIRS or d in RESULT_DIRS or d in DATA_DIRS
+        for d in dir_parts
+    )
 
 
 def _build_tables(
@@ -4273,18 +4313,14 @@ def _build_tables(
 
     # Auto-detect from the repo tree
     try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            blob_path = str(blob.path)  # type: ignore[union-attr]
+        for blob_path, blob in iter_blobs(repo, ref, project.path):
             tex_text = None
             if (
                 blob_path.lower().endswith(".tex")
-                and blob.size <= TEX_TABLE_SIZE_LIMIT  # type: ignore[union-attr]
+                and blob.size <= TEX_TABLE_SIZE_LIMIT
             ):
                 try:
-                    tex_text = blob.data_stream.read().decode(  # type: ignore[union-attr]
+                    tex_text = blob.data_stream.read().decode(
                         "utf-8", errors="ignore"
                     )
                 except Exception:
@@ -4357,7 +4393,8 @@ def _build_tables(
             # this ref. It still belongs in the listing, just without rows.
             logger.warning(f"Failed to read table {tbl['path']}: {e}")
             return tbl
-        tbl["content"] = item.content
+        if PurePosixPath(tbl["path"]).suffix.lower() not in BINARY_TABLE_EXTS:
+            tbl["content"] = item.content
         tbl["url"] = item.url
         tbl["storage"] = item.storage
         return tbl
@@ -7217,17 +7254,13 @@ def get_project_presentations(
 
     # Auto-detect presentations from the repo tree
     try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            blob_path: str = blob.path  # type: ignore[union-attr]
+        for blob_path, blob in iter_blobs(repo, ref, project.path):
             _maybe_add_presentation(blob_path)
             # Also detect presentations stored via standalone .dvc pointer
             # files (tracked with `dvc add`, not via a DVC pipeline stage).
             if blob_path.endswith(".dvc"):
                 try:
-                    dvc_data = yaml.safe_load(blob.data_stream.read())  # type: ignore[union-attr]
+                    dvc_data = yaml.safe_load(blob.data_stream.read())
                     outs = (
                         dvc_data.get("outs")
                         if isinstance(dvc_data, dict)
@@ -9770,11 +9803,7 @@ def get_project_references(
     }
     # Auto-detect undeclared .bib files in the repo tree
     try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            path: str = blob.path  # type: ignore[union-attr]
+        for path, _ in iter_blobs(repo, ref, project.path):
             parts = path.split("/")
             if any(p.startswith(".") for p in parts):
                 continue

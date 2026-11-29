@@ -90,14 +90,14 @@
     }
   },
   "latex-word-round-trip": {
-    "start_time": "2026-11-28T23:30:50.448000",
-    "end_time": "2026-11-28T23:31:12.438000",
+    "start_time": "2026-11-29T18:20:08.037000",
+    "end_time": "2026-11-29T18:20:29.271000",
     "environment": "pipeline",
-    "git_rev": "44d291bfe5c098f3cc306e17cd4d4e54e590e567",
-    "git_dirty": false,
-    "dvc_lock_hash": "sha256:decddc0bfb56a206f1f779b4eb70915afb62dc195888a4ed256ce67c493a9aae",
-    "calkit_version": "0.53.2.dev48+g44d291bfe",
-    "calkit_git_rev": "44d291bfe5c098f3cc306e17cd4d4e54e590e567",
+    "git_rev": "ec3e6adc2405a15c92968db0e49e9134849f45b3",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:5b24515c185cb9dcfb03137e263b96485841be545cdd31c235518048134d25a9",
+    "calkit_version": "0.53.2.dev29+gec3e6adc2",
+    "calkit_git_rev": "ec3e6adc2405a15c92968db0e49e9134849f45b3",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",
@@ -109,14 +109,14 @@
     }
   },
   "latex-word-round-trip-docx-pdf": {
-    "start_time": "2026-11-28T23:31:12.438000",
-    "end_time": "2026-11-28T23:31:16.116000",
+    "start_time": "2026-11-29T18:20:29.271000",
+    "end_time": "2026-11-29T18:20:32.768000",
     "environment": "libreoffice",
-    "git_rev": "44d291bfe5c098f3cc306e17cd4d4e54e590e567",
-    "git_dirty": false,
-    "dvc_lock_hash": "sha256:89c2f77cf9acf84d8e5cacd5f20ec02ba709df56adfb783651baf4e451ac4c8f",
-    "calkit_version": "0.53.2.dev48+g44d291bfe",
-    "calkit_git_rev": "44d291bfe5c098f3cc306e17cd4d4e54e590e567",
+    "git_rev": "ec3e6adc2405a15c92968db0e49e9134849f45b3",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:36688a4fa6797c05ff99278e2c224a58c2a7d0a3cb2fafa8dbd127ca328b3b14",
+    "calkit_version": "0.53.2.dev29+gec3e6adc2",
+    "calkit_git_rev": "ec3e6adc2405a15c92968db0e49e9134849f45b3",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",
@@ -128,13 +128,13 @@
     }
   },
   "latex-word-round-trip-figure": {
-    "start_time": "2026-11-28T23:31:16.116000",
-    "end_time": "2026-11-28T23:31:19.093000",
-    "git_rev": "44d291bfe5c098f3cc306e17cd4d4e54e590e567",
-    "git_dirty": false,
-    "dvc_lock_hash": "sha256:c5639a1a3570e66680417f0fd2f12ddbe108d3b3861106f3bde94d96375d2276",
-    "calkit_version": "0.53.2.dev48+g44d291bfe",
-    "calkit_git_rev": "44d291bfe5c098f3cc306e17cd4d4e54e590e567",
+    "start_time": "2026-11-29T18:20:32.768000",
+    "end_time": "2026-11-29T18:20:35.619000",
+    "git_rev": "ec3e6adc2405a15c92968db0e49e9134849f45b3",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:ef89fe537e62973b38aa0795852cedda4448060ceb9c5f78519d0347ac21edd9",
+    "calkit_version": "0.53.2.dev29+gec3e6adc2",
+    "calkit_git_rev": "ec3e6adc2405a15c92968db0e49e9134849f45b3",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",
@@ -165,21 +165,21 @@
     }
   },
   "one-pager/pdf": {
-    "start_time": "2026-11-29T08:22:39.612000",
-    "end_time": "2026-11-29T08:22:42.697000",
-    "git_rev": "63d1ea84fdbc3f7b4a9815128a145f25fc2ec18f",
+    "start_time": "2026-11-29T18:20:35.654000",
+    "end_time": "2026-11-29T18:20:40.186000",
+    "git_rev": "ec3e6adc2405a15c92968db0e49e9134849f45b3",
     "git_dirty": true,
-    "dvc_lock_hash": "sha256:64481ca249e85250a4bd57a2e7a20c6cfb0e524d10d55e6a4fb3a5ce8997b0b1",
-    "calkit_version": "0.53.2.dev24+g63d1ea84f",
-    "calkit_git_rev": "63d1ea84fdbc3f7b4a9815128a145f25fc2ec18f",
+    "dvc_lock_hash": "sha256:2c1bea251cd73e4c917a9132de7ab52d70fd7decf042b3857a3e6e0022693db8",
+    "calkit_version": "0.53.2.dev29+gec3e6adc2",
+    "calkit_git_rev": "ec3e6adc2405a15c92968db0e49e9134849f45b3",
     "system": {
-      "machine_id": "ec2970d2218e57f00b06b121cf92a04e",
-      "os": "Linux",
-      "os_version": "7.0.0-1018-aws",
-      "machine": "x86_64",
-      "processor": "",
-      "cpu_count": 4,
-      "memory_gb": 15.3
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
     }
   },
   "research-flow": {

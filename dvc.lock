@@ -170,8 +170,8 @@ stages:
       size: 5368
   latex-word-round-trip-docx-pdf:
     cmd: calkit xenv -n libreoffice --no-check -- sh -c "soffice 
-      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless --convert-to
-      pdf --outdir results/latex-word-round-trip 
+      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless 
+      --convert-to pdf --outdir results/latex-word-round-trip 
       results/latex-word-round-trip/review.docx"
     deps:
     - path: .calkit/env-locks/libreoffice
@@ -181,12 +181,12 @@ stages:
       nfiles: 2
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: dfad90dab1d8d76c336af9641e8c18bd
+      md5: 4e0669b7843fcca686449a4d58c6512e
       size: 36381
     outs:
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: db496b19cb1e626b107127336cdb876d
+      md5: de47d5b8a4a5325af764983c47d72fad
       size: 125724
   one-pager/pdf:
     cmd: calkit latex from-markdown docs/one-pager/main.md -o 
@@ -199,10 +199,10 @@ stages:
       md5: b2d28555a90965646645402d6964aa46.dir
       size: 2832
       nfiles: 2
-    - path: calkit.yaml
+    - path: .calkit/local/calkit-yaml/one-pager_pdf-4be1d05e.json
       hash: md5
-      md5: 106dc5f4b861c1f2e62f0dbc49ab3a86
-      size: 14614
+      md5: cc7a3def651ea7247c097a01adacf4a4
+      size: 523
     - path: docs/img/2027-budget.png
       hash: md5
       md5: 82bcb90f669de1dab0f793ed24682a25
@@ -241,15 +241,15 @@ stages:
     deps:
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 4c6b0c216573a52fd40e2b979b1be21d
-      size: 173814
+      md5: b06470f4f5ea4bc00b849972b2205356
+      size: 173832
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 4c6b0c216573a52fd40e2b979b1be21d
-      size: 173814
+      md5: b06470f4f5ea4bc00b849972b2205356
+      size: 173832
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: db496b19cb1e626b107127336cdb876d
+      md5: de47d5b8a4a5325af764983c47d72fad
       size: 125724
     - path: scripts/.python-version
       hash: md5
@@ -266,10 +266,10 @@ stages:
     outs:
     - path: docs/img/latex-word-round-trip.png
       hash: md5
-      md5: 331953650ac6460929ed9d4048ea4374
-      size: 258246
+      md5: 2f722c0ae38164d5e1605cc95e49114b
+      size: 258238
   budget-2027:
-    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25 
+    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
       --supported=60 --indirect-rate=0
     deps:
     - path: docs/one-pager/2027-budget.csv
@@ -383,8 +383,8 @@ stages:
     deps:
     - path: calkit/cli/latex.py
       hash: md5
-      md5: 97c1b2e7a2a479c130df3df06c3ed044
-      size: 199957
+      md5: 0333154673b5c3d78913316f23389473
+      size: 199068
     - path: calkit/docx.py
       hash: md5
       md5: 83e04bd9da02144e6bcb80a5a749767d
@@ -432,15 +432,15 @@ stages:
       size: 311
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 4c6b0c216573a52fd40e2b979b1be21d
-      size: 173814
+      md5: b06470f4f5ea4bc00b849972b2205356
+      size: 173832
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 4c6b0c216573a52fd40e2b979b1be21d
-      size: 173814
+      md5: b06470f4f5ea4bc00b849972b2205356
+      size: 173832
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: dfad90dab1d8d76c336af9641e8c18bd
+      md5: 4e0669b7843fcca686449a4d58c6512e
       size: 36381
   latex-image-readme/sizes:
     cmd: calkit xenv -n pipeline --no-check -- python 

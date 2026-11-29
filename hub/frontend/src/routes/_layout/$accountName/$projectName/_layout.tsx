@@ -7,7 +7,6 @@ import {
   Badge,
   Box,
   Code,
-  Collapse,
   Container,
   Drawer,
   DrawerBody,
@@ -515,7 +514,6 @@ function ProjectLayout() {
   }
   const projectStatusModal = useDisclosure()
   const projectPublicModal = useDisclosure()
-  const subprojectsList = useDisclosure()
 
   return (
     <>
@@ -641,29 +639,52 @@ function ProjectLayout() {
                     ""
                   )}
                 </Box>
-                {/* Subprojects, listed below the description when opened */}
+                {/* Subprojects, in a menu of links to their pages */}
                 {project?.subprojects?.length ? (
                   <Box mr={2} display="flex" alignItems="center">
-                    <Badge
-                      as="button"
-                      color="purple.400"
-                      cursor="pointer"
-                      onClick={subprojectsList.onToggle}
-                      aria-expanded={subprojectsList.isOpen}
-                      display="flex"
-                      alignItems="center"
-                      gap={1}
-                    >
-                      {project.subprojects.length}{" "}
-                      {project.subprojects.length === 1
-                        ? "subproject"
-                        : "subprojects"}
-                      {subprojectsList.isOpen ? (
-                        <ChevronUpIcon />
-                      ) : (
-                        <ChevronDownIcon />
+                    <Menu>
+                      {({ isOpen }) => (
+                        <>
+                          <MenuButton
+                            as={Badge}
+                            color="purple.400"
+                            cursor="pointer"
+                          >
+                            <Flex alignItems="center" gap={1}>
+                              {project.subprojects?.length}{" "}
+                              {project.subprojects?.length === 1
+                                ? "subproject"
+                                : "subprojects"}
+                              {isOpen ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                            </Flex>
+                          </MenuButton>
+                          <Portal>
+                            <MenuList maxW="lg" zIndex="dropdown">
+                              {project.subprojects?.map((sub) => (
+                                <MenuItem
+                                  key={sub.project}
+                                  as={RouterLink}
+                                  to={`/${sub.project}`}
+                                >
+                                  <Box minW={0}>
+                                    <Text fontSize="sm">{sub.title}</Text>
+                                    {sub.description ? (
+                                      <Text
+                                        fontSize="xs"
+                                        color="gray.500"
+                                        noOfLines={2}
+                                      >
+                                        {sub.description}
+                                      </Text>
+                                    ) : null}
+                                  </Box>
+                                </MenuItem>
+                              ))}
+                            </MenuList>
+                          </Portal>
+                        </>
                       )}
-                    </Badge>
+                    </Menu>
                   </Box>
                 ) : null}
                 {/* GitHub link, to the project's folder when it's in one */}
@@ -718,27 +739,6 @@ function ProjectLayout() {
                     ""
                   )}
                 </Box>
-                {project?.subprojects?.length ? (
-                  <Box flexBasis="100%">
-                    <Collapse in={subprojectsList.isOpen} animateOpacity>
-                      <VStack align="start" spacing={1} pt={2}>
-                        {project.subprojects.map((sub) => (
-                          <Text key={sub.project} fontSize="sm" noOfLines={1}>
-                            <Link as={RouterLink} to={`/${sub.project}`}>
-                              {sub.title}
-                            </Link>
-                            {sub.description ? (
-                              <Text as="span" color="gray.500">
-                                {" "}
-                                · {sub.description}
-                              </Text>
-                            ) : null}
-                          </Text>
-                        ))}
-                      </VStack>
-                    </Collapse>
-                  </Box>
-                ) : null}
               </>
             )}
           </Container>

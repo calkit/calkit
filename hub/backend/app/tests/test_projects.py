@@ -183,7 +183,9 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
             f"name: root-{suffix}\ntitle: New title\n"
             "description: From calkit.yaml\nsubprojects:\n  - path: paper\n"
         ),
-        "paper/calkit.yaml": f"name: paper-{suffix}\ntitle: The paper\n",
+        "paper/calkit.yaml": (
+            f"name: paper-{suffix}\ntitle: The paper\nhub: {settings.frontend_host}\n"
+        ),
         # Same hub, written without a scheme
         "examples/demo/calkit.yaml": (
             f"name: Demo-{suffix}\nhub: {this_hub}/\n"
@@ -192,7 +194,9 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
             f"name: other-{suffix}\nhub: https://hub.example.org\n"
         ),
         "no-name/calkit.yaml": "title: A folder with no project name\n",
-        "taken/calkit.yaml": f"name: taken-{suffix}\n",
+        "taken/calkit.yaml": f"name: taken-{suffix}\nhub: {this_hub}\n",
+        # Without a hub, e.g., a copied example or a test fixture
+        "fixture/calkit.yaml": f"name: fixture-{suffix}\n",
         "not-a-mapping/calkit.yaml": "- a list\n",
     }
     repo = git.Repo.init(tmp_path / "repo")
@@ -226,10 +230,11 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     # Syncing again adds nothing, and only the lead adds projects
     (tmp_path / "repo" / "later").mkdir()
     (tmp_path / "repo" / "later" / "calkit.yaml").write_text(
-        f"name: later-{suffix}\n"
+        f"name: later-{suffix}\nhub: {this_hub}\n"
     )
+    # A name is in the project's URL, so a new one is reported, not applied
     (tmp_path / "repo" / "paper" / "calkit.yaml").write_text(
-        f"name: paper-{suffix}\ntitle: The paper, revised\n"
+        f"name: renamed-{suffix}\ntitle: The paper, revised\n"
     )
     repo.git.add(["-A"])
     repo.git.commit(["-m", "Add another"])
@@ -238,8 +243,11 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     )
     assert result.added == []
     assert result.lead_name == root.name
+    assert len(result.skipped) == 1
+    assert f"renamed-{suffix}" in result.skipped[0]
     db.refresh(paper)
     assert paper.title == "The paper, revised"
+    assert paper.name == f"paper-{suffix}"
     result = app.projects.sync_repo_projects(
         session=db, project=root, repo=repo
     )

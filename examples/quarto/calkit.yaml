@@ -1,5 +1,6 @@
 owner: calkit
 name: example-quarto
+hub: https://calkit.io
 title: Quarto example
 description: >-
   A Julia simulation, a Python notebook that fits it, and an R report that

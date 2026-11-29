@@ -1336,20 +1336,9 @@ def post_project(
             owner_account_id = org.account.id
         else:
             owner_account_id = current_user.account.id
-        if project_in.path is not None:
-            ck_resp = requests.get(
-                f"{repo_api_url}/contents/{project_in.path}/calkit.yaml",
-                headers=headers,
-                timeout=15,
-            )
-            if ck_resp.status_code == 404:
-                raise HTTPException(
-                    400, f"No calkit.yaml in '{project_in.path}'"
-                )
-            if ck_resp.status_code != 200:
-                raise HTTPException(
-                    502, f"Could not read calkit.yaml in '{project_in.path}'"
-                )
+        # A folder's calkit.yaml isn't checked for on GitHub: connecting
+        # from the CLI comes before it's pushed to the default branch, and
+        # the project's pages read it from the repo whenever it's there
         # Make public visibility match that on GitHub
         project_in.is_public = not repo.get("private", True)
         if not project_in.description:

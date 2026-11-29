@@ -677,7 +677,8 @@ class RepoSync(NamedTuple):
 
     # Names of the projects added
     added: list[str]
-    # Why each folder that names a project wasn't added
+    # Why each change calkit.yaml asks for wasn't made, i.e., a folder not
+    # added as a project or a project's name not changed
     skipped: list[str]
     # The project that adds projects for this repo, when it isn't the one
     # synced, so its warm can be queued
@@ -693,12 +694,16 @@ def sync_repo_projects(
     The repo is the source of truth, so a push is what adds a project in a
     subfolder or changes a title, and the hub's rows follow it. Every
     project on the repo gets its title and description from its calkit.yaml
-    (#1540) and its subprojects linked. Only the repo's lead project, the
-    one at the root or else the shallowest folder, adds projects, so two
-    warms of the same push can't both add one. It adds one for each folder
-    whose calkit.yaml has a ``name`` and a ``hub`` that is missing or this
-    hub, owned and shown like the lead. A name its owner already uses is
-    skipped, with the reason logged and returned.
+    (#1540) and its subprojects linked. Its name is not changed, since a
+    name is in its URL, and links to it, e.g., from a paper's PDF, have to
+    keep working; a different name in calkit.yaml is reported instead.
+
+    Only the repo's lead project, the one at the root or else the
+    shallowest folder, adds projects, so two warms of the same push can't
+    both add one. It adds one for each folder whose calkit.yaml has a
+    ``name`` and sets ``hub`` to this hub, owned and shown like the lead. A
+    name its owner already uses is skipped. What isn't done is logged and
+    returned.
     """
     import calkit.config
 
@@ -716,9 +721,17 @@ def sync_repo_projects(
         if isinstance(ck_info, dict):
             ck_infos[posixpath.dirname(fpath) or None] = ck_info
     repo_projects = get_repo_projects(session, project.git_repo_url)
+    skipped: list[str] = []
     # Titles and descriptions
     for other in repo_projects:
         ck_info = ck_infos.get(other.path) or {}
+        name = ck_info.get("name")
+        if isinstance(name, str) and name.strip().lower() != other.name:
+            skipped.append(
+                f"{other.path or 'the repo root'}: calkit.yaml names "
+                f"'{name.strip()}', but the hub keeps '{other.name}' "
+                "until it's renamed there"
+            )
         title = ck_info.get("title")
         description = ck_info.get("description")
         changed = False
@@ -745,7 +758,6 @@ def sync_repo_projects(
         ),
     )
     added: list[str] = []
-    skipped: list[str] = []
     if lead.id == project.id:
         this_hub = calkit.config.normalize_hub_url(settings.frontend_host)
         occupied = {p.path for p in repo_projects}
@@ -758,10 +770,11 @@ def sync_repo_projects(
             hub = ck_info.get("hub")
             if not isinstance(name, str) or not name.strip():
                 continue
-            if hub is not None and (
-                not isinstance(hub, str)
-                or calkit.config.normalize_hub_url(hub) != this_hub
-            ):
+            # Only a folder that says it's on this hub, so a copied example
+            # or a test fixture isn't put on the hub by accident
+            if not isinstance(hub, str) or not hub.strip():
+                continue
+            if calkit.config.normalize_hub_url(hub.strip()) != this_hub:
                 continue
             name = name.strip().lower()
             if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", name):
@@ -808,10 +821,8 @@ def sync_repo_projects(
             session.refresh(new_project)
             repo_projects.append(new_project)
             added.append(name)
-        for reason in skipped:
-            logger.warning(
-                f"Not adding a project for {project.github_repo}: {reason}"
-            )
+    for reason in skipped:
+        logger.warning(f"Not applied for {project.github_repo}: {reason}")
     # Subprojects
     for other in repo_projects:
         if other.path in ck_infos:

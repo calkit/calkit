@@ -5508,12 +5508,11 @@ def test_post_project_in_repo_subfolder(
     for name, path in [("root-again", "."), ("demo-again", "examples/demo")]:
         resp = post(name, path)
         assert resp.status_code == 409, resp.text
-    # A folder has to be in the repo and have a calkit.yaml, and a project
-    # in a subfolder can't be scaffolded into a new repo
+    # A folder has to be in the repo, and a project in a subfolder can't be
+    # scaffolded into a new repo
     for name, path, exists, detail in [
         ("up", "../elsewhere", True, "isn't a folder"),
         ("abs", "/paper", True, "relative"),
-        ("empty", "data", True, "No calkit.yaml"),
         ("new", "fresh", False, "existing repo"),
     ]:
         resp = post(name, path, git_repo_exists=exists)

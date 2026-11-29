@@ -814,6 +814,16 @@ def test_new_project_cloud(tmp_dir, monkeypatch, httpserver):
     repo = git.Repo()
     assert repo.remotes.origin.url == "https://github.com/test-user/my-project"
     assert not repo.is_dirty(untracked_files=True)
+    # In a folder of the repo, creating on the hub would nest a second repo,
+    # so it says to connect the folder's project instead, asking nothing
+    result = subprocess.run(
+        ["calkit", "new", "project", "sub", "--title", "Sub", "--cloud"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "calkit update hub" in result.stderr + result.stdout
+    assert not os.path.exists("sub")
     # Test 403: remote owner is an org not in Calkit hub; error should
     # surface the detected org name and a helpful hint
     httpserver.expect_ordered_request(
@@ -2204,6 +2214,42 @@ def test_new_project_from_a_known_template_skips_the_hub(tmp_dir, monkeypatch):
     assert calkit.templates.find_template(
         "someone/theirs", kind="project"
     ) is (None)
+
+
+def test_new_project_from_a_template_drops_its_owner_and_hub(tmp_dir):
+    tpl = os.path.abspath("tpl")
+    os.makedirs(tpl)
+    with open(os.path.join(tpl, "calkit.yaml"), "w") as f:
+        f.write(
+            "owner: someone\nname: example-thing\ntitle: Example\n"
+            "hub: https://calkit.io\n"
+        )
+    for args in [
+        ["init", "-q"],
+        ["config", "user.email", "test@test.com"],
+        ["config", "user.name", "Test"],
+        ["add", "-A"],
+        ["commit", "-q", "-m", "Init"],
+    ]:
+        subprocess.check_call(["git", *args], cwd=tpl)
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "project",
+            "mine",
+            "--from",
+            f"file://{tpl}",
+            "--title",
+            "Mine",
+        ]
+    )
+    ck_info = calkit.load_calkit_info(wdir="mine")
+    assert ck_info["name"] == "mine"
+    assert ck_info["title"] == "Mine"
+    assert "owner" not in ck_info
+    assert "hub" not in ck_info
+    assert ck_info["derived_from"]["project"] == f"file://{tpl}"
 
 
 def test_release_with_pipeline(tmp_dir):

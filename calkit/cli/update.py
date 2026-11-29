@@ -2473,9 +2473,12 @@ def update_hub(
     A project that already has a Git remote keeps it: the hub adopts that
     repository rather than creating a second one for the same work. One
     with no remote is offered a new repository, since otherwise there is
-    nowhere to push code.
+    nowhere to push code, unless it's in a folder of a larger repo, which
+    has to get a remote of its own first.
     """
+    import posixpath
     import subprocess
+    from pathlib import Path
 
     from git.exc import InvalidGitRepositoryError
 
@@ -2497,6 +2500,17 @@ def update_hub(
     name = ck_info.get("name") or os.path.basename(
         os.path.abspath(os.getcwd())
     )
+    # Where the project is in its repo, for one in a folder of a larger one
+    try:
+        top_dir = calkit.git.get_repo().working_tree_dir
+    except Exception:
+        top_dir = None
+    repo_path = (
+        Path(os.getcwd()).resolve().relative_to(Path(top_dir).resolve())
+        if top_dir is not None
+        else Path(".")
+    ).as_posix()
+    project_path = None if repo_path == "." else repo_path
     # Whatever the project already pushes to, so the hub adopts that
     # repository instead of creating a second one for the same work
     git_repo_url = ck_info.get("git_repo_url")
@@ -2521,6 +2535,12 @@ def update_hub(
             if url.startswith("git@github.com:"):
                 url = "https://github.com/" + url.split(":", 1)[1]
             git_repo_url = url.removesuffix(".git")
+    # A new repo would hold only this folder, cut off from the rest
+    if git_repo_url is None and project_path is not None:
+        raise_error(
+            f"This project is in '{project_path}' of a Git repo with no "
+            "remote; add one to the repo and the hub will use it"
+        )
     # Only a repo the hub creates can hold commits of its own to join
     hub_makes_repo = git_repo_url is None
     if git_repo_url is None and not create_repo:
@@ -2589,8 +2609,15 @@ def update_hub(
                 params=dict(github_repo=github_repo),
                 max_retries=1,
             )
-            if found.get("data"):
-                project = found["data"][0]
+            # A repo can hold a project in each of its folders
+            project = next(
+                (
+                    p
+                    for p in found.get("data") or []
+                    if p.get("path") == project_path
+                ),
+                None,
+            )
         except Exception:
             pass
     elif owner is not None:
@@ -2618,7 +2645,8 @@ def update_hub(
                 # This project already has its own history to push, which
                 # a repo the hub scaffolded would reject
                 empty_repo=git_repo_url is None,
-            ),
+            )
+            | ({"path": project_path} if project_path is not None else {}),
         )
         typer.echo("Created project on the hub")
     except Exception as e:
@@ -2674,6 +2702,8 @@ def update_hub(
         paths.append("README.md")
     if not no_commit:
         repo = calkit.git.get_repo()
+        # Git takes paths from the top of the repo, not this folder
+        paths = [posixpath.join(project_path or "", p) for p in paths]
         repo.git.add(paths)
         staged = calkit.git.get_staged_files()
         to_commit = [p for p in paths if p in staged]

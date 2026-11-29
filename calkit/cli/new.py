@@ -221,6 +221,23 @@ def new_project(
         repo = calkit.git.get_repo(abs_path)
     except (InvalidGitRepositoryError, NoSuchPathError):
         repo = None
+    if hub is not None:
+        # Creating on the hub here clones or scaffolds a whole repo, which
+        # in a folder of a larger one would nest a second repo inside it
+        parent = abs_path
+        while not os.path.isdir(parent):
+            parent = os.path.dirname(parent)
+        try:
+            top_dir = calkit.git.get_repo(parent).working_tree_dir
+        except (InvalidGitRepositoryError, NoSuchPathError):
+            top_dir = None
+        if top_dir is not None and os.path.realpath(
+            top_dir
+        ) != os.path.realpath(abs_path):
+            raise_error(
+                "This folder is inside a Git repo; create the project "
+                "without --hub, then run 'calkit update hub' in it"
+            )
     if repo is not None and git_repo_url is None:
         if verbose:
             typer.echo("Detecting Git repo URL from existing repo")
@@ -517,6 +534,11 @@ def new_project(
         # example, and a new project reproduces the same answer from the
         # same pipeline. They're there to be edited or deleted.
         _ = ck_info.pop("owner", None)
+        # The template's hub isn't this project's: it would point the CLI
+        # there over the user's own default, and a hub adds a folder with a
+        # matching hub as a project when its repo is pushed. Connecting to a
+        # hub is its own step, e.g., 'calkit update hub'.
+        _ = ck_info.pop("hub", None)
         # Write Calkit info
         with open(os.path.join(abs_path, "calkit.yaml"), "w") as f:
             ryaml.dump(ck_info, f)

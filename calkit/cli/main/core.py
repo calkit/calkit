@@ -2773,18 +2773,23 @@ def _offer_to_connect() -> bool:
     from calkit.cli.update import update_hub
     from calkit.core import is_tty
 
+    # Not remembered when declined: running 'calkit push' is asking to push
+    skipping = (
+        "Skipping push; run 'calkit update hub' to connect, "
+        "or add a Git or DVC remote of your own"
+    )
     typer.echo(
         "This project isn't connected to a hub, so there's nowhere to "
         "push its code and data."
     )
     if not is_tty():
-        warn("Skipping push; run 'calkit update hub' to connect")
+        warn(skipping)
         return False
     answer = typer.prompt(
         "Connect it now? [Y/n]", default="y", show_default=False
     )
     if answer.strip().lower() not in ("", "y", "yes"):
-        warn("Skipping push; run 'calkit update hub' when you want to")
+        warn(skipping)
         return False
     update_hub()
     return True

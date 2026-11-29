@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=https://docs.calkit.org/schemas/calkit.json
 owner: calkit
 name: example-myst
+hub: https://calkit.io
 title: MyST example
 description: >-
   Measurements fit in Python and shown in a MyST site, with where each

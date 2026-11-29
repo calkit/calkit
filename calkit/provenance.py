@@ -1669,7 +1669,7 @@ class ProvenanceGap:
 
 #: Where Calkit writes the values documents quote from references, as
 #: ``calkit.references.values.VALUES_DIR`` names it
-REF_VALUES_DIR = ".calkit/reference-values"
+REF_VALUES_DIR = ".calkit/local/file-parts/calkit.yaml/reference-values"
 
 
 def find_provenance_gaps(

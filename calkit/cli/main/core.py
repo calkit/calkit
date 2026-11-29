@@ -28,6 +28,7 @@ import typer
 from typing_extensions import Annotated, Optional
 
 import calkit
+import calkit.file_parts
 import calkit.merge
 import calkit.progress
 from calkit import (
@@ -1287,7 +1288,10 @@ def get_status(
                 # Show modified inputs making the stage stale
                 if stale_stage.modified_inputs:
                     typer.echo("          modified inputs:")
-                    for input_path in stale_stage.modified_inputs:
+                    # Parts of a file are shown as the file, naming them
+                    for input_path in calkit.file_parts.describe(
+                        stale_stage.modified_inputs
+                    ):
                         ignored = stale_stage.ignored_files_in_inputs.get(
                             input_path
                         )

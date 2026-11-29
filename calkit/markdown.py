@@ -2665,13 +2665,15 @@ def get_question_url(
     return f"{project_url}/questions/{first}" if first else None
 
 
-def get_pdf_calkit_yaml_extract(
+def get_pdf_file_parts(
     text: str, markdown_path: str, ck_info: dict
-) -> dict:
-    """What building a Markdown file into a PDF reads from ``calkit.yaml``:
-    the project's URL, where each value links, and the values it quotes
-    from references."""
-    from calkit.references.values import get_values_by_key
+) -> list[str]:
+    """The parts of ``calkit.yaml`` building a Markdown file into a PDF
+    reads: whose project it is, for its URL, the questions citing the files
+    its values show, which they link to, and the values it quotes from
+    references."""
+    import calkit.file_parts as file_parts
+    from calkit.references.values import get_values_by_key, get_values_path
 
     try:
         text, _ = heal_markers(text)
@@ -2681,20 +2683,27 @@ def get_pdf_calkit_yaml_extract(
     except Exception:
         # The build says what's wrong
         values = []
-    project_url = get_project_url(ck_info)
+    source = file_parts.CALKIT_YAML
+    parts = [
+        file_parts.get_path(source, key) for key in ("owner", "name", "hub")
+    ]
+    shown = {v.path for v in values}
+    for n, q in enumerate(ck_info.get("questions") or [], start=1):
+        evidence = q.get("evidence") if isinstance(q, dict) else None
+        if any(
+            isinstance(ev, dict) and ev.get("path") in shown
+            for ev in evidence or []
+        ):
+            item = file_parts.get_question_item(n, q)
+            parts.append(file_parts.get_path(source, "questions", item))
+    # Only references with values have a part, and adding one adds it here
     quoted = get_values_by_key(ck_info)
-    return {
-        "project_url": project_url,
-        "links": {
-            f"{v.path}#{v.key}": get_question_url(v, ck_info, project_url)
-            for v in values
-        },
-        "quoted": {
-            f"{v.ref[0]}#{v.ref[1]}": quoted.get(v.ref[0], {}).get(v.ref[1])
-            for v in values
-            if v.ref is not None
-        },
-    }
+    for v in values:
+        if v.ref is not None and v.ref[0] in quoted:
+            path = get_values_path(v.ref[0])
+            if path not in parts:
+                parts.append(path)
+    return parts
 
 
 def results_by_name(ck_info: dict) -> dict[str, str]:

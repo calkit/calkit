@@ -13,6 +13,7 @@ import typer
 from pydantic import BaseModel, Field, computed_field, field_validator
 
 import calkit
+import calkit.file_parts
 from calkit.models.iteration import expand_project_parameters
 from calkit.models.pipeline import (
     InputsFromStageOutputs,
@@ -466,20 +467,6 @@ class StaleStage(BaseModel):
             modified_inputs = [_prefix(p) for p in modified_inputs]
             output_paths = [_prefix(p) for p in output_paths]
             modified_outputs = [_prefix(p) for p in modified_outputs]
-        # A stage's part of calkit.yaml is shown as the calkit.yaml it's from,
-        # since that's what was edited
-        extracts_dir = calkit.core.CALKIT_YAML_EXTRACTS_DIR
-        modified_inputs = list(
-            dict.fromkeys(
-                (
-                    posix[: posix.find(extracts_dir)] + "calkit.yaml"
-                    if calkit.core.is_calkit_yaml_extract_path(p)
-                    else p
-                )
-                for p in modified_inputs
-                for posix in [p.replace("\\", "/")]
-            )
-        )
         configured_outputs = [str(path) for path in (configured_outputs or [])]
         stale_outputs = []
         if modified_inputs or modified_command:
@@ -3342,6 +3329,8 @@ def to_dvc(
     # via --all-pipelines so no wrapper stage is needed.
     wrapper_stages: dict[str, dict] = {}
     isolated_sp_paths: list[str] = []
+    # Parts of subprojects' calkit.yaml files their wrappers read
+    sp_parts: list[str] = []
     for subproject in ck_info.get("subprojects", []):
         if not isinstance(subproject, dict) or not subproject.get("path"):
             raise ValueError("Subprojects must have a 'path' defined")
@@ -3382,23 +3371,18 @@ def to_dvc(
                 "Changes made here will be overwritten."
             ),
         )
-        # The subproject's pipeline, from its calkit.yaml, so the wrapper
-        # goes stale when its definition changes, but not when, e.g., its
-        # description does
-        extract = (
-            f"{calkit.core.CALKIT_YAML_EXTRACTS_DIR}/subproject/pipeline.json"
-        )
+        # The subproject's pipeline, a part of its calkit.yaml kept with this
+        # project's parts, so the wrapper goes stale when its definition
+        # changes, but not when, e.g., its description does
+        sp_source = posixpath.join(Path(sp).as_posix(), "calkit.yaml")
+        part = calkit.file_parts.get_path(sp_source, "pipeline")
+        sp_parts.append(part)
         if write:
             sp_info = calkit.load_calkit_info(wdir=sp_dir, read_only=True)
-            calkit.core.ensure_local_dir(sp_dir)
-            calkit.core.write_if_changed(
-                os.path.join(sp_dir, extract),
-                calkit.core.dump_calkit_yaml_extract(
-                    {"pipeline": sp_info.get("pipeline")}
-                ),
-            )
-        if extract not in wrapper["deps"]:
-            wrapper["deps"] = sorted(wrapper["deps"] + [extract])
+            calkit.file_parts.write(part, sp_info.get("pipeline"), wdir=wdir)
+        dep = posixpath.relpath(part, Path(sp).as_posix())
+        if dep not in wrapper["deps"]:
+            wrapper["deps"] = sorted(wrapper["deps"] + [dep])
         wrapper_stages[sp_stage_name] = wrapper
     if "pipeline" not in ck_info:
         if write and wrapper_stages:
@@ -3618,9 +3602,9 @@ def to_dvc(
     # Stages that work out what they depend on from the project, which only
     # the pipeline knows the location of
     pipeline.preprocess_stages(wdir, write_files=preprocess_stages)
-    # What each stage reads from calkit.yaml, which it depends on instead of
-    # all of it, once preprocessing has found what each stage reads
-    pipeline.set_calkit_yaml_extracts(ck_info, project_dir=wdir)
+    # The parts of calkit.yaml each stage reads, which it depends on instead
+    # of all of it, once preprocessing has found what each stage reads
+    parts_read = pipeline.set_file_parts(ck_info, project_dir=wdir)
     if write:
         # The resolved setup commands each stage runs, written beside the
         # pipeline so the compiled command can name a path instead of
@@ -3673,13 +3657,26 @@ def to_dvc(
                 marker="calkit stage env vars",
                 lines=["/.calkit/env-vars/"],
             )
-        # Each stage's part of calkit.yaml, rewritten by every compile and
-        # kept with the machine's other local files
-        extract_files = [
-            path
-            for stage in pipeline.stages.values()
-            if (path := stage.write_calkit_yaml_extract(wdir=wdir)) is not None
-        ]
+        # The parts stages read, except the values quoted from references,
+        # which are written above for documents to read, then any left from
+        # stages that no longer read them
+        written = set(sp_parts)
+        for part in parts_read:
+            parsed = calkit.file_parts.parse_path(part)
+            if (
+                parsed is None
+                or parsed[1] == calkit.file_parts.REFERENCE_VALUES
+            ):
+                continue
+            calkit.file_parts.write(
+                part,
+                calkit.file_parts.get_calkit_yaml_data(
+                    ck_info, parsed[1], parsed[2]
+                ),
+                wdir=wdir,
+            )
+            written.add(part)
+        calkit.file_parts.remove_unused(written, wdir=wdir)
         # The current period of each schedule a stage runs on, so the stage
         # goes out of date when the next period starts
         for stage in pipeline.stages.values():
@@ -3697,7 +3694,6 @@ def to_dvc(
             ("stage-setup", setup_files),
             ("stage-commands", command_files),
             ("env-vars", env_var_files),
-            ("local/calkit-yaml", extract_files),
         ]:
             gen_dpath = os.path.join(wdir or ".", ".calkit", gen_dir)
             if not os.path.isdir(gen_dpath):

@@ -59,6 +59,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, computed_field
 
 import calkit
+import calkit.file_parts
 from calkit.conditions import (
     evaluate_condition,
     is_conditional,
@@ -1842,12 +1843,12 @@ def check_sign_offs(
                         deps[posixpath.join(stage_wdir, str(d["path"]))] = None
         # Every sign-off is written into calkit.yaml, and what a stage reads
         # from it, its definition and the approach, is compared above, so
-        # neither it nor a stage's part of it, which Git doesn't carry, is
-        # compared as evidence
+        # neither it nor the parts of it stages read, which Git doesn't
+        # carry, are compared as evidence
         deps = {
             posixpath.normpath(p): None
             for p in deps
-            if not calkit.core.is_calkit_yaml_extract_path(p)
+            if calkit.file_parts.parse_path(p) is None
         }
         deps.pop(CALKIT_YAML, None)
         for path in deps:

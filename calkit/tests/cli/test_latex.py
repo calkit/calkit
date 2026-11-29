@@ -13,6 +13,7 @@ import pytest
 import typer
 
 import calkit
+import calkit.file_parts
 import calkit.git
 import calkit.pipeline
 import calkit.resources
@@ -1949,10 +1950,8 @@ def test_from_questions(tmp_dir):
     assert stage["cmd"] == (
         "calkit latex from-questions --output paper/qa.tex --command qa"
     )
-    assert set(stage["deps"]) >= {
-        ".calkit/local/calkit-yaml/qa.json",
-        "results.json",
-    }
+    part = ".calkit/local/file-parts/calkit.yaml/questions/staging.json"
+    assert set(stage["deps"]) >= {part, "results.json"}
     assert "calkit.yaml" not in stage["deps"]
     subprocess.check_call(["calkit", "run"])
     with open("paper/qa.tex") as f:
@@ -1980,7 +1979,13 @@ def test_from_questions(tmp_dir):
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
     status = calkit.pipeline.get_status(check_environments=False)
-    assert status.stale_stages["qa"].modified_inputs == ["calkit.yaml"]
+    modified = status.stale_stages["qa"].modified_inputs
+    assert modified == [part]
+    assert calkit.file_parts.describe(modified) == [
+        "calkit.yaml (questions: staging)"
+    ]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "calkit.yaml (questions: staging)" in out
     subprocess.check_call(["calkit", "run"])
     # A template that can't render fails rather than writing a placeholder
     ck_info["questions"][0]["answer"] = "Up {missing}."

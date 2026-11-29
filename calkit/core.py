@@ -1132,25 +1132,6 @@ def get_env_suffix(sep: str = "-") -> str:
 
 
 LOCAL_DIR = ".calkit/local"
-#: Where compiling the pipeline writes what each stage reads from
-#: calkit.yaml, one file per stage, so a stage depends on its part rather
-#: than all of calkit.yaml. Rewritten on every machine, so not committed.
-CALKIT_YAML_EXTRACTS_DIR = LOCAL_DIR + "/calkit-yaml"
-
-
-def is_calkit_yaml_extract_path(path: str) -> bool:
-    """Whether a path, possibly from a stage's wdir, is a stage's part of
-    calkit.yaml."""
-    posix = posixpath.normpath(path.replace("\\", "/"))
-    return f"/{CALKIT_YAML_EXTRACTS_DIR}/" in "/" + posix
-
-
-def dump_calkit_yaml_extract(data: object) -> str:
-    """A stage's part of calkit.yaml as the text written for it, the same
-    on every machine, so the stage's lock does too."""
-    return (
-        json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    )
 
 
 def ensure_local_dir(wdir: str | None = None) -> str:

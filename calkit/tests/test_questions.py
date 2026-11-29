@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 import calkit
+import calkit.file_parts
 from calkit.models.core import ProjectInfo, Question
 from calkit.models.pipeline import Pipeline
 from calkit.pipeline import (
@@ -1455,27 +1456,27 @@ def test_latex_values(tmp_dir):
     }
     stages = expand_questions_stages(ck_info)["pipeline"]["stages"]
     assert stages["qa"]["inputs"] == ["results.json", "extra.txt"]
-    # And its part of calkit.yaml, the questions as the LaTeX quotes them,
-    # so editing anything else, e.g., the description or a sign-off, doesn't
-    # make it stale, but editing an answer does
+    # And a part of calkit.yaml for each question, named for the question,
+    # or its position if it has none, so editing anything else, e.g., the
+    # description, doesn't make it stale
     other = dict(stages["other"], environment="_system")
     pipeline = Pipeline.model_validate(
         {"stages": {"qa": stages["qa"], "other": other}}
     )
-    qa = pipeline.stages["qa"]
-    pipeline.set_calkit_yaml_extracts(ck_info)
-    extract = qa._calkit_yaml_extract
-    assert extract["questions"][1] == "Is this a bare question?"
-    assert ".calkit/local/calkit-yaml/qa.json" in qa.dvc_deps
-    assert pipeline.stages["other"].calkit_yaml_extract_path is None
-    edited = copy.deepcopy(ck_info)
-    edited["description"] = "Edited"
-    edited["questions"][0]["reviews"] = [{"by": "someone", "status": "ok"}]
-    pipeline.set_calkit_yaml_extracts(edited)
-    assert qa._calkit_yaml_extract == extract
-    edited["questions"][0]["answer"] = "Maybe."
-    pipeline.set_calkit_yaml_extracts(edited)
-    assert qa._calkit_yaml_extract != extract
+    parts = ".calkit/local/file-parts/calkit.yaml/questions"
+    expected = [f"{parts}/staging.json", f"{parts}/2.json", f"{parts}/3.json"]
+    assert pipeline.set_file_parts(ck_info) == expected
+    assert all(p in pipeline.stages["qa"].dvc_deps for p in expected)
+    assert pipeline.stages["other"]._file_parts == []
+    # Each holds its question and where it is, since documents address
+    # questions by position too, so moving one changes its part
+    data = calkit.file_parts.get_calkit_yaml_data(ck_info, "questions", "2")
+    assert data == {"position": 2, "question": "Is this a bare question?"}
+    moved = copy.deepcopy(ck_info)
+    moved["questions"].insert(0, "First?")
+    assert calkit.file_parts.get_calkit_yaml_data(
+        moved, "questions", "staging"
+    ) == {"position": 2, "question": ck_info["questions"][0]}
     assert "inputs" not in stages["other"]
     assert "inputs" not in ck_info["pipeline"]["stages"]["other"]
     assert ck_info["pipeline"]["stages"]["qa"]["inputs"] == [

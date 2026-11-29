@@ -275,10 +275,10 @@ DVC handles:
 | `calkit show question <n>`      | Show a question with its answer rendered from evidence  |
 | `calkit check questions`        | Check answers against current evidence                  |
 | `calkit describe <file>`        | What made a file, whether it's reproducible             |
-| `calkit new kit <file>`         | Copy of a figure or document with a calkit embedded     |
+| `calkit new kit <file>`         | Copy of a figure or document with a kit embedded        |
 | `calkit check kit <file>`       | Unpack, rerun, and check the file comes out the same    |
-| `calkit open kit <file> <dir>`  | Unpack a calkit's project and open it; `--unpack-only`  |
-| `calkit list kits`              | List calkits created from this project                  |
+| `calkit open kit <file> <dir>`  | Unpack a kit's project and open it; `--unpack-only`     |
+| `calkit list kits`              | List kits created from this project                     |
 
 ## `calkit xr`: The fastest path to a reproducible stage
 

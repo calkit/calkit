@@ -51,8 +51,6 @@
 | [`check`](#command-group-check)                  | Check things.                                                                                                |
 | [`fix`](#command-group-fix)                      | Fix things.                                                                                                  |
 | [`latex\|tex`](#command-group-latex-tex)         | Work with LaTeX.                                                                                             |
-| [`quarto`](#command-group-quarto)                | Work with Quarto.                                                                                            |
-| [`myst`](#command-group-myst)                    | Work with MyST.                                                                                              |
 | [`overleaf\|ol`](#command-group-overleaf-ol)     | Interact with Overleaf.                                                                                      |
 | [`hub\|cloud`](#command-group-hub-cloud)         | Interact with a Calkit hub.                                                                                  |
 | [`scheduler\|sch`](#command-group-scheduler-sch) | Work with a job scheduler (SLURM or PBS).                                                                    |
@@ -4745,87 +4743,6 @@ Options:
 | --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------- |
 | `--no-comments` | boolean | no       | False   | Don't write comments to the .tex.                                                                             |
 | `--log`, `-l`   | boolean | no       | False   | Also keep the merge record in the project, under .calkit/latex/docx-merges, rather than only on this machine. |
-
-<a id="command-group-quarto"></a>
-
-### `calkit quarto`
-
-Work with Quarto.
-
-| Command                               | Description                                 |
-| ------------------------------------- | ------------------------------------------- |
-| [`render`](#subcommand-quarto-render) | Render a Quarto document in an environment. |
-
-<a id="subcommand-quarto-render"></a>
-
-#### `calkit quarto render`
-
-Render a Quarto document in an environment.
-
-Quarto has to come from the environment, so every machine renders with the same version, unless the project lists 'quarto' as a requirement or the environment is `_system`, i.e., this machine. If no environment or format is given and a pipeline `quarto` stage renders the document, its environment, format, arguments, and working directory are used. The values the document shows with the 'ckvalue' shortcode are checked first, where they and the figures, tables, and files it shows with 'ckfigure', 'cktable', and 'ckinclude' came from is worked out, and the Quarto extension that shows them is written.
-
-Usage:
-
-```text
-calkit quarto render [OPTIONS] TARGET-PATH [QUARTO-ARGS...]
-```
-
-Arguments:
-
-| Argument      | Type      | Required | Default | Description                                                            |
-| ------------- | --------- | -------- | ------- | ---------------------------------------------------------------------- |
-| `target_path` | str       | yes      |         | Path to the Quarto document to render.                                 |
-| `quarto_args` | list[str] | no       |         | Extra arguments for 'quarto render', after '--', e.g., '-- --execute'. |
-
-Options:
-
-| Option                   | Type    | Required | Default | Description                                                                                                                                                                   |
-| ------------------------ | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--environment`, `-e`    | str     | no       |         | Environment to render in, which should provide Quarto, or `_system` for Quarto installed on this machine. Defaults to the environment of the document's quarto stage, if any. |
-| `--allow-machine-quarto` | boolean | no       | False   | Allow Quarto installed on this machine rather than in the environment, e.g., for a stage listing it as a requirement.                                                         |
-| `--to`                   | str     | no       |         | Output format, passed to 'quarto render'.                                                                                                                                     |
-| `--no-check`             | boolean | no       | False   | Don't check the environment is valid before rendering.                                                                                                                        |
-
-<a id="command-group-myst"></a>
-
-### `calkit myst`
-
-Work with MyST.
-
-| Command                           | Description                                                     |
-| --------------------------------- | --------------------------------------------------------------- |
-| [`build`](#subcommand-myst-build) | Build a MyST project, or one document in it, in an environment. |
-
-<a id="subcommand-myst-build"></a>
-
-#### `calkit myst build`
-
-Build a MyST project, or one document in it, in an environment.
-
-It builds from the project's folder, i.e., where its myst.yml is, passing a document to 'myst build' to build only its exports.
-
-The values its documents show with the 'ckvalue' and 'ckrefval' roles, and where they and the figures, tables, and files they show with the 'ckfigure', 'cktable', and 'ckinclude' directives came from, are worked out first, from the pipeline as it stands, and the MyST plugin that shows them is written. MyST has to come from the environment, so every machine builds with the same version, unless the project lists 'myst' as a requirement or the environment is `_system`, i.e., this machine.
-
-Usage:
-
-```text
-calkit myst build [OPTIONS] TARGET-PATH [MYST-ARGS...]
-```
-
-Arguments:
-
-| Argument      | Type      | Required | Default | Description                                                                  |
-| ------------- | --------- | -------- | ------- | ---------------------------------------------------------------------------- |
-| `target_path` | str       | yes      |         | The MyST project's folder, its myst.yml, or a document in it to build alone. |
-| `myst_args`   | list[str] | no       |         | Arguments for 'myst build', after '--', e.g., '-- --html'.                   |
-
-Options:
-
-| Option                 | Type    | Required | Default | Description                                                                                                                                                 |
-| ---------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--environment`, `-e`  | str     | no       |         | Environment to build in, which should provide MyST, or `_system` for MyST installed on this machine. Defaults to the environment of its myst stage, if any. |
-| `--allow-machine-myst` | boolean | no       | False   | Allow MyST installed on this machine rather than in the environment, e.g., for a stage listing it as a requirement.                                         |
-| `--no-check`           | boolean | no       | False   | Don't check the environment is valid before building.                                                                                                       |
 
 <a id="command-group-overleaf-ol"></a>
 

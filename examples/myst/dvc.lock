@@ -110,8 +110,8 @@ stages:
       size: 643
     - path: paper/myst.yml
       hash: md5
-      md5: e20b9c58dd5a390e05470d9923f964b6
-      size: 235
+      md5: a5bc950286a4a39260bb24d1f0842049
+      size: 201
     - path: pixi.lock
       hash: md5
       md5: bf2a0533bbb9429646f3c10d5bca3aff
@@ -123,9 +123,9 @@ stages:
     outs:
     - path: paper/_build/html
       hash: md5
-      md5: 458253fb539a9dc025b262de2bd0a503.dir
-      size: 19242191
-      nfiles: 571
+      md5: 0cde1418a44190cc17be503e56d5f244.dir
+      size: 19279198
+      nfiles: 573
   pdf:
     cmd: calkit myst build -e py --no-check paper/index.md -- --typst
     deps:
@@ -143,8 +143,8 @@ stages:
       size: 643
     - path: paper/myst.yml
       hash: md5
-      md5: e20b9c58dd5a390e05470d9923f964b6
-      size: 235
+      md5: a5bc950286a4a39260bb24d1f0842049
+      size: 201
     - path: pixi.lock
       hash: md5
       md5: bf2a0533bbb9429646f3c10d5bca3aff
@@ -156,5 +156,5 @@ stages:
     outs:
     - path: paper/paper.pdf
       hash: md5
-      md5: 828f64fac7547975ee14c13134169f36
-      size: 35492
+      md5: 4821913f909f0d2037088adcf1184ace
+      size: 35499

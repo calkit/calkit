@@ -101,6 +101,7 @@ This guide will help you get started.
     unless a level helps people understand or find things:
     `calkit myst`, not `calkit doc myst`, is where someone looks first.
     The docs nav can group pages without moving their files.
+    [`docs/dev/cli.md`](docs/dev/cli.md) has the CLI's reasons.
 - Commit your changes
   (use the imperative mood and capitalize the first letter,
   but don't use punctuation):

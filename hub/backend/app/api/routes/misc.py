@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from pydantic.networks import EmailStr
 from sqlalchemy import exists, func
 from sqlalchemy.exc import DataError
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, and_, col, or_, select
 from starlette.requests import Request
 
@@ -696,15 +697,16 @@ def global_search(
     pattern = f"%{q}%"
     results: list[SearchResultItem] = []
     # Projects
-    if current_user is None:
-        proj_where = Project.is_public
-    else:
-        proj_where = or_(
-            Project.is_public,
-            Project.owner_account_id == current_user.account.id,
+
+    def get_readable_clause(model: Any) -> Any:
+        if current_user is None:
+            return model.is_public
+        return or_(
+            model.is_public,
+            model.owner_account_id == current_user.account.id,
             # Native Calkit grant (invite) or GitHub-derived access; a row with
             # both null is a cached "no access" result.
-            Project.user_access_records.any(  # type: ignore
+            model.user_access_records.any(
                 and_(
                     UserProjectAccess.user_id == current_user.id,
                     or_(
@@ -713,7 +715,7 @@ def global_search(
                     ),
                 )
             ),
-            Project.owner_account.has(  # type: ignore
+            model.owner_account.has(
                 and_(
                     Account.org_id.is_not(None),  # type: ignore
                     select(UserOrgMembership)
@@ -725,6 +727,26 @@ def global_search(
                 )
             ),
         )
+
+    # A subproject can be read by whoever can read its superproject, up to
+    # two levels up
+    parent = aliased(Project)
+    grandparent = aliased(Project)
+    proj_where = or_(
+        get_readable_clause(Project),
+        Project.superproject_id.in_(  # type: ignore
+            select(parent.id).where(
+                or_(
+                    get_readable_clause(parent),
+                    parent.superproject_id.in_(  # type: ignore
+                        select(grandparent.id).where(
+                            get_readable_clause(grandparent)
+                        )
+                    ),
+                )
+            )
+        ),
+    )
     proj_where = and_(
         proj_where,
         or_(

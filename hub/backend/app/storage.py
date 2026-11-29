@@ -20,6 +20,7 @@ from google.cloud import storage as gcs
 from google.oauth2 import service_account as gcs_service_account
 
 from app.config import settings
+from app.models.core import SUBPROJECT_SEP
 from calkit.box import (
     UPLOAD_ACCESS_REUSE_SECONDS as BOX_UPLOAD_ACCESS_REUSE_SECONDS,
 )
@@ -371,6 +372,9 @@ class ProjectStorage:
     def make_project_path(
         self, owner_name: str, project_name: str, path: str = ""
     ) -> str:
+        # A subproject's objects are its top superproject's, since it
+        # shares that project's DVC storage, e.g., 'paper~figs' -> 'paper'
+        project_name = project_name.split(SUBPROJECT_SEP, 1)[0]
         base = (
             self.data_prefix
             if self.is_dedicated
@@ -575,6 +579,30 @@ class UnreachableStorageError(RuntimeError):
         super().__init__(f"Can't reach {resource.bucket}")
 
 
+def get_storage_project(session: "Session", project: "Project") -> "Project":
+    """Return the project whose storage holds *project*'s DVC objects, i.e.,
+    a subproject's top superproject, unless it has storage of its own.
+    """
+    from sqlmodel import select
+
+    from app.models import Project
+
+    top_name = project.name.split(SUBPROJECT_SEP, 1)[0]
+    if (
+        top_name == project.name
+        or project.dvc_storage is not None
+        or project.storage_history
+    ):
+        return project
+    top = session.exec(
+        select(Project).where(
+            Project.owner_account_id == project.owner_account_id,
+            Project.name == top_name,
+        )
+    ).first()
+    return top or project
+
+
 def get_project_storage_locations(
     session: "Session", project: "Project"
 ) -> list[ProjectStorage]:
@@ -589,6 +617,7 @@ def get_project_storage_locations(
     """
     from fastapi import HTTPException
 
+    project = get_storage_project(session, project)
     resources = []
     if project.dvc_storage is not None:
         resources.append(project.dvc_storage)
@@ -620,6 +649,7 @@ def get_project_storage(
     Unlike reads, this fails if that storage can't be reached, rather than
     putting objects somewhere else.
     """
+    project = get_storage_project(session, project)
     if project.dvc_storage is None:
         return get_internal_storage()
     return get_resource_storage(session, project.dvc_storage)

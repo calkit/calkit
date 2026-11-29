@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 
 import app.dvc
 import app.projects
+import app.storage
 from app.models import Account, Project, StorageResource
 from app.storage import ProjectStorage
 
@@ -25,7 +26,7 @@ def _make_project() -> Project:
         id=uuid.uuid4(),
         name="project-name",
         title="Project Name",
-        git_repo_url="https://github.com/ownergh/project-name",
+        git_repo_url=f"https://github.com/ownergh/project-name-{uuid.uuid4().hex[:8]}",
         owner_account_id=account.id,
         owner_account=account,
     )
@@ -57,7 +58,7 @@ def test_get_project_case_insensitive(db: Session) -> None:
         id=uuid.uuid4(),
         name="my-project",
         title="My Project",
-        git_repo_url="https://github.com/CaseTest-Owner/my-project",
+        git_repo_url=f"https://github.com/CaseTest-Owner/my-project-{uuid.uuid4().hex[:8]}",
         owner_account_id=account.id,
         owner_account=account,
     )
@@ -177,8 +178,20 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     code = make_project(
         "code", git_repo_url=f"https://github.com/Sync{suffix}/Code"
     )
-    db.add(account)
-    db.add_all([root, elsewhere, kept, code])
+    # Someone else's project, which listing it as a submodule doesn't claim
+    stranger = Account(
+        id=uuid.uuid4(), name=f"other{suffix}", github_name=f"other{suffix}"
+    )
+    lib = Project(
+        id=uuid.uuid4(),
+        name=f"lib-{suffix}",
+        title="Lib",
+        git_repo_url=f"https://github.com/other{suffix}/lib",
+        owner_account_id=stranger.id,
+        owner_account=stranger,
+    )
+    db.add_all([account, stranger])
+    db.add_all([root, elsewhere, kept, code, lib])
     db.commit()
     this_hub = settings.frontend_host.split("://", 1)[-1]
     files = {
@@ -187,15 +200,20 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
             "description: From calkit.yaml\nsubprojects:\n"
             "  - path: paper\n  - path: kept\n"
             "  - path: code\n    description: The model\n"
-            "  - path: ../outside\n"
+            "  - path: lib\n  - path: ../outside\n"
         ),
         # A subproject is nested under its superproject rather than a
         # project of its own, whatever its hub says, and so is one of its own
         "paper/calkit.yaml": (
             f"name: paper-{suffix}\ntitle: The paper\n"
             f"hub: {settings.frontend_host}\nsubprojects:\n  - figs\n"
+            "  - long\n"
         ),
         "paper/figs/calkit.yaml": "title: Figures\n",
+        # Too long for a name once joined to its superprojects'
+        "paper/long/calkit.yaml": f"name: {'l' * 250}\n",
+        # Read whatever characters its folder's name has
+        "exämple/calkit.yaml": f"name: umlaut-{suffix}\nhub: {this_hub}\n",
         "kept/calkit.yaml": f"name: kept-{suffix}\ntitle: Kept\n",
         # A neighbor on the same hub, written without a scheme
         "examples/demo/calkit.yaml": (
@@ -212,6 +230,8 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
         ".gitmodules": (
             '[submodule "code"]\n\tpath = code\n'
             f"\turl = git@github.com:sync{suffix}/code.git\n"
+            '[submodule "lib"]\n\tpath = lib\n'
+            f"\turl = https://github.com/other{suffix}/lib\n"
         ),
     }
     repo = git.Repo.init(tmp_path / "repo")
@@ -221,7 +241,10 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
         (tmp_path / "repo" / fpath).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "repo" / fpath).write_text(text)
     repo.git.add(["-A"])
-    repo.git.update_index("--add", "--cacheinfo", f"160000,{'a' * 40},code")
+    for gitlink in ["code", "lib"]:
+        repo.git.update_index(
+            "--add", "--cacheinfo", f"160000,{'a' * 40},{gitlink}"
+        )
     repo.git.commit(["-m", "Add projects"])
     result = app.projects.sync_repo_projects(
         session=db, project=root, repo=repo
@@ -231,11 +254,15 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     paper_name = f"root-{suffix}~paper-{suffix}"
     assert result.added == [
         f"demo-{suffix}",
+        f"umlaut-{suffix}",
         paper_name,
         f"{paper_name}~figs",
     ]
-    assert len(result.skipped) == 1
+    assert len(result.skipped) == 3
     assert "taken" in result.skipped[0] and "already used" in result.skipped[0]
+    assert "paper/long" in result.skipped[1] and "255" in result.skipped[1]
+    assert f"other{suffix}/lib-{suffix}" in result.skipped[2]
+    assert "can't write" in result.skipped[2]
     assert result.lead_name is None
     db.expire_all()
     by_path = {p.path: p for p in app.projects.get_repo_projects(db, url)}
@@ -243,9 +270,12 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
         None,
         "kept",
         "examples/demo",
+        "exämple",
         "paper",
         "paper/figs",
     }
+    # A repo is public or private as a whole, so they all follow the root
+    assert all(p.is_public for p in by_path.values())
     paper = by_path["paper"]
     assert (paper.name, paper.title, paper.superproject_id) == (
         paper_name,
@@ -268,7 +298,14 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
                 app.projects.top_level_clause(),
             )
         ).all()
-    } == {root.name, elsewhere.name, kept.name, code.name, f"demo-{suffix}"}
+    } == {
+        root.name,
+        elsewhere.name,
+        kept.name,
+        code.name,
+        f"demo-{suffix}",
+        f"umlaut-{suffix}",
+    }
     assert by_path[None].title == "New title"
     assert by_path[None].description == "From calkit.yaml"
     demo = by_path["examples/demo"]
@@ -282,6 +319,8 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     assert by_path["kept"].superproject_id == root.id
     db.refresh(code)
     assert code.superproject_id == root.id
+    db.refresh(lib)
+    assert lib.superproject_id is None
     # Only the lead adds projects, and a name is reported, not applied
     (tmp_path / "repo" / "later").mkdir()
     (tmp_path / "repo" / "later" / "calkit.yaml").write_text(
@@ -300,7 +339,7 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
         session=db, project=demo, repo=repo
     )
     assert result.added == []
-    assert result.lead_name == root.name
+    assert (result.lead_owner, result.lead_name) == (account.name, root.name)
     assert len(result.skipped) == 1
     assert f"renamed-{suffix}" in result.skipped[0]
     db.refresh(demo)
@@ -319,11 +358,108 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     for project in sorted(
         app.projects.get_repo_projects(db, url),
         key=lambda p: -(p.path or "").count("/"),
-    ) + [elsewhere, db.get(Project, code.id)]:
+    ) + [elsewhere, db.get(Project, code.id), db.get(Project, lib.id)]:
         db.delete(project)
         db.commit()
     db.delete(account)
+    db.delete(stranger)
     db.commit()
+
+
+def test_subprojects_follow_their_superproject(db: Session) -> None:
+    from fastapi import HTTPException
+
+    from app import users
+    from app.models import UserCreate, UserProjectAccess
+    from app.models.core import ROLE_IDS
+
+    def make_user(name: str):
+        return users.create_user(
+            session=db,
+            user_create=UserCreate(
+                email=f"{name}@example.com",
+                password="testpassword123",
+                account_name=name,
+                github_username=name,
+            ),
+        )
+
+    suffix = uuid.uuid4().hex[:8]
+    owner = make_user(f"sup{suffix}")
+    collaborator = make_user(f"collab{suffix}")
+    stranger = make_user(f"stranger{suffix}")
+    url = f"https://github.com/sup{suffix}/repo"
+    parent = Project(
+        name="paper",
+        title="Paper",
+        git_repo_url=url,
+        owner_account_id=owner.account.id,
+    )
+    db.add(parent)
+    db.commit()
+    nested = Project(
+        name="paper~figs",
+        title="Figures",
+        git_repo_url=url,
+        path="figs",
+        owner_account_id=owner.account.id,
+        superproject_id=parent.id,
+    )
+    neighbor = Project(
+        name=f"neighbor-{suffix}",
+        title="Neighbor",
+        git_repo_url=url,
+        path="neighbor",
+        owner_account_id=owner.account.id,
+    )
+    db.add_all([nested, neighbor])
+    db.add(
+        UserProjectAccess(
+            project_id=parent.id,
+            user_id=collaborator.id,
+            role_id=ROLE_IDS["read"],
+        )
+    )
+    db.commit()
+
+    def get(user, level=None):
+        return app.projects.get_project(
+            session=db,
+            owner_name=owner.account.name,
+            project_name="paper~figs",
+            current_user=user,
+            min_access_level=level,
+        )
+
+    # A collaborator on a private superproject can open its subproject, as
+    # far as they can open the superproject, and nobody else can
+    assert get(collaborator, "read").current_user_access == "read"
+    with pytest.raises(HTTPException) as e:
+        get(collaborator, "write")
+    assert e.value.status_code == 403
+    assert get(owner, "write").current_user_access == "owner"
+    with pytest.raises(HTTPException) as e:
+        get(stranger, "read")
+    assert e.value.status_code == 403
+    # Its DVC objects are in its superproject's storage
+    assert app.storage.get_storage_project(db, nested).id == parent.id
+    assert app.storage.get_storage_project(db, neighbor).id == neighbor.id
+    # Linking from a scan of calkit.yaml without the repo's submodules
+    # only adds links, so one made from those isn't dropped
+    neighbor.superproject_id = parent.id
+    db.add(neighbor)
+    db.commit()
+    app.projects.link_subprojects(
+        db, parent, {"subprojects": []}, link_only=True
+    )
+    db.refresh(neighbor)
+    assert neighbor.superproject_id == parent.id
+    app.projects.link_subprojects(db, parent, {"subprojects": []})
+    db.refresh(neighbor)
+    assert neighbor.superproject_id is None
+    for project in [nested, neighbor, parent]:
+        db.delete(project)
+        db.commit()
 
 
 def test_get_project_with_caps_in_account_name(db: Session) -> None:

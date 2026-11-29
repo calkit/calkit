@@ -36,9 +36,32 @@ def upgrade():
         ['id'],
         ondelete='SET NULL',
     )
+    op.create_index(
+        'ix_project_superproject_id', 'project', ['superproject_id']
+    )
+    # One project per name for an owner, since the name is in its URL, and
+    # one per folder of a repo, so two requests can't both add one
+    op.create_index(
+        'uq_project_owner_name',
+        'project',
+        ['owner_account_id', 'name'],
+        unique=True,
+    )
+    op.create_index(
+        'uq_project_repo_path',
+        'project',
+        [
+            sa.text(r"regexp_replace(lower(git_repo_url), '\.git$', '')"),
+            sa.text("coalesce(path, '')"),
+        ],
+        unique=True,
+    )
 
 
 def downgrade():
+    op.drop_index('uq_project_repo_path', table_name='project')
+    op.drop_index('uq_project_owner_name', table_name='project')
+    op.drop_index('ix_project_superproject_id', table_name='project')
     op.drop_constraint(
         'project_superproject_id_fkey', 'project', type_='foreignkey'
     )

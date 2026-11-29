@@ -836,6 +836,13 @@ class ProjectBase(SQLModel):
     status_message: str | None = Field(default=None, max_length=2048)
 
 
+# Joins a subproject's name to its superproject's to make its name on the
+# hub, e.g., 'paper~figs'. Not allowed in a project's own name, so it can't
+# collide with one, and left as is in URLs, so the routes that take a
+# project's name address a subproject unchanged.
+SUBPROJECT_SEP = "~"
+
+
 class Project(ProjectBase, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     owner_account_id: uuid.UUID = Field(foreign_key="account.id")

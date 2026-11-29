@@ -28,7 +28,11 @@ from app.models import (
     UserProjectAccess,
     UserToken,
 )
-from app.tests import random_email, random_lower_string
+from app.tests import (
+    authentication_token_from_email,
+    random_email,
+    random_lower_string,
+)
 
 
 def test_get_arxiv_pdf_requires_auth(client: TestClient) -> None:
@@ -213,7 +217,7 @@ def test_get_hub_stats(
         project = Project(
             name=f"proj-{uuid.uuid4().hex[:8]}",
             title="Project",
-            git_repo_url="https://github.com/someone/proj",
+            git_repo_url=f"https://github.com/someone/proj-{uuid.uuid4().hex[:8]}",
             owner_account_id=account_id,
             **kwargs,
         )
@@ -795,6 +799,34 @@ def test_global_search_finds_subprojects(
     assert [
         (r["kind"], r["name"], r["owner_name"]) for r in resp.json()["results"]
     ] == [("project", f"open-{suffix}~analysis", account.name)]
+    # Someone with access to the private superproject finds its subproject
+    # too, though they were only invited to the superproject
+    email = random_email()
+    collaborator = users.create_user(
+        session=db,
+        user_create=UserCreate(email=email, password=random_lower_string()),
+    )
+    db.add(
+        UserProjectAccess(
+            user_id=collaborator.id,
+            project_id=parents[1].id,
+            role_id=ROLE_IDS["read"],
+        )
+    )
+    db.commit()
+    headers = authentication_token_from_email(
+        client=client, email=email, db=db
+    )
+    resp = client.get(
+        "/search", params={"q": f"wake analysis {suffix}"}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    assert sorted(r["name"] for r in resp.json()["results"]) == [
+        f"closed-{suffix}~analysis",
+        f"open-{suffix}~analysis",
+    ]
+    db.delete(db.get(UserProjectAccess, (collaborator.id, parents[1].id)))
+    db.commit()
     for project in subs + parents:
         db.delete(project)
         db.commit()

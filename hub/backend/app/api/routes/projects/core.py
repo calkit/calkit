@@ -49,6 +49,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, col, func, not_, or_, select
 from TexSoup import TexSoup
 
@@ -180,7 +181,7 @@ from app.models import (
     UserOrgMembership,
     UserProjectAccess,
 )
-from app.models.core import ROLE_IDS, ROLE_NAMES
+from app.models.core import ROLE_IDS, ROLE_NAMES, SUBPROJECT_SEP
 from app.models.projects import (
     Showcase,
     ShowcaseAppInput,
@@ -853,6 +854,19 @@ def _resolve_project_template(
     return None, known.git_repo_url
 
 
+def _commit_new_project(session: Session) -> None:
+    """Commit a new project, as a 409 if another request added one with its
+    name or folder first.
+    """
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(
+            409, "A project with this name or folder was just added"
+        )
+
+
 @router.post("/projects")
 def post_project(
     *,
@@ -869,10 +883,10 @@ def post_project(
             "A linked GitHub account is required to create or own projects.",
         )
     project_in.name = project_in.name.lower()
-    if app.projects.SUBPROJECT_SEP in project_in.name:
+    if SUBPROJECT_SEP in project_in.name:
         raise HTTPException(
             400,
-            f"Project names can't contain '{app.projects.SUBPROJECT_SEP}'",
+            f"Project names can't contain '{SUBPROJECT_SEP}'",
         )
     # Starting from Overleaf, the title is in the paper already, so asking
     # for it again is asking the user to copy it across.
@@ -1126,7 +1140,7 @@ def post_project(
         project = Project.model_validate(project_in, update=add_info)
         logger.info("Adding project to database")
         session.add(project)
-        session.commit()
+        _commit_new_project(session)
         session.refresh(project)
         # The client pushes its own history, which already has everything
         # the scaffold below would write
@@ -1369,7 +1383,25 @@ def post_project(
             owner_account_id = current_user.account.id
         # A folder's calkit.yaml isn't checked for on GitHub: connecting
         # from the CLI comes before it's pushed to the default branch, and
-        # the project's pages read it from the repo whenever it's there
+        # the project's pages read it from the repo whenever it's there. But
+        # what's there already has to be a folder, not, e.g., a symlink.
+        if project_in.path:
+            try:
+                contents = requests.get(
+                    f"{repo_api_url}/contents/{project_in.path}",
+                    headers=headers,
+                    timeout=15,
+                )
+            except requests.RequestException:
+                contents = None
+            if (
+                contents is not None
+                and contents.status_code == 200
+                and not isinstance(contents.json(), list)
+            ):
+                raise HTTPException(
+                    400, f"'{project_in.path}' isn't a folder in the repo"
+                )
         # Make public visibility match that on GitHub
         project_in.is_public = not repo.get("private", True)
         if not project_in.description:
@@ -1379,7 +1411,7 @@ def post_project(
         )
         logger.info("Adding project to database")
         session.add(project)
-        session.commit()
+        _commit_new_project(session)
         session.refresh(project)
         # Recorded up front so a collaborator outside the org sees it listed
         if github_access is not None:
@@ -1552,7 +1584,7 @@ def get_project(
             name = get_readable_name(other)
             if name is None:
                 continue
-            sep = app.projects.SUBPROJECT_SEP
+            sep = SUBPROJECT_SEP
             subprojects.append(
                 SubprojectPublic(
                     path=(
@@ -1629,10 +1661,39 @@ def patch_project(
         if key in req.model_fields_set
         and not (key == "title" and req.title is None)
     }
+    # A repo is public or private as a whole, so its visibility is set from
+    # the project at its root, and every project on it follows
+    changes_visibility = (
+        req.is_public is not None and req.is_public != project.is_public
+    )
+    if changes_visibility and (project.path or project.superproject_id):
+        root = next(
+            (
+                p
+                for p in app.projects.get_repo_projects(
+                    session, project.git_repo_url
+                )
+                if p.path is None
+            ),
+            None,
+        )
+        where = (
+            f"on {root.owner_account_name}/{root.name}"
+            if root is not None
+            else "on its repo"
+        )
+        raise HTTPException(
+            409,
+            "Visibility is set for the whole repo this project is in; "
+            f"change it {where}",
+        )
     if edits:
         repo = get_repo(
             project=project, user=current_user, session=session, ttl=None
         )
+        project_dir = get_project_dir(repo, project.path)
+        if not os.path.isdir(project_dir):
+            raise HTTPException(404, "Project folder not found in its repo")
         ck_info = app.projects.get_ck_info_from_repo(
             repo=repo, path=project.path
         )
@@ -1649,10 +1710,25 @@ def patch_project(
                 else:
                     ck_info.pop(key, None)
             ck_path = PurePosixPath(project.path or ".", "calkit.yaml")
-            ryaml.dump(ck_info, Path(repo.working_dir, ck_path))
+            ryaml.dump(ck_info, Path(project_dir, "calkit.yaml"))
             repo.git.add(str(ck_path))
             repo.git.commit(["-m", f"Update {' and '.join(changed)}"])
-            push_and_expire(project, repo, in_folder=True)
+            try:
+                push_and_expire(project, repo, in_folder=True)
+            except GitCommandError as e:
+                logger.info(
+                    f"Push of {project.name}'s calkit.yaml refused: {e}"
+                )
+                try:
+                    repo.git.reset(["--hard", "@{u}"])
+                except GitCommandError:
+                    pass
+                raise HTTPException(
+                    409,
+                    "The repo refused the push, e.g., since the branch is "
+                    "protected or you can't push to it; edit calkit.yaml in "
+                    "the repo instead",
+                )
         for key, value in edits.items():
             setattr(project, key, value)
     if req.is_public is not None and req.is_public != project.is_public:
@@ -1707,6 +1783,12 @@ def patch_project(
             logger.exception("Failed to change GitHub repo visibility")
             raise HTTPException(502, "Failed to change GitHub repo visibility")
         project.is_public = req.is_public
+        for other in app.projects.get_repo_projects(
+            session, project.git_repo_url
+        ):
+            if other.is_public != req.is_public:
+                other.is_public = req.is_public
+                session.add(other)
         mixpanel.user_changed_project_visibility(
             current_user,
             owner_name,
@@ -1737,7 +1819,8 @@ def delete_project(
         current_user=current_user,
         min_access_level="owner",
     )
-    if delete_hub_storage:
+    # A subproject's objects are its superproject's, so they stay
+    if delete_hub_storage and SUBPROJECT_SEP not in project.name:
         _delete_project_objects(project)
     mixpanel.user_deleted_project(
         current_user,
@@ -1746,9 +1829,31 @@ def delete_project(
         delete_hub_storage=delete_hub_storage,
         n_external_storage=len(project.storage_history),
     )
+    _delete_with_subprojects(session, project)
+    return Message(message="success")
+
+
+def _delete_with_subprojects(session: Session, project: Project) -> None:
+    """Delete a project and the subprojects nested under it.
+
+    Nested ones are only reachable through their superproject, so leaving
+    them would hide them from every listing while they kept their folders.
+    Their data is the superproject's, so it goes, or stays, with it.
+    """
+    nested: list[Project] = []
+    queue = [project]
+    while queue:
+        parent = queue.pop(0)
+        for child in session.exec(
+            select(Project).where(Project.superproject_id == parent.id)
+        ).all():
+            if SUBPROJECT_SEP in child.name:
+                nested.append(child)
+                queue.append(child)
+    for child in reversed(nested):
+        session.delete(child)
     session.delete(project)
     session.commit()
-    return Message(message="success")
 
 
 def _delete_project_objects(project: Project) -> None:
@@ -1776,7 +1881,8 @@ def delete_project_by_id(
     # TODO: Check for collaborator access
     if project.owner != current_user:
         raise HTTPException(403)
-    if delete_hub_storage:
+    # A subproject's objects are its superproject's, so they stay
+    if delete_hub_storage and SUBPROJECT_SEP not in project.name:
         _delete_project_objects(project)
     mixpanel.user_deleted_project(
         current_user,
@@ -1785,8 +1891,7 @@ def delete_project_by_id(
         delete_hub_storage=delete_hub_storage,
         n_external_storage=len(project.storage_history),
     )
-    session.delete(project)
-    session.commit()
+    _delete_with_subprojects(session, project)
     return Message(message="success")
 
 

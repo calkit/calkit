@@ -5470,6 +5470,12 @@ def test_post_project_in_repo_subfolder(
     }
 
     def fake_get(url: str, headers: dict, timeout: int | None = None):
+        # A symlink, or a file, which GitHub describes on its own rather than
+        # listing what's in it
+        if url.endswith("/contents/a-link"):
+            return SimpleNamespace(
+                status_code=200, text="", json=lambda: {"type": "symlink"}
+            )
         if "/contents/" in url:
             folder = url.split("/contents/", 1)[1].removesuffix("calkit.yaml")
             if folder in ck_files:
@@ -5534,6 +5540,7 @@ def test_post_project_in_repo_subfolder(
     # scaffolded into a new repo
     for name, path, exists, detail in [
         ("upward", "../elsewhere", True, "isn't a folder"),
+        ("linked", "a-link", True, "isn't a folder"),
         ("abs", "/paper", True, "relative"),
         ("new", "fresh", False, "existing repo"),
     ]:
@@ -6538,6 +6545,29 @@ def test_patch_project_commits_title_and_description(
         assert load("sub/calkit.yaml") == {"title": "Sub 2"}
         assert load("calkit.yaml") == {"title": "New"}
         assert pushed_head() == repo.head.commit.hexsha
+        # A push the repo refuses, e.g., to a protected branch, is a clear
+        # refusal, with the commit dropped, rather than a server error
+        head = repo.head.commit.hexsha
+        with patch(
+            "app.api.routes.projects.core.push_and_expire",
+            side_effect=git.GitCommandError("push", 1),
+        ):
+            resp = client.patch(base, headers=headers, json={"title": "No"})
+        assert resp.status_code == 409, resp.text
+        assert "refused the push" in resp.json()["detail"]
+        assert repo.head.commit.hexsha == head
+        # A folder that's gone from the checkout, or is a symlink, is a 404
+        project.path = "gone"
+        db.add(project)
+        db.commit()
+        resp = client.patch(base, headers=headers, json={"title": "Gone"})
+        assert resp.status_code == 404, resp.text
+        os.symlink(tmp_path, repo_dir / "link")
+        project.path = "link"
+        db.add(project)
+        db.commit()
+        resp = client.patch(base, headers=headers, json={"title": "Link"})
+        assert resp.status_code == 404, resp.text
 
 
 def test_project_storage_follows_project(
@@ -6546,6 +6576,19 @@ def test_project_storage_follows_project(
     project, headers = _make_owner_with_project(db, client)
     base = f"/projects/{project.owner_account.name}/{project.name}"
     project_id = project.id
+    # A project in a folder of the same repo, which is public or private
+    # with the rest of it
+    neighbor = Project(
+        name=f"{project.name}-demo",
+        title="Demo",
+        git_repo_url=project.git_repo_url,
+        path="examples/demo",
+        owner_account_id=project.owner_account_id,
+    )
+    db.add(neighbor)
+    db.commit()
+    neighbor_id = neighbor.id
+    neighbor_base = f"/projects/{project.owner_account.name}/{neighbor.name}"
     # Its buckets change visibility with it, before GitHub does
     github = SimpleNamespace(status_code=200, text="")
     with (
@@ -6556,12 +6599,21 @@ def test_project_storage_follows_project(
         ) as gh_patch,
         patch("app.storage.set_project_bucket_visibility") as set_visibility,
     ):
+        # Set for the whole repo, so not from a project in a folder of it
+        response = client.patch(
+            neighbor_base, headers=headers, json={"is_public": True}
+        )
+        assert response.status_code == 409, response.text
+        assert project.name in response.json()["detail"]
+        gh_patch.assert_not_called()
         response = client.patch(
             base, headers=headers, json={"is_public": True}
         )
         assert response.status_code == 200, response.text
         assert set_visibility.call_args.args[2] is True
         gh_patch.assert_called_once()
+        db.expire_all()
+        assert db.get(Project, neighbor_id).is_public
         # Not just a title change, or a visibility it already has
         with (
             patch("app.api.routes.projects.core.get_repo"),
@@ -6628,6 +6680,29 @@ def test_project_storage_follows_project(
         db.expire_all()
         project_after = db.get(Project, project_id)
         assert project_after is not None and project_after.is_public
+    # Its subprojects, nested under it, go with it, while a project that
+    # only shares its repo stays
+    figs = Project(
+        name=f"{project.name}~figs",
+        title="Figures",
+        git_repo_url=project.git_repo_url,
+        path="figs",
+        owner_account_id=project.owner_account_id,
+        superproject_id=project_id,
+    )
+    db.add(figs)
+    db.commit()
+    panel = Project(
+        name=f"{project.name}~figs~panel",
+        title="Panel",
+        git_repo_url=project.git_repo_url,
+        path="figs/panel",
+        owner_account_id=project.owner_account_id,
+        superproject_id=figs.id,
+    )
+    db.add(panel)
+    db.commit()
+    nested_ids = [figs.id, panel.id]
     # Deleting it deletes its storage only when asked, and if that fails,
     # the project stays so it can be tried again
     with patch("app.storage.delete_project_objects") as delete_objects:
@@ -6656,6 +6731,10 @@ def test_project_storage_follows_project(
         }
         db.expire_all()
         assert db.get(Project, project_id) is None
+        assert all(db.get(Project, i) is None for i in nested_ids)
+        assert db.get(Project, neighbor_id) is not None
+    db.delete(db.get(Project, neighbor_id))
+    db.commit()
     other, headers = _make_owner_with_project(db, client)
     with patch("app.storage.delete_project_objects") as delete_objects:
         response = client.delete(

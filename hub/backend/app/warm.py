@@ -260,8 +260,11 @@ def _steps() -> list[
             app.tasks.enqueue_warm(owner, name)
         if result.lead_name is not None:
             # Only the lead adds projects, and a push from the CLI only
-            # warms the project it was made from
-            app.tasks.enqueue_warm(owner, result.lead_name)
+            # warms the project it was made from. The lead can belong to
+            # another account, e.g., a collaborator's copy of the repo.
+            app.tasks.enqueue_warm(
+                result.lead_owner or owner, result.lead_name
+            )
 
     def datasets(
         project: Project, user: User | None, session: Session

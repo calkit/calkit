@@ -73,7 +73,7 @@ from app.models import (
     UserOrgMembership,
     UserProjectAccess,
 )
-from app.models.core import ROLE_IDS
+from app.models.core import ROLE_IDS, SUBPROJECT_SEP
 from app.pipeline import find_stage_for_path
 from app.storage import (
     ProjectStorage,
@@ -232,6 +232,25 @@ def get_project(
     if project is None and if_not_exists == "error":
         logger.info(f"Project {owner_name}/{project_name} does not exist")
         raise HTTPException(404)
+    # A subproject is opened, and changed, as part of its superproject, so
+    # whoever has access to that has the same access to it
+    if (
+        project is not None
+        and project.superproject_id is not None
+        and SUBPROJECT_SEP in project.name
+    ):
+        superproject = session.get(Project, project.superproject_id)
+        if superproject is not None:
+            parent = get_project(
+                session=session,
+                owner_name=superproject.owner_account_name,
+                project_name=superproject.name,
+                current_user=current_user,
+                min_access_level=min_access_level,
+            )
+            if parent.current_user_access is not None:
+                project.current_user_access = parent.current_user_access
+            return project
     if (
         min_access_level is not None
         and current_user is None
@@ -633,13 +652,6 @@ def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
     )
 
 
-# Joins a subproject's name to its superproject's to make its name on the
-# hub, e.g., 'paper~figs'. Not allowed in a project's own name, so it can't
-# collide with one, and left as is in URLs, so the routes that take a
-# project's name address a subproject unchanged.
-SUBPROJECT_SEP = "~"
-
-
 def get_subproject_name(superproject_name: str, name: str) -> str:
     """Return the hub's name for the subproject *name* of the project named
     *superproject_name*, which is unique to its owner as long as *name* is
@@ -692,21 +704,43 @@ def link_subprojects(
     project: Project,
     ck_info: dict,
     submodule_urls: dict[str, str] | None = None,
-) -> None:
+    link_only: bool = False,
+) -> list[str]:
     """Point the projects *ck_info* lists under ``subprojects`` at
-    *project* as their superproject, and unlink any it no longer lists.
+    *project* as their superproject, and, unless *link_only*, unlink any
+    it no longer lists.
 
     A subproject in a folder of the same repo is linked if it has a hub
     project of its own, e.g., one made before subprojects were kept off
     the hub. One that's a Git submodule, whose URL *submodule_urls* gives
-    by folder, is linked to the hub project at the root of that repo.
-    Sharing a repo isn't enough: a project in a subfolder that its neighbor
-    doesn't list stays unlinked.
+    by folder, is linked to the hub project at the root of that repo, but
+    only if *project*'s owner owns it or can write to it, so nobody can
+    claim someone else's project as a part of theirs. Sharing a repo isn't
+    enough: a project in a subfolder that its neighbor doesn't list stays
+    unlinked. Returns why each listed project wasn't linked.
     """
     from app.github import parse_github_repo
 
     def get_repo_key(url: str) -> str:
         return parse_github_repo(url) or url.lower().removesuffix(".git")
+
+    def owner_can_write(other: Project) -> bool:
+        if other.owner_account_id == project.owner_account_id:
+            return True
+        owner_user_id = project.owner_account.user_id
+        if owner_user_id is None:
+            return False
+        access = session.exec(
+            select(UserProjectAccess)
+            .where(UserProjectAccess.project_id == other.id)
+            .where(UserProjectAccess.user_id == owner_user_id)
+        ).first()
+        if access is None:
+            return False
+        return access.role_name in ("write", "admin", "owner") or (
+            access.role_id is None
+            and access.github_access in ("write", "admin")
+        )
 
     urls = submodule_urls or {}
     entries = get_subproject_entries(project.path, ck_info)
@@ -729,17 +763,29 @@ def link_subprojects(
                 candidates[other.id] = other
     project_repo = get_repo_key(project.git_repo_url)
     changed = False
+    not_linked: list[str] = []
     for other in candidates.values():
         if other.id == project.id:
             continue
         other_repo = get_repo_key(other.git_repo_url)
+        in_submodule = other.path is None and other_repo in listed_repos
         listed = (
             other_repo == project_repo and other.path in listed_paths
-        ) or (other.path is None and other_repo in listed_repos)
+        ) or in_submodule
+        if listed and in_submodule and not owner_can_write(other):
+            if other.superproject_id != project.id:
+                not_linked.append(
+                    f"{other.owner_account_name}/{other.name}: listed by "
+                    f"{project.name} as a submodule, but its owner can't "
+                    "write to it"
+                )
+                continue
+            listed = False
         if listed and other.superproject_id != project.id:
             other.superproject_id = project.id
         elif (
             not listed
+            and not link_only
             and other.superproject_id == project.id
             and SUBPROJECT_SEP not in other.name
         ):
@@ -751,6 +797,23 @@ def link_subprojects(
         changed = True
     if changed:
         session.commit()
+    return not_linked
+
+
+def _commit_new_project(
+    session: Session, project: Project, skipped: list[str], folder: str
+) -> bool:
+    """Commit a project a push adds, recording why it wasn't added if
+    another request added one with its name or folder first.
+    """
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        skipped.append(f"{folder}: added by another request meanwhile")
+        return False
+    session.refresh(project)
+    return True
 
 
 class RepoSync(NamedTuple):
@@ -761,9 +824,10 @@ class RepoSync(NamedTuple):
     # Why each change calkit.yaml asks for wasn't made, i.e., a folder not
     # added as a project or a project's name not changed
     skipped: list[str]
-    # The project that adds projects for this repo, when it isn't the one
-    # synced, so its warm can be queued
+    # The project that adds projects for this repo, and its owner, when it
+    # isn't the one synced, so its warm can be queued
     lead_name: str | None
+    lead_owner: str | None = None
 
 
 def sync_repo_projects(
@@ -795,7 +859,9 @@ def sync_repo_projects(
     sha = repo.head.commit.hexsha
     tree = get_repo_tree_for_ref(repo, sha)
     ck_infos: dict[str | None, dict] = {}
-    for fpath in repo.git.ls_tree("-r", "--name-only", sha).splitlines():
+    # NUL-separated, so a path Git would otherwise quote, e.g., one with
+    # non-ASCII characters, is read as it is
+    for fpath in repo.git.ls_tree("-r", "-z", "--name-only", sha).split("\0"):
         if posixpath.basename(fpath) != "calkit.yaml":
             continue
         try:
@@ -861,6 +927,14 @@ def sync_repo_projects(
                 changed = True
         if changed:
             session.add(other)
+    # A repo is public or private as a whole, so every project on it
+    # follows the one at its root
+    root = next((p for p in repo_projects if p.path is None), None)
+    if root is not None:
+        for other in repo_projects:
+            if other.is_public != root.is_public:
+                other.is_public = root.is_public
+                session.add(other)
     session.commit()
     # New projects in folders
     lead = min(
@@ -941,8 +1015,8 @@ def sync_repo_projects(
                 owner_account_id=project.owner_account_id,
             )
             session.add(new_project)
-            session.commit()
-            session.refresh(new_project)
+            if not _commit_new_project(session, new_project, skipped, folder):
+                continue
             repo_projects.append(new_project)
             added.append(name)
     for reason in skipped:
@@ -972,6 +1046,11 @@ def sync_repo_projects(
                     skipped.append(f"{full}: '{own_name}' isn't a valid name")
                     continue
                 name = get_subproject_name(other.name, own_name)
+                if len(name) > 255:
+                    skipped.append(
+                        f"{full}: '{name}' is longer than 255 characters"
+                    )
+                    continue
                 if session.exec(
                     select(Project).where(
                         Project.owner_account_id == other.owner_account_id,
@@ -1005,14 +1084,14 @@ def sync_repo_projects(
                     superproject_id=other.id,
                 )
                 session.add(subproject)
-                session.commit()
-                session.refresh(subproject)
+                if not _commit_new_project(session, subproject, skipped, full):
+                    continue
                 repo_projects.append(subproject)
                 queue.append(subproject)
                 added.append(name)
     for other in repo_projects:
         if other.path in ck_infos:
-            link_subprojects(
+            skipped += link_subprojects(
                 session, other, ck_infos[other.path], submodule_urls
             )
     for reason in skipped[n_skipped:]:
@@ -1021,6 +1100,9 @@ def sync_repo_projects(
         added=added,
         skipped=skipped,
         lead_name=None if lead.id == project.id else lead.name,
+        lead_owner=(
+            None if lead.id == project.id else lead.owner_account_name
+        ),
     )
 
 
@@ -1057,7 +1139,9 @@ def scan_superprojects(
             continue
         ck_info = _yaml_load(resp.text)
         if isinstance(ck_info, dict):
-            link_subprojects(session, other, ck_info)
+            # Without the repo's submodules, so a link made from them isn't
+            # taken for one the project no longer lists
+            link_subprojects(session, other, ck_info, link_only=True)
 
 
 def readable_project_clause(current_user: User) -> Any:

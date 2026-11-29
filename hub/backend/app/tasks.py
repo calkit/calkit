@@ -62,9 +62,12 @@ def enqueue_warm(
     if queue is None:
         return False
     slug = f"{owner_name}/{project_name}".lower()
-    # RQ ids take letters, numbers, underscores and dashes only, so the slug
-    # is flattened rather than used as-is.
-    job_id = "warm-" + re.sub(r"[^a-z0-9_-]", "-", slug)
+    # RQ ids take letters, numbers, underscores and dashes only, so every
+    # other character, and the underscore itself, is written as its code
+    # point, which keeps, e.g., 'paper~figs' and 'paper-figs' apart
+    job_id = "warm-" + re.sub(
+        r"[^a-z0-9-]", lambda m: f"_{ord(m.group()):x}_", slug
+    )
     try:
         queue.enqueue(
             "app.warm.warm_project",

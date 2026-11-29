@@ -3,6 +3,7 @@
 import dataclasses
 import io
 import json
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -113,6 +114,11 @@ def test_dedicated_storage() -> None:
     )
     assert internal.make_project_path("someone", "My-Project") == (
         "/internal/data/someone/my-project"
+    )
+    # A subproject's objects are its top superproject's, since it shares
+    # that project's DVC storage
+    assert internal.make_project_path("someone", "Paper~figs~panel") == (
+        "/internal/data/someone/paper"
     )
     # Dedicated buckets follow their project's visibility
     session = SimpleNamespace(
@@ -226,7 +232,6 @@ def test_copy_resource_to_internal() -> None:
 
 
 def test_transfer_storage_and_disconnect(db: Session) -> None:
-    import uuid
     from datetime import timedelta
 
     from app import users
@@ -245,7 +250,7 @@ def test_transfer_storage_and_disconnect(db: Session) -> None:
     project = Project(
         name=f"hf-{uuid.uuid4().hex[:8]}",
         title="HF project",
-        git_repo_url="https://github.com/someone/hf",
+        git_repo_url=f"https://github.com/someone/hf-{uuid.uuid4().hex[:8]}",
         owner_account_id=user.account.id,
         owner_account=user.account,
     )
@@ -380,7 +385,6 @@ def test_unreachable_storage() -> None:
 
 def test_box_storage(db: Session) -> None:
     import time
-    import uuid
     from datetime import timedelta
 
     from app import users
@@ -408,7 +412,7 @@ def test_box_storage(db: Session) -> None:
     project = Project(
         name=f"box-{uuid.uuid4().hex[:8]}",
         title="Box project",
-        git_repo_url="https://github.com/someone/box",
+        git_repo_url=f"https://github.com/someone/box-{uuid.uuid4().hex[:8]}",
         owner_account_id=user.account.id,
         owner_account=user.account,
     )
@@ -560,7 +564,6 @@ def test_box_storage(db: Session) -> None:
 
 def test_s3_storage(db: Session) -> None:
     import socket
-    import uuid
 
     import requests
 
@@ -600,7 +603,7 @@ def test_s3_storage(db: Session) -> None:
     project = Project(
         name=f"s3-{uuid.uuid4().hex[:8]}",
         title="S3 project",
-        git_repo_url="https://github.com/someone/s3",
+        git_repo_url=f"https://github.com/someone/s3-{uuid.uuid4().hex[:8]}",
         owner_account_id=user.account.id,
         owner_account=user.account,
     )

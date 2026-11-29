@@ -167,6 +167,7 @@ def test_get_project_provenance(client: TestClient) -> None:
                     "cmd": "python summarize.py",
                     "wdir": "figs",
                     "deps": ["summarize.py", "../data/downloaded"],
+                    "outs": ["summary.png", "../tables/counts.csv"],
                 },
                 # Iterated, so what it reads is only concrete in dvc.lock
                 "sweep": {
@@ -375,3 +376,26 @@ def test_get_project_provenance(client: TestClient) -> None:
         "summarize"
     ]
     assert get("path=results/metrics.json")["input_to_stages"] == []
+    # What's made from it, with what each is, so data leads to its figures
+    assert get("path=data/downloaded/a.csv")["used_in"] == [
+        {
+            "path": "figs/summary.png",
+            "stage": "summarize",
+            "kind": "figure",
+            "title": "Summary",
+        },
+        {
+            "path": "tables/counts.csv",
+            "stage": "summarize",
+            "kind": "table",
+            "title": "Counts",
+        },
+    ]
+    assert get("path=data/raw.csv")["used_in"] == [
+        {
+            "path": "results/metrics.json",
+            "stage": "analyze",
+            "kind": None,
+            "title": None,
+        }
+    ]

@@ -1506,6 +1506,18 @@ class ProvenanceGap(SQLModel):
     unchecked: bool = False
 
 
+class ProvenanceUse(SQLModel):
+    """Something a stage makes from a path, e.g., a figure from data."""
+
+    path: str
+    stage: str
+    # What it is, if declared or it looks like one, e.g., "figure"
+    kind: (
+        Literal["figure", "publication", "table", "result", "dataset"] | None
+    ) = None
+    title: str | None = None
+
+
 class Provenance(SQLModel):
     """Where an artifact, or one value inside a results file, came from."""
 
@@ -1527,6 +1539,8 @@ class Provenance(SQLModel):
     inputs: list[str] = Field(default_factory=list)
     # The stages that use it as an input or DVC dep
     input_to_stages: list[str] = Field(default_factory=list)
+    # What those stages make from it
+    used_in: list[ProvenanceUse] = Field(default_factory=list)
     stage_status: StageStatus | None = None
     stale_reason: Literal["pipeline", "frozen"] | None = None
     # Where a copy, e.g., one a map-paths stage put beside a document, came

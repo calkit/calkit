@@ -1399,6 +1399,12 @@ def test_get_path_provenance():
     assert imported["origin_url"] == "https://x.org/d"
     assert imported["origin_path"] == "data/downloaded"
     assert imported["input_to_stages"] == ["analyze"]
+    # What the stages reading it make, e.g., a figure from this data
+    assert imported["used_in"] == [
+        {"path": "results/metrics.json", "stage": "analyze"},
+        {"path": "figures/plot.png", "stage": "analyze"},
+    ]
+    assert get("results/plot.json")["used_in"] == []
     # Something nothing makes or records is a gap itself
     assert [g["path"] for g in get("data/raw.csv")["gaps"]] == ["data/raw.csv"]
     assert not get("missing.png")["exists"]

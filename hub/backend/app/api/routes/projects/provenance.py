@@ -19,10 +19,12 @@ from app.api.deps import CurrentUserOptional, SessionDep
 from app.api.routes.projects.core import (
     DEFAULT_REPO_TTL,
     LATEX_COMPONENT_VALUES_MAX_BYTES,
+    _is_table_path,
+    _looks_like_figure,
 )
 from app.api.routes.projects.figures import _clean_rel_path
 from app.config import settings
-from app.core import logger
+from app.core import logger, title_from_path
 from app.git import get_repo, get_repo_tree_for_ref
 from app.models import Provenance
 from app.pipeline import pipeline_at_ref
@@ -113,6 +115,31 @@ def get_project_provenance(
             ),
         )
     )
+    # What each thing made from it is, declared or by how it looks, so it
+    # can link to where it's shown
+    declared = {
+        posixpath.normpath(item["path"]): (kind, item.get("title"))
+        for key, kind in (
+            ("figures", "figure"),
+            ("publications", "publication"),
+            ("tables", "table"),
+            ("results", "result"),
+            ("datasets", "dataset"),
+        )
+        for item in ck_info.get(key) or []
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+    }
+    for use in out.used_in:
+        kind, title = declared.get(use.path, (None, None))
+        if kind is None:
+            if use.path.lower().endswith(
+                (".png", ".jpg", ".jpeg", ".svg", ".gif")
+            ) or _looks_like_figure(use.path):
+                kind = "figure"
+            elif _is_table_path(use.path):
+                kind = "table"
+        use.kind = kind
+        use.title = title or (title_from_path(use.path) if kind else None)
     # What the hub adds for an import from another project or a Git repo:
     # a link to the source on the hub, and whether it can be updated, and
     # has been since, which only the hub can read the other project to tell

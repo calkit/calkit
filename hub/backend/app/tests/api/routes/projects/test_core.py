@@ -4030,10 +4030,12 @@ def test_get_project_tables_declares_detects_and_resolves(
         "tables/summary.tex",  # a bare tabular fragment
         "tables/standalone.tex",  # one table in its own standalone document
         "data/output.csv",  # data, not just outputs, can be a table
-        "data/deep/events.parquet",
+        "data/events.parquet",
         "results/runs.h5",
     ]
     ignored_paths = [
+        # A subfolder of data is a collection of raw files, not tables
+        "data/github/repo-1.csv",
         "scripts/output.csv",  # not under a tables, results, or data directory
         "data/notes.tex",  # TeX only counts in a tables or results directory
         "tables/notes.md",  # not a tabular format
@@ -4142,7 +4144,7 @@ def test_get_project_tables_declares_detects_and_resolves(
     # Nothing is listed twice, however many ways it was found
     assert len(paths) == len(set(paths))
     # Binary tables are read by the dataset viewer, not inlined as text
-    binary = {"data/deep/events.parquet", "results/runs.h5"}
+    binary = {"data/events.parquet", "results/runs.h5"}
     for tbl in tables:
         expected = None if tbl["path"] in binary else "Y29sCjEK"
         assert tbl["content"] == expected, tbl["path"]

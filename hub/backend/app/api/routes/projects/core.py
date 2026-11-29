@@ -275,7 +275,7 @@ TABLE_EXTS = {".csv", ".tsv", ".jsonl", ".ndjson", ".parquet", ".h5", ".hdf5"}
 # Read by the dataset viewer's paged endpoints rather than inlined as text
 BINARY_TABLE_EXTS = {".parquet", ".h5", ".hdf5"}
 TABLE_DIRS = {"tables", "table"}
-# Where data files that aren't outputs usually live; tables only, not .tex
+# Where data files usually live; tables only directly in one, and not .tex
 DATA_DIRS = {"data"}
 # A .tex file only counts if it actually contains a tabular environment, so
 # unlike the extensions above it's detected by content rather than name.
@@ -4252,9 +4252,10 @@ def _is_table_path(path: str) -> bool:
     if PurePosixPath(path).suffix.lower() not in TABLE_EXTS:
         return False
     dir_parts = [p.lower() for p in parts[:-1]]
-    return any(
-        d in TABLE_DIRS or d in RESULT_DIRS or d in DATA_DIRS
-        for d in dir_parts
+    # Only directly in a data folder: a subfolder there is a collection of
+    # raw files, e.g., one per download, not tables to list one by one
+    return any(d in TABLE_DIRS or d in RESULT_DIRS for d in dir_parts) or bool(
+        dir_parts and dir_parts[-1] in DATA_DIRS
     )
 
 

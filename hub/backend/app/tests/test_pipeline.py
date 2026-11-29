@@ -1197,7 +1197,10 @@ def test_cleaned_notebook_dep_tracks_the_notebook(tmp_path):
                 "metadata": {},
                 "nbformat": 4,
             },
+            # As calkit run writes it, with keys sorted, which the editor's
+            # order in the notebook isn't
             indent=2,
+            sort_keys=True,
         ).encode()
     ).hexdigest()
     repo = _init_repo(tmp_path / "repo")

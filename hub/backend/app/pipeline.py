@@ -453,9 +453,9 @@ def _cleaned_notebook_md5(path: str, tree: RepoTree) -> str | None:
     except Exception as e:
         logger.warning(f"Could not parse notebook {source}: {e}")
         return None
-    # The same cleaning and the same ``json.dump(indent=2)`` as ``calkit
-    # run`` uses, which is what makes this hash match the lock's
-    text = json.dumps(calkit.notebooks.clean_notebook(nb), indent=2)
+    # Written as ``calkit run`` writes it, which is what makes this hash
+    # match the lock's
+    text = calkit.notebooks.get_cleaned_notebook_text(nb)
     return hashlib.md5(text.encode("utf-8")).hexdigest()
 
 

@@ -2736,12 +2736,12 @@ def check_kit(
         ),
     ] = False,
 ) -> None:
-    """Unpack the calkit embedded in a file, rerun its pipeline, and check
+    """Unpack the kit embedded in a file, rerun its pipeline, and check
     the file comes out the same.
 
-    Inputs left out of the calkit are pulled from the original project's
+    Inputs left out of the kit are pulled from the original project's
     storage first, which needs access to it. The pipeline is code, so look
-    at what it runs before running a calkit from someone you don't trust.
+    at what it runs before running a kit from someone you don't trust.
     """
     import hashlib
     import subprocess
@@ -2759,6 +2759,13 @@ def check_kit(
             typer.echo(f"Left in {dest_dir}")
         raise_error(message)
 
+    def get_printable(text: object) -> str:
+        # What a kit says comes from whoever made it, so escapes, e.g., to
+        # overwrite a line, are shown rather than sent to the terminal
+        return "".join(
+            c if c.isprintable() else repr(c)[1:-1] for c in str(text)
+        )
+
     try:
         kit = calkit.kits.get_embedded_kit(path)
     except ValueError as e:
@@ -2768,10 +2775,10 @@ def check_kit(
         dest_dir = tempfile.mkdtemp(
             prefix=calkit.kits.get_project_dir_name(path, kit) + "-"
         )
-    # Only reuse a folder this calkit was unpacked into, since a pipeline
+    # Only reuse a folder this kit was unpacked into, since a pipeline
     # run in any other could be someone's own project
     if calkit.kits.unpacked_in(kit, dest_dir):
-        typer.echo(f"Using calkit unpacked in {dest_dir}")
+        typer.echo(f"Using kit unpacked in {dest_dir}")
     else:
         try:
             kit = calkit.kits.unpack(path, dest_dir)
@@ -2780,12 +2787,12 @@ def check_kit(
         typer.echo(f"Unpacked into {dest_dir}")
     if not kit.artifact_unchanged:
         warn(
-            f"{kit.manifest.artifact.path} was modified since calkit was "
-            "created"
+            f"{kit.manifest.artifact.path} was modified since kit was created"
         )
     # The pipeline is someone else's code, so say what it runs before pulling
-    # or running anything. Compile from calkit.yaml as 'calkit run' does,
-    # rather than trusting dvc.yaml to match it.
+    # or running anything. Compile calkit.yaml into dvc.yaml as 'calkit run'
+    # does, and list what DVC will then run: every stage in every dvc.yaml,
+    # since compiling keeps stages it didn't make.
     ck_info = (
         calkit.load_calkit_info(wdir=dest_dir)
         if os.path.isfile(os.path.join(dest_dir, "calkit.yaml"))
@@ -2793,31 +2800,41 @@ def check_kit(
     )
     if (ck_info.get("pipeline") or {}).get("stages"):
         try:
-            dvc_stages = calkit.pipeline.to_dvc(
+            calkit.pipeline.to_dvc(
                 ck_info=ck_info,
                 wdir=dest_dir,
-                write=False,
+                write=True,
                 manage_gitignore=False,
             )
         except Exception as e:
-            raise_error(f"Can't read calkit's pipeline: {e}")
-    elif os.path.isfile(os.path.join(dest_dir, "dvc.yaml")):
-        with open(os.path.join(dest_dir, "dvc.yaml")) as f:
-            dvc_stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
-    else:
-        raise_error("Calkit has no pipeline to run")
+            raise_error(f"Can't read kit's pipeline: {e}")
+    dvc_stages = {}
+    for root, dirs, files in os.walk(dest_dir):
+        dirs[:] = sorted(d for d in dirs if d not in (".git", ".dvc"))
+        if "dvc.yaml" not in files:
+            continue
+        with open(os.path.join(root, "dvc.yaml")) as f:
+            stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+        rel_dir = os.path.relpath(root, dest_dir).replace(os.sep, "/")
+        for name, stage in stages.items():
+            key = name if rel_dir == "." else f"{rel_dir}/dvc.yaml:{name}"
+            dvc_stages[key] = stage if isinstance(stage, dict) else {}
+    if not dvc_stages:
+        raise_error("Kit has no pipeline to run")
     envs = ck_info.get("environments") or {}
     if envs:
-        typer.echo("Environments: " + ", ".join(envs))
+        typer.echo(
+            "Environments: " + ", ".join(get_printable(e) for e in envs)
+        )
     typer.echo("Stages to run:")
     for name, stage in dvc_stages.items():
         cmd = stage.get("cmd") or (stage.get("do") or {}).get("cmd")
-        typer.echo(f"  {name}: {cmd}")
+        typer.echo(f"  {get_printable(name)}: {get_printable(cmd)}")
     missing = calkit.kits.get_missing_inputs(kit, dest_dir)
     if missing:
         typer.echo(
             f"Inputs to pull ({calkit.kits.get_n_files_text(len(missing))}): "
-            + ", ".join(missing)
+            + ", ".join(get_printable(p) for p in missing)
         )
     if not yes and (
         not is_tty() or not typer.confirm("Run them?", default=False)
@@ -2842,8 +2859,8 @@ def check_kit(
         if missing:
             fail(
                 "Missing inputs: "
-                + ", ".join(missing)
-                + "; pull them, or create calkit with a larger --max-size"
+                + ", ".join(get_printable(p) for p in missing)
+                + "; pull them, or create kit with a larger --max-size"
             )
     typer.echo("Rerunning pipeline")
     res = subprocess.run(
@@ -2861,7 +2878,7 @@ def check_kit(
         )
     if not kit.artifact_unchanged:
         fail(
-            f"Reproduced {kit.manifest.artifact.path} as calkit was created, "
+            f"Reproduced {kit.manifest.artifact.path} as kit was created, "
             f"but {path} was modified since"
         )
     typer.echo(f"Reproduced {kit.manifest.artifact.path}: identical")

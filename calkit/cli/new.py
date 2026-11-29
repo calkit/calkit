@@ -3854,7 +3854,7 @@ def new_release(
         typer.Option(
             "--kit",
             help=(
-                "Embed a calkit in the released file (what makes it, so it "
+                "Embed a kit in the released file (what makes it, so it "
                 "can be unpacked into a project); see 'calkit new kit'."
             ),
         ),
@@ -4046,7 +4046,7 @@ def new_release(
             targets = [stage_name]
             pipeline_stage = stage_name
     elif embed_kit:
-        raise_error("Only a file can carry a calkit, not a project release")
+        raise_error("Only a file can carry a kit, not a project release")
     elif include_pipeline:
         # A project release carries the whole pipeline already
         typer.echo("Project releases already include the pipeline")
@@ -4192,7 +4192,7 @@ def new_release(
                     except Exception as e:
                         raise_error(str(e))
             elif embed_kit:
-                typer.echo(f"Embedding calkit in {stored_path_posix}")
+                typer.echo(f"Embedding kit in {stored_path_posix}")
                 try:
                     calkit.kits.write_copy(
                         path,
@@ -4266,7 +4266,7 @@ def new_release(
             if not os.path.isfile(path):
                 raise_error("Single artifact releases must be a single file")
             if embed_kit:
-                typer.echo(f"Embedding calkit in copy in {release_files_dir}")
+                typer.echo(f"Embedding kit in copy in {release_files_dir}")
                 try:
                     calkit.kits.write_copy(
                         path,
@@ -4942,7 +4942,7 @@ def new_kit(
         typer.Option(
             "--max-size",
             help=(
-                "Largest the calkit may grow, e.g., 500KB or 20MB; data that "
+                "Largest the kit may grow, e.g., 500KB or 20MB; data that "
                 "doesn't fit is left out. Defaults to the file's size or "
                 "1MB, whichever is bigger."
             ),
@@ -4952,7 +4952,7 @@ def new_kit(
         bool,
         typer.Option(
             "--no-data",
-            help="Leave out all data, so the calkit holds only the recipe.",
+            help="Leave out all data, so the kit holds only the recipe.",
         ),
     ] = False,
     force: Annotated[
@@ -4982,9 +4982,9 @@ def new_kit(
         ),
     ] = False,
 ) -> None:
-    """Write a copy of a figure or document with a calkit embedded.
+    """Write a copy of a figure or document with a kit embedded.
 
-    The calkit holds what makes the file (stages, scripts, environments, and
+    The kit holds what makes the file (stages, scripts, environments, and
     data that fits) so anyone with the copy can see what made it with
     'calkit describe', open it as a project with 'calkit open kit', or
     rerun it with 'calkit check kit'. Works with PNG, PDF, SVG, and HTML files.
@@ -5012,7 +5012,7 @@ def new_kit(
     if stage is None:
         raise_error(
             f"No pipeline stage makes {path}, so there's nothing to put in "
-            "its calkit"
+            "its kit"
         )
     typer.echo(f"Checking stage '{stage}' is up to date")
     status = calkit.pipeline.get_status(
@@ -5068,7 +5068,7 @@ def new_kit(
         )
     if manifest.source.uncommitted_paths:
         warn(
-            "Uncommitted changes, so calkit matches no commit and isn't "
+            "Uncommitted changes, so kit matches no commit and isn't "
             "recorded: " + ", ".join(manifest.source.uncommitted_paths)
         )
     elif not no_record and manifest.source.commit_sha:
@@ -5091,7 +5091,7 @@ def new_kit(
             else:
                 typer.echo(f"Recorded as tag {tag_name} (no remote)")
     if not manifest.source.git_remotes:
-        warn("No Git remote, so history can't be fetched from the calkit")
+        warn("No Git remote, so history can't be fetched from the kit")
     if to_clipboard:
         try:
             calkit.kits.copy_to_clipboard(output)

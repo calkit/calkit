@@ -35,7 +35,7 @@
     "KitFile": {
       "properties": {
         "included": {
-          "description": "Whether the file is in the calkit, under 'project/'. Files left out can be fetched from the project's DVC remote, or remade by running the pipeline.",
+          "description": "Whether the file is in the kit, under 'project/'. Files left out can be fetched from the project's DVC remote, or remade by running the pipeline.",
           "title": "Included",
           "type": "boolean"
         },
@@ -132,7 +132,7 @@
             }
           ],
           "default": null,
-          "description": "Git commit the calkit was made from.",
+          "description": "Git commit the kit was made from.",
           "title": "Commit Sha"
         },
         "git_remotes": {
@@ -183,7 +183,7 @@
           "title": "Title"
         },
         "uncommitted_paths": {
-          "description": "Files in the calkit with changes not in that commit.",
+          "description": "Files in the kit with changes not in that commit.",
           "items": {
             "type": "string"
           },
@@ -191,7 +191,7 @@
           "type": "array"
         },
         "up_to_date": {
-          "description": "Whether the artifact's stage, and every stage upstream of it, was up to date when the calkit was made.",
+          "description": "Whether the artifact's stage, and every stage upstream of it, was up to date when the kit was made.",
           "title": "Up To Date",
           "type": "boolean"
         }
@@ -205,7 +205,7 @@
   },
   "$id": "https://docs.calkit.org/schemas/calkit-kit.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "The calkit-kit.json at the root of a calkit, the ZIP embedded in an artifact holding what made it. See https://docs.calkit.org/kits",
+  "description": "The calkit-kit.json at the root of a kit, the ZIP embedded in an artifact holding what made it. See https://docs.calkit.org/kits",
   "properties": {
     "$schema": {
       "default": "https://docs.calkit.org/schemas/calkit-kit.json",
@@ -222,7 +222,7 @@
       "type": "string"
     },
     "files": {
-      "description": "Files the artifact's pipeline uses, in the calkit or not.",
+      "description": "Files the artifact's pipeline uses, in the kit or not.",
       "items": {
         "$ref": "#/$defs/KitFile"
       },

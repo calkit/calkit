@@ -42,14 +42,14 @@ SCHEMA_REPO_PATH = "docs/schemas/calkit-kit.json"
 DEFAULT_MAX_SIZE = 1_000_000
 # A fixed timestamp keeps a calkit's bytes the same for the same project state
 ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
-# What reading or unpacking a calkit from someone else may unpack, so a ZIP
+# What reading or unpacking a kit from someone else may unpack, so a ZIP
 # bomb can't fill the disk or memory
 MAX_MANIFEST_SIZE = 10_000_000
 MAX_UNPACKED_SIZE = 2_000_000_000
 MAX_COMPRESSION_RATIO = 1000
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Ancillary, private, and unsafe to copy, so an editor that changes the image
-# drops the calkit rather than carrying a claim that no longer holds
+# drops the kit rather than carrying a claim that no longer holds
 PNG_CHUNK_TYPE = b"caLK"
 PDF_ATTACHMENT_NAME = "calkit.zip"
 # Tags recording kits are named, e.g., kit/figures/plot.png/DATE-HASH
@@ -78,25 +78,36 @@ MARKUP_BLOCKS = {
 
 
 class KitError(ValueError):
-    """A problem with a calkit itself, rather than the file carrying it."""
+    """A problem with a kit itself, rather than the file carrying it."""
 
 
 def is_safe_path(path: str) -> bool:
-    """Whether a path from a calkit can be written in a project: relative,
+    """Whether a path from a kit can be written in a project: relative,
     POSIX, inside it, and not in its Git or DVC internals, which could run
-    code or point at someone else's storage.
+    code or point at someone else's storage, under any name the file system
+    takes for them, as Git checks.
     """
+    import unicodedata
+
     parts = path.split("/")
     if (
         not path
-        or path.startswith("/")
         or "\\" in path
-        or ":" in parts[0]
         or any(p in ["", ".", ".."] for p in parts)
-        or ".git" in [p.lower() for p in parts]
+        # A drive, or on Windows, a stream, e.g., '.git::$INDEX_ALLOCATION'
+        or ":" in parts[0]
+        or (os.name == "nt" and ":" in path)
+        # Control characters can hide what a path is, and macOS ignores
+        # invisible ones, e.g., in '.g\u200cit'
+        or any(unicodedata.category(c) in ("Cc", "Cf") for c in path)
     ):
         return False
-    lower = path.lower()
+    # Windows ignores trailing dots and spaces, e.g., in '.git.', and may
+    # give '.git' the short name 'GIT~1'
+    names = [p.lower().rstrip(". ") for p in parts]
+    if any(n == ".git" or re.fullmatch(r"(git|dvc)~\d+", n) for n in names):
+        return False
+    lower = "/".join(names)
     if lower.startswith(".dvc/cache/"):
         return lower.startswith(".dvc/cache/files/md5/") and lower.endswith(
             ".dir"
@@ -201,12 +212,12 @@ def read_project_yaml(kit: bytes, name: str) -> dict:
         except KeyError:
             return {}
         text = read_zip_bytes(
-            z, info, MAX_MANIFEST_SIZE, f"Calkit's {name} is too big"
+            z, info, MAX_MANIFEST_SIZE, f"Kit's {name} is too big"
         ).decode()
     try:
         parsed = calkit.ryaml.load(text)
     except Exception as e:
-        raise KitError(f"Calkit's {name} isn't valid YAML: {e}")
+        raise KitError(f"Kit's {name} isn't valid YAML: {e}")
     # Anything else, e.g., a list, is no stages, not something to crash on
     return parsed if isinstance(parsed, dict) else {}
 
@@ -217,18 +228,18 @@ def read_manifest(kit: bytes) -> Manifest:
         with zipfile.ZipFile(io.BytesIO(kit)) as z:
             info = z.getinfo(MANIFEST_NAME)
             manifest_bytes = read_zip_bytes(
-                z, info, MAX_MANIFEST_SIZE, "Calkit's manifest is too big"
+                z, info, MAX_MANIFEST_SIZE, "Kit's manifest is too big"
             )
     except KitError:
         raise
     except KeyError:
-        raise KitError(f"Calkit has no {MANIFEST_NAME}")
+        raise KitError(f"Kit has no {MANIFEST_NAME}")
     except Exception as e:
-        raise KitError(f"Calkit isn't a valid ZIP: {e}")
+        raise KitError(f"Kit isn't a valid ZIP: {e}")
     try:
         manifest_json = json.loads(manifest_bytes)
     except Exception as e:
-        raise KitError(f"Calkit's manifest isn't valid JSON: {e}")
+        raise KitError(f"Kit's manifest isn't valid JSON: {e}")
     version = (
         manifest_json.get("kit_version")
         if isinstance(manifest_json, dict)
@@ -245,13 +256,13 @@ def read_manifest(kit: bytes) -> Manifest:
         version = int(version)
     if isinstance(version, int) and version > KIT_VERSION:
         raise KitError(
-            f"Calkit is format version {version}, newer than this Calkit "
+            f"Kit is format version {version}, newer than this Calkit "
             f"reads ({KIT_VERSION}); upgrade Calkit"
         )
     try:
         return Manifest.model_validate(manifest_json)
     except Exception as e:
-        raise KitError(f"Calkit's manifest is invalid: {e}")
+        raise KitError(f"Kit's manifest is invalid: {e}")
 
 
 class KitArtifact(BaseModel):
@@ -273,7 +284,7 @@ class KitSource(BaseModel):
         description="Git remote URLs by name, without credentials.",
     )
     commit_sha: str | None = Field(
-        default=None, description="Git commit the calkit was made from."
+        default=None, description="Git commit the kit was made from."
     )
     hub_url: str | None = Field(
         default=None,
@@ -285,12 +296,12 @@ class KitSource(BaseModel):
     )
     uncommitted_paths: list[str] = Field(
         default_factory=list,
-        description="Files in the calkit with changes not in that commit.",
+        description="Files in the kit with changes not in that commit.",
     )
     up_to_date: bool = Field(
         description=(
             "Whether the artifact's stage, and every stage upstream of it, "
-            "was up to date when the calkit was made."
+            "was up to date when the kit was made."
         )
     )
 
@@ -303,7 +314,7 @@ class KitFile(BaseModel):
     )
     included: bool = Field(
         description=(
-            "Whether the file is in the calkit, under 'project/'. Files left "
+            "Whether the file is in the kit, under 'project/'. Files left "
             "out can be fetched from the project's DVC remote, or remade by "
             "running the pipeline."
         )
@@ -331,7 +342,7 @@ class KitProvenanceGap(BaseModel):
 
 
 class Manifest(BaseModel):
-    """What a calkit holds and where it came from."""
+    """What a kit holds and where it came from."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -347,7 +358,7 @@ class Manifest(BaseModel):
     artifact: KitArtifact
     source: KitSource
     files: list[KitFile] = Field(
-        description="Files the artifact's pipeline uses, in the calkit or not."
+        description="Files the artifact's pipeline uses, in the kit or not."
     )
     provenance_gaps: list[KitProvenanceGap] = Field(
         default_factory=list,
@@ -360,7 +371,7 @@ class Manifest(BaseModel):
 
 @dataclasses.dataclass
 class EmbeddedKit:
-    """A calkit read from an artifact."""
+    """A kit read from an artifact."""
 
     kit: bytes
     artifact: bytes
@@ -368,7 +379,7 @@ class EmbeddedKit:
 
     @property
     def artifact_unchanged(self) -> bool:
-        """Whether the artifact is the one the calkit was made for."""
+        """Whether the artifact is the one the kit was made for."""
         sha256 = hashlib.sha256(self.artifact).hexdigest()
         return sha256 == self.manifest.artifact.sha256
 
@@ -395,14 +406,14 @@ class EmbeddedKit:
 
 
 def generate_schema_json() -> str:
-    """Generate the JSON schema for calkit manifests as formatted JSON."""
+    """Generate the JSON schema for kit manifests as formatted JSON."""
     schema = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": SCHEMA_URL,
         **Manifest.model_json_schema(),
         "title": "Calkit manifest",
         "description": (
-            "The calkit-kit.json at the root of a calkit, the ZIP embedded "
+            "The calkit-kit.json at the root of a kit, the ZIP embedded "
             f"in an artifact holding what made it. See {DOCS_URL}"
         ),
     }
@@ -431,7 +442,7 @@ def get_png_chunk_spans(data: bytes) -> list[tuple[int, int, bytes]]:
 
 
 def embed_png(data: bytes, kit: bytes) -> bytes:
-    """Return a copy of a PNG with a calkit chunk inserted before IEND, where
+    """Return a copy of a PNG with a kit chunk inserted before IEND, where
     removing it restores the original bytes exactly.
     """
     iend_start = next(
@@ -449,20 +460,20 @@ def embed_png(data: bytes, kit: bytes) -> bytes:
 
 
 def extract_png(data: bytes) -> tuple[bytes, bytes] | None:
-    """Get a PNG's calkit and the PNG without it, or None if it has none."""
+    """Get a PNG's kit and the PNG without it, or None if it has none."""
     for start, end, chunk_type in get_png_chunk_spans(data):
         if chunk_type != PNG_CHUNK_TYPE:
             continue
         kit = data[start + 8 : end - 4]
         (crc,) = struct.unpack(">I", data[end - 4 : end])
         if crc != zlib.crc32(PNG_CHUNK_TYPE + kit):
-            raise KitError("PNG's calkit chunk is corrupt")
+            raise KitError("PNG's kit chunk is corrupt")
         return kit, data[:start] + data[end:]
     return None
 
 
 def embed_pdf(data: bytes, kit: bytes) -> bytes:
-    """Return a copy of a PDF with a calkit attached.
+    """Return a copy of a PDF with a kit attached.
 
     The attachment is appended as an incremental update, so viewers list it
     with the document's attachments, and truncating to the original size
@@ -481,14 +492,14 @@ def embed_pdf(data: bytes, kit: bytes) -> bytes:
         pdf.close()
     out = buf.getvalue()
     if not out.startswith(data):
-        raise ValueError("Attaching calkit rewrote the PDF")
+        raise ValueError("Attaching kit rewrote the PDF")
     return out
 
 
 def extract_pdf(data: bytes) -> tuple[bytes, bytes] | None:
-    """Get a PDF's calkit and the PDF without it, or None if it has none.
+    """Get a PDF's kit and the PDF without it, or None if it has none.
 
-    The PDF without its calkit is the prefix with the size the calkit's
+    The PDF without its kit is the prefix with the size the calkit's
     manifest records, if nothing was saved after the calkit.
     """
     import pypdfium2 as pdfium
@@ -506,8 +517,8 @@ def extract_pdf(data: bytes) -> tuple[bytes, bytes] | None:
     if kit is None:
         return None
     size = read_manifest(kit).artifact.size
-    # Anything saved after the calkit, e.g., an annotation, is another
-    # update, so the PDF without the calkit is the whole file, which no
+    # Anything saved after the kit, e.g., an annotation, is another
+    # update, so the PDF without the kit is the whole file, which no
     # longer matches
     if size < 0 or size > len(data) or data[size:].count(b"%%EOF") != 1:
         return kit, data
@@ -515,7 +526,7 @@ def extract_pdf(data: bytes) -> tuple[bytes, bytes] | None:
 
 
 def embed_markup(data: bytes, kit: bytes, fmt: str) -> bytes:
-    """Return a copy of an HTML or SVG file with a calkit inserted as base64
+    """Return a copy of an HTML or SVG file with a kit inserted as base64
     before its last closing tag, i.e., ``</body>`` or ``</svg>``.
 
     An HTML fragment without ``</body>`` gets it at the end.
@@ -531,8 +542,8 @@ def embed_markup(data: bytes, kit: bytes, fmt: str) -> bytes:
 
 
 def extract_markup(data: bytes, fmt: str) -> tuple[bytes, bytes] | None:
-    """Get an HTML or SVG file's calkit and the file without it, or None if
-    it has none, i.e., no calkit block right before its last ``</body>`` or
+    """Get an HTML or SVG file's kit and the file without it, or None if
+    it has none, i.e., no kit block right before its last ``</body>`` or
     ``</svg>``.
     """
     open_tag, close_tag, anchor = MARKUP_BLOCKS[fmt]
@@ -555,12 +566,12 @@ def extract_markup(data: bytes, fmt: str) -> tuple[bytes, bytes] | None:
     try:
         kit = base64.b64decode(payload)
     except ValueError as e:
-        raise KitError(f"Calkit's base64 is invalid: {e}")
+        raise KitError(f"Kit's base64 is invalid: {e}")
     return kit, data[:start] + data[end + len(close_tag) :]
 
 
 def get_format(data: bytes, path: str) -> str:
-    """Get the format of a file a calkit can go in, from its contents and,
+    """Get the format of a file a kit can go in, from its contents and,
     for text formats, its extension.
     """
     ext = os.path.splitext(path)[-1].lower()
@@ -579,7 +590,7 @@ def get_format(data: bytes, path: str) -> str:
     if b"<svg" in head:
         return "svg"
     raise ValueError(
-        f"Can't embed a calkit in {path}; supported types: PNG, PDF, SVG, HTML"
+        f"Can't embed a kit in {path}; supported types: PNG, PDF, SVG, HTML"
     )
 
 
@@ -589,7 +600,7 @@ def get_format_functions(
     Callable[[bytes, bytes], bytes],
     Callable[[bytes], tuple[bytes, bytes] | None],
 ]:
-    """Get the functions that embed a calkit in and extract one from a
+    """Get the functions that embed a kit in and extract one from a
     format.
     """
     if fmt == "png":
@@ -617,7 +628,7 @@ def write_zip(files: dict[str, tuple[bytes, bool]]) -> bytes:
 
 
 def make_readme(manifest: Manifest) -> str:
-    """Make the README that says what a calkit is, for anyone who opens
+    """Make the README that says what a kit is, for anyone who opens
     the ZIP without Calkit.
     """
     source = manifest.source
@@ -631,15 +642,15 @@ def make_readme(manifest: Manifest) -> str:
         origin += f" of {remote}"
     name = os.path.basename(manifest.artifact.path)
     return (
-        f"# Calkit for {manifest.artifact.path}\n\n"
-        "This is a calkit, short for calculation kit: the part of a project "
+        f"# Kit for {manifest.artifact.path}\n\n"
+        "This is a kit, short for calculation kit: the part of a project "
         f"that makes {manifest.artifact.path}, packed inside {name}.\n"
         f"It came from {origin}.\n"
         f"`{MANIFEST_NAME}` lists what's here and what was left out, and "
         "`project/` holds the files.\n\n"
         "With Calkit (https://calkit.org) installed:\n\n"
         "```sh\n"
-        f"calkit describe {name}         # What made it, and whether it "
+        f"calkit describe file {name}    # What made it, and whether it "
         "changed\n"
         f"calkit open kit {name} FOLDER  # Unpack it into a project, and "
         "open it\n"
@@ -657,13 +668,13 @@ def build(
     include_data: bool = True,
     ck_info: dict | None = None,
 ) -> tuple[bytes, Manifest]:
-    """Build the calkit for an artifact the pipeline makes.
+    """Build the kit for an artifact the pipeline makes.
 
-    The calkit holds the project pruned to the artifact's stage and those
+    The kit holds the project pruned to the artifact's stage and those
     upstream of it, as a release with ``--pipeline`` does. Files kept in Git
     that no stage makes, e.g., scripts and environment specs, are always
     included. Files kept with DVC and stage outputs are included smallest
-    first, inputs before outputs, while the calkit fits in ``max_size``,
+    first, inputs before outputs, while the kit fits in ``max_size``,
     which defaults to the artifact's size or ``DEFAULT_MAX_SIZE``, whichever
     is bigger. ``up_to_date`` is recorded as given, since the caller has
     usually just checked the pipeline.
@@ -678,6 +689,19 @@ def build(
     import calkit.provenance
     import calkit.releases
 
+    def covers(p: str, candidates: list[str]) -> bool:
+        return any(
+            p == q or p.startswith(q.rstrip("/") + "/") for q in candidates
+        )
+
+    # What Git lists is relative to the top of the repo, and what the kit
+    # holds to the project's
+    repo = calkit.git.get_repo()
+    if os.path.realpath(repo.working_dir) != os.path.realpath(os.getcwd()):
+        raise ValueError(
+            f"Run from top of repo ({repo.working_dir}); kits of projects "
+            "inside another repo aren't supported yet"
+        )
     if ck_info is None:
         ck_info = calkit.load_calkit_info()
     path = posixpath.normpath(Path(path).as_posix())
@@ -759,15 +783,9 @@ def build(
         {Path(p).as_posix() for p in paths if is_kept(Path(p).as_posix())}
         | set(overrides)
     )
-
-    def covers(p: str, candidates: list[str]) -> bool:
-        return any(
-            p == q or p.startswith(q.rstrip("/") + "/") for q in candidates
-        )
-
     # A dependency no kept stage makes that isn't in the project's tracked
     # files, e.g., a new script nobody committed, is left out and can't be
-    # fetched or remade, so the calkit would fail to run
+    # fetched or remade, so the kit would fail to run
     missing = sorted(
         p
         for p in dep_paths
@@ -778,7 +796,6 @@ def build(
     if missing:
         raise ValueError("Not committed: " + ", ".join(missing))
     # Work out where each file is kept
-    repo = calkit.git.get_repo()
     git_paths = (
         set(repo.git.ls_files().splitlines())
         | set(overrides)
@@ -806,7 +823,7 @@ def build(
             p, is_file=os.path.isfile, is_dir=os.path.isdir, listdir=os.listdir
         )
 
-    # Fill the calkit with the recipe, then the data and outputs that fit
+    # Fill the kit with the recipe, then the data and outputs that fit
     required = [
         p
         for p in paths
@@ -837,7 +854,7 @@ def build(
         if used + compressed_size <= max_size:
             included[p] = content
             used += compressed_size
-    # Say what the calkit holds and where it came from, including what's
+    # Say what the kit holds and where it came from, including what's
     # uncommitted in Git, or for what DVC tracks, differs from what it
     # recorded
     uncommitted = set()
@@ -910,13 +927,20 @@ def build(
         if actual_md5 != recorded_md5:
             uncommitted.add(p)
     remotes = {r.name: scrub_url(r.url) for r in repo.remotes}
-    # Where the project would be on its hub, from its owner and name
+    # Where the project is on its hub, if its DVC storage is there, since an
+    # owner and name alone, e.g., from a GitHub remote, don't put it there
+    hub_url: str | None = None
     try:
-        hub_url: str | None = (
-            calkit.hub.get_hub_url().rstrip("/")
-            + "/"
-            + calkit.detect_project_name()
-        )
+        base_url = calkit.hub.get_base_url()
+        if any(
+            calkit.dvc.is_on_hub(url, base_url)
+            for url in calkit.dvc.get_remotes().values()
+        ):
+            hub_url = (
+                calkit.hub.get_hub_url().rstrip("/")
+                + "/"
+                + calkit.detect_project_name()
+            )
     except Exception:
         hub_url = None
     files = []
@@ -981,17 +1005,17 @@ def build(
 
 
 def embed(data: bytes, path: str, kit: bytes) -> bytes:
-    """Return a copy of an artifact's contents with a calkit embedded,
+    """Return a copy of an artifact's contents with a kit embedded,
     replacing any it already has.
     """
     fmt = get_format(data, path)
     embed_fmt, extract_fmt = get_format_functions(fmt)
     existing = extract_fmt(data)
     if existing is not None:
-        # Dropping a PDF's calkit would drop anything saved after it too
+        # Dropping a PDF's kit would drop anything saved after it too
         if fmt == "pdf" and existing[1] == data:
             raise KitError(
-                f"{path} was changed after its calkit was added, so it "
+                f"{path} was changed after its kit was added, so it "
                 "can't be replaced"
             )
         data = existing[1]
@@ -1007,17 +1031,17 @@ def write_copy(
     ck_info: dict | None = None,
     allow_uncommitted: bool = True,
 ) -> tuple[bytes, Manifest]:
-    """Write a copy of an artifact with its calkit embedded, returning the
-    calkit and its manifest.
+    """Write a copy of an artifact with its kit embedded, returning the
+    kit and its manifest.
 
     Without ``allow_uncommitted``, raises ``KitError`` before writing if any
-    file in the calkit has uncommitted changes, since it then matches no
+    file in the kit has uncommitted changes, since it then matches no
     commit.
     """
     with open(path, "rb") as f:
         data = f.read()
     fmt = get_format(data, path)
-    # Base64 makes a calkit a third bigger in text formats
+    # Base64 makes a kit a third bigger in text formats
     if max_size is None:
         max_size = max(DEFAULT_MAX_SIZE, len(data))
     if fmt in MARKUP_BLOCKS:
@@ -1041,10 +1065,10 @@ def write_copy(
 
 
 def read(path: str) -> EmbeddedKit | None:
-    """Read the calkit embedded in a file, or None if it has none.
+    """Read the kit embedded in a file, or None if it has none.
 
     A file that isn't valid for its format, e.g., a truncated PNG, has
-    none. Raises ``KitError`` for a calkit that can't be read.
+    none. Raises ``KitError`` for a kit that can't be read.
     """
     with open(path, "rb") as f:
         data = f.read()
@@ -1066,16 +1090,16 @@ def read(path: str) -> EmbeddedKit | None:
 
 
 def unpack(path: str, dest_dir: str) -> EmbeddedKit:
-    """Unpack the calkit embedded in a file into a new project in
+    """Unpack the kit embedded in a file into a new project in
     ``dest_dir``, with the artifact in place and everything committed.
 
-    The calkit may come from anyone, so it's checked before anything is
+    The kit may come from anyone, so it's checked before anything is
     written: every file must be one its manifest lists as included, with
     the same SHA-256, at a path that stays in the project and out of its
     Git and DVC internals, and it must not unpack to more than
     ``MAX_UNPACKED_SIZE``. The artifact, which is written from outside the
     manifest's checks, must be something the stage it names makes, and not
-    a file the calkit carries. The source project's remotes are added as Git
+    a file the kit carries. The source project's remotes are added as Git
     remotes prefixed with ``upstream``, so its history can be fetched.
     """
     import configparser
@@ -1084,7 +1108,7 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
 
     kit = read(path)
     if kit is None:
-        raise KitError(f"{path} has no calkit")
+        raise KitError(f"{path} has no kit")
     if os.path.exists(dest_dir) and (
         not os.path.isdir(dest_dir) or os.listdir(dest_dir)
     ):
@@ -1094,13 +1118,13 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
     if not is_safe_path(artifact_path) or artifact_path.lower().startswith(
         ".dvc/"
     ):
-        raise KitError(f"Calkit's artifact path is unsafe: {artifact_path}")
+        raise KitError(f"Kit's artifact path is unsafe: {artifact_path}")
     # The artifact isn't checked like the rest, so it must not stand in for
-    # a file the calkit carries, or one the pipeline runs, e.g., a script
+    # a file the kit carries, or one the pipeline runs, e.g., a script
     # listed as a dependency
     if artifact_path in {f.path for f in manifest.files}:
         raise KitError(
-            f"Calkit's artifact {artifact_path} is also one of its files"
+            f"Kit's artifact {artifact_path} is also one of its files"
         )
     outs = [
         out_path
@@ -1118,19 +1142,19 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
         for out_path in outs
     ):
         raise KitError(
-            f"Calkit's artifact {artifact_path} isn't an output of stage "
+            f"Kit's artifact {artifact_path} isn't an output of stage "
             f"{manifest.artifact.stage}"
         )
     for name, url in manifest.source.git_remotes.items():
         if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
-            raise KitError(f"Calkit has an unsafe remote name: {name}")
+            raise KitError(f"Kit has an unsafe remote name: {name}")
         if (
             not url
             or url.startswith("-")
             or url.lower().startswith("ext::")
             or any(c in url for c in "\r\n\0")
         ):
-            raise KitError(f"Calkit has an unsafe remote URL: {url}")
+            raise KitError(f"Kit has an unsafe remote URL: {url}")
     included = {f.path: f for f in manifest.files if f.included}
     # Check everything before writing anything
     files: dict[str, tuple[bytes, bool]] = {}
@@ -1141,9 +1165,9 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
                 continue
             rel_path = info.filename[len(PROJECT_DIR) :]
             if not is_safe_path(rel_path):
-                raise KitError(f"Calkit has an unsafe path: {rel_path}")
+                raise KitError(f"Kit has an unsafe path: {rel_path}")
             if rel_path in files:
-                raise KitError(f"Calkit has {rel_path} twice")
+                raise KitError(f"Kit has {rel_path} twice")
             max_entry = min(
                 MAX_UNPACKED_SIZE - total_size,
                 max(
@@ -1160,35 +1184,31 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
                 entry is None
                 or hashlib.sha256(content).hexdigest() != entry.sha256
             ):
-                raise KitError(
-                    f"Calkit's {rel_path} doesn't match its manifest"
-                )
+                raise KitError(f"Kit's {rel_path} doesn't match its manifest")
             if rel_path.lower() == ".dvc/config":
                 config = configparser.ConfigParser(interpolation=None)
                 try:
                     config.read_string(content.decode())
                 except Exception as e:
-                    raise KitError(f"Calkit's .dvc/config is invalid: {e}")
+                    raise KitError(f"Kit's .dvc/config is invalid: {e}")
                 if config.defaults():
-                    raise KitError(
-                        "Calkit's .dvc/config has disallowed settings"
-                    )
+                    raise KitError("Kit's .dvc/config has disallowed settings")
                 for section in config.sections():
                     if section == "core":
                         if any(
                             k.lower().endswith("_dir") for k in config[section]
                         ):
                             raise KitError(
-                                "Calkit's .dvc/config has disallowed settings"
+                                "Kit's .dvc/config has disallowed settings"
                             )
                     elif section.startswith("'remote "):
                         if set(config[section]) - {"url"}:
                             raise KitError(
-                                "Calkit's .dvc/config has disallowed settings"
+                                "Kit's .dvc/config has disallowed settings"
                             )
                     else:
                         raise KitError(
-                            "Calkit's .dvc/config has disallowed settings"
+                            "Kit's .dvc/config has disallowed settings"
                         )
             files[rel_path] = (
                 content,
@@ -1197,7 +1217,7 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
     missing = set(included) - set(files)
     if missing:
         raise KitError(
-            "Calkit is missing files its manifest lists: "
+            "Kit is missing files its manifest lists: "
             + ", ".join(sorted(missing))
         )
     files[manifest.artifact.path] = (kit.artifact, False)
@@ -1205,7 +1225,7 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
     root = Path(dest_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
     repo = git.Repo.init(root)
-    # So it's reused only for this calkit, not any project that happens to
+    # So it's reused only for this kit, not any project that happens to
     # be there
     with repo.config_writer() as git_config:
         git_config.set_value(
@@ -1230,7 +1250,7 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
         remote_name = "upstream" if name == "origin" else f"upstream-{name}"
         repo.create_remote(remote_name, url)
     repo.git.add("--all")
-    message = f"Unpack calkit from {os.path.basename(path)}"
+    message = f"Unpack kit from {os.path.basename(path)}"
     if manifest.source.commit_sha:
         message += f" ({manifest.source.commit_sha[:7]})"
     try:
@@ -1263,7 +1283,7 @@ def copy_to_clipboard(path: str, platform: str | None = None) -> None:
     """Put a file on the clipboard as a file, as copying it in a file
     manager does, so pasting into a chat or email attaches it whole.
 
-    Copying an image's pixels instead would lose its calkit, since apps
+    Copying an image's pixels instead would lose its kit, since apps
     re-encode them.
     """
     import sys
@@ -1326,7 +1346,7 @@ def get_n_files_text(n_files: int) -> str:
 
 
 def get_embedded_kit(path: str) -> EmbeddedKit:
-    """Read the calkit embedded in a file, raising ``KitError`` if the file
+    """Read the kit embedded in a file, raising ``KitError`` if the file
     doesn't exist or has none.
     """
     if not os.path.isfile(path):
@@ -1336,22 +1356,22 @@ def get_embedded_kit(path: str) -> EmbeddedKit:
     except KitError as e:
         raise KitError(f"Can't read calkit: {e}")
     if kit is None:
-        raise KitError(f"{path} has no calkit")
+        raise KitError(f"{path} has no kit")
     return kit
 
 
 def get_project_dir_name(path: str, kit: EmbeddedKit) -> str:
-    """Get a name for a folder to unpack a file's calkit into: the name of
+    """Get a name for a folder to unpack a file's kit into: the name of
     the project it came from.
     """
-    # The name comes from whoever made the calkit, so it only names a folder
+    # The name comes from whoever made the kit, so it only names a folder
     # here
     name = re.sub(r"[^A-Za-z0-9._-]", "-", kit.manifest.source.name or "")
     return name.strip(".-") or os.path.splitext(os.path.basename(path))[0]
 
 
 def unpacked_in(kit: EmbeddedKit, dir_path: str) -> bool:
-    """Whether a calkit was unpacked into a folder, so it can be reused."""
+    """Whether a kit was unpacked into a folder, so it can be reused."""
     import git
 
     try:
@@ -1365,7 +1385,7 @@ def unpacked_in(kit: EmbeddedKit, dir_path: str) -> bool:
 
 
 def get_source_owner_and_name(manifest: Manifest) -> tuple[str, str]:
-    """Get the owner and name of the project a calkit came from, from its
+    """Get the owner and name of the project a kit came from, from its
     hub URL or Git remotes, with an empty owner if neither names one.
     """
     from urllib.parse import urlparse
@@ -1410,8 +1430,9 @@ class SourceChanges:
 def get_source_changes(
     kit: EmbeddedKit, wdir: str = "."
 ) -> SourceChanges | None:
-    """Get what changed in the project at ``wdir`` since a calkit was made
-    from it, or None if it isn't the calkit's source project.
+    """Get what changed in the project whose repo has ``wdir`` in it since
+    a kit was made from it, or None if it isn't the kit's source project.
+    Kits are only made at the top of a repo, so that's where it's read.
 
     Changes are relative to ``HEAD``: commits that changed the artifact's
     recorded output, and commits to the files its pipeline uses, so a fix
@@ -1439,31 +1460,61 @@ def get_source_changes(
         if local_remotes & set(manifest.source.git_remotes.values()):
             return SourceChanges(commit_sha=commit_sha, commit_found=False)
         return None
-    prefix = Path(
-        os.path.relpath(os.path.abspath(wdir), repo.working_tree_dir)
-    ).as_posix()
-
-    def get_repo_path(p: str) -> str:
-        return p if prefix == "." else posixpath.join(prefix, p)
+    kit_lock = read_project_yaml(kit.kit, "dvc.lock")
+    kit_dvc_yaml = read_project_yaml(kit.kit, "dvc.yaml")
+    kit_ck_info = read_project_yaml(kit.kit, "calkit.yaml")
+    kit_stage_io = get_stage_io(kit_lock, kit_dvc_yaml)
+    ck_stage_names = sorted(
+        ((kit_ck_info.get("pipeline") or {}).get("stages") or {})
+    )
+    env_names = sorted(kit_ck_info.get("environments") or {})
+    dvc_stage_names = sorted(kit_dvc_yaml.get("stages") or {})
 
     def get_artifact_md5(rev: str) -> str | None:
         try:
-            lock = calkit.ryaml.load(
-                repo.git.show(f"{rev}:{get_repo_path('dvc.lock')}")
-            )
+            lock = calkit.ryaml.load(repo.git.show(f"{rev}:dvc.lock"))
         except git.GitCommandError:
             return None
         try:
-            dvc_yaml = calkit.ryaml.load(
-                repo.git.show(f"{rev}:{get_repo_path('dvc.yaml')}")
-            )
+            dvc_yaml = calkit.ryaml.load(repo.git.show(f"{rev}:dvc.yaml"))
         except git.GitCommandError:
             dvc_yaml = {}
-        for io_ in get_stage_io(lock or {}, dvc_yaml or {}).values():
+        for io_ in get_stage_io(
+            lock if isinstance(lock, dict) else {},
+            dvc_yaml if isinstance(dvc_yaml, dict) else {},
+        ).values():
             for out_path, out_md5 in io_["outs"]:
                 if out_path == manifest.artifact.path:
                     return out_md5
         return None
+
+    def get_definitions(name: str, data: object) -> str:
+        # Only the kit's stages and environments, so changing another
+        # stage doesn't count
+        data = data if isinstance(data, dict) else {}
+        if name == "calkit.yaml":
+            pipeline = data.get("pipeline")
+            stages = (pipeline if isinstance(pipeline, dict) else {}).get(
+                "stages"
+            )
+            envs = data.get("environments")
+            picked: dict = {
+                "stages": {
+                    n: (stages if isinstance(stages, dict) else {}).get(n)
+                    for n in ck_stage_names
+                },
+                "environments": {
+                    n: (envs if isinstance(envs, dict) else {}).get(n)
+                    for n in env_names
+                },
+            }
+        else:
+            stages = data.get("stages")
+            picked = {
+                n: (stages if isinstance(stages, dict) else {}).get(n)
+                for n in dvc_stage_names
+            }
+        return json.dumps(picked, default=str, sort_keys=True)
 
     def get_commits(*args: str) -> list[tuple[str, str]]:
         out = repo.git.log(
@@ -1484,18 +1535,15 @@ def get_source_changes(
             repo.git.rev_list("--count", f"{commit_sha}..HEAD")
         ),
     )
-    # The record tag ends with the calkit's hash
+    # The record tag ends with the kit's hash
     kit_sha7 = hashlib.sha256(kit.kit).hexdigest()[:7]
     for tag_name in repo.git.tag(
         "--list", "--points-at", commit_sha, f"{RECORD_TAG_PREFIX}*-{kit_sha7}"
     ).splitlines():
         changes.tag_name = tag_name
-    # What the pipeline recorded for the artifact, here and in the calkit
+    # What the pipeline recorded for the artifact, here and in the kit
     kit_md5 = None
-    for io_ in get_stage_io(
-        read_project_yaml(kit.kit, "dvc.lock"),
-        read_project_yaml(kit.kit, "dvc.yaml"),
-    ).values():
+    for io_ in kit_stage_io.values():
         for out_path, out_md5 in io_["outs"]:
             if out_path == manifest.artifact.path:
                 kit_md5 = out_md5
@@ -1509,33 +1557,66 @@ def get_source_changes(
     # Commits where the recorded output changed, checking at most the last
     # 200 that touched dvc.lock
     md5 = kit_md5
-    for short_sha, subject in get_commits(
-        "-n", "200", "--", get_repo_path("dvc.lock")
-    ):
+    for short_sha, subject in get_commits("-n", "200", "--", "dvc.lock"):
         commit_md5 = get_artifact_md5(short_sha)
         if commit_md5 is not None and commit_md5 != md5:
             changes.artifact_commits.append((short_sha, subject))
             md5 = commit_md5
-    # Commits to the files the pipeline uses, besides project config that
-    # every stage shares
-    pipeline_paths = [
-        get_repo_path(f.path)
-        for f in manifest.files
-        if f.storage == "git"
-        and f.path != manifest.artifact.path
-        and f.path not in ("calkit.yaml", "dvc.yaml", "dvc.lock")
-        and not f.path.startswith((".calkit/", ".dvc/"))
-        and posixpath.basename(f.path) != ".gitignore"
-    ]
-    if pipeline_paths:
-        changes.pipeline_commits = get_commits("--", *pipeline_paths)
+    # Commits to what the kit's stages read, e.g., scripts and environment
+    # specs, besides what they make, and to their definitions, e.g., a
+    # stage's command, checking at most the last 200 of those
+    output_paths = [p for io_ in kit_stage_io.values() for p, _ in io_["outs"]]
+    input_paths = sorted(
+        {
+            p
+            for io_ in kit_stage_io.values()
+            for p, _ in io_["deps"]
+            if not p.startswith(("/", "../"))
+            and not any(
+                p == o or p.startswith(o.rstrip("/") + "/")
+                for o in output_paths
+            )
+        }
+        | {
+            Path(env["path"]).as_posix()
+            for env in (kit_ck_info.get("environments") or {}).values()
+            if isinstance(env, dict) and isinstance(env.get("path"), str)
+        }
+    )
+    # What DVC tracks changes in Git with its .dvc file
+    input_paths += [p + ".dvc" for p in input_paths]
+    pipeline_shas = (
+        {sha for sha, _ in get_commits("--", *input_paths)}
+        if input_paths
+        else set()
+    )
+    for name, kit_data in [
+        ("calkit.yaml", kit_ck_info),
+        ("dvc.yaml", kit_dvc_yaml),
+    ]:
+        definitions = get_definitions(name, kit_data)
+        for short_sha, _ in get_commits("-n", "200", "--", name):
+            try:
+                data = calkit.ryaml.load(repo.git.show(f"{short_sha}:{name}"))
+            except Exception:
+                continue
+            commit_definitions = get_definitions(name, data)
+            if commit_definitions != definitions:
+                pipeline_shas.add(short_sha)
+                definitions = commit_definitions
+    if pipeline_shas:
+        changes.pipeline_commits = [
+            c
+            for c in get_commits("--", *input_paths, "calkit.yaml", "dvc.yaml")
+            if c[0] in pipeline_shas
+        ]
     return changes
 
 
 def get_record_tag_name(kit: bytes, manifest: Manifest, date: str) -> str:
-    """Get the name of the tag recording a calkit, e.g.,
+    """Get the name of the tag recording a kit, e.g.,
     ``kit/figures/plot.png/2026-11-27-1a2b3c4``, which is unique to the
-    calkit and valid as a Git ref.
+    kit and valid as a Git ref.
     """
     parts = []
     for part in manifest.artifact.path.split("/"):
@@ -1551,7 +1632,7 @@ def get_record_tag_name(kit: bytes, manifest: Manifest, date: str) -> str:
 
 
 def record(kit: bytes, manifest: Manifest) -> str:
-    """Record that a calkit was created, as an annotated Git tag at the
+    """Record that a kit was created, as an annotated Git tag at the
     commit it came from, returning the tag's name.
 
     A tag changes nothing in the project's files, keeps the commit from
@@ -1562,7 +1643,7 @@ def record(kit: bytes, manifest: Manifest) -> str:
     import calkit.git
 
     if manifest.source.commit_sha is None:
-        raise KitError("Calkit has no commit to record it at")
+        raise KitError("Kit has no commit to record it at")
     created = calkit.utcnow()
     name = get_record_tag_name(kit, manifest, created.date().isoformat())
     repo = calkit.git.get_repo()
@@ -1589,7 +1670,7 @@ def record(kit: bytes, manifest: Manifest) -> str:
 
 
 def push_record(tag_name: str, remote: str = "origin") -> None:
-    """Push the tag recording a calkit, which uploads its commit too."""
+    """Push the tag recording a kit, which uploads its commit too."""
     subprocess.run(
         ["git", "push", remote, f"refs/tags/{tag_name}"],
         check=True,
@@ -1600,7 +1681,7 @@ def push_record(tag_name: str, remote: str = "origin") -> None:
 
 
 def get_records() -> list[dict]:
-    """Get the records of calkits created from this project, newest first,
+    """Get the records of kits created from this project, newest first,
     from its tags, each with the tag's ``name``.
     """
     import calkit.git

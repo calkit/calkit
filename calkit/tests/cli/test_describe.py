@@ -262,33 +262,33 @@ def test_describe_storage():
         assert "account hub storage used" not in result.output
 
 
-def test_describe_artifact(kit_project, tmp_path):
+def test_describe_file(kit_project, tmp_path):
     import calkit.hub
     import calkit.kits
 
     runner = CliRunner()
-    hub_url = calkit.hub.get_hub_url().rstrip("/")
     kit_path = str(tmp_path / "fig.png")
     calkit.kits.write_copy(
         "figures/fig.png", kit_path, up_to_date=True, max_size=1000
     )
-    # A file with a kit is described by it, from anywhere, and the
-    # subcommand name can be left out
-    for args in [["describe", kit_path], ["describe", "artifact", kit_path]]:
-        res = runner.invoke(app, args)
-        assert res.exit_code == 0, res.stdout
-        assert "figures/fig.png from kit-test at" in res.stdout
-        assert "https://github.com/someone/kit-test.git" in res.stdout
-        assert f"On hub: {hub_url}/someone/kit-test/files" in res.stdout
-        assert "Made by stage: make" in res.stdout
-        assert "Unchanged since calkit was created" in res.stdout
-        assert "origin not defined for data/raw.csv" in res.stdout
-        assert "  - data/raw.csv" in res.stdout
-        assert "    scripts/make.py" in res.stdout
-        # Here in its source project, it says what's changed since
-        assert "From this project, at HEAD" in res.stdout
-        assert "No newer figures/fig.png here" in res.stdout
-    res = runner.invoke(app, ["describe", kit_path, "--json"])
+    # A file with a kit is described by it, from anywhere, and only as
+    # 'describe file', so a file can't be taken for another subcommand
+    res = runner.invoke(app, ["describe", kit_path])
+    assert res.exit_code != 0
+    res = runner.invoke(app, ["describe", "file", kit_path])
+    assert res.exit_code == 0, res.stdout
+    assert "figures/fig.png from kit-test at" in res.stdout
+    assert "https://github.com/someone/kit-test.git" in res.stdout
+    assert "On hub" not in res.stdout
+    assert "Made by stage: make" in res.stdout
+    assert "Unchanged since kit was created" in res.stdout
+    assert "origin not defined for data/raw.csv" in res.stdout
+    assert "  - data/raw.csv" in res.stdout
+    assert "    scripts/make.py" in res.stdout
+    # Here in its source project, it says what's changed since
+    assert "From this project, at HEAD" in res.stdout
+    assert "No newer figures/fig.png here" in res.stdout
+    res = runner.invoke(app, ["describe", "file", kit_path, "--json"])
     assert res.exit_code == 0, res.stdout
     info = json.loads(res.stdout)
     assert info["this_project"]["commit_found"] is True
@@ -297,7 +297,7 @@ def test_describe_artifact(kit_project, tmp_path):
     assert info["calkit"]["artifact"]["stage"] == "make"
     assert info["calkit"]["provenance_gaps"][0]["path"] == "data/raw.csv"
     # A file in the project is described as part of it
-    res = runner.invoke(app, ["describe", "figures/fig.png"])
+    res = runner.invoke(app, ["describe", "file", "figures/fig.png"])
     assert res.exit_code == 0, res.stdout
     assert "figures/fig.png: not declared in calkit.yaml" in res.stdout
     assert "Made by stage: make" in res.stdout
@@ -312,19 +312,21 @@ def test_describe_artifact(kit_project, tmp_path):
     ]
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
-    res = runner.invoke(app, ["describe", "figures/fig.png", "--json"])
+    res = runner.invoke(app, ["describe", "file", "figures/fig.png", "--json"])
     assert res.exit_code == 0, res.stdout
     info = json.loads(res.stdout)
     assert info["kind"] == "figures"
     assert info["title"] == "Squares"
     assert info["provenance_gaps"] == []
-    res = runner.invoke(app, ["describe", "data/raw.csv"])
+    res = runner.invoke(app, ["describe", "file", "data/raw.csv"])
     assert "data/raw.csv: dataset" in res.stdout
     assert "Imported from:" in res.stdout
     assert "Provenance defined for all inputs" in res.stdout
-    # Subcommands still win, and missing files are errors
-    res = runner.invoke(app, ["describe", "system"])
-    assert res.exit_code == 0, res.stdout
-    res = runner.invoke(app, ["describe", "nope.png"])
-    assert res.exit_code != 0
-    assert "doesn't exist" in res.stdout + str(res.stderr)
+    # Missing files and folders are errors
+    for path, message in [
+        ("nope.png", "doesn't exist"),
+        ("data", "is a folder"),
+    ]:
+        res = runner.invoke(app, ["describe", "file", path])
+        assert res.exit_code != 0
+        assert message in res.stdout + str(res.stderr)

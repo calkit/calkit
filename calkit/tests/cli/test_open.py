@@ -310,6 +310,7 @@ def test_open_kit(kit_project, tmp_path, monkeypatch):
 
     from typer.testing import CliRunner
 
+    import calkit.cli.main.core
     import calkit.hub
     import calkit.kits
     from calkit.cli.main import app
@@ -367,12 +368,52 @@ def test_open_kit(kit_project, tmp_path, monkeypatch):
         assert "isn't empty" in res.stdout + str(res.stderr)
     res = runner.invoke(app, ["open", "kit", "scripts/make.py", "x"])
     assert res.exit_code != 0
-    assert "has no calkit" in res.stdout + str(res.stderr)
-    # Or the original on the hub at the commit it came from
+    assert "has no kit" in res.stdout + str(res.stderr)
+    # Or the original on the hub at the commit it came from, if it's there,
+    # which is when its DVC storage is
     launched = []
     monkeypatch.setattr(
         "calkit.cli.open_.typer.launch", lambda url: launched.append(url)
     )
+    res = runner.invoke(app, ["open", "kit", small_path, "--hub"])
+    assert res.exit_code != 0
+    assert "names no hub project" in res.stdout + str(res.stderr)
+    # Without one, --clone clones it from its Git remote, without the token
+    cloned = []
+    monkeypatch.setattr(
+        calkit.cli.main.core,
+        "clone",
+        lambda url, location: cloned.append((url, location)),
+    )
+    monkeypatch.setattr(
+        "calkit.get_project_checkouts", lambda *args, **kwargs: {}
+    )
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone"])
+    assert res.exit_code != 0
+    assert "Rerun with --yes" in res.stdout + str(res.stderr)
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone", "--yes"])
+    assert res.exit_code == 0, res.stdout
+    default_path = os.path.join(str(home), "calkit", "kit-test")
+    assert cloned == [
+        ("https://github.com/someone/kit-test.git", default_path)
+    ]
+    assert opened[-1]["checkout"] == os.path.realpath(default_path)
+    subprocess.check_call(
+        [
+            "dvc",
+            "remote",
+            "add",
+            "calkit",
+            calkit.hub.get_base_url() + "/projects/someone/kit-test/dvc",
+        ]
+    )
+    for p in [kit_path, small_path]:
+        calkit.kits.write_copy(
+            "figures/fig.png",
+            p,
+            up_to_date=True,
+            max_size=None if p == kit_path else 1000,
+        )
     res = runner.invoke(app, ["open", "kit", small_path, "--hub"])
     assert res.exit_code == 0, res.stdout
     assert launched[-1].startswith(
@@ -401,6 +442,7 @@ def test_open_kit(kit_project, tmp_path, monkeypatch):
     )
     res = runner.invoke(app, ["open", "kit", kit_path, "--clone", "--yes"])
     assert res.exit_code == 0, res.stdout
+    assert len(cloned) == 1
     assert opened[-1]["project"] == "someone/kit-test"
     assert opened[-1]["yes"]
     hub = urllib.parse.urlparse(calkit.hub.get_hub_url())

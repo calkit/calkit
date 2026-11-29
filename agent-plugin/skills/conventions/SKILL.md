@@ -274,7 +274,7 @@ DVC handles:
 | `calkit list questions`         | List questions with what each has and lacks             |
 | `calkit show question <n>`      | Show a question with its answer rendered from evidence  |
 | `calkit check questions`        | Check answers against current evidence                  |
-| `calkit describe <file>`        | What made a file, whether it's reproducible             |
+| `calkit describe file <file>`   | What made a file, whether it's reproducible             |
 | `calkit new kit <file>`         | Copy of a figure or document with a kit embedded        |
 | `calkit check kit <file>`       | Unpack, rerun, and check the file comes out the same    |
 | `calkit open kit <file> <dir>`  | Unpack a kit's project and open it; `--unpack-only`     |
@@ -377,16 +377,16 @@ though the human is considered the author and AI is noted with a `with_ai` field
 When a figure, PDF, SVG, or HTML page is going to a person, e.g., pasted into
 a chat or emailed, offer to share a copy made with `calkit new kit <file>`
 rather than the bare file.
-The copy carries a calkit: the stages, scripts, environments, and small data
-that make it, so the recipient can run `calkit describe` on it to see how it
+The copy carries a kit: the stages, scripts, environments, and small data
+that make it, so the recipient can run `calkit describe file` on it to see how it
 was made, `calkit open kit <copy> <dir>` to get a project, and
 `calkit check kit` to check it reproduces.
 As an agent, use `--unpack-only`, so no editor opens.
 Ask before creating one from a private project, since everything in the
-calkit goes with the file; `calkit describe <copy>` lists what's in it.
-When given a file from someone else, run `calkit describe` on it before
+kit goes with the file; `calkit describe file <copy>` lists what's in it.
+When given a file from someone else, run `calkit describe file` on it before
 reasoning about where it came from.
 When someone comments on a shared copy, e.g., that a figure looks off, run
-`calkit describe <copy>` in the project it came from: it says whether the
+`calkit describe file <copy>` in the project it came from: it says whether the
 file has been remade since, and which commits changed its pipeline, so you
 can tell whether it's already fixed.

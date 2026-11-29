@@ -611,7 +611,7 @@ def test_list_kits(kit_project, tmp_path):
     runner = CliRunner()
     res = runner.invoke(app, ["list", "kits"])
     assert res.exit_code == 0, res.stdout
-    assert "No calkits recorded" in res.stdout
+    assert "No kits recorded" in res.stdout
     kit, manifest = calkit.kits.write_copy(
         "figures/fig.png", str(tmp_path / "fig.calkit.png"), up_to_date=True
     )

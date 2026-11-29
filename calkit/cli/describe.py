@@ -9,17 +9,12 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 import calkit
-from calkit.cli import DefaultCommandGroup, echo_json, raise_error, warn
+from calkit.cli import AliasGroup, echo_json, raise_error, warn
 
 if TYPE_CHECKING:
     import calkit.kits
 
-
-class DescribeGroup(DefaultCommandGroup):
-    default_command = "artifact"
-
-
-describe_app = typer.Typer(cls=DescribeGroup, no_args_is_help=True)
+describe_app = typer.Typer(cls=AliasGroup, no_args_is_help=True)
 
 
 def _describe_env(env: dict, env_name: str) -> dict:
@@ -260,7 +255,7 @@ def describe_schema(
     kit: Annotated[
         bool,
         typer.Option(
-            "--kit", help="Print the schema for calkit manifests instead."
+            "--kit", help="Print the schema for kit manifests instead."
         ),
     ] = False,
 ) -> None:
@@ -341,8 +336,8 @@ def echo_source_changes(
         echo_commits(changes.pipeline_commits)
 
 
-@describe_app.command(name="artifact")
-def describe_artifact(
+@describe_app.command(name="file")
+def describe_file(
     path: Annotated[str, typer.Argument(help="Path of a file.")],
     as_json: Annotated[
         bool, typer.Option("--json", help="Print as JSON.")
@@ -351,10 +346,9 @@ def describe_artifact(
     """Describe a file, what made it, and whether it's reproducible.
 
     Says what kind of artifact it is, which stage makes it, whether that's
-    up to date, and which inputs have no recorded origin. Reads the calkit
+    up to date, and which inputs have no recorded origin. Reads the kit
     embedded in it, if it has one, so this works for a file shared from
     another project; otherwise, describes it as part of this project.
-    'calkit describe PATH' is short for this.
     """
     import dataclasses
 
@@ -362,16 +356,15 @@ def describe_artifact(
     import calkit.pipeline
     import calkit.provenance
 
+    if os.path.isdir(path):
+        raise_error(f"{path} is a folder")
     if not os.path.isfile(path):
-        # Probably a mistyped subcommand, if it doesn't look like a path
-        if "/" not in path and "\\" not in path and "." not in path:
-            raise_error(f"No such command or file: {path}")
         raise_error(f"{path} doesn't exist")
     try:
         kit = calkit.kits.read(path)
     except ValueError as e:
         raise_error(f"Can't read calkit: {e}")
-    # A file with a calkit is described by it, wherever it is
+    # A file with a kit is described by it, wherever it is
     if kit is not None:
         manifest = kit.manifest
         # In its source project, what's changed there since matters most,
@@ -412,15 +405,13 @@ def describe_artifact(
             typer.echo(f"On hub: {hub_url}")
         typer.echo(f"Made by stage: {manifest.artifact.stage}")
         if not kit.artifact_unchanged:
-            typer.echo(
-                typer.style("Modified since calkit was created", fg="red")
-            )
+            typer.echo(typer.style("Modified since kit was created", fg="red"))
         elif kit.matches_pipeline is False:
             typer.echo(
                 typer.style("Doesn't match pipeline's output", fg="red")
             )
         else:
-            typer.echo("Unchanged since calkit was created")
+            typer.echo("Unchanged since kit was created")
         if not source.up_to_date:
             typer.echo(typer.style("Pipeline was out of date", fg="yellow"))
         if source.uncommitted_paths:
@@ -458,7 +449,7 @@ def describe_artifact(
     except ValueError:
         rel_path = "../"
     if not os.path.isfile("calkit.yaml") or rel_path.startswith("../"):
-        raise_error(f"{path} has no calkit and isn't in a Calkit project here")
+        raise_error(f"{path} has no kit and isn't in a Calkit project here")
     ck_info = calkit.load_calkit_info()
     found = calkit.provenance.find_artifact(ck_info, rel_path)
     kind, artifact = found if found is not None else (None, {})
@@ -521,4 +512,4 @@ def describe_artifact(
     if not gaps:
         typer.echo("Provenance defined for all inputs")
     if stage is not None:
-        typer.echo(f"No calkit; to share with one: calkit new kit {rel_path}")
+        typer.echo(f"No kit; to share with one: calkit new kit {rel_path}")

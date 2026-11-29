@@ -352,18 +352,20 @@ def open_kit(
 ) -> None:
     """Open the project in a file's calkit.
 
-    Unpacks the calkit into a project in the folder given, unless that's
-    been done already, and opens it in the default editor. A calkit has no Git history, so with
-    '--clone', opens the project it came from instead, finding it on this
-    machine or cloning it, and says what's changed there since, e.g.,
-    whether the file has been remade. With '--hub', opens that project on
-    the hub at the commit the calkit came from.
+    Unpacks the kit into a project in the folder given, unless that's been
+    done already, and opens it in the default editor. A kit has no Git
+    history, so with '--clone', opens the project it came from instead,
+    finding it on this machine or cloning it from its hub or Git remote, and
+    says what's changed there since, e.g., whether the file has been remade.
+    With '--hub', opens that project on the hub at the commit the kit came
+    from.
     """
     import subprocess
     from urllib.parse import urlparse
 
     import calkit.kits
     from calkit.cli.describe import echo_source_changes
+    from calkit.core import is_tty
 
     def echo_changes(checkout: str) -> None:
         changes = calkit.kits.get_source_changes(kit, checkout)
@@ -376,7 +378,7 @@ def open_kit(
             )
             changes = calkit.kits.get_source_changes(kit, checkout)
         if changes is None:
-            warn(f"{checkout} doesn't have the commit calkit came from")
+            warn(f"{checkout} doesn't have the commit kit came from")
         else:
             echo_source_changes(changes, kit.manifest.artifact.path)
 
@@ -391,26 +393,63 @@ def open_kit(
         if not re.fullmatch(r"[\w.-]+", name) or (
             owner and not re.fullmatch(r"[\w.-]+", owner)
         ):
-            raise_error("Calkit names no project to find")
+            raise_error("Kit names no project to find")
         found = calkit.get_project_checkouts(name, owner=owner, warn=warn)
         if not found:
             if not owner:
                 raise_error(f"{name} isn't on this machine")
-            hub_url = None
+            default_path = os.path.join(
+                os.path.expanduser("~"), "calkit", name
+            )
             if kit.manifest.source.hub_url:
                 parsed = urlparse(kit.manifest.source.hub_url)
-                if parsed.scheme in ("http", "https") and parsed.netloc:
-                    hub_url = f"{parsed.scheme}://{parsed.netloc}"
-            open_project(
-                project=f"{owner}/{name}",
-                file_path=None,
-                checkout=None,
-                with_editor=with_editor,
-                yes=yes,
-                hub=hub_url,
+                hub_url = (
+                    f"{parsed.scheme}://{parsed.netloc}"
+                    if parsed.scheme in ("http", "https") and parsed.netloc
+                    else None
+                )
+                open_project(
+                    project=f"{owner}/{name}",
+                    file_path=None,
+                    checkout=None,
+                    with_editor=with_editor,
+                    yes=yes,
+                    hub=hub_url,
+                )
+                echo_changes(default_path)
+                return
+            # Not on a hub, so cloned from its Git remote, if it's one with
+            # a host rather than a path on the machine that made the kit
+            remotes = kit.manifest.source.git_remotes
+            git_url = next(
+                (
+                    url
+                    for url in [remotes.get("origin"), *remotes.values()]
+                    if url
+                    and re.fullmatch(
+                        r"(https://|git@)[\w.-]+[/:][\w./~-]+", url
+                    )
+                ),
+                None,
             )
-            echo_changes(os.path.join(os.path.expanduser("~"), "calkit", name))
-            return
+            if git_url is None:
+                raise_error("Kit names no Git remote to clone")
+            if os.path.exists(default_path):
+                raise_error(f"{default_path} exists, but isn't {owner}/{name}")
+            if not yes:
+                if not is_tty():
+                    raise_error(
+                        f"Rerun with --yes to clone {git_url} into "
+                        f"{default_path}"
+                    )
+                if not typer.confirm(
+                    f"Clone {git_url} into {default_path}?", default=True
+                ):
+                    raise typer.Exit(1)
+            from calkit.cli.main.core import clone as clone_project
+
+            clone_project(url=git_url, location=default_path)
+            found = {os.path.realpath(default_path): owner}
         # Prefer the one in ~/calkit, then a main checkout over a worktree
         default_path = os.path.realpath(
             os.path.join(os.path.expanduser("~"), "calkit", name)
@@ -439,7 +478,7 @@ def open_kit(
     if hub:
         url = calkit.kits.get_hub_file_url(kit.manifest)
         if url is None:
-            raise_error("Calkit names no hub project")
+            raise_error("Kit names no hub project")
         typer.echo(f"Opening {url}")
         typer.launch(url)
         return
@@ -456,7 +495,7 @@ def open_kit(
         typer.echo(f"Unpacked into {dest_dir}")
         if not kit.artifact_unchanged:
             warn(
-                f"{kit.manifest.artifact.path} was modified since calkit was "
+                f"{kit.manifest.artifact.path} was modified since kit was "
                 "created"
             )
         left_out = [f for f in kit.manifest.files if not f.included]

@@ -845,7 +845,7 @@ def list_kits(
         bool, typer.Option("--json", help="Print as JSON.")
     ] = False,
 ) -> None:
-    """List the calkits created from this project, newest first.
+    """List the kits created from this project, newest first.
 
     Read from the tags 'calkit new kit' records, so fetch tags first,
     e.g., with 'git fetch --tags', to see those others created.
@@ -857,13 +857,13 @@ def list_kits(
         echo_json(records)
         return
     if not records:
-        typer.echo("No calkits recorded")
+        typer.echo("No kits recorded")
         return
     for r in records:
         created = str(r.get("created", ""))[:10]
-        commit = str(r.get("commit_sha", ""))[:7]
+        commit_sha = str(r.get("commit_sha", ""))[:7]
         stale = "" if r.get("up_to_date", True) else " (out of date)"
         typer.echo(
-            f"{created}  {r.get('artifact_path')} at {commit}{stale}  "
+            f"{created}  {r.get('artifact_path')} at {commit_sha}{stale}  "
             f"{r['name']}"
         )

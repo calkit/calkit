@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -136,6 +137,22 @@ def test_build_read_unpack(kit_project, tmp_path):
         "origin": "https://github.com/someone/kit-test.git"
     }
     assert manifest.source.uncommitted_paths == []
+    # It's only on the hub if its DVC storage is, not just since a GitHub
+    # remote names an owner
+    assert manifest.source.hub_url is None
+    assert calkit.kits.get_hub_file_url(manifest) is None
+    subprocess.check_call(
+        [
+            "dvc",
+            "remote",
+            "add",
+            "calkit",
+            calkit.hub.get_base_url() + "/projects/someone/kit-test/dvc",
+        ]
+    )
+    _, manifest = calkit.kits.write_copy(
+        "figures/page.html", str(tmp_path / "page.html"), up_to_date=True
+    )
     hub_project_url = (
         calkit.hub.get_hub_url().rstrip("/") + "/someone/kit-test"
     )
@@ -309,6 +326,21 @@ def test_build_read_unpack(kit_project, tmp_path):
     with pytest.raises(ValueError, match="Not committed: scripts/helper.py"):
         calkit.kits.build("figures/fig.png", up_to_date=True)
     os.remove("scripts/helper.py")
+    # Paths in a project inside another repo aren't the repo's, so building
+    # refuses there, and from a subfolder
+    project_dir = os.getcwd()
+    parent_dir = tmp_path / "parent"
+    shutil.copytree(
+        project_dir,
+        parent_dir / "project",
+        ignore=shutil.ignore_patterns(".git"),
+    )
+    subprocess.check_call(["git", "init", "-q"], cwd=parent_dir)
+    for wdir in [parent_dir / "project", os.path.join(project_dir, "figures")]:
+        os.chdir(wdir)
+        with pytest.raises(ValueError, match="Run from top of repo"):
+            calkit.kits.build("figures/fig.png", up_to_date=True)
+    os.chdir(project_dir)
 
 
 def test_generate_schema_json():
@@ -412,13 +444,21 @@ def test_untrusted_calkits(tmp_path):
         return path
 
     # Git internals, e.g., hooks or config that run commands, and DVC local
-    # config in any case are refused before anything is written
+    # config are refused before anything is written, in any case and under
+    # the names Windows and macOS take for them
     for evil_path in [
         ".git/hooks/pre-commit",
         "sub/.GIT/config",
         "/etc/x",
         ".DVC/config.local",
         ".dvc/Config.Local",
+        ".git./hooks/pre-commit",
+        ".git /hooks/pre-commit",
+        "GIT~1/hooks/pre-commit",
+        ".g\u200cit/hooks/pre-commit",
+        ".dvc./config.local",
+        "C:/x",
+        "run\x1b[2K.py",
     ]:
         files = {"run.py": b"print(1)\n", evil_path: b"#!/bin/sh\ntouch x\n"}
         dest = tmp_path / "dest"
@@ -768,6 +808,33 @@ def test_get_source_changes(kit_project, tmp_path, tmp_path_factory):
     assert changes.pipeline_commits == [
         (fix_sha, "Fix script"),
         (rerun_sha, "Rerun with new data"),
+    ]
+    # Changes to files the stage doesn't read, or to other stages, don't
+    # count, but changes to its definition do, seen from anywhere in the
+    # project
+    with open(".dvcignore", "a") as f:
+        f.write("# Unrelated\n")
+    with open("calkit.yaml") as f:
+        ck_info = calkit.ryaml.load(f)
+    ck_info["title"] = "New title"
+    ck_info["pipeline"]["stages"]["other"] = {
+        "kind": "command",
+        "command": "echo hi",
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    commit("Unrelated changes")
+    ck_info["pipeline"]["stages"]["make"]["description"] = "Make figures"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    definition_sha = commit("Describe stage")
+    changes = calkit.kits.get_source_changes(kit, "figures")
+    assert changes is not None
+    assert changes.artifact_changed is True
+    assert changes.pipeline_commits == [
+        (fix_sha, "Fix script"),
+        (rerun_sha, "Rerun with new data"),
+        (definition_sha, "Describe stage"),
     ]
     # On a branch without its commit, it's not in the history
     first_sha = git.Repo().git.rev_list("--max-parents=0", "HEAD")

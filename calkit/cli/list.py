@@ -837,3 +837,33 @@ def list_imports(
         # mapping, so a listing can be skimmed for where things came from
         obj["source"] = source
         _echo_object(obj)
+
+
+@list_app.command(name="kits")
+def list_kits(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """List the kits created from this project, newest first.
+
+    Read from the tags 'calkit new kit' records, so fetch tags first,
+    e.g., with 'git fetch --tags', to see those others created.
+    """
+    import calkit.kits
+
+    records = calkit.kits.get_records()
+    if as_json:
+        echo_json(records)
+        return
+    if not records:
+        typer.echo("No kits recorded")
+        return
+    for r in records:
+        created = str(r.get("created", ""))[:10]
+        commit_sha = str(r.get("commit_sha", ""))[:7]
+        stale = "" if r.get("up_to_date", True) else " (out of date)"
+        typer.echo(
+            f"{created}  {r.get('artifact_path')} at {commit_sha}{stale}  "
+            f"{r['name']}"
+        )

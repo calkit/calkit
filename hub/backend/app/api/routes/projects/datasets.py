@@ -96,8 +96,14 @@ def read_table_window(
     row_limit: int,
     col_offset: int,
     col_limit: int,
+    sort_col: int | None = None,
+    descending: bool = False,
+    q: str | None = None,
 ) -> TableText:
-    """One window of a tabular file, read without materializing the rest."""
+    """One window of a tabular file, read without materializing the rest,
+    after keeping the rows with ``q`` in any column and sorting, so both
+    cover the whole table rather than the window.
+    """
     suffix = posixpath.splitext(path)[1].lower()
     with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
         tmp.write(data)
@@ -105,6 +111,24 @@ def read_table_window(
         lf = scan_table(tmp.name, path)
         try:
             names = lf.collect_schema().names()
+            if q:
+                # Case-insensitive, in any column, as the viewer searches
+                lf = lf.filter(
+                    pl.any_horizontal(
+                        pl.col(name)
+                        .cast(pl.Utf8, strict=False)
+                        .str.to_lowercase()
+                        .str.contains(q.lower(), literal=True)
+                        .fill_null(False)
+                        for name in names
+                    )
+                )
+            # By position across all columns, which is how a link to a
+            # sorted view says it
+            if sort_col is not None and sort_col < len(names):
+                lf = lf.sort(
+                    names[sort_col], descending=descending, nulls_last=True
+                )
             cols = names[col_offset : col_offset + col_limit]
             n_rows = int(lf.select(pl.len()).collect().item())
             window = (
@@ -149,6 +173,9 @@ def get_project_dataset_csv(
     row_limit: int = Query(DEFAULT_ROW_LIMIT, ge=1, le=MAX_ROW_LIMIT),
     col_offset: int = Query(0, ge=0),
     col_limit: int = Query(DEFAULT_COL_LIMIT, ge=1, le=MAX_COL_LIMIT),
+    sort_col: int | None = Query(None, ge=0),
+    descending: bool = False,
+    q: str | None = None,
 ) -> TableText:
     """A tabular file as CSV, for the table viewer.
 
@@ -180,7 +207,15 @@ def get_project_dataset_csv(
         current_user=current_user,
     )
     return read_table_window(
-        data, path, row_offset, row_limit, col_offset, col_limit
+        data,
+        path,
+        row_offset,
+        row_limit,
+        col_offset,
+        col_limit,
+        sort_col=sort_col,
+        descending=descending,
+        q=q,
     )
 
 

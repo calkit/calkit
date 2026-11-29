@@ -39,6 +39,7 @@ import PageMenu from "../../../../../components/Common/PageMenu"
 import {
   DatasetTable,
   Hdf5Browser,
+  getTableSearchParams,
 } from "../../../../../components/Datasets/DatasetViewer"
 import FileContent from "../../../../../components/Files/FileContent"
 import FileEditorModal, {
@@ -67,7 +68,12 @@ const fileSearchSchema = z.object({
   // For a notebook: whether the source or the executed copy is shown, and
   // whether the in-browser runner is open
   nb_view: z.enum(["source", "executed"]).optional(),
-  table_view: z.enum(["table", "raw"]).optional(),
+  // A table or Markdown file as its raw text, rather than rendered
+  view: z.enum(["raw"]).optional(),
+  // A table's search, sort ("2:desc"), and page of rows
+  tq: z.string().optional(),
+  tsort: z.string().optional(),
+  tpage: z.number().int().min(1).optional(),
   nb_run: z.boolean().optional(),
 })
 
@@ -185,6 +191,11 @@ function Item({ item, level, selectedPath, setSelectedPath }: ItemProps) {
       search: (prev) => ({
         ...prev,
         path: item.path,
+        // How the last file was being viewed
+        view: undefined,
+        tq: undefined,
+        tsort: undefined,
+        tpage: undefined,
       }),
     })
   }
@@ -266,7 +277,10 @@ function Files() {
     editor_open,
     file_editor_open,
     nb_view,
-    table_view,
+    view,
+    tq,
+    tsort,
+    tpage,
     nb_run,
   } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
@@ -451,9 +465,11 @@ function Files() {
     selectedItemQuery?.data?.type === "file" &&
     (["csv", "tsv", "jsonl", "ndjson", "parquet"].includes(suffix) || isHdf5)
   const hasRaw = isTabular && suffix !== "parquet" && !isHdf5
-  const showTable = isTabular && (table_view !== "raw" || !hasRaw)
-  const setTableView = (view: "table" | "raw") =>
-    navigate({ search: (prev) => ({ ...prev, table_view: view }) })
+  const showTable = isTabular && (view !== "raw" || !hasRaw)
+  // Markdown renders, with its source a toggle away too
+  const isMarkdown = suffix === "md" || suffix === "qmd"
+  const setView = (next: "raw" | undefined) =>
+    navigate({ search: (prev) => ({ ...prev, view: next }) })
 
   return (
     <>
@@ -536,17 +552,17 @@ function Files() {
                   </Button>
                 </ButtonGroup>
               ) : null}
-              {isTabular && hasRaw ? (
+              {hasRaw || (isMarkdown && selectedItemQuery?.data?.content) ? (
                 <ButtonGroup size="xs" isAttached variant="outline" mb={2}>
                   <Button
-                    onClick={() => setTableView("table")}
-                    isActive={showTable}
+                    onClick={() => setView(undefined)}
+                    isActive={view !== "raw"}
                   >
-                    Table
+                    {isTabular ? "Table" : "Rendered"}
                   </Button>
                   <Button
-                    onClick={() => setTableView("raw")}
-                    isActive={!showTable}
+                    onClick={() => setView("raw")}
+                    isActive={view === "raw"}
                   >
                     Raw
                   </Button>
@@ -571,6 +587,16 @@ function Files() {
                       projectName={projectName}
                       dataset={{ path: selectedPath }}
                       gitRef={ref}
+                      state={{ q: tq, sort: tsort, page: tpage }}
+                      onStateChange={(patch) =>
+                        navigate({
+                          search: (prev) => ({
+                            ...prev,
+                            ...getTableSearchParams(patch),
+                          }),
+                          replace: true,
+                        })
+                      }
                     />
                   )}
                 </Box>
@@ -592,6 +618,7 @@ function Files() {
                   accountName={accountName}
                   projectName={projectName}
                   gitRef={ref}
+                  raw={view === "raw"}
                 />
               ) : null}
             </Box>

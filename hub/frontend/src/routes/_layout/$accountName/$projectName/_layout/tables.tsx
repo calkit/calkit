@@ -37,6 +37,7 @@ import NoArtifactFound from "../../../../../components/Common/NoArtifactFound"
 import {
   DatasetTable,
   Hdf5Browser,
+  getTableSearchParams,
 } from "../../../../../components/Datasets/DatasetViewer"
 import TableThumbnail from "../../../../../components/Tables/TableThumbnail"
 import TableView from "../../../../../components/Tables/TableView"
@@ -57,6 +58,8 @@ const tablesSearchSchema = z.object({
   tq: z.string().optional(),
   sort: z.string().optional(),
   hide: z.string().optional(),
+  // The page of rows in a table the server pages, e.g., a parquet file
+  tpage: z.number().int().min(1).optional(),
 })
 
 export const Route = createFileRoute(
@@ -98,6 +101,8 @@ function TableModal({
 }) {
   const subtleColor = useColorModeValue("gray.600", "gray.400")
   const { accountName, projectName } = Route.useParams()
+  const { tpage } = Route.useSearch()
+  const navigate = useNavigate({ from: Route.fullPath })
   // What's made from it, e.g., a figure, and so the reader can go there
   const provenanceQuery = useQuery({
     queryKey: [
@@ -254,6 +259,20 @@ function TableModal({
               projectName={projectName}
               dataset={table}
               gitRef={gitRef}
+              state={{ q: search, sort, page: tpage }}
+              onStateChange={(patch) =>
+                navigate({
+                  search: (prev: Record<string, unknown>) => ({
+                    ...prev,
+                    ...getTableSearchParams(patch, {
+                      q: "tq",
+                      sort: "sort",
+                      page: "tpage",
+                    }),
+                  }),
+                  replace: true,
+                })
+              }
             />
           ) : suffix === "h5" || suffix === "hdf5" ? (
             <Hdf5Browser
@@ -327,6 +346,7 @@ function Tables() {
   const perTable = {
     highlight: undefined,
     tq: undefined,
+    tpage: undefined,
     sort: undefined,
     hide: undefined,
   }

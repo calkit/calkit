@@ -16332,6 +16332,18 @@ export type GetProjectDatasetCsvData = {
      * Col Limit
      */
     col_limit?: number
+    /**
+     * Sort Col
+     */
+    sort_col?: number | null
+    /**
+     * Descending
+     */
+    descending?: boolean
+    /**
+     * Q
+     */
+    q?: string | null
   }
   url: "/projects/{owner_name}/{project_name}/dataset-csv/{path}"
 }

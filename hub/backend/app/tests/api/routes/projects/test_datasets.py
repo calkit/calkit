@@ -89,6 +89,28 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
             f"{BASE}/data/raw.csv", params={"col_offset": 2, "row_limit": 1}
         )
         assert _csv(resp).splitlines() == ["label", "row0"]
+        # Search and sort cover the whole table, before the window is cut,
+        # and the size reported is of what matched
+        resp = client.get(
+            f"{BASE}/data/raw.csv",
+            params={"q": "ROW24", "sort_col": 1, "descending": True},
+        )
+        body = resp.json()
+        assert body["n_rows"] == 11
+        assert _csv(resp).splitlines()[1:3] == [
+            "249,62001,row249",
+            "248,61504,row248",
+        ]
+        resp = client.get(
+            f"{BASE}/data/raw.csv",
+            params={"sort_col": 0, "descending": True, "row_limit": 1},
+        )
+        assert _csv(resp).splitlines() == ["x,y,label", "249,62001,row249"]
+        # A column that isn't there leaves the order alone
+        resp = client.get(
+            f"{BASE}/data/raw.csv", params={"sort_col": 9, "row_limit": 1}
+        )
+        assert _csv(resp).splitlines() == ["x,y,label", "0,0,row0"]
         assert (
             client.get(
                 f"{BASE}/data/raw.csv", params={"row_limit": 99999}

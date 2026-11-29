@@ -237,21 +237,7 @@ FULL_HISTORY_REPO_TTL = 10 * 60  # Seconds; history changes infrequently
 FIGURE_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".gif", ".pdf"}
 FIGURE_DIRS = {"figures", "figure", "figs", "fig", "plots", "images"}
 
-# Mirrors calkit-python's result detection (calkit/detect.py): data-like files
-# under a results-style directory that aren't already figures.
-RESULT_EXTS = {
-    ".json",
-    ".csv",
-    ".tsv",
-    ".yaml",
-    ".yml",
-    ".toml",
-    ".parquet",
-    ".h5",
-    ".hdf5",
-    ".txt",
-    ".html",
-}
+# Results-style directories, where tables are detected too
 RESULT_DIRS = {"results", "result"}
 
 
@@ -3030,8 +3016,7 @@ def _build_question_evidence(
         elif item.kind in ("result", "value", "table"):
             # A declared table answers table evidence first; a result at
             # the same path answers result evidence. Falling through to
-            # results covers a table nobody declared, which is still worth
-            # resolving from an auto-detected data file.
+            # results covers a table declared as a result.
             #
             # For results, the exact (path, key) pair or nothing: falling
             # back to the whole-file result would put its title and
@@ -4130,10 +4115,10 @@ def _build_results(
     repo: git.Repo,
     ref: str | None,
 ) -> list[Result]:
-    """Build the list of project results, declared and auto-detected.
+    """Build the list of results the project declares in calkit.yaml.
 
-    Mirrors figure auto-detection: data-like files under a results-style
-    directory that aren't already figures. Results carry no base64 content.
+    Files that only look like results aren't listed, so the list is what the
+    project says its results are. Results carry no base64 content.
     """
     ck_info = app.projects.get_ck_info_for_ref(
         project=project,
@@ -4152,51 +4137,6 @@ def _build_results(
             # ``r_squared_quadratic`` rather than something written to read.
             res["title"] = title_from_path(res.get("name") or res["path"])
         results.append(res)
-    declared_paths = {res["path"] for res in results}
-
-    def _is_result_path(path: str) -> bool:
-        parts = path.split("/")
-        if any(p.startswith(".") for p in parts):
-            return False
-        name = PurePosixPath(path)
-        ext = name.suffix.lower()
-        dir_parts = [p.lower() for p in parts[:-1]]
-        if ext not in RESULT_EXTS:
-            return False
-        is_figure = ext in FIGURE_EXTS and any(
-            d in FIGURE_DIRS for d in dir_parts
-        )
-        if is_figure:
-            return False
-        # A data-like file under a results-style directory, or one named
-        # ``results.<ext>`` anywhere (e.g. a top-level ``results.json``).
-        return (
-            any(d in RESULT_DIRS for d in dir_parts) or name.stem == "results"
-        )
-
-    def _maybe_add_result(path: str) -> None:
-        if path not in declared_paths and _is_result_path(path):
-            results.append({"path": path, "title": title_from_path(path)})
-            declared_paths.add(path)
-
-    # Auto-detect results from the repo tree
-    try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            _maybe_add_result(blob.path)  # type: ignore[union-attr]
-    except Exception:
-        pass
-    # Also auto-detect results from DVC lock outs (files stored with DVC)
-    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
-    dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
-        project, tree
-    ).dvc_lock_outs
-    for dvc_path, dvc_out in dvc_lock_outs.items():
-        if dvc_out.get("type") == "dir":
-            continue
-        _maybe_add_result(dvc_path)
     return [Result.model_validate(res) for res in results]
 
 

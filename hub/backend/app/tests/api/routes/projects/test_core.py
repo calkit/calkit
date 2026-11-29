@@ -1394,31 +1394,22 @@ def test_redeem_revoked_invitation_fails(
     assert r.status_code == 410
 
 
-def test_get_project_results_autodetects_and_reads_ref(
+def test_get_project_results_declared_only_and_reads_ref(
     client: TestClient,
 ) -> None:
-    """Results under a results-style dir are auto-detected, and declared
-    results plus the tree are read at the requested ref."""
     fake_project = SimpleNamespace(
         path=None,
         id="00000000-0000-0000-0000-000000000002",
         owner_account_name="test-owner",
         name="test-project",
     )
-    detected_paths = [
-        "results/summary.json",
+    # Files that look like results aren't listed unless declared
+    undeclared_paths = [
         "results/data.csv",
         "results/deep/nested/out.parquet",
-        "result/single.yaml",
-        "results.json",  # top-level file named results.<ext>
+        "results.json",
     ]
-    ignored_paths = [
-        "data/output.csv",  # parent dir not a results dir
-        "summary.json",  # no results directory and not named results.*
-        ".results/hidden.json",  # hidden directory
-        "results/plot.png",  # not a result extension
-    ]
-    blobs = [_make_fake_blob(p) for p in detected_paths + ignored_paths]
+    blobs = [_make_fake_blob(p) for p in undeclared_paths]
     fake_commit = SimpleNamespace(
         tree=SimpleNamespace(traverse=lambda: iter(blobs))
     )
@@ -1446,6 +1437,7 @@ def test_get_project_results_autodetects_and_reads_ref(
                     {"path": "results/mean-velocity.json"},
                     # A title someone wrote is left exactly as it is
                     {"path": "results/rmse.json", "title": "RMSE by run"},
+                    {"path": "results/summary.json"},
                 ]
             },
         ) as mock_ck_for_ref,
@@ -1480,24 +1472,24 @@ def test_get_project_results_autodetects_and_reads_ref(
         )
     assert response.status_code == 200, response.text
     body = response.json()
-    paths = {res["path"] for res in body}
-    for path in detected_paths:
-        assert path in paths, f"Expected {path!r} to be detected"
-    for path in ignored_paths:
-        assert path not in paths, f"Expected {path!r} to be ignored"
+    assert [res["path"] for res in body] == [
+        "results/stats.json",
+        "results/mean-velocity.json",
+        "results/rmse.json",
+        "results/summary.json",
+    ]
     titles = {res["path"]: res["title"] for res in body}
     # A derived title reads as a title, whether it came from the name or
     # the path; one the user wrote is never rewritten
     assert titles["results/stats.json"] == "R squared"
     assert titles["results/mean-velocity.json"] == "Mean velocity"
     assert titles["results/rmse.json"] == "RMSE by run"
-    assert titles["results/data.csv"] == "Data"
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
     assert mock_ck_for_ref.call_args.kwargs["ref"] == "some-branch"
     by_path = {res["path"]: res for res in body}
     assert by_path["results/summary.json"]["stage"] == "summarize"
     assert by_path["results/summary.json"]["stage_status"]["status"] == "stale"
-    assert by_path["results/data.csv"]["stage_status"] is None
+    assert by_path["results/rmse.json"]["stage_status"] is None
 
 
 def test_get_project_questions_without_an_index(

@@ -322,7 +322,11 @@ def test_run_in_env(tmp_dir):
     assert "my-new-dir" in out.split("\n")
 
 
-def test_run_in_venv(tmp_dir):
+def test_run_in_venv(tmp_dir, monkeypatch):
+    # In a folder with a space, e.g., "My Drive", so absolute prefixes are
+    # quoted
+    os.makedirs("my project")
+    monkeypatch.chdir("my project")
     subprocess.check_call("calkit init", shell=True)
     # Test uv venv
     subprocess.check_call(

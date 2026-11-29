@@ -7,6 +7,7 @@ import csv
 import json
 import logging
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -5446,9 +5447,7 @@ def manual_step(
     typer.echo("Done")
 
 
-def _env_prefix_exists(
-    env: dict, envs: dict, env_name: str, wdir: str | None
-) -> bool:
+def _env_prefix_exists(env: dict, envs: dict, env_name: str) -> bool:
     """Check that a venv-like environment's prefix exists on disk.
 
     The environment check cache only hashes a prefix that's pinned in
@@ -5463,7 +5462,7 @@ def _env_prefix_exists(
     prefix = calkit.environments.get_default_venv_prefix(
         envs, env["path"], env_name
     )
-    return os.path.isdir(os.path.join(wdir or ".", prefix))
+    return os.path.isdir(prefix)
 
 
 @app.command(
@@ -5503,9 +5502,8 @@ def run_in_env(
         typer.Option(
             "--wdir",
             help=(
-                "Directory to run the command in. Defaults to the current "
-                "one. The environment is the project's either way, i.e., "
-                "the nearest calkit.yaml's, defined from its directory."
+                "Directory to run the command in (default: current). The "
+                "environment is always the nearest calkit.yaml's."
             ),
         ),
     ] = None,
@@ -5574,17 +5572,17 @@ def run_in_env(
     # runs its command from, the environment is the nearest calkit.yaml's,
     # so it's resolved and checked from the project's directory, and the
     # command runs here
-    here = os.getcwd()
-    project_dir = here
+    orig_dir = os.getcwd()
+    project_dir = orig_dir
     while not os.path.isfile(os.path.join(project_dir, "calkit.yaml")):
-        parent = os.path.dirname(project_dir)
-        if parent == project_dir:
-            project_dir = here
+        parent_dir = os.path.dirname(project_dir)
+        if parent_dir == project_dir:
+            project_dir = orig_dir
             break
-        project_dir = parent
-    if project_dir != here:
+        project_dir = parent_dir
+    if project_dir != orig_dir:
         # Paths given relative to here, relative to the project instead
-        rel = os.path.relpath(here, project_dir)
+        rel_path = os.path.relpath(orig_dir, project_dir)
         os.chdir(project_dir)
         try:
             run_in_env(
@@ -5593,22 +5591,25 @@ def run_in_env(
                 env_path=(
                     None
                     if env_path is None
-                    else os.path.normpath(os.path.join(rel, env_path))
+                    else os.path.normpath(os.path.join(rel_path, env_path))
                 ),
-                wdir=os.path.normpath(os.path.join(rel, wdir or ".")),
+                # POSIX, since Docker and remote workspaces join it so
+                wdir=Path(
+                    os.path.normpath(os.path.join(rel_path, wdir or "."))
+                ).as_posix(),
                 no_check=no_check,
                 relaxed_check=relaxed_check,
                 setup_cmds=setup_cmds,
                 setup_file=(
                     None
                     if setup_file is None
-                    else os.path.normpath(os.path.join(rel, setup_file))
+                    else os.path.normpath(os.path.join(rel_path, setup_file))
                 ),
                 env_var=env_var,
                 verbose=verbose,
             )
         finally:
-            os.chdir(here)
+            os.chdir(orig_dir)
         return
     dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
     ck_info = calkit.load_calkit_info()
@@ -5758,9 +5759,7 @@ def run_in_env(
         and env["kind"] not in calkit.environments.KINDS_NO_CHECK
         and calkit.environments.cacheable(env)
         and calkit.environments.check_cache(env_name=env_name, env=env)
-        and _env_prefix_exists(
-            env=env, envs=envs, env_name=env_name, wdir=None
-        )
+        and _env_prefix_exists(env=env, envs=envs, env_name=env_name)
     ):
         if verbose:
             typer.echo(
@@ -6183,6 +6182,11 @@ def run_in_env(
             raise_error(
                 "MATLAB_LICENSE_SERVER environment variable must be set"
             )
+        # The project's mounted, so MATLAB starts in the command's directory
+        # inside it
+        matlab_wdir = (
+            posixpath.join("/work", Path(wdir).as_posix()) if wdir else "/work"
+        )
         docker_cmd = [
             "docker",
             "run",
@@ -6200,14 +6204,14 @@ def run_in_env(
             else "-i",
             "--rm",
             "-w",
-            "/work",
+            matlab_wdir,
             "-v",
             f"{os.getcwd()}:/work",
             "-e",
             f"MLM_LICENSE_FILE={license_server}",
             image_name,
             "-sd",
-            "/work",
+            matlab_wdir,
             "-noFigureWindows",
             "-batch",
             " ".join(cmd),
@@ -6375,9 +6379,7 @@ def open_env_shell(
         and not (
             calkit.environments.cacheable(env)
             and calkit.environments.check_cache(env_name=env_name, env=env)
-            and _env_prefix_exists(
-                env=env, envs=envs, env_name=env_name, wdir=None
-            )
+            and _env_prefix_exists(env=env, envs=envs, env_name=env_name)
         )
     ):
         # On a terminal, what the tools print is only shown if it fails

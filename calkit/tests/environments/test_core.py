@@ -451,6 +451,15 @@ def test_get_venv_activate_cmd():
         == ".calkit\\envs\\a\\.venv\\Scripts\\activate"
     )
     assert "/" not in get_venv_activate_cmd("sub/.venv", system="Windows")
+    # A project's absolute path can have spaces, e.g., in "My Drive"
+    assert (
+        get_venv_activate_cmd("/a b/.venv", system="Linux")
+        == ". '/a b/.venv/bin/activate'"
+    )
+    assert (
+        get_venv_activate_cmd("C:/My Drive/.venv", system="Windows")
+        == '"C:\\My Drive\\.venv\\Scripts\\activate"'
+    )
     # Defaults to the running platform
     assert get_venv_activate_cmd(".venv") == get_venv_activate_cmd(
         ".venv", system=platform.system()

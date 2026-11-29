@@ -1,5 +1,8 @@
+/** The project's sidebar navigation, with less-used pages under More. */
+import { ChevronDownIcon, ChevronRightIcon } from "@chakra-ui/icons"
 import {
   Box,
+  Collapse,
   Flex,
   Icon,
   Spinner,
@@ -7,7 +10,13 @@ import {
   useColorModeValue,
 } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
-import { Link, getRouteApi, useSearch } from "@tanstack/react-router"
+import {
+  Link,
+  getRouteApi,
+  useRouterState,
+  useSearch,
+} from "@tanstack/react-router"
+import { useState } from "react"
 import type { IconType } from "react-icons"
 import { FaCubes } from "react-icons/fa"
 import {
@@ -21,8 +30,9 @@ import {
   FiHome,
   FiImage,
   FiMonitor,
-  FiSettings,
+  FiMoreHorizontal,
   FiServer,
+  FiSettings,
   FiTag,
   FiUsers,
 } from "react-icons/fi"
@@ -41,24 +51,26 @@ export interface ProjectNavItem {
   path: string
   // Hidden from the sidebar and command palette when logged out.
   requiresLogin?: boolean
+  // Under More in the sidebar, since few people look at it
+  more?: boolean
 }
 
 // The project's navigable sections, shared with the Cmd+K command palette.
 export const projectNavItems: ProjectNavItem[] = [
   { icon: FiHome, title: "Project home", path: "" },
-  { icon: MdOutlineDashboard, title: "Apps", path: "/apps" },
+  { icon: MdOutlineDashboard, title: "Apps", path: "/apps", more: true },
   { icon: TiFlowMerge, title: "Pipeline", path: "/pipeline" },
-  { icon: FaCubes, title: "Environments", path: "/environments" },
-  { icon: FiDatabase, title: "Datasets", path: "/datasets" },
+  { icon: FaCubes, title: "Environments", path: "/environments", more: true },
+  { icon: FiDatabase, title: "Datasets", path: "/datasets", more: true },
   { icon: FiImage, title: "Figures", path: "/figures" },
   { icon: FiGrid, title: "Tables", path: "/tables" },
-  { icon: FiBarChart2, title: "Results", path: "/results" },
+  { icon: FiBarChart2, title: "Results", path: "/results", more: true },
   { icon: FiBookOpen, title: "Publications", path: "/publications" },
   { icon: FiMonitor, title: "Presentations", path: "/presentations" },
-  { icon: SiJupyter, title: "Notebooks", path: "/notebooks" },
+  { icon: SiJupyter, title: "Notebooks", path: "/notebooks", more: true },
   { icon: FiGitBranch, title: "History", path: "/history" },
-  { icon: FiTag, title: "Releases", path: "/releases" },
-  { icon: FiHardDrive, title: "Software", path: "/software" },
+  { icon: FiTag, title: "Releases", path: "/releases", more: true },
+  { icon: FiHardDrive, title: "Software", path: "/software", more: true },
   {
     icon: FiUsers,
     title: "Collaborators",
@@ -80,6 +92,9 @@ export const projectNavItems: ProjectNavItem[] = [
     requiresLogin: true,
   },
 ]
+
+// Where whether More is open is remembered for this viewer
+const MORE_OPEN_KEY = "sidebar-more-open"
 
 interface SidebarItemsProps {
   onClose?: () => void
@@ -148,7 +163,31 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
   })
   const pipelineIsRunning = isRunGoing(runsRequest.data?.runs?.[0])
 
-  const listItems = finalItems.map(({ icon, title, path, requiresLogin }) => {
+  // More opens by itself on one of its pages, and otherwise stays as the
+  // viewer left it
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  })
+  const onMorePage = finalItems.some(
+    (item) => item.more && pathname.startsWith(basePath + item.path),
+  )
+  const [moreOpen, setMoreOpen] = useState(() => {
+    try {
+      return localStorage.getItem(MORE_OPEN_KEY) === "true"
+    } catch {
+      return false
+    }
+  })
+  const toggleMore = () => {
+    const open = !moreOpen
+    setMoreOpen(open)
+    try {
+      localStorage.setItem(MORE_OPEN_KEY, String(open))
+    } catch {
+      // Not remembered, e.g., in a private window
+    }
+  }
+  const renderItem = ({ icon, title, path, requiresLogin }: ProjectNavItem) => {
     if (requiresLogin && !user) {
       return null
     }
@@ -228,12 +267,41 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
         ) : null}
       </Flex>
     )
-  })
-
+  }
+  // More goes after the project's own pages, before Workspaces and Settings
+  const mainItems = finalItems.filter((item) => !item.more)
+  const nMainBeforeMore = mainItems.findIndex(
+    (item) => item.title === "Workspaces",
+  )
   return (
-    <>
-      <Box>{listItems}</Box>
-    </>
+    <Box>
+      {mainItems.slice(0, nMainBeforeMore).map(renderItem)}
+      <Flex
+        as="button"
+        w="100%"
+        p={2}
+        color={textColor}
+        onClick={toggleMore}
+        aria-expanded={moreOpen || onMorePage}
+        disabled={onMorePage}
+        cursor={onMorePage ? "default" : "pointer"}
+      >
+        <Icon as={FiMoreHorizontal} alignSelf="center" />
+        <Text ml={2}>More</Text>
+        <Icon
+          as={moreOpen || onMorePage ? ChevronDownIcon : ChevronRightIcon}
+          ml="auto"
+          mr={1}
+          alignSelf="center"
+        />
+      </Flex>
+      <Collapse in={moreOpen || onMorePage} animateOpacity>
+        <Box pl={2}>
+          {finalItems.filter((item) => item.more).map(renderItem)}
+        </Box>
+      </Collapse>
+      {mainItems.slice(nMainBeforeMore).map(renderItem)}
+    </Box>
   )
 }
 

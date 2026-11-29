@@ -1011,6 +1011,63 @@ def test_build_as_stage(
         cli_latex.build("../elsewhere/a.tex", as_stage=True)
 
 
+def test_to_docx(tmp_dir: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from calkit.cli.main.core import app
+
+    root = os.getcwd()
+    calkit.save_calkit_info(
+        {
+            "name": "test",
+            "pipeline": {
+                "stages": {
+                    "paper": {
+                        "kind": "latex",
+                        "environment": "tex",
+                        "target_path": "paper/main.tex",
+                        "output_dir": "build",
+                    },
+                    "thesis": {
+                        "kind": "latex",
+                        "environment": "tex",
+                        "wdir": "thesis",
+                        "target_path": "main.tex",
+                    },
+                }
+            },
+        }
+    )
+    for tex_path in ["paper.tex", "paper/main.tex", "thesis/main.tex"]:
+        os.makedirs(os.path.dirname(tex_path) or ".", exist_ok=True)
+        with open(tex_path, "w") as f:
+            f.write("\\documentclass{article}\n")
+    # A PDF a stage builds, under its output_dir or wdir, is made current
+    # by running the stage from the project, from anywhere, and otherwise
+    # has to exist. Nothing builds the PDFs here, so it stops before
+    # exporting.
+    runs: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kwargs: runs.append((cmd[-1], kwargs.get("cwd") or ".")),
+    )
+    for cwd, pdf_path, stage, expected in [
+        (".", "build/main.pdf", "paper", "build/main.pdf"),
+        ("paper", "../build/main.pdf", "paper", "build/main.pdf"),
+        (".", "thesis/main.pdf", "thesis", "thesis/"),
+        (".", "paper.pdf", None, "paper.pdf does not"),
+    ]:
+        monkeypatch.chdir(os.path.join(root, cwd))
+        runs.clear()
+        result = CliRunner().invoke(app, ["latex", "to-docx", pdf_path])
+        assert result.exit_code != 0, pdf_path
+        assert expected in result.output, (pdf_path, result.output)
+        assert [r[0] for r in runs] == ([stage] if stage else []), pdf_path
+        for _, ran_in in runs:
+            assert os.path.samefile(ran_in, root), pdf_path
+
+
 def _commit(message: str) -> None:
     subprocess.check_call(["git", "add", "-A"])
     subprocess.check_call(

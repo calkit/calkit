@@ -100,12 +100,13 @@ or where a figure was imported from,
 so nobody, person or agent, has to take in the whole project to work on
 part of it.
 
-Literate programming takes the other route:
-code and prose interleaved in one document,
-which keeps the information but gives one monolithic view,
-with all of its context at once.
-Calkit keeps the parts modular,
-e.g., a script, its data, and the paper as separate files,
+Literate programming documents, e.g., notebooks,
+work well as modules with limited context,
+e.g., one that makes a single figure.
+As the container for everything,
+they give one monolithic view with all of its context at once.
+So Calkit keeps the parts modular,
+e.g., a notebook, its data, and the paper as separate files,
 each worked on in its own tool,
 and keeps all the information by connecting them.
 

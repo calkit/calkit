@@ -16,7 +16,7 @@ import {
   useRouterState,
   useSearch,
 } from "@tanstack/react-router"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { IconType } from "react-icons"
 import { FaCubes } from "react-icons/fa"
 import {
@@ -95,9 +95,6 @@ export const projectNavItems: ProjectNavItem[] = [
   },
 ]
 
-// Where whether More is open is remembered for this viewer
-const MORE_OPEN_KEY = "sidebar-more-open"
-
 interface SidebarItemsProps {
   onClose?: () => void
   basePath: string
@@ -165,30 +162,18 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
   })
   const pipelineIsRunning = isRunGoing(runsRequest.data?.runs?.[0])
 
-  // More opens by itself on one of its pages, and otherwise stays as the
-  // viewer left it
+  // More is open on one of its pages and closed elsewhere, following
+  // navigation, and can be toggled either way
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
   const onMorePage = finalItems.some(
     (item) => item.more && pathname.startsWith(basePath + item.path),
   )
-  const [moreOpen, setMoreOpen] = useState(() => {
-    try {
-      return localStorage.getItem(MORE_OPEN_KEY) === "true"
-    } catch {
-      return false
-    }
-  })
-  const toggleMore = () => {
-    const open = !moreOpen
-    setMoreOpen(open)
-    try {
-      localStorage.setItem(MORE_OPEN_KEY, String(open))
-    } catch {
-      // Not remembered, e.g., in a private window
-    }
-  }
+  const [moreOpen, setMoreOpen] = useState(onMorePage)
+  useEffect(() => {
+    setMoreOpen(onMorePage)
+  }, [onMorePage])
   const renderItem = ({ icon, title, path, requiresLogin }: ProjectNavItem) => {
     if (requiresLogin && !user) {
       return null
@@ -278,21 +263,19 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
         w="100%"
         p={2}
         color={textColor}
-        onClick={toggleMore}
-        aria-expanded={moreOpen || onMorePage}
-        disabled={onMorePage}
-        cursor={onMorePage ? "default" : "pointer"}
+        onClick={() => setMoreOpen(!moreOpen)}
+        aria-expanded={moreOpen}
       >
         <Icon as={FiMoreHorizontal} alignSelf="center" />
         <Text ml={2}>More</Text>
         <Icon
-          as={moreOpen || onMorePage ? ChevronDownIcon : ChevronRightIcon}
+          as={moreOpen ? ChevronDownIcon : ChevronRightIcon}
           ml="auto"
           mr={1}
           alignSelf="center"
         />
       </Flex>
-      <Collapse in={moreOpen || onMorePage} animateOpacity>
+      <Collapse in={moreOpen} animateOpacity>
         <Box pl={2}>
           {finalItems.filter((item) => item.more).map(renderItem)}
         </Box>

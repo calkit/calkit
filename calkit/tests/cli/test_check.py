@@ -2708,4 +2708,4 @@ def test_check_kit(kit_project, tmp_path):
     assert f"Left in {temp_dir}" in res.stdout
     assert os.path.basename(temp_dir).startswith("evil-")
     assert os.path.dirname(temp_dir) == tempfile.gettempdir()
-    shutil.rmtree(temp_dir)
+    calkit.git.rmtree(temp_dir)

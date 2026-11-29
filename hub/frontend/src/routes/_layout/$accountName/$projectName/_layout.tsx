@@ -624,7 +624,7 @@ function ProjectLayout() {
                 </Box>
                 {/* GitHub link, to the project's folder when it's in one */}
                 {project?.git_repo_url ? (
-                  <Box mr={2} pb={0.5} alignSelf="center">
+                  <Box mr={2}>
                     <Link
                       href={safeHref(
                         project.path

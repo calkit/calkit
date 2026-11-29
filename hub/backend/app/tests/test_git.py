@@ -292,6 +292,24 @@ def test_project_in_repo_subfolder(tmp_path):
     with pytest.raises(HTTPException) as e:
         app.git.get_repo_tree_for_ref(repo, sha, path="missing")
     assert e.value.status_code == 404
+    # A folder that's a symlink, committed by whoever pushed, could point
+    # anywhere on the server, e.g., another project's checkout, so it isn't
+    # read through, nor is one inside it
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "calkit.yaml").write_text("name: secret\n")
+    links = tmp_path / "repo" / "links"
+    links.mkdir()
+    (links / "out").symlink_to(outside)
+    (links / "in").symlink_to(sub)
+    for link in ["links/out", "links/in", "links/out/sub"]:
+        with pytest.raises(HTTPException) as e:
+            app.git.get_project_dir(repo, link)
+        assert e.value.status_code == 404
+        with pytest.raises(HTTPException) as e:
+            app.git.get_repo_tree_for_ref(repo, None, path=link)
+        assert e.value.status_code == 404
+    assert app.git.get_project_dir(repo, path) == str(sub)
     # Writes aren't scoped to the folder yet, so they're refused, and a
     # commit made for one is dropped rather than left in the checkout
     origin_dir = tmp_path / "origin.git"

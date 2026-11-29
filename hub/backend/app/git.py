@@ -1133,10 +1133,26 @@ def get_project_dir(repo: git.Repo, path: str | None = None) -> str:
 
     ``path`` is the project's ``path`` field: None for a project at the root
     of its repo, otherwise the subfolder holding its calkit.yaml.
+
+    A folder reached through a symlink, or one that ends up outside the
+    checkout, is refused with a 404: the checkout's contents come from
+    whoever pushed to the repo, and a symlink could point anywhere on the
+    server, e.g., at another project's checkout.
     """
+    root = str(repo.working_dir)
     if not path:
-        return str(repo.working_dir)
-    return os.path.join(str(repo.working_dir), path)
+        return root
+    project_dir = os.path.join(root, path)
+    current = root
+    for part in path.replace("\\", "/").split("/"):
+        current = os.path.join(current, part)
+        if part in ("", ".", "..") or os.path.islink(current):
+            raise HTTPException(404, "Project folder not found in its repo")
+    real_root = os.path.realpath(root)
+    real_dir = os.path.realpath(project_dir)
+    if real_dir != real_root and not real_dir.startswith(real_root + os.sep):
+        raise HTTPException(404, "Project folder not found in its repo")
+    return project_dir
 
 
 def get_zip_path_map_from_repo(

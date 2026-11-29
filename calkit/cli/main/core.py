@@ -57,7 +57,6 @@ from calkit.cli.config import config_app
 from calkit.cli.delete import delete_app
 from calkit.cli.describe import describe_app
 from calkit.cli.dev import dev_app
-from calkit.cli.doc import doc_app
 from calkit.cli.export import export_app
 from calkit.cli.fix import (
     OursOpt,
@@ -115,16 +114,9 @@ app.add_typer(
 app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
-app.add_typer(
-    doc_app,
-    name="doc|document",
-    help="Work with documents.",
-)
-# Kept hidden for existing dvc.yaml stages, scripts, and editor configs;
-# visible under 'calkit doc'
-app.add_typer(
-    latex_app, name="latex|tex", help="Work with LaTeX.", hidden=True
-)
+app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
+# What Quarto stages run, rather than something for people to use; see
+# docs/dev/cli.md
 app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
 app.add_typer(overleaf_app, name="overleaf|ol", help="Interact with Overleaf.")
 app.add_typer(hub_app, name="hub|cloud", help="Interact with a Calkit hub.")
@@ -135,6 +127,11 @@ app.add_typer(
 )
 app.add_typer(dev_app, name="dev", help="Developer tools.", hidden=True)
 app.add_typer(sync_app, name="sync", help="Sync with external systems.")
+
+
+# Where a running pipeline tells its stages about the run: its log, and the
+# commit it started from and whether that was all there was
+RUN_INFO_ENV_VAR = "CALKIT_RUN_INFO"
 
 
 def _to_shell_cmd(cmd: list[str]) -> str:
@@ -4811,6 +4808,21 @@ def run(
         else set()
     )
     force_only_thawed = bool(thawed) and thawed == targeted_names
+    # What a stage can say about this run while it's going, e.g., a
+    # document showing when the stages it's made from last ran, before
+    # their runs are recorded at the end
+    os.environ[RUN_INFO_ENV_VAR] = json.dumps(
+        {
+            "log_path": os.path.abspath(log_fpath),
+            "project_dir": os.path.realpath(os.getcwd()),
+            "git_rev": git_rev,
+            "git_dirty": bool(
+                git_changed_files_before
+                or git_staged_files_before
+                or git_untracked_files_before
+            ),
+        }
+    )
     try:
         # Wait generously for the repo lock instead of failing after DVC's 3s
         # default. Brief contention is common and benign: a background
@@ -4827,6 +4839,7 @@ def run(
             res = _run_dvc_repro(["repro"] + args)
     finally:
         os.environ.pop("CALKIT_FORCE", None)
+        os.environ.pop(RUN_INFO_ENV_VAR, None)
         dvc.stage.run._run = orig_run
     # Parse log to get timing and which stages ran
     with open(log_fpath, encoding="utf-8", errors="replace") as f:

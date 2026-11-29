@@ -56,27 +56,16 @@ from this machine by default, or LibreOffice in a Docker environment.
 and `calkit check repro -c numbers` lists numbers typed into a document
 that look like results but have nothing recorded behind them.
 
-## The `calkit doc` commands
+## Building documents
 
 <!-- TODO: needs human review -->
 
-`calkit doc` picks the tool from the document's path and runs that tool's
-command, passing it the options after the path:
-
-```sh
-calkit doc build paper/main.tex
-calkit doc diff paper/main.tex --from main
-calkit doc to-docx paper/main.tex
-calkit doc merge-docx paper/main-for-review.docx
-```
-
-`calkit doc build` builds a LaTeX document, Word document, or PowerPoint
-deck as a PDF, and renders a Quarto document or notebook to the format
-its metadata names.
-A document a pipeline stage builds is built as that stage does,
-in its environment and with its options,
-and a Quarto project folder, e.g., `calkit doc build .`,
-builds the documents its stages render.
-The other commands work with LaTeX for now.
-Tool-specific commands live under `calkit doc latex` and `calkit doc quarto`
-(see the [CLI reference](../cli-reference.md) for their options).
+A document is built by the pipeline stage for it, with `calkit run`,
+in the stage's environment and with its options,
+so it's built again whenever what it shows changes.
+To build only one, e.g., `report`, run `calkit run report`.
+A LaTeX document can also be built on its own with `calkit latex build`,
+which builds it as its stage does unless an environment is given,
+and Word documents and PowerPoint decks with `calkit office word-to-pdf`
+and `calkit export pptx`.
+See the [CLI reference](../cli-reference.md) for their options.

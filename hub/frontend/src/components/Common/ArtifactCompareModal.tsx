@@ -90,6 +90,7 @@ import PathPicker from "../Releases/PathPicker"
 import SharedCommentsPanel, {
   projectCommentToPanelComment,
 } from "./CommentsPanel"
+import DatasetViewer, { type ViewedData } from "../Datasets/DatasetViewer"
 import InputsRow, { type InputLink } from "./InputsRow"
 import Markdown from "./Markdown"
 import PdfCanvas from "./PdfCanvas"
@@ -420,6 +421,8 @@ function FigureInfo({
   const exportedFrom = exportApp ? provenanceQuery.data?.source : null
   const manualStep =
     stageKind === "manual-step" ? provenanceQuery.data?.message : null
+  // Data opens over the figure, with what else is made from it
+  const [viewedData, setViewedData] = useState<ViewedData | null>(null)
   const dataLinks: InputLink[] = []
   if (figure.stage && pipelineQuery.data && datasetsQuery.data) {
     const deps = declaredInputs(
@@ -437,6 +440,7 @@ function FigureInfo({
         label: dataset.title || dataset.path,
         tooltipPath: dataset.title ? dataset.path : undefined,
         code: !dataset.title,
+        onClick: () => setViewedData(dataset),
       })
     }
     for (const path of inputs.other) {
@@ -446,6 +450,7 @@ function FigureInfo({
         search: { path, ref: gitRef },
         label: path,
         code: true,
+        onClick: () => setViewedData({ path }),
       })
     }
   }
@@ -545,6 +550,16 @@ function FigureInfo({
         />
       ) : null}
       <InputsRow label="Data" items={dataLinks} />
+      {viewedData ? (
+        <DatasetViewer
+          isOpen
+          onClose={() => setViewedData(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          dataset={viewedData}
+          gitRef={gitRef}
+        />
+      ) : null}
       {/* Back into the code that made it, when there is some: last, after
           the facts, and set off from them */}
       <FigureEditLauncher

@@ -9,7 +9,9 @@ import type {
   DvcForeachStage,
   DvcPipelineStage,
   Figure,
+  ProvenanceUse,
 } from "../client"
+import type { InputLink } from "../components/Common/InputsRow"
 
 export type DvcStage = DvcPipelineStage | DvcForeachStage
 
@@ -372,4 +374,36 @@ export function declaredInputs(
     }
   }
   return paths.filter((p) => Boolean(p)).map(normalizePath)
+}
+
+// The page each kind of artifact is shown on
+const KIND_PAGES: Record<string, string> = {
+  figure: "figures",
+  publication: "publications",
+  table: "tables",
+  result: "results",
+}
+
+/**
+ * Links to what's made from a path, e.g., the figures from some data, each
+ * to the page it's shown on, figures first, and outputs that aren't any
+ * kind of artifact left out.
+ */
+export const getUsedInLinks = (
+  usedIn: ProvenanceUse[] | undefined,
+  basePath: string,
+  gitRef?: string,
+): InputLink[] => {
+  const order = ["figure", "publication", "table", "result"]
+  return (usedIn ?? [])
+    .filter((use) => use.kind && KIND_PAGES[use.kind])
+    .sort((a, b) => order.indexOf(a.kind ?? "") - order.indexOf(b.kind ?? ""))
+    .map((use) => ({
+      key: use.path,
+      to: `${basePath}/${KIND_PAGES[use.kind as string]}`,
+      search: { path: use.path, ref: gitRef },
+      label: use.title || use.path,
+      tooltipPath: use.title ? use.path : undefined,
+      code: !use.title,
+    }))
 }

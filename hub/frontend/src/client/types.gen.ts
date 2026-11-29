@@ -5144,6 +5144,10 @@ export type Provenance = {
    * Input To Stages
    */
   input_to_stages?: Array<string>
+  /**
+   * Used In
+   */
+  used_in?: Array<ProvenanceUse>
   stage_status?: StageStatus | null
   /**
    * Stale Reason
@@ -5217,6 +5221,30 @@ export type ProvenanceStep = {
    * Stage
    */
   stage?: string | null
+}
+
+/**
+ * ProvenanceUse
+ *
+ * Something a stage makes from a path, e.g., a figure from data.
+ */
+export type ProvenanceUse = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Stage
+   */
+  stage: string
+  /**
+   * Kind
+   */
+  kind?: "figure" | "publication" | "table" | "result" | "dataset" | null
+  /**
+   * Title
+   */
+  title?: string | null
 }
 
 /**

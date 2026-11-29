@@ -1334,6 +1334,7 @@ export type {
   Provenance,
   ProvenanceGap,
   ProvenanceStep,
+  ProvenanceUse,
   Publication,
   PublicationComponent,
   PublicationComponents,

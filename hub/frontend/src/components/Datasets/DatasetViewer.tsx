@@ -39,7 +39,9 @@ import {
   type Table,
   type TableText,
 } from "../../client"
+import { getUsedInLinks } from "../../lib/provenance"
 import { decodeBase64Utf8, safeHref } from "../../lib/strings"
+import InputsRow from "../Common/InputsRow"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
 import { getLanguage } from "../Files/FileContent"
@@ -198,15 +200,19 @@ function TableWindow({
   )
 }
 
-/** A CSV, TSV, parquet, or JSON-lines dataset, windowed by the server. */
-function DatasetTable({
+/** Data to view: a declared dataset, or any data file by its path. */
+export type ViewedData = Pick<DatasetPublic, "path"> &
+  Partial<Pick<DatasetPublic, "title" | "description" | "stage">>
+
+/** A CSV, TSV, parquet, or JSON-lines file, windowed by the server. */
+export function DatasetTable({
   ownerName,
   projectName,
   dataset,
 }: {
   ownerName: string
   projectName: string
-  dataset: DatasetPublic
+  dataset: ViewedData
 }) {
   return (
     <TableWindow
@@ -275,7 +281,7 @@ function Hdf5DatasetTable({
  * dataset with more than two dimensions is listed with its shape so the
  * reader knows it's there, even though a table can't show it.
  */
-function Hdf5Browser({
+export function Hdf5Browser({
   ownerName,
   projectName,
   path,
@@ -472,12 +478,14 @@ interface DatasetViewerProps {
   onClose: () => void
   ownerName: string
   projectName: string
-  dataset: DatasetPublic
+  dataset: ViewedData
+  gitRef?: string
 }
 
 /**
- * A dataset opened from its card: a paged table for tabular files, the
- * file itself for text, and the facts plus a download for anything else.
+ * Data opened from its card, or from a figure made from it: a paged table
+ * for tabular files, the file itself for text, and the facts plus a
+ * download for anything else, with what made it and what it's used in.
  */
 const DatasetViewer = ({
   isOpen,
@@ -485,6 +493,7 @@ const DatasetViewer = ({
   ownerName,
   projectName,
   dataset,
+  gitRef,
 }: DatasetViewerProps) => {
   const subtle = useColorModeValue("gray.600", "gray.400")
   const suffix = suffixOf(dataset.path)
@@ -504,6 +513,32 @@ const DatasetViewer = ({
     retry: false,
   })
   const item = contentsQuery.data as any
+  // What made it and what's made from it, e.g., figures
+  const provenanceQuery = useQuery({
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "provenance",
+      dataset.path,
+      gitRef,
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectProvenance({
+        owner_name: ownerName,
+        project_name: projectName,
+        path: dataset.path,
+        ref: gitRef,
+      }).then((response) => response.data),
+    enabled: isOpen,
+    retry: false,
+  })
+  const stage = dataset.stage ?? provenanceQuery.data?.stage
+  const usedInLinks = getUsedInLinks(
+    provenanceQuery.data?.used_in,
+    `/${ownerName}/${projectName}`,
+    gitRef,
+  )
   return (
     <Modal
       isOpen={isOpen}
@@ -536,21 +571,25 @@ const DatasetViewer = ({
             <Link
               as={RouterLink}
               to={`/${ownerName}/${projectName}/files` as any}
-              search={{ path: dataset.path } as any}
+              search={{ path: dataset.path, ref: gitRef } as any}
+              onClick={onClose}
             >
               {dataset.path}
             </Link>
-            {dataset.stage ? (
+            {stage ? (
               <Text as="span">
-                Stage:{" "}
+                Made by stage{" "}
                 <Link
                   as={RouterLink}
                   to={`/${ownerName}/${projectName}/pipeline` as any}
-                  search={{ stage: dataset.stage } as any}
+                  search={{ stage, ref: gitRef } as any}
+                  onClick={onClose}
                 >
-                  <Code fontSize="xs">{dataset.stage}</Code>
+                  <Code fontSize="xs">{stage}</Code>
                 </Link>
               </Text>
+            ) : provenanceQuery.data?.origin ? (
+              <Text as="span">{provenanceQuery.data.origin}</Text>
             ) : null}
             {item?.url ? (
               <Link href={safeHref(String(item.url))} isExternal download>
@@ -566,6 +605,13 @@ const DatasetViewer = ({
               <Markdown inline>{dataset.description}</Markdown>
             </Box>
           ) : null}
+          <Box mb={usedInLinks.length ? 2 : 0}>
+            <InputsRow
+              label="Used in"
+              items={usedInLinks}
+              onNavigate={onClose}
+            />
+          </Box>
           {isTable ? (
             <DatasetTable
               ownerName={ownerName}

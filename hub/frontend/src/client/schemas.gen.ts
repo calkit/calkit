@@ -8912,6 +8912,13 @@ export const ProvenanceSchema = {
       type: "array",
       title: "Input To Stages",
     },
+    used_in: {
+      items: {
+        $ref: "#/components/schemas/ProvenanceUse",
+      },
+      type: "array",
+      title: "Used In",
+    },
     stage_status: {
       anyOf: [
         {
@@ -9068,6 +9075,46 @@ export const ProvenanceStepSchema = {
   title: "ProvenanceStep",
   description:
     "A path on the way back from an artifact, and the stage producing it.",
+} as const
+
+export const ProvenanceUseSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    stage: {
+      type: "string",
+      title: "Stage",
+    },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["figure", "publication", "table", "result", "dataset"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+  },
+  type: "object",
+  required: ["path", "stage"],
+  title: "ProvenanceUse",
+  description: "Something a stage makes from a path, e.g., a figure from data.",
 } as const
 
 export const PublicKeySchema = {

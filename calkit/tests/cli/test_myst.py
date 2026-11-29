@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import calkit
+import calkit.environments
 import calkit.myst
 import calkit.quarto
 
@@ -373,6 +374,10 @@ def test_build_as_stage(
     # Each build records what it ran, from where, and whether the plugin
     # was told it's building only exports
     calls: list[tuple[list[str], str, str | None]] = []
+    # Whether MyST is installed is beside the point, and CI doesn't have it
+    monkeypatch.setattr(
+        calkit.environments, "check_app_in_env", lambda *a, **k: None
+    )
     monkeypatch.setattr(
         subprocess,
         "check_call",

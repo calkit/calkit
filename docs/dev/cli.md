@@ -98,21 +98,6 @@ adapter putting an API of its own in front of each.
   distribution, installing its packages, and running latexmk, that
   `calkit latex build` hides more of it.
 
-## Following each tool's conventions
-
-Integrating a tool, Calkit follows the tool's own conventions, so someone
-who knows it feels at home: Calkit is the layer connecting tools, not an
-adapter putting an API of its own in front of each.
-
-- Commands are the tool's: a stage runs `calkit quarto render`, the
-  command Quarto chose for its own API, with Calkit's work done first, and
-  passes Quarto's arguments through.
-- Files go where the tool's docs put them, e.g., Quarto's extension in
-  `_extensions/calkit/`, as Quarto extensions are.
-- LaTeX is the exception: it's complex enough, e.g., choosing a TeX
-  distribution, installing its packages, and running latexmk, that
-  `calkit latex build` hides more of it.
-
 ## Compiled commands don't change
 
 The commands a stage compiles to are written into `dvc.yaml`, which is

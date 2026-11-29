@@ -253,6 +253,7 @@ function TableModal({
               ownerName={accountName}
               projectName={projectName}
               dataset={table}
+              gitRef={gitRef}
             />
           ) : suffix === "h5" || suffix === "hdf5" ? (
             <Hdf5Browser
@@ -260,6 +261,7 @@ function TableModal({
               ownerName={accountName}
               projectName={projectName}
               path={table.path}
+              gitRef={gitRef}
             />
           ) : (
             <TableView

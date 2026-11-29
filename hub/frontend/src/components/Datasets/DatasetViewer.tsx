@@ -209,10 +209,12 @@ export function DatasetTable({
   ownerName,
   projectName,
   dataset,
+  gitRef,
 }: {
   ownerName: string
   projectName: string
   dataset: ViewedData
+  gitRef?: string
 }) {
   return (
     <TableWindow
@@ -222,12 +224,14 @@ export function DatasetTable({
         projectName,
         "dataset-csv",
         dataset.path,
+        gitRef,
       ]}
       fetchWindow={(params) =>
         ProjectsService.getProjectDatasetCsv({
           owner_name: ownerName,
           project_name: projectName,
           path: dataset.path,
+          ref: gitRef,
           ...params,
         }).then((response) => response.data)
       }
@@ -243,11 +247,13 @@ function Hdf5DatasetTable({
   projectName,
   path,
   hkey,
+  gitRef,
 }: {
   ownerName: string
   projectName: string
   path: string
   hkey: string
+  gitRef?: string
 }) {
   return (
     <TableWindow
@@ -258,6 +264,7 @@ function Hdf5DatasetTable({
         "dataset-hdf5",
         path,
         hkey,
+        gitRef,
       ]}
       fetchWindow={(params) =>
         ProjectsService.getProjectDatasetHdf5({
@@ -265,6 +272,7 @@ function Hdf5DatasetTable({
           project_name: projectName,
           path,
           key: hkey,
+          ref: gitRef,
           ...params,
         }).then((response) => response.data as TableText)
       }
@@ -285,19 +293,29 @@ export function Hdf5Browser({
   ownerName,
   projectName,
   path,
+  gitRef,
 }: {
   ownerName: string
   projectName: string
   path: string
+  gitRef?: string
 }) {
   const subtle = useColorModeValue("gray.600", "gray.400")
   const listing = useQuery({
-    queryKey: ["projects", ownerName, projectName, "dataset-hdf5", path],
+    queryKey: [
+      "projects",
+      ownerName,
+      projectName,
+      "dataset-hdf5",
+      path,
+      gitRef,
+    ],
     queryFn: () =>
       ProjectsService.getProjectDatasetHdf5({
         owner_name: ownerName,
         project_name: projectName,
         path,
+        ref: gitRef,
       }).then((response) => response.data as Hdf5Listing),
     retry: false,
     staleTime: 60_000,
@@ -351,6 +369,7 @@ export function Hdf5Browser({
                   projectName={projectName}
                   path={path}
                   hkey={k.key}
+                  gitRef={gitRef}
                 />
               </TabPanel>
             ))}
@@ -617,12 +636,14 @@ const DatasetViewer = ({
               ownerName={ownerName}
               projectName={projectName}
               dataset={dataset}
+              gitRef={gitRef}
             />
           ) : isHdf5 ? (
             <Hdf5Browser
               ownerName={ownerName}
               projectName={projectName}
               path={dataset.path}
+              gitRef={gitRef}
             />
           ) : contentsQuery.isPending ? (
             <LoadingSpinner height="200px" />

@@ -21,6 +21,8 @@ import { MdEdit } from "react-icons/md"
 import type { ContentsItem } from "../../client"
 import { ProjectsService } from "../../client"
 import useAuth from "../../hooks/useAuth"
+import { getUsedInLinks } from "../../lib/provenance"
+import InputsRow from "../Common/InputsRow"
 import type { ArtifactKind } from "../Common/ArtifactCompareModal"
 import EditFileInfo from "./EditFileInfo"
 import UploadFile from "./UploadFile"
@@ -36,20 +38,9 @@ const FIGURE_EXTS = new Set([
 ])
 const PUBLICATION_EXTS = new Set([".pdf", ".html"])
 const NOTEBOOK_EXTS = new Set([".ipynb"])
-// As the Results page detects them
-const RESULT_EXTS = new Set([
-  ".json",
-  ".csv",
-  ".tsv",
-  ".yaml",
-  ".yml",
-  ".toml",
-  ".parquet",
-  ".h5",
-  ".hdf5",
-  ".txt",
-  ".html",
-])
+// As the Results page detects them: object-like files, since data in rows
+// is a table
+const RESULT_EXTS = new Set([".json", ".yaml", ".yml", ".toml"])
 const RESULT_DIRS = new Set(["results", "result"])
 
 // Path segments that hint at figure or publication directories
@@ -355,6 +346,14 @@ function SelectedItemInfo({
           ))}
         </Text>
       ) : null}
+      <InputsRow
+        label="Used in"
+        items={getUsedInLinks(
+          provenance?.used_in,
+          `/${ownerName}/${projectName}`,
+          gitRef,
+        )}
+      />
       {onEditFile ? (
         <Button
           size="sm"

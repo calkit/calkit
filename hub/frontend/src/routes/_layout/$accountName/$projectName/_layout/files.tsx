@@ -36,6 +36,10 @@ import Tooltip from "../../../../../components/Common/Tooltip"
 import { type ContentsItem, ProjectsService } from "../../../../../client"
 import { ArtifactCompareModal } from "../../../../../components/Common/ArtifactCompareModal"
 import PageMenu from "../../../../../components/Common/PageMenu"
+import {
+  DatasetTable,
+  Hdf5Browser,
+} from "../../../../../components/Datasets/DatasetViewer"
 import FileContent from "../../../../../components/Files/FileContent"
 import FileEditorModal, {
   isEditableText,
@@ -63,6 +67,7 @@ const fileSearchSchema = z.object({
   // For a notebook: whether the source or the executed copy is shown, and
   // whether the in-browser runner is open
   nb_view: z.enum(["source", "executed"]).optional(),
+  table_view: z.enum(["table", "raw"]).optional(),
   nb_run: z.boolean().optional(),
 })
 
@@ -261,6 +266,7 @@ function Files() {
     editor_open,
     file_editor_open,
     nb_view,
+    table_view,
     nb_run,
   } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
@@ -437,6 +443,17 @@ function Files() {
     (notebooksQuery.isPending || hasExecuted)
   const setNbView = (view: "source" | "executed") =>
     navigate({ search: (prev) => ({ ...prev, nb_view: view }) })
+  // Tabular data shows as a table, paged, searched, and sorted by the
+  // server, with its raw text a toggle away for the text formats
+  const suffix = selectedPath?.toLowerCase().split(".").pop() ?? ""
+  const isHdf5 = suffix === "h5" || suffix === "hdf5"
+  const isTabular =
+    selectedItemQuery?.data?.type === "file" &&
+    (["csv", "tsv", "jsonl", "ndjson", "parquet"].includes(suffix) || isHdf5)
+  const hasRaw = isTabular && suffix !== "parquet" && !isHdf5
+  const showTable = isTabular && (table_view !== "raw" || !hasRaw)
+  const setTableView = (view: "table" | "raw") =>
+    navigate({ search: (prev) => ({ ...prev, table_view: view }) })
 
   return (
     <>
@@ -519,8 +536,44 @@ function Files() {
                   </Button>
                 </ButtonGroup>
               ) : null}
+              {isTabular && hasRaw ? (
+                <ButtonGroup size="xs" isAttached variant="outline" mb={2}>
+                  <Button
+                    onClick={() => setTableView("table")}
+                    isActive={showTable}
+                  >
+                    Table
+                  </Button>
+                  <Button
+                    onClick={() => setTableView("raw")}
+                    isActive={!showTable}
+                  >
+                    Raw
+                  </Button>
+                </ButtonGroup>
+              ) : null}
               {selectedPath !== undefined && selectedItemQuery.isPending ? (
                 <LoadingSpinner />
+              ) : showTable && selectedPath ? (
+                <Box height="calc(100vh - 200px)">
+                  {isHdf5 ? (
+                    <Hdf5Browser
+                      key={selectedPath}
+                      ownerName={accountName}
+                      projectName={projectName}
+                      path={selectedPath}
+                      gitRef={ref}
+                    />
+                  ) : (
+                    <DatasetTable
+                      key={selectedPath}
+                      ownerName={accountName}
+                      projectName={projectName}
+                      dataset={{ path: selectedPath }}
+                      gitRef={ref}
+                    />
+                  )}
+                </Box>
               ) : showExecuted ? (
                 notebooksQuery.isPending || !notebook ? (
                   <LoadingSpinner />

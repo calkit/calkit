@@ -31,18 +31,19 @@ directly.
 
 ## Commands stages run
 
-`calkit latex build` and `calkit quarto render` are what LaTeX and Quarto
-stages compile to, rather than the tools themselves run with
-`calkit xenv`, because some of Calkit's work has to happen after the stages
-before them in the same `calkit run`, and before the tool runs:
+`calkit latex build`, `calkit quarto render`, and `calkit myst build` are
+what LaTeX, Quarto, and MyST stages compile to,
+rather than the tools themselves run with `calkit xenv`,
+because some of Calkit's work has to happen after the stages before them
+in the same `calkit run`, and before the tool runs:
 
 - checking the values a document shows against the results files just
   written
 - writing values a tool can't read itself, e.g., LaTeX's
-  `_calkit/values.tex`
+  `_calkit/values.tex`, or formatting them for MyST's plugin
 - copying the files a LaTeX document includes into `_calkit/`
-- writing what Quarto's provenance views show, e.g., the files' hashes and
-  when each stage last ran
+- writing what Quarto's and MyST's provenance views show, e.g., the files'
+  hashes and when each stage last ran
 
 When the pipeline compiles is too early for those, since the stages they
 depend on haven't run yet.
@@ -57,8 +58,8 @@ That would take copying them into the Quarto project, as for LaTeX.
 
 What doesn't depend on another stage's outputs is done when the pipeline
 compiles instead, if it's cheap, since that runs before every
-`calkit status` and `calkit run`, e.g., writing `calkit.sty` or the Quarto
-extension.
+`calkit status` and `calkit run`, e.g., writing `calkit.sty`, the Quarto
+extension, or the MyST plugin.
 
 That work doesn't belong in `calkit xenv`, which runs a command in an
 environment: it would take something like a `--before` option.
@@ -69,12 +70,13 @@ first command.
 
 ## Hidden commands
 
-`calkit quarto` is hidden at the top level, since it's what stages run,
+`calkit quarto` and `calkit myst` are hidden at the top level, since
+they're what stages run,
 not something for people to use,
-so nobody comes to depend on it as an API.
+so nobody comes to depend on them as an API.
 Hidden at the top level, rather than under a hidden `calkit internal`
-group, it keeps its name without another level, and nothing else will want
-that name.
+group, they keep their names without another level, and nothing else will
+want those names.
 
 ## Following each tool's conventions
 
@@ -82,11 +84,19 @@ Integrating a tool, Calkit follows the tool's own conventions, so someone
 who knows it feels at home: Calkit is the layer connecting tools, not an
 adapter putting an API of its own in front of each.
 
-- Commands are the tool's: a stage runs `calkit quarto render`, the
-  command Quarto chose for its own API, with Calkit's work done first, and
-  passes Quarto's arguments through.
-- Files go where the tool's docs put them, e.g., Quarto's extension in
-  `_extensions/calkit/`, as Quarto extensions are.
+- Commands are the tool's: a stage runs `calkit quarto render` or
+  `calkit myst build`, the command the tool chose for its own API, with
+  Calkit's work done first, and passes the tool's arguments through.
+- Files go where the tool's docs put them: Quarto's extension in
+  `_extensions/calkit/`, as Quarto extensions are, and the MyST plugin in
+  `_plugins/calkit.mjs` beside `myst.yml`. MyST has no folder for
+  plugins, but projects keep theirs as single files in `plugins/`,
+  `_plugins/`, or `src/`, or beside `myst.yml`, and `_plugins/` keeps it
+  apart from content, as `_build/` is.
+  MyST can also load a plugin from a URL, e.g., one attached to a GitHub
+  release, but the plugin has to match what the installed Calkit records,
+  which a URL pinned to a release wouldn't after an upgrade, and building
+  would need the network.
 - LaTeX is the exception: it's complex enough, e.g., choosing a TeX
   distribution, installing its packages, and running latexmk, that
   `calkit latex build` hides more of it.

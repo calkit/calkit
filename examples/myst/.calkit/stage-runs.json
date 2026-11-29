@@ -1,0 +1,116 @@
+{
+  "fit": {
+    "start_time": "2026-11-28T17:53:37.100000",
+    "end_time": "2026-11-28T17:53:37.845000",
+    "environment": "py",
+    "git_rev": "24af1600c838f8ede5083b118c34ffa05fdfe3ac",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:233c6df5ca17c52546e72920d670719ba52e027219070cf7634f09bc76da1c3d",
+    "calkit_version": "0.53.2.dev75+g24af1600c",
+    "calkit_git_rev": "24af1600c838f8ede5083b118c34ffa05fdfe3ac",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "generate": {
+    "start_time": "2026-11-28T17:53:36.325000",
+    "end_time": "2026-11-28T17:53:37.100000",
+    "environment": "py",
+    "git_rev": "24af1600c838f8ede5083b118c34ffa05fdfe3ac",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:02a7285295f0e6a9a410518d327da9238139f30a1bf57c45d2a7986dc2e937fd",
+    "calkit_version": "0.53.2.dev75+g24af1600c",
+    "calkit_git_rev": "24af1600c838f8ede5083b118c34ffa05fdfe3ac",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "paper": {
+    "start_time": "2026-11-28T17:23:55.674000",
+    "end_time": "2026-11-28T17:23:58.540000",
+    "environment": "py",
+    "git_rev": "4634e224d5a5d1ec471cbe6665835c452ce6dbc5",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:929434d815ddb0e01f5511859941e404d821dfd4a34c2df22692b94c992b74e6",
+    "calkit_version": "0.53.2.dev68+g4634e224d",
+    "calkit_git_rev": "4634e224d5a5d1ec471cbe6665835c452ce6dbc5",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "pdf": {
+    "start_time": "2026-11-29T00:26:51.094000",
+    "end_time": "2026-11-29T00:26:53.779000",
+    "environment": "py",
+    "git_rev": "a66cd80f3048134cecbb78928111a1ca2e991d7b",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:8ac935182bf32e258638a7e8c4d26a2f6da4d6e8ac82a08b403cf3ab30289dd1",
+    "calkit_version": "0.53.2.dev87+ga66cd80f3.d20261129",
+    "calkit_git_rev": "a66cd80f3048134cecbb78928111a1ca2e991d7b",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "plot": {
+    "start_time": "2026-11-28T17:53:37.845000",
+    "end_time": "2026-11-28T17:53:39.181000",
+    "environment": "py",
+    "git_rev": "24af1600c838f8ede5083b118c34ffa05fdfe3ac",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:250da3ff08662dd7ca8d5175654fac68c120e5ee4bc835d331ffea532d3e4f51",
+    "calkit_version": "0.53.2.dev75+g24af1600c",
+    "calkit_git_rev": "24af1600c838f8ede5083b118c34ffa05fdfe3ac",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "site": {
+    "start_time": "2026-11-29T00:26:47.776000",
+    "end_time": "2026-11-29T00:26:51.094000",
+    "environment": "py",
+    "git_rev": "a66cd80f3048134cecbb78928111a1ca2e991d7b",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:4e75b15c2da6519cd36878b39175209ecdcde261a7d4f0c2ab5759ecf90cac69",
+    "calkit_version": "0.53.2.dev87+ga66cd80f3.d20261129",
+    "calkit_git_rev": "a66cd80f3048134cecbb78928111a1ca2e991d7b",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  }
+}

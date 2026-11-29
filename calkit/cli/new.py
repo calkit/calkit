@@ -4195,7 +4195,11 @@ def new_release(
                 typer.echo(f"Embedding calkit in {stored_path_posix}")
                 try:
                     calkit.kits.write_copy(
-                        path, stored_path, up_to_date=True, ck_info=ck_info
+                        path,
+                        stored_path,
+                        up_to_date=True,
+                        ck_info=ck_info,
+                        allow_uncommitted=False,
                     )
                 except ValueError as e:
                     raise_error(str(e))
@@ -4271,6 +4275,7 @@ def new_release(
                         ),
                         up_to_date=True,
                         ck_info=ck_info,
+                        allow_uncommitted=False,
                     )
                 except ValueError as e:
                     raise_error(str(e))

@@ -233,12 +233,11 @@ def test_build_read_unpack(kit_project, tmp_path):
     assert missing == ["data/raw.csv"]
     # Paths outside the project are refused
     manifest_json = kit.manifest.model_dump_json(by_alias=True).encode()
-    evil_kit = write_zip(
-        {
-            MANIFEST_NAME: (manifest_json, False),
-            PROJECT_DIR + "../evil.txt": (b"evil", False),
-        }
-    )
+    with zipfile.ZipFile(io.BytesIO(kit.kit)) as z:
+        entries = {name: (z.read(name), False) for name in z.namelist()}
+    entries[MANIFEST_NAME] = (manifest_json, False)
+    entries[PROJECT_DIR + "../evil.txt"] = (b"evil", False)
+    evil_kit = write_zip(entries)
     with open("figures/page.html", "rb") as f:
         evil = calkit.kits.embed_markup(f.read(), evil_kit, "html")
     evil_path = str(tmp_path / "evil.html")
@@ -293,6 +292,23 @@ def test_build_read_unpack(kit_project, tmp_path):
     assert not files["data/params.csv"].included
     _, manifest = calkit.kits.build("figures/fig.png", up_to_date=True)
     assert {f.path: f for f in manifest.files}["data/params.csv"].included
+    # A dependency nobody committed is left out and can't be fetched or
+    # remade, so building refuses rather than making one that won't run
+    with open("scripts/helper.py", "w") as f:
+        f.write("print('hi')\n")
+    lock["stages"]["make"]["deps"].append(
+        {
+            "path": "scripts/helper.py",
+            "hash": "md5",
+            "md5": "0" * 32,
+            "size": 11,
+        }
+    )
+    with open("dvc.lock", "w") as f:
+        calkit.ryaml.dump(lock, f)
+    with pytest.raises(ValueError, match="Not committed: scripts/helper.py"):
+        calkit.kits.build("figures/fig.png", up_to_date=True)
+    os.remove("scripts/helper.py")
 
 
 def test_generate_schema_json():
@@ -342,6 +358,16 @@ def test_untrusted_calkits(tmp_path):
     buf = io.BytesIO()
     Image.new("RGB", (2, 2), "red").save(buf, format="PNG")
     png = buf.getvalue()
+    # The pipeline files every calkit carries, which say the artifact is what
+    # the stage it names makes
+    control = {
+        "dvc.yaml": b"stages:\n  plot:\n    cmd: python run.py\n",
+        "dvc.lock": (
+            "schema: '2.0'\nstages:\n  plot:\n    cmd: python run.py\n"
+            "    outs:\n    - path: fig.png\n      hash: md5\n"
+            f"      md5: {hashlib.md5(png).hexdigest()}\n"
+        ).encode(),
+    }
 
     def make_manifest(files: dict[str, bytes], **kwargs) -> dict:
         manifest = calkit.kits.Manifest(
@@ -361,7 +387,7 @@ def test_untrusted_calkits(tmp_path):
                     included=True,
                     sha256=hashlib.sha256(c).hexdigest(),
                 )
-                for p, c in files.items()
+                for p, c in (control | files).items()
             ],
         )
         return manifest.model_dump(by_alias=True) | kwargs
@@ -371,6 +397,7 @@ def test_untrusted_calkits(tmp_path):
         manifest: dict | None = None,
         name: str = "fig.png",
     ) -> str:
+        files = control | files
         entries = {
             MANIFEST_NAME: (
                 json.dumps(manifest or make_manifest(files)).encode(),
@@ -446,11 +473,49 @@ def test_untrusted_calkits(tmp_path):
     good = write_png(files)
     calkit.kits.unpack(good, str(tmp_path / "good"))
     assert (tmp_path / "good/run.py").read_bytes() == b"print(1)\n"
+    # The artifact is written from outside the manifest's checks, so it can't
+    # stand in for a file the calkit carries, or one the pipeline runs, and
+    # must be what the stage it names makes
+    for artifact_path, match in [
+        ("run.py", "also one of its files"),
+        (".dvc/cache/files/md5/ab/cdef.dir", "artifact path is unsafe"),
+        ("other.png", "isn't an output of stage plot"),
+    ]:
+        bad_manifest = make_manifest(files)
+        bad_manifest["artifact"]["path"] = artifact_path
+        dest = tmp_path / "dest-artifact"
+        with pytest.raises(calkit.kits.KitError, match=match):
+            calkit.kits.unpack(write_png(files, bad_manifest), str(dest))
+        assert not dest.exists()
     # A newer format, a missing manifest, or a chunk that isn't a ZIP can't
     # be read, but a broken PNG just has no calkit
-    newer = write_png(files, make_manifest(files, kit_version=2))
-    with pytest.raises(calkit.kits.KitError, match="upgrade Calkit"):
-        calkit.kits.read(newer)
+    for version in [2, "2", 2.0]:
+        newer = write_png(files, make_manifest(files, kit_version=version))
+        with pytest.raises(calkit.kits.KitError, match="upgrade Calkit"):
+            calkit.kits.read(newer)
+    # A project file that isn't a mapping reads as nothing, so a hostile one
+    # doesn't crash what describes the calkit, but invalid YAML is refused
+    list_lock = write_zip(
+        {
+            MANIFEST_NAME: (
+                json.dumps(make_manifest(files)).encode(),
+                False,
+            ),
+            PROJECT_DIR + "dvc.lock": (b"- just\n- a\n- list\n", False),
+        }
+    )
+    assert calkit.kits.read_project_yaml(list_lock, "dvc.lock") == {}
+    bad_yaml = write_zip(
+        {
+            MANIFEST_NAME: (
+                json.dumps(make_manifest(files)).encode(),
+                False,
+            ),
+            PROJECT_DIR + "dvc.lock": (b"a: [\n", False),
+        }
+    )
+    with pytest.raises(calkit.kits.KitError, match="isn't valid YAML"):
+        calkit.kits.read_project_yaml(bad_yaml, "dvc.lock")
     not_zip = tmp_path / "not-zip.png"
     not_zip.write_bytes(calkit.kits.embed_png(png, b"not a zip"))
     with pytest.raises(calkit.kits.KitError, match="valid ZIP"):

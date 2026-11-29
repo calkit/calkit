@@ -2847,6 +2847,26 @@ def test_new_comment(tmp_dir):
 def test_new_release_kit(kit_project):
     import calkit.kits
 
+    # Uncommitted changes are refused, as 'new kit' does, since a calkit
+    # records the commit it came from
+    with open(".dvcignore", "a") as f:
+        f.write("something\n")
+    res = runner.invoke(
+        app,
+        [
+            "new",
+            "release",
+            "-n",
+            "v0",
+            "--internal",
+            "--no-push",
+            "--kit",
+            "figures/fig.svg",
+        ],
+    )
+    assert res.exit_code != 0
+    assert "Uncommitted changes" in res.stdout + res.stderr
+    subprocess.check_call(["git", "checkout", "--", ".dvcignore"])
     # A release can carry a calkit, but not of the whole project, and not
     # with --pipeline as well
     res = runner.invoke(

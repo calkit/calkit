@@ -200,10 +200,15 @@ def read_project_yaml(kit: bytes, name: str) -> dict:
             info = z.getinfo(PROJECT_DIR + name)
         except KeyError:
             return {}
-        data = read_zip_bytes(
+        text = read_zip_bytes(
             z, info, MAX_MANIFEST_SIZE, f"Calkit's {name} is too big"
-        )
-        return calkit.ryaml.load(data.decode()) or {}
+        ).decode()
+    try:
+        parsed = calkit.ryaml.load(text)
+    except Exception as e:
+        raise KitError(f"Calkit's {name} isn't valid YAML: {e}")
+    # Anything else, e.g., a list, is no stages, not something to crash on
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def read_manifest(kit: bytes) -> Manifest:
@@ -229,6 +234,15 @@ def read_manifest(kit: bytes) -> Manifest:
         if isinstance(manifest_json, dict)
         else None
     )
+    # Coerce like the manifest does, so a version written as a string or a
+    # float can't slip past the check
+    if isinstance(version, str):
+        try:
+            version = int(float(version))
+        except ValueError:
+            version = None
+    elif isinstance(version, float):
+        version = int(version)
     if isinstance(version, int) and version > KIT_VERSION:
         raise KitError(
             f"Calkit is format version {version}, newer than this Calkit "
@@ -745,6 +759,24 @@ def build(
         {Path(p).as_posix() for p in paths if is_kept(Path(p).as_posix())}
         | set(overrides)
     )
+
+    def covers(p: str, candidates: list[str]) -> bool:
+        return any(
+            p == q or p.startswith(q.rstrip("/") + "/") for q in candidates
+        )
+
+    # A dependency no kept stage makes that isn't in the project's tracked
+    # files, e.g., a new script nobody committed, is left out and can't be
+    # fetched or remade, so the calkit would fail to run
+    missing = sorted(
+        p
+        for p in dep_paths
+        if not p.startswith(("/", "../"))
+        and not covers(p, output_paths)
+        and not covers(p, [*paths, path])
+    )
+    if missing:
+        raise ValueError("Not committed: " + ", ".join(missing))
     # Work out where each file is kept
     repo = calkit.git.get_repo()
     git_paths = (
@@ -1041,7 +1073,9 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
     written: every file must be one its manifest lists as included, with
     the same SHA-256, at a path that stays in the project and out of its
     Git and DVC internals, and it must not unpack to more than
-    ``MAX_UNPACKED_SIZE``. The source project's remotes are added as Git
+    ``MAX_UNPACKED_SIZE``. The artifact, which is written from outside the
+    manifest's checks, must be something the stage it names makes, and not
+    a file the calkit carries. The source project's remotes are added as Git
     remotes prefixed with ``upstream``, so its history can be fetched.
     """
     import configparser
@@ -1056,9 +1090,36 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
     ):
         raise ValueError(f"{dest_dir} already exists and isn't empty")
     manifest = kit.manifest
-    if not is_safe_path(manifest.artifact.path):
+    artifact_path = manifest.artifact.path
+    if not is_safe_path(artifact_path) or artifact_path.lower().startswith(
+        ".dvc/"
+    ):
+        raise KitError(f"Calkit's artifact path is unsafe: {artifact_path}")
+    # The artifact isn't checked like the rest, so it must not stand in for
+    # a file the calkit carries, or one the pipeline runs, e.g., a script
+    # listed as a dependency
+    if artifact_path in {f.path for f in manifest.files}:
         raise KitError(
-            f"Calkit's artifact path is unsafe: {manifest.artifact.path}"
+            f"Calkit's artifact {artifact_path} is also one of its files"
+        )
+    outs = [
+        out_path
+        for name, io_ in get_stage_io(
+            read_project_yaml(kit.kit, "dvc.lock"),
+            read_project_yaml(kit.kit, "dvc.yaml"),
+        ).items()
+        if name == manifest.artifact.stage
+        or name.split("@")[0] == manifest.artifact.stage
+        for out_path, _ in io_["outs"]
+    ]
+    if not any(
+        artifact_path == out_path
+        or artifact_path.startswith(out_path.rstrip("/") + "/")
+        for out_path in outs
+    ):
+        raise KitError(
+            f"Calkit's artifact {artifact_path} isn't an output of stage "
+            f"{manifest.artifact.stage}"
         )
     for name, url in manifest.source.git_remotes.items():
         if not re.fullmatch(r"[A-Za-z0-9._-]+", name):

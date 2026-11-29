@@ -260,3 +260,71 @@ def test_describe_storage():
         assert "also read from" not in result.output
         assert "hub storage used: 1.50 GB" in result.output
         assert "account hub storage used" not in result.output
+
+
+def test_describe_project(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("raw.txt", "w") as f:
+        f.write("3\n")
+    ck_info = calkit.load_calkit_info()
+    ck_info |= {
+        "title": "Rectifier study",
+        "pipeline": {
+            "stages": {
+                "count": {
+                    "kind": "shell-command",
+                    "environment": "_system",
+                    "command": 'echo "{\\"n\\": $(cat raw.txt)}" > n.json',
+                    "inputs": ["raw.txt"],
+                    "outputs": [{"path": "n.json", "storage": "git"}],
+                },
+                "plot": {
+                    "kind": "shell-command",
+                    "environment": "_system",
+                    "command": "cp n.json fig.png",
+                    "inputs": ["n.json"],
+                    "outputs": [{"path": "fig.png", "storage": "git"}],
+                },
+            }
+        },
+        "questions": [
+            {
+                "question": "How many use the rectifier?",
+                "answer": "{n} of them.",
+                "evidence": [
+                    {"kind": "value", "path": "n.json", "key": "n"},
+                    {"kind": "figure", "path": "fig.png"},
+                ],
+            }
+        ],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+
+    def describe(*args: str) -> str:
+        return subprocess.run(
+            ["calkit", "describe", "project", *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    # Current: the answer rendered, with what backs it
+    out = describe()
+    assert "# Rectifier study" in out
+    assert "1. [ok] How many use the rectifier?" in out
+    assert "3 of them." in out
+    assert "n.json:n (count)" in out
+    assert "Figures: fig.png (plot)" in out
+    assert "Out of date" not in out
+    # An input changed: the stage that reads it and what's downstream
+    with open("raw.txt", "w") as f:
+        f.write("4\n")
+    out = describe()
+    assert "1. [stale]" in out
+    assert "- count: modified raw.txt" in out
+    assert "so also out of date: plot" in out
+    desc = json.loads(describe("--json"))
+    assert desc["out_of_date"]["count"]["modified_inputs"] == ["raw.txt"]
+    assert desc["questions"][0]["answer"] == "3 of them."

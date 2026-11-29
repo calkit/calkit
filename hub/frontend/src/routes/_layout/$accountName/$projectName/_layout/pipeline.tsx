@@ -217,7 +217,9 @@ function makeRenderer(
     }
 
     return (
-      <code>
+      // As wide as its longest line, so a highlight reaches past the fold
+      // when scrolled sideways
+      <code style={{ display: "inline-block", minWidth: "100%" }}>
         {rows.map((row, i) => {
           const highlighted =
             highlightRange != null &&
@@ -328,13 +330,18 @@ function LinkedYaml({
     [paths, filesTo, envRefs, envNames, envTo, highlightRange, linkTo],
   )
 
+  // Up or down to the stage only: scrolling it into view moved the code
+  // sideways too, cutting off the start of every line
   useEffect(() => {
-    if (highlightRange && firstHighlightRef.current) {
-      firstHighlightRef.current.scrollIntoView({
-        block: "center",
-        behavior: "smooth",
-      })
-    }
+    const line = firstHighlightRef.current
+    // The highlighter's own pre is what scrolls
+    const box = line?.closest("pre")
+    if (!highlightRange || !box || !line) return
+    const top =
+      line.getBoundingClientRect().top -
+      box.getBoundingClientRect().top +
+      box.scrollTop
+    box.scrollTo({ top: top - box.clientHeight / 2, behavior: "smooth" })
   }, [highlightRange])
 
   return (

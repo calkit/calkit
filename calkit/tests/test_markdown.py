@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from calkit.markdown import (
@@ -586,6 +588,21 @@ def test_markdown_pdf(tmp_path, monkeypatch):
     ]
     assert f"{parts}/questions/speed.json" in compiled.dvc_deps
     assert "calkit.yaml" not in compiled.dvc_deps
+    # An unchanged file isn't read again when the pipeline is compiled: one
+    # edited without changing its size or time keeps what was found
+    md = tmp_path / "docs/doc/main.md"
+    stat = md.stat()
+    md.write_text(text.replace("results/r.json", "results/x.json"))
+    os.utime(md, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert f"{parts}/questions/speed.json" in compiled.get_file_parts(
+        info, project_dir=str(tmp_path)
+    )
+    # While one whose time changed is
+    os.utime(md, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+    assert f"{parts}/questions/speed.json" not in compiled.get_file_parts(
+        info, project_dir=str(tmp_path)
+    )
+    md.write_text(text)
     assert compiled.dvc_cmd.startswith(
         "calkit latex from-markdown docs/doc/main.md -o docs/doc/main.pdf"
         " -e tex --no-check --template docs/doc/template.tex"

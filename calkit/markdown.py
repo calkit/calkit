@@ -2665,29 +2665,81 @@ def get_question_url(
     return f"{project_url}/questions/{first}" if first else None
 
 
+#: What each Markdown file shows, by its path, with its size and time and
+#: the results it was read against, so compiling the pipeline, which happens
+#: on every 'calkit status', doesn't read a file that hasn't changed
+SHOWN_VALUES_FPATH = os.path.join(".calkit", "local", "markdown-values.json")
+
+
+def get_shown_values(
+    fpath: str,
+    markdown_path: str,
+    ck_info: dict,
+    project_dir: str | None = None,
+) -> list[tuple[str, str | None]]:
+    """Return each value the Markdown file at *fpath* shows, as the file
+    it's from and, for one quoted from a reference, its citation key.
+
+    Read again only when the file's size or time changes, or the results
+    its compact markers name do.
+    """
+    import json
+
+    cache_fpath = os.path.join(project_dir or ".", SHOWN_VALUES_FPATH)
+    results = results_by_name(ck_info)
+    try:
+        stat = os.stat(fpath)
+        signature = [stat.st_size, stat.st_mtime_ns, results]
+    except OSError:
+        return []
+    try:
+        with open(cache_fpath, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    entry = cache.get(markdown_path) if isinstance(cache, dict) else None
+    if isinstance(entry, dict) and entry.get("signature") == signature:
+        return [(v[0], v[1]) for v in entry.get("values") or []]
+    try:
+        with open(fpath, encoding="utf-8") as f:
+            text = f.read()
+        text, _ = heal_markers(text)
+        found = extract_values(text, markdown_path, results=results)
+    except Exception:
+        # The build says what's wrong
+        found = []
+    values = [(v.path, v.ref[0] if v.ref is not None else None) for v in found]
+    if not isinstance(cache, dict):
+        cache = {}
+    cache[markdown_path] = {"signature": signature, "values": values}
+    try:
+        os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
+        with open(cache_fpath, "w", encoding="utf-8") as f:
+            json.dump(cache, f, sort_keys=True)
+    except OSError:
+        pass
+    return values
+
+
 def get_pdf_file_parts(
-    text: str, markdown_path: str, ck_info: dict
+    fpath: str,
+    markdown_path: str,
+    ck_info: dict,
+    project_dir: str | None = None,
 ) -> list[str]:
-    """The parts of ``calkit.yaml`` building a Markdown file into a PDF
-    reads: whose project it is, for its URL, the questions citing the files
-    its values show, which they link to, and the values it quotes from
-    references."""
+    """The parts of ``calkit.yaml`` building the Markdown file at *fpath*
+    into a PDF reads: whose project it is, for its URL, the questions citing
+    the files its values show, which they link to, and the values it quotes
+    from references."""
     import calkit.file_parts as file_parts
     from calkit.references.values import get_values_by_key, get_values_path
 
-    try:
-        text, _ = heal_markers(text)
-        values = extract_values(
-            text, markdown_path, results=results_by_name(ck_info)
-        )
-    except Exception:
-        # The build says what's wrong
-        values = []
+    values = get_shown_values(fpath, markdown_path, ck_info, project_dir)
     source = file_parts.CALKIT_YAML
     parts = [
         file_parts.get_path(source, key) for key in ("owner", "name", "hub")
     ]
-    shown = {v.path for v in values}
+    shown = {path for path, _ in values}
     for n, q in enumerate(ck_info.get("questions") or [], start=1):
         evidence = q.get("evidence") if isinstance(q, dict) else None
         if any(
@@ -2698,9 +2750,9 @@ def get_pdf_file_parts(
             parts.append(file_parts.get_path(source, "questions", item))
     # Only references with values have a part, and adding one adds it here
     quoted = get_values_by_key(ck_info)
-    for v in values:
-        if v.ref is not None and v.ref[0] in quoted:
-            path = get_values_path(v.ref[0])
+    for _, key in values:
+        if key is not None and key in quoted:
+            path = get_values_path(key)
             if path not in parts:
                 parts.append(path)
     return parts

@@ -4036,14 +4036,12 @@ class _MarkdownPdfStage(Stage):
     ) -> list[str]:
         import calkit.markdown
 
-        fpath = os.path.join(project_dir or ".", self.target_path)
-        try:
-            with open(fpath, encoding="utf-8") as f:
-                text = f.read()
-        except OSError:
-            text = ""
+        # Its inputs are from its wdir, as DVC takes them
+        fpath = os.path.join(
+            project_dir or ".", self.wdir or "", self.target_path
+        )
         return calkit.markdown.get_pdf_file_parts(
-            text, self.target_path, ck_info
+            fpath, self.target_path, ck_info, project_dir
         )
 
     @property

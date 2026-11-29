@@ -50,6 +50,7 @@ def test_post_project_misc(
     repo.create_remote("origin", str(origin.working_dir))
     repo.git.push("origin", repo.active_branch.name)
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
         name="p",
         id=uuid.uuid4(),
@@ -299,6 +300,7 @@ def test_post_project_import_update(
     def project(**kwargs):
         name = kwargs["project_name"]
         return SimpleNamespace(
+            path=None,
             owner_account_name="o",
             name=name,
             id=uuid.uuid4(),

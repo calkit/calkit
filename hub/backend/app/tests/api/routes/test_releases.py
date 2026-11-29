@@ -561,7 +561,10 @@ def test_post_project_release_blocks_non_reproducible(
 ) -> None:
     """A stale artifact is rejected with 409 unless acknowledged."""
     fake_project = SimpleNamespace(
-        id=uuid.uuid4(), owner_account_name="test-owner", name="test-project"
+        path=None,
+        id=uuid.uuid4(),
+        owner_account_name="test-owner",
+        name="test-project",
     )
 
     class _FakeTree:

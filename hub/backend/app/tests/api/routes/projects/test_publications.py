@@ -114,6 +114,7 @@ def test_post_project_overleaf_publication_replace_existing(
     repo, origin = _make_repo(tmp_path, files, ck_info)
     wdir = str(repo.working_dir)
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
         name="p",
         id=uuid.uuid4(),
@@ -311,6 +312,7 @@ def test_get_project_publication_components(
     }
     repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
         name="p",
         id=uuid.uuid4(),
@@ -451,6 +453,7 @@ def test_post_project_overleaf_publication_creates_tex_env(
     repo, _ = _make_repo(tmp_path, {"README.md": b"Hi\n"}, {"name": "p"})
     wdir = str(repo.working_dir)
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
         name="p",
         id=uuid.uuid4(),
@@ -541,6 +544,7 @@ def test_get_project_publications_latex_diffs(
     }
     repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
         name="p",
         id=uuid.uuid4(),
@@ -601,6 +605,7 @@ def test_post_project_latex_components(
     }
     repo, _ = _make_repo(tmp_path, files, {"name": "p"})
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
         name="p",
         id=uuid.uuid4(),

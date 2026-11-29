@@ -1629,6 +1629,7 @@ def test_expire_shared_read_clone_records_a_known_head(tmp_path) -> None:
     from app.git import expire_shared_read_clone
 
     project = SimpleNamespace(
+        path=None,
         owner_github_name="o",
         name="p",
         git_repo_url="https://github.com/o/p",

@@ -69,6 +69,7 @@ def test_dedicated_storage() -> None:
     )
 
     project = SimpleNamespace(
+        path=None,
         id="project-id",
         name="My-Project",
         owner_account_name="someone",
@@ -353,7 +354,7 @@ def test_unreachable_storage() -> None:
         id="resource-id", name=None, bucket="someone/proj", project_id="p"
     )
     project = SimpleNamespace(
-        id="p", dvc_storage=resource, dvc_storage_id="resource-id"
+        path=None, id="p", dvc_storage=resource, dvc_storage_id="resource-id"
     )
     project.storage_history = []
     session = SimpleNamespace(

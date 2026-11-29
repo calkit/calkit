@@ -116,6 +116,40 @@ A connected project pins the other at exact commits
 and imports its outputs with where they came from,
 so staleness shows across projects as it does within one.
 
+<!-- TODO: needs human review -->
+
+## Working with fragmentation
+
+People split work up to keep what they have to hold in mind small:
+a new repo for a paper,
+plots made from downloaded copies,
+a figure committed to another repo's docs by hand.
+Calkit works with that tendency rather than trying to correct it.
+Some splits land in the wrong place,
+but they felt right to the people who made them,
+and merging everything first is a bigger ask than anyone will take on.
+
+What Calkit does is keep the pieces tied together,
+with the channels of information between them open, unimpeded,
+and easy to understand and use:
+
+- **Connecting comes first.**
+  A project links to the pipeline, repo, or project where something was
+  made, as it is,
+  without the other side adopting Calkit.
+- **A connected result can be followed back**
+  to how and at which commit it was made,
+  what changed since,
+  whether it's out of date,
+  and how to rerun it,
+  without relearning the other project.
+- **Rerunning updates every copy,**
+  e.g., a figure in another repo's docs or on Overleaf,
+  so nobody transfers it by hand.
+- **Each project stays small.**
+  People work with only the context they need,
+  and the connections carry the rest.
+
 ## Integration by default
 
 People do the best they can with the tools they have.

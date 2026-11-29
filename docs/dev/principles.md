@@ -199,6 +199,8 @@ when a project is pushed,
 the hub reads what it declares,
 e.g., its questions, datasets, publications, and subprojects,
 so they can be searched across projects.
+Only what's declared is indexed,
+not files found by looking, e.g., an image that looks like a figure.
 Nobody edits the index directly,
 and it never holds the only copy.
 

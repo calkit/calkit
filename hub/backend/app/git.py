@@ -949,7 +949,10 @@ def seed_shared_read_clone(project: Project, repo: git.Repo) -> None:
 
 
 def push_and_expire(
-    project: Project, repo: git.Repo, branch: str | None = None
+    project: Project,
+    repo: git.Repo,
+    branch: str | None = None,
+    in_folder: bool = False,
 ) -> None:
     """Push to origin, and make the next read see what was pushed.
 
@@ -958,8 +961,11 @@ def push_and_expire(
     Pushing without this leaves reads serving the project as it was for up
     to ``REMOTE_HEAD_TTL``, so a stage saved through the app reads back as
     though it was never saved.
+
+    ``in_folder`` says the caller only wrote inside the project's folder,
+    so a project in a repo subfolder can be pushed too.
     """
-    if project.path:
+    if project.path and not in_folder:
         # Writes aren't scoped to the project's folder yet, so whatever was
         # just committed may have landed at the repo root. Drop it.
         try:

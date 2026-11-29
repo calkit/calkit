@@ -38,7 +38,7 @@ from app.tests import authentication_token_from_email, create_random_user
 
 
 def test_get_project_contents_forwards_ref(client: TestClient) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace()
     with (
         patch(
@@ -105,7 +105,7 @@ def test_get_project_contents_forwards_ref(client: TestClient) -> None:
 def test_get_project_content_paths_merges_git_and_dvc(
     client: TestClient,
 ) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace(
         git=SimpleNamespace(
             ls_files=lambda: (
@@ -148,7 +148,7 @@ def test_get_project_content_paths_merges_git_and_dvc(
 
 
 def test_get_project_file_history_endpoint(client: TestClient) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace()
     fake_history = [
         {
@@ -367,6 +367,7 @@ def _make_fake_blob(path: str) -> SimpleNamespace:
 
 def test_get_project_figures_paginates(client: TestClient) -> None:
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
         name="test-project",
@@ -450,6 +451,7 @@ def test_get_project_figures_search_content_and_single(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
         name="test-project",
@@ -553,6 +555,7 @@ def test_get_project_figures_autodetects_deeply_nested(
 ) -> None:
     """Figures inside a 'figures' dir at any depth must be auto-detected."""
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
         name="test-project",
@@ -648,6 +651,7 @@ def test_get_project_figures_autodetects_dvc_stored(
 ) -> None:
     """Figures stored with DVC (in dvc_lock_outs) must be auto-detected."""
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
         name="test-project",
@@ -732,6 +736,7 @@ def test_get_project_figures_dvc_no_duplicates_with_git(
 ) -> None:
     """A figure tracked in both git tree and DVC lock outs must appear once."""
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
         name="test-project",
@@ -805,6 +810,7 @@ def test_get_project_figures_autodetects_dvc_pointer_files(
     checked and added as a figure if it passes the extension/directory filter.
     """
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
         name="test-project",
@@ -895,6 +901,7 @@ def test_get_project_figures_dvc_pointer_no_duplicates_with_dvc_lock(
     corresponding .dvc blob in the git tree must not produce a duplicate.
     """
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
         name="test-project",
@@ -966,7 +973,7 @@ def test_get_project_pipeline_reads_at_ref(client: TestClient) -> None:
     the working tree would silently return the default branch's pipeline.
     The endpoint must therefore read through get_repo_tree_for_ref.
     """
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace()
 
     files = {
@@ -1011,7 +1018,7 @@ def test_get_project_pipeline_reads_at_ref(client: TestClient) -> None:
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
     # ...and to get_repo_tree_for_ref so files are read at that snapshot
     # rather than from the live working-tree checkout
-    mock_get_tree.assert_called_once_with(fake_repo, "some-branch")
+    mock_get_tree.assert_called_once_with(fake_repo, "some-branch", path=None)
     # ...and to the Calkit metadata read for the same reason
     assert mock_get_ck_info.call_args.kwargs["ref"] == "some-branch"
 
@@ -1019,7 +1026,7 @@ def test_get_project_pipeline_reads_at_ref(client: TestClient) -> None:
 def test_get_project_pipeline_reports_invalid_pipeline(
     client: TestClient,
 ) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace()
     # Two stages writing overlapping outputs: valid YAML, but DVC rejects it
     # when it builds the graph. That's the user's pipeline to fix, so the
@@ -1084,6 +1091,7 @@ def _get_declared_at_ref(
 ):
     """GET an artifact listing at a ref with ``declared`` in calkit.yaml."""
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
         name="p",
         owner_github_name="o",
@@ -1178,9 +1186,9 @@ def _ref_aware_endpoint_reads_declared_at_ref(
     # the working tree
     assert mock_ck_for_ref.call_args.kwargs["ref"] == "some-branch"
     pipeline_args = mock_pipeline_for_ref.call_args
-    assert (pipeline_args.args + tuple(pipeline_args.kwargs.values()))[
-        -1
-    ] == "some-branch"
+    assert pipeline_args.kwargs.get("ref", pipeline_args.args[1]) == (
+        "some-branch"
+    )
 
 
 def test_get_project_publications_reads_declared_at_ref(
@@ -1391,6 +1399,7 @@ def test_get_project_results_autodetects_and_reads_ref(
     """Results under a results-style dir are auto-detected, and declared
     results plus the tree are read at the requested ref."""
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000002",
         owner_account_name="test-owner",
         name="test-project",
@@ -3680,7 +3689,7 @@ def test_normalize_artifact_file_path_rejects_out_of_repo_paths() -> None:
 
 
 def test_get_project_apps(client: TestClient) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     ck_info = {
         "apps": {
             "naca0012": {
@@ -3757,7 +3766,7 @@ def test_get_project_apps(client: TestClient) -> None:
 
 
 def test_get_project_apps_skips_unusable_paths(client: TestClient) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     ck_info = {
         "apps": {
             # The declared path becomes a serving root that file reads join
@@ -3894,6 +3903,7 @@ def test_get_project_notebooks_finds_marimo_notebook(
         patch(
             "app.api.routes.projects.core.app.projects.get_project",
             return_value=SimpleNamespace(
+                path=None,
                 owner_account_name="test-owner",
                 name="test-project",
                 is_public=True,
@@ -3950,6 +3960,7 @@ def test_get_project_notebooks_respects_ref(
             patch(
                 "app.api.routes.projects.core.app.projects.get_project",
                 return_value=SimpleNamespace(
+                    path=None,
                     owner_account_name="test-owner",
                     name="test-project",
                     is_public=True,
@@ -3979,6 +3990,7 @@ def test_get_project_tables_declares_detects_and_resolves(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000003",
         owner_account_name="test-owner",
         name="test-project",
@@ -4816,7 +4828,10 @@ def test_tables_listing_skips_evidence_at_another_ref() -> None:
     ):
         tables = _build_tables(
             project=SimpleNamespace(
-                owner_account_name="someone", name="proj", file_locks=[]
+                path=None,
+                owner_account_name="someone",
+                name="proj",
+                file_locks=[],
             ),
             repo=SimpleNamespace(),
             ref=None,
@@ -4940,6 +4955,7 @@ def test_figures_listing_skips_map_paths_copies(tmp_path) -> None:
     ):
         ctx = _discover_figures(
             project=SimpleNamespace(
+                path=None,
                 owner_account_name="o",
                 name="p",
                 owner_github_name="o",
@@ -5005,6 +5021,7 @@ def test_figures_listing_includes_images_with_origins(tmp_path) -> None:
     ):
         ctx = _discover_figures(
             project=SimpleNamespace(
+                path=None,
                 owner_account_name="o",
                 name="p",
                 owner_github_name="o",
@@ -5045,7 +5062,7 @@ def test_tables_listing_skips_map_paths_copies(tmp_path) -> None:
     ):
         tables = _build_tables(
             project=SimpleNamespace(
-                owner_account_name="o", name="p", file_locks=[]
+                path=None, owner_account_name="o", name="p", file_locks=[]
             ),
             repo=repo,
             ref=None,
@@ -5511,7 +5528,7 @@ def test_post_project_in_repo_subfolder(
     # A folder has to be in the repo, and a project in a subfolder can't be
     # scaffolded into a new repo
     for name, path, exists, detail in [
-        ("up", "../elsewhere", True, "isn't a folder"),
+        ("upward", "../elsewhere", True, "isn't a folder"),
         ("abs", "/paper", True, "relative"),
         ("new", "fresh", False, "existing repo"),
     ]:
@@ -5519,7 +5536,8 @@ def test_post_project_in_repo_subfolder(
         assert resp.status_code == 400, resp.text
         assert detail in resp.json()["detail"]
     # The paper was added before the root that lists it, and is linked once
-    # the root is; the example is a neighbor in the same repo, not a part
+    # another folder's project reads the root's calkit.yaml; the example is a
+    # neighbor in the same repo, not a part
     db.expire_all()
     projects = {
         p.name: p
@@ -5530,13 +5548,6 @@ def test_post_project_in_repo_subfolder(
         ).all()
     }
     assert set(projects) == {"root", "paper", "demo"}
-    assert projects["paper"].superproject_id is None
-    projects_module.link_subprojects(
-        session=db,
-        project=projects["root"],
-        ck_info={"subprojects": [{"path": "paper"}]},
-    )
-    db.refresh(projects["paper"])
     assert projects["paper"].superproject_id == projects["root"].id
     assert projects["demo"].superproject_id is None
     # Added after its superproject, a subproject is linked right away
@@ -5945,7 +5956,7 @@ def test_get_project_environments_stays_inside_repo(
         "climb": {"kind": "uv", "path": "../secret.txt"},
     }
     fake_project = SimpleNamespace(
-        owner_account_name="o", name="p", file_locks=[]
+        path=None, owner_account_name="o", name="p", file_locks=[]
     )
     fake_repo = SimpleNamespace(working_dir=str(repo_dir))
     with (
@@ -6389,6 +6400,69 @@ def test_get_user_overleaf_sync_scans_lazily(
     assert resp.json()["projects_scanned"] == 1
 
 
+def test_patch_project_commits_title_and_description(
+    client: TestClient, db: Session, tmp_path
+) -> None:
+    def load(rel: str) -> dict:
+        return ryaml.load((repo_dir / rel).read_text())
+
+    def pushed_head() -> str:
+        return remote.commit(branch).hexsha
+
+    project, headers = _make_owner_with_project(db, client)
+    base = f"/projects/{project.owner_account_name}/{project.name}"
+    repo_dir = tmp_path / uuid.uuid4().hex[:8]
+    os.makedirs(repo_dir / "sub")
+    repo = git.Repo.init(path=repo_dir)
+    _set_identity(repo)
+    ryaml.dump(
+        {"title": "Old", "description": "Keep me"}, repo_dir / "calkit.yaml"
+    )
+    ryaml.dump({"title": "Sub"}, repo_dir / "sub" / "calkit.yaml")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Initial commit"])
+    remote_dir = tmp_path / f"{uuid.uuid4().hex[:8]}-remote"
+    remote = git.Repo.init(path=remote_dir, bare=True)
+    repo.git.remote(["add", "origin", str(remote_dir)])
+    branch = repo.active_branch.name
+    repo.git.push(["-u", "origin", branch])
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        # A new title is committed to calkit.yaml and pushed, and the
+        # description, not sent, is left alone
+        resp = client.patch(base, headers=headers, json={"title": "New"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["title"] == "New"
+        assert load("calkit.yaml") == {
+            "title": "New",
+            "description": "Keep me",
+        }
+        assert repo.head.commit.message.strip() == "Update title"
+        assert pushed_head() == repo.head.commit.hexsha
+        # Sending the same values commits nothing
+        head = repo.head.commit.hexsha
+        resp = client.patch(
+            base,
+            headers=headers,
+            json={"title": "New", "description": "Keep me"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert repo.head.commit.hexsha == head
+        # An empty description removes it
+        resp = client.patch(base, headers=headers, json={"description": ""})
+        assert resp.status_code == 200, resp.text
+        assert load("calkit.yaml") == {"title": "New"}
+        assert repo.head.commit.message.strip() == "Update description"
+        # A project in a folder edits that folder's calkit.yaml, not the root's
+        project.path = "sub"
+        db.add(project)
+        db.commit()
+        resp = client.patch(base, headers=headers, json={"title": "Sub 2"})
+        assert resp.status_code == 200, resp.text
+        assert load("sub/calkit.yaml") == {"title": "Sub 2"}
+        assert load("calkit.yaml") == {"title": "New"}
+        assert pushed_head() == repo.head.commit.hexsha
+
+
 def test_project_storage_follows_project(
     client: TestClient, db: Session
 ) -> None:
@@ -6412,7 +6486,14 @@ def test_project_storage_follows_project(
         assert set_visibility.call_args.args[2] is True
         gh_patch.assert_called_once()
         # Not just a title change, or a visibility it already has
-        client.patch(base, headers=headers, json={"title": "New title"})
+        with (
+            patch("app.api.routes.projects.core.get_repo"),
+            patch(
+                "app.projects.get_ck_info_from_repo",
+                return_value={"title": "New title"},
+            ),
+        ):
+            client.patch(base, headers=headers, json={"title": "New title"})
         client.patch(base, headers=headers, json={"is_public": True})
         set_visibility.assert_called_once()
         # A bucket that can't be reached stops GitHub changing too

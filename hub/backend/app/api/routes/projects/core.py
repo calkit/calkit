@@ -1523,9 +1523,41 @@ def patch_project(
         current_user=current_user,
         min_access_level="write",
     )
-    if req.title is not None:
-        project.title = req.title
-    project.description = req.description
+    # calkit.yaml is the source of truth, so a new title or description is
+    # committed there and pushed before the database follows. Only fields
+    # sent count, so making a project public doesn't clear its description.
+    edits = {
+        key: getattr(req, key)
+        for key in ("title", "description")
+        if key in req.model_fields_set
+        and not (key == "title" and req.title is None)
+    }
+    if edits:
+        repo = get_repo(
+            project=project, user=current_user, session=session, ttl=None
+        )
+        ck_info = app.projects.get_ck_info_from_repo(
+            repo=repo, path=project.path
+        )
+        # An empty description is the same as none
+        changed = [
+            key
+            for key, value in edits.items()
+            if (ck_info.get(key) or None) != (value or None)
+        ]
+        if changed:
+            for key in changed:
+                if edits[key]:
+                    ck_info[key] = edits[key]
+                else:
+                    ck_info.pop(key, None)
+            ck_path = PurePosixPath(project.path or ".", "calkit.yaml")
+            ryaml.dump(ck_info, Path(repo.working_dir, ck_path))
+            repo.git.add(str(ck_path))
+            repo.git.commit(["-m", f"Update {' and '.join(changed)}"])
+            push_and_expire(project, repo, in_folder=True)
+        for key, value in edits.items():
+            setattr(project, key, value)
     if req.is_public is not None and req.is_public != project.is_public:
         was_public = project.is_public
         # Buckets dedicated to the project follow its visibility, and go

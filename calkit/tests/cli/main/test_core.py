@@ -4333,14 +4333,16 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
         lookups[:] = [{"git_repo_url": url}]
         assert cli_core._ensure_on_declared_hub()
     # The same name on another repo is another project, e.g., the one this
-    # was forked from, so the hub is left out of the push, which goes on
+    # was forked from, and stops the push
     lookups[:] = [{"git_repo_url": "https://github.com/o/other"}]
-    assert not cli_core._ensure_on_declared_hub()
-    # As is failing to create it, e.g., since the name is taken
+    with pytest.raises(typer.Exit):
+        cli_core._ensure_on_declared_hub()
+    # As does failing to create it, e.g., since the name is taken
     monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
     monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
     lookups[:] = [http_error(404)]
-    assert not cli_core._ensure_on_declared_hub()
+    with pytest.raises(typer.Exit):
+        cli_core._ensure_on_declared_hub()
     # A remote for a project whose name only starts the same isn't this
     # one's storage, so it was never on the hub, and is created
     monkeypatch.setattr(calkit.cli.update, "update_hub", connect)

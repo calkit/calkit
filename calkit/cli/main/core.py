@@ -2900,17 +2900,15 @@ def _ensure_on_declared_hub() -> bool:
                 return False
             continue
         # Found, but the same name on another repo or folder is another
-        # project, e.g., the one this was forked from, so its storage isn't
-        # pushed to, while the code still goes to Git
+        # project, e.g., the one this was forked from, and pushing as this
+        # one would mix them up, so the push stops
         if git_repo_url is not None and not hub_project_is_here(
             info, git_repo_url, project_path
         ):
-            warn(
-                f"'{project}' on {hub_url} is another project, so this one "
-                "isn't pushed there; give this one a different 'name' in "
-                "calkit.yaml"
+            raise_error(
+                f"'{project}' on {hub_url} is another project; give this "
+                "one a different 'name' in calkit.yaml"
             )
-            return False
         return True
     # Data on this project's storage on the hub means it was there before
     try:
@@ -2930,15 +2928,8 @@ def _ensure_on_declared_hub() -> bool:
         if not is_tty() or not say_yes("Recreate it? [Y/n]"):
             warn(not_recreating)
             return False
-    # Failing to, e.g., since another project has its name, leaves the hub
-    # out of this push, and says why
-    try:
-        update_hub(hub=declared)
-    except typer.Exit:
-        warn(
-            f"Not pushing to {hub_url}, since {project} couldn't be put on it"
-        )
-        return False
+    # Failing to, e.g., since another project has its name, stops the push
+    update_hub(hub=declared)
     return True
 
 

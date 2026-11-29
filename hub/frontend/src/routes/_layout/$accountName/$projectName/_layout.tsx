@@ -514,6 +514,7 @@ function ProjectLayout() {
   }
   const projectStatusModal = useDisclosure()
   const projectPublicModal = useDisclosure()
+  const subprojectsMenu = useDisclosure()
 
   return (
     <>
@@ -642,48 +643,54 @@ function ProjectLayout() {
                 {/* Subprojects, in a menu of links to their pages */}
                 {project?.subprojects?.length ? (
                   <Box mr={2} display="flex" alignItems="center">
-                    <Menu>
-                      {({ isOpen }) => (
-                        <>
-                          <MenuButton
-                            as={Badge}
-                            color="purple.400"
-                            cursor="pointer"
-                          >
-                            <Flex alignItems="center" gap={1}>
-                              {project.subprojects?.length}{" "}
-                              {project.subprojects?.length === 1
-                                ? "subproject"
-                                : "subprojects"}
-                              {isOpen ? <ChevronUpIcon /> : <ChevronDownIcon />}
-                            </Flex>
-                          </MenuButton>
-                          <Portal>
-                            <MenuList maxW="lg" zIndex="dropdown">
-                              {project.subprojects?.map((sub) => (
-                                <MenuItem
-                                  key={sub.project}
-                                  as={RouterLink}
-                                  to={`/${sub.project}`}
-                                >
-                                  <Box minW={0}>
-                                    <Text fontSize="sm">{sub.title}</Text>
-                                    {sub.description ? (
-                                      <Text
-                                        fontSize="xs"
-                                        color="gray.500"
-                                        noOfLines={2}
-                                      >
-                                        {sub.description}
-                                      </Text>
-                                    ) : null}
-                                  </Box>
-                                </MenuItem>
-                              ))}
-                            </MenuList>
-                          </Portal>
-                        </>
-                      )}
+                    <Menu
+                      isOpen={subprojectsMenu.isOpen}
+                      onOpen={subprojectsMenu.onOpen}
+                      onClose={subprojectsMenu.onClose}
+                    >
+                      <MenuButton
+                        as={Badge}
+                        color="purple.400"
+                        cursor="pointer"
+                      >
+                        <Flex alignItems="center" gap={1}>
+                          {project.subprojects.length}{" "}
+                          {project.subprojects.length === 1
+                            ? "subproject"
+                            : "subprojects"}
+                          {subprojectsMenu.isOpen ? (
+                            <ChevronUpIcon />
+                          ) : (
+                            <ChevronDownIcon />
+                          )}
+                        </Flex>
+                      </MenuButton>
+                      <Portal>
+                        <MenuList maxW="lg" zIndex="dropdown">
+                          {/* "as" before "key": after it, the router plugin's
+                              code splitting renames "as" to "project" */}
+                          {project.subprojects.map((sub) => (
+                            <MenuItem
+                              as={RouterLink}
+                              key={sub.project}
+                              to={`/${sub.project}`}
+                            >
+                              <Box minW={0}>
+                                <Text fontSize="sm">{sub.title}</Text>
+                                {sub.description ? (
+                                  <Text
+                                    fontSize="xs"
+                                    color="gray.500"
+                                    noOfLines={2}
+                                  >
+                                    {sub.description}
+                                  </Text>
+                                ) : null}
+                              </Box>
+                            </MenuItem>
+                          ))}
+                        </MenuList>
+                      </Portal>
                     </Menu>
                   </Box>
                 ) : null}

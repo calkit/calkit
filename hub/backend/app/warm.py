@@ -210,11 +210,11 @@ def _steps() -> list[
         )
 
     def index(project: Project, user: User | None, session: Session) -> None:
-        # The one step that writes rather than warms a cache: the search
-        # index, which lets one query find an artifact across every project,
-        # and subproject links. It runs here so no page load pays for it.
-        # Everything a project's own pages show is read from calkit.yaml, so
-        # this lagging costs nothing but a stale search result or link.
+        # One of the steps that write rather than warm a cache. It is what
+        # lets one query find an artifact across every project, and it runs
+        # here so no page load pays for it. Everything a project's own pages
+        # show is read from calkit.yaml, so this lagging costs nothing but a
+        # stale search result.
         import app.index
         import app.projects
         from app.git import get_repo
@@ -228,16 +228,40 @@ def _steps() -> list[
             ttl=routes.DEFAULT_REPO_TTL,
             read_only=True,
         )
-        ck_info = app.projects.get_ck_info_from_repo(
-            repo, read_only=True, path=project.path
-        )
         app.index.index_project(
-            session=session, project=project, ck_info=ck_info
+            session=session,
+            project=project,
+            ck_info=app.projects.get_ck_info_from_repo(
+                repo, read_only=True, path=project.path
+            ),
         )
-        # A push can add or drop subprojects, so the links are kept here too
-        app.projects.link_subprojects(
-            session=session, project=project, ck_info=ck_info
+
+    def repo_projects(
+        project: Project, user: User | None, session: Session
+    ) -> None:
+        # The repo is the source of truth for which projects it holds and
+        # what they're called, so the hub's rows are refreshed on each push
+        import app.projects
+        import app.tasks
+        from app.git import get_repo
+
+        repo = get_repo(
+            project=project,
+            user=user,
+            session=session,
+            ttl=routes.DEFAULT_REPO_TTL,
+            read_only=True,
         )
+        result = app.projects.sync_repo_projects(
+            session=session, project=project, repo=repo
+        )
+        owner = project.owner_account_name
+        for name in result.added:
+            app.tasks.enqueue_warm(owner, name)
+        if result.lead_name is not None:
+            # Only the lead adds projects, and a push from the CLI only
+            # warms the project it was made from
+            app.tasks.enqueue_warm(owner, result.lead_name)
 
     def datasets(
         project: Project, user: User | None, session: Session
@@ -270,4 +294,5 @@ def _steps() -> list[
         ("questions", questions),
         ("index", index),
         ("datasets", datasets),
+        ("repo-projects", repo_projects),
     ]

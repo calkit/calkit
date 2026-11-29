@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import posixpath
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -669,6 +670,157 @@ def link_subprojects(
         changed = True
     if changed:
         session.commit()
+
+
+class RepoSync(NamedTuple):
+    """What ``sync_repo_projects`` did for one push."""
+
+    # Names of the projects added
+    added: list[str]
+    # Why each folder that names a project wasn't added
+    skipped: list[str]
+    # The project that adds projects for this repo, when it isn't the one
+    # synced, so its warm can be queued
+    lead_name: str | None
+
+
+def sync_repo_projects(
+    session: Session, project: Project, repo: git.Repo
+) -> RepoSync:
+    """Bring the hub's projects for *project*'s repo in line with the
+    calkit.yaml files committed at the checkout's head.
+
+    The repo is the source of truth, so a push is what adds a project in a
+    subfolder or changes a title, and the hub's rows follow it. Every
+    project on the repo gets its title and description from its calkit.yaml
+    (#1540) and its subprojects linked. Only the repo's lead project, the
+    one at the root or else the shallowest folder, adds projects, so two
+    warms of the same push can't both add one. It adds one for each folder
+    whose calkit.yaml has a ``name`` and a ``hub`` that is missing or this
+    hub, owned and shown like the lead. A name its owner already uses is
+    skipped, with the reason logged and returned.
+    """
+    import calkit.config
+
+    sha = repo.head.commit.hexsha
+    tree = get_repo_tree_for_ref(repo, sha)
+    ck_infos: dict[str | None, dict] = {}
+    for fpath in repo.git.ls_tree("-r", "--name-only", sha).splitlines():
+        if posixpath.basename(fpath) != "calkit.yaml":
+            continue
+        try:
+            ck_info = _yaml_load(tree.read_text(fpath))
+        except Exception as e:
+            logger.info(f"Could not read {fpath} at {sha[:7]}: {e}")
+            continue
+        if isinstance(ck_info, dict):
+            ck_infos[posixpath.dirname(fpath) or None] = ck_info
+    repo_projects = get_repo_projects(session, project.git_repo_url)
+    # Titles and descriptions
+    for other in repo_projects:
+        ck_info = ck_infos.get(other.path) or {}
+        title = ck_info.get("title")
+        description = ck_info.get("description")
+        changed = False
+        if isinstance(title, str) and 3 <= len(title.strip()) <= 255:
+            if title.strip() != other.title:
+                other.title = title.strip()
+                changed = True
+        if isinstance(description, str):
+            description = description.strip()[:2048] or None
+            if description != other.description:
+                other.description = description
+                changed = True
+        if changed:
+            session.add(other)
+    session.commit()
+    # New projects in folders
+    lead = min(
+        repo_projects,
+        key=lambda p: (
+            p.path is not None,
+            (p.path or "").count("/"),
+            p.path or "",
+            str(p.id),
+        ),
+    )
+    added: list[str] = []
+    skipped: list[str] = []
+    if lead.id == project.id:
+        this_hub = calkit.config.normalize_hub_url(settings.frontend_host)
+        occupied = {p.path for p in repo_projects}
+        for folder, ck_info in sorted(
+            ck_infos.items(), key=lambda item: item[0] or ""
+        ):
+            if folder is None or folder in occupied:
+                continue
+            name = ck_info.get("name")
+            hub = ck_info.get("hub")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if hub is not None and (
+                not isinstance(hub, str)
+                or calkit.config.normalize_hub_url(hub) != this_hub
+            ):
+                continue
+            name = name.strip().lower()
+            if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", name):
+                skipped.append(f"{folder}: '{name}' isn't a valid name")
+                continue
+            existing = session.exec(
+                select(Project).where(
+                    Project.owner_account_id == project.owner_account_id,
+                    Project.name == name,
+                )
+            ).first()
+            if existing is not None:
+                where = (
+                    f"'{existing.path}' of {existing.git_repo_url}"
+                    if existing.path
+                    else existing.git_repo_url
+                )
+                skipped.append(
+                    f"{folder}: '{name}' is already used by {where}"
+                )
+                continue
+            title = ck_info.get("title")
+            if (
+                not isinstance(title, str)
+                or not 3 <= len(title.strip()) <= 255
+            ):
+                title = name
+            description = ck_info.get("description")
+            new_project = Project(
+                name=name,
+                title=title.strip(),
+                description=(
+                    description.strip()[:2048] or None
+                    if isinstance(description, str)
+                    else None
+                ),
+                is_public=project.is_public,
+                git_repo_url=project.git_repo_url,
+                path=folder,
+                owner_account_id=project.owner_account_id,
+            )
+            session.add(new_project)
+            session.commit()
+            session.refresh(new_project)
+            repo_projects.append(new_project)
+            added.append(name)
+        for reason in skipped:
+            logger.warning(
+                f"Not adding a project for {project.github_repo}: {reason}"
+            )
+    # Subprojects
+    for other in repo_projects:
+        if other.path in ck_infos:
+            link_subprojects(session, other, ck_infos[other.path])
+    return RepoSync(
+        added=added,
+        skipped=skipped,
+        lead_name=None if lead.id == project.id else lead.name,
+    )
 
 
 def scan_superprojects(

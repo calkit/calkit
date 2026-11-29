@@ -148,6 +148,108 @@ def test_subprojects_are_told_apart_from_repo_neighbors(db: Session) -> None:
     db.commit()
 
 
+def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
+    from app.config import settings
+
+    suffix = uuid.uuid4().hex[:8]
+    account = Account(
+        id=uuid.uuid4(), name=f"sync{suffix}", github_name=f"sync{suffix}"
+    )
+    url = f"https://github.com/sync{suffix}/repo"
+    root = Project(
+        id=uuid.uuid4(),
+        name=f"root-{suffix}",
+        title="Old title",
+        git_repo_url=url,
+        is_public=True,
+        owner_account_id=account.id,
+        owner_account=account,
+    )
+    # A name the owner already uses, for a project in another repo
+    elsewhere = Project(
+        id=uuid.uuid4(),
+        name=f"taken-{suffix}",
+        title="Elsewhere",
+        git_repo_url=f"https://github.com/sync{suffix}/other",
+        owner_account_id=account.id,
+        owner_account=account,
+    )
+    db.add(account)
+    db.add_all([root, elsewhere])
+    db.commit()
+    this_hub = settings.frontend_host.split("://", 1)[-1]
+    files = {
+        "calkit.yaml": (
+            f"name: root-{suffix}\ntitle: New title\n"
+            "description: From calkit.yaml\nsubprojects:\n  - path: paper\n"
+        ),
+        "paper/calkit.yaml": f"name: paper-{suffix}\ntitle: The paper\n",
+        # Same hub, written without a scheme
+        "examples/demo/calkit.yaml": (
+            f"name: Demo-{suffix}\nhub: {this_hub}/\n"
+        ),
+        "other-hub/calkit.yaml": (
+            f"name: other-{suffix}\nhub: https://hub.example.org\n"
+        ),
+        "no-name/calkit.yaml": "title: A folder with no project name\n",
+        "taken/calkit.yaml": f"name: taken-{suffix}\n",
+        "not-a-mapping/calkit.yaml": "- a list\n",
+    }
+    repo = git.Repo.init(tmp_path / "repo")
+    repo.git.config(["user.name", "CI Test"])
+    repo.git.config(["user.email", "ci-test@example.com"])
+    for fpath, text in files.items():
+        (tmp_path / "repo" / fpath).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "repo" / fpath).write_text(text)
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add projects"])
+    result = app.projects.sync_repo_projects(
+        session=db, project=root, repo=repo
+    )
+    assert sorted(result.added) == [f"demo-{suffix}", f"paper-{suffix}"]
+    assert len(result.skipped) == 1
+    assert "taken" in result.skipped[0] and "already used" in result.skipped[0]
+    assert result.lead_name is None
+    db.expire_all()
+    by_path = {p.path: p for p in app.projects.get_repo_projects(db, url)}
+    assert set(by_path) == {None, "paper", "examples/demo"}
+    assert by_path[None].title == "New title"
+    assert by_path[None].description == "From calkit.yaml"
+    paper = by_path["paper"]
+    assert paper.title == "The paper"
+    assert paper.is_public is True
+    assert paper.owner_account_id == account.id
+    assert paper.superproject_id == root.id
+    # Without a title of its own, a project is titled by its name
+    assert by_path["examples/demo"].title == f"demo-{suffix}"
+    assert by_path["examples/demo"].superproject_id is None
+    # Syncing again adds nothing, and only the lead adds projects
+    (tmp_path / "repo" / "later").mkdir()
+    (tmp_path / "repo" / "later" / "calkit.yaml").write_text(
+        f"name: later-{suffix}\n"
+    )
+    (tmp_path / "repo" / "paper" / "calkit.yaml").write_text(
+        f"name: paper-{suffix}\ntitle: The paper, revised\n"
+    )
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add another"])
+    result = app.projects.sync_repo_projects(
+        session=db, project=paper, repo=repo
+    )
+    assert result.added == []
+    assert result.lead_name == root.name
+    db.refresh(paper)
+    assert paper.title == "The paper, revised"
+    result = app.projects.sync_repo_projects(
+        session=db, project=root, repo=repo
+    )
+    assert result.added == [f"later-{suffix}"]
+    for project in app.projects.get_repo_projects(db, url) + [elsewhere]:
+        db.delete(project)
+    db.delete(account)
+    db.commit()
+
+
 def test_get_project_with_caps_in_account_name(db: Session) -> None:
     from app import users
     from app.models import UserCreate

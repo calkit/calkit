@@ -73,6 +73,33 @@ So:
 - **Analysis and writing are one project**,
   so a figure in a paper leads back to the code and data that made it.
 
+<!-- TODO: needs human review -->
+
+## Easy views on complete information
+
+A paper is lossy compression:
+the PDF keeps the argument and drops how each result was made.
+A compendium of everything with no structure loses nothing,
+but is hard to understand.
+The status quo is the first,
+and information is lost at each step from data to paper.
+
+Calkit keeps all of it,
+with views on top that are easy to understand,
+following Shneiderman's
+[visual information-seeking mantra](https://www.cs.umd.edu/~ben/papers/Shneiderman1996eyes.pdf):
+overview first, zoom and filter, then details on demand,
+e.g., a paper's figures,
+then the stages behind one of them,
+then the exact command, inputs, and commit.
+
+The structure for those views comes from the connections researchers
+define,
+e.g., a stage's inputs and outputs,
+or where a figure was imported from,
+so nobody, person or agent, has to take in the whole project to work on
+part of it.
+
 ## Cohesion and modularity without fragmentation
 
 Keeping parts together doesn't mean one tool or one service.

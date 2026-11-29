@@ -28,8 +28,9 @@ the site, if `myst.yml` defines one,
 or with arguments for `myst build` in `args`, e.g., `[--html]` or
 `[--pdf]`, what those build,
 with exports where `myst.yml` or a document's front matter puts them,
-or in `_build/exports`.
-They're stored with DVC, or in Git with `output_storage: git`.
+or in `_build/exports`, named for their document, as MyST names them.
+They're stored with DVC, in Git with `output_storage: git`,
+or not kept at all with `output_storage: null`.
 Listing `outputs` replaces these.
 Run it with `calkit run`, like any other stage,
 or only it, e.g., with `calkit run site`.
@@ -46,8 +47,8 @@ For LaTeX, compose a [TeX Live environment](environments.md#tex-live)
 into the one with MyST with `with`, as for
 [TeX from Python](environments.md#using-tex-from-python-eg-for-matplotlib).
 An export without an `output` is written to `_build/exports`,
-which is then the stage's output, along with the files the PDF is made
-from, e.g., the `.typ` or `.tex`.
+e.g., `_build/exports/paper_typst/paper.pdf` for `paper.md`,
+beside the `.typ` or `.tex` it's made from.
 A PDF, or another export that prints, shows values without their views,
 and a figure or table only with a line saying what's wrong, if anything,
 as Quarto's PDFs do; Markdown keeps them.
@@ -215,11 +216,12 @@ and shows `??` for its values.
 so a view can say a figure is up to date when it isn't anymore
 until the project is built again.
 MyST doesn't tell its plugins which format it's building,
-so other formats get the same collapsed sections:
-its Word and LaTeX exports leave components' sections out,
+so Calkit tells the plugin when a build makes only exports that print.
+Exports built alongside a site, or with MyST directly,
+get the same collapsed sections as the site:
+Word and LaTeX exports leave components' sections out,
 reporting each as a node they can't show,
 and include the values' views at the end, as boxes,
 with emoji, e.g., ✅, that `pdflatex` may not typeset.
-Its PDF and Typst exports haven't been checked yet.
 `myst build --strict` reports the links in the views as unresolved,
 and a link to a file at a commit that hasn't been pushed isn't made.

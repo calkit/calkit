@@ -712,7 +712,7 @@ def test_quartostage(tmp_path):
     ]
 
 
-def test_myststage(tmp_path):
+def test_myststage(tmp_path, monkeypatch):
     from calkit.models.pipeline import Pipeline
 
     # A project in a folder, showing a figure another stage makes, a
@@ -720,7 +720,7 @@ def test_myststage(tmp_path):
     # page showing nothing
     site = tmp_path / "site"
     (site / "_build").mkdir(parents=True)
-    (site / "myst.yml").write_text("version: 1\nproject: {}\n")
+    (site / "myst.yml").write_text("version: 1\nproject: {}\nsite: {}\n")
     (site / "index.md").write_text(
         ":::{ckfigure} figures/plot.svg\nThe plot.\n:::\n\n"
         ":::{ckfigure} site/_build/logo.png\n:::\n\n"
@@ -762,10 +762,10 @@ def test_myststage(tmp_path):
             ["site/_build/site"],
         ),
         (
-            {"wdir": "site", "target_path": "index.md"},
-            "calkit myst build -e py --no-check index.md -- --site --ci",
+            {"wdir": "site", "target_path": "index.md", "args": ["--md"]},
+            "calkit myst build -e py --no-check index.md -- --md",
             ["myst.yml", "index.md", "../figures/plot.svg"],
-            ["_build/site"],
+            ["_build/exports/index.md"],
         ),
     ]:
         pipeline = Pipeline.model_validate(
@@ -796,9 +796,46 @@ def test_myststage(tmp_path):
             "index.md" not in stage["target_path"]
         )
     assert (site / "_plugins" / "calkit.mjs").is_file()
-    # What it builds can be kept in Git instead
+    # What it builds can be kept in Git instead, or not at all
     s.output_storage = "git"
-    assert s.dvc_outs == [{"_build/site": {"cache": False}}]
+    assert s.dvc_outs == [{"_build/exports/index.md": {"cache": False}}]
+    assert [(o.path, o.storage) for o in s.build_outputs] == [
+        ("site/_build/exports/index.md", "git")
+    ]
+    s.output_storage = None
+    assert s.dvc_outs == []
+    # Another stage sees what a MyST stage builds as an output when
+    # compiling, before the MyST stage itself is preprocessed
+    pipeline = Pipeline.model_validate(
+        {
+            "stages": {
+                "site": {
+                    "kind": "myst",
+                    "environment": "py",
+                    "target_path": "site",
+                    "args": ["--site"],
+                },
+                "zip": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "zip -r site.zip site/_build/site",
+                    "inputs": ["site/_build/site"],
+                    "outputs": ["site.zip"],
+                },
+            }
+        }
+    )
+    seen = []
+    zip_stage = pipeline.stages["zip"]
+    original = type(zip_stage).preprocess
+
+    def record(self, project_dir, is_output, **kwargs):
+        seen.append(is_output("site/_build/site"))
+        return original(self, project_dir, is_output, **kwargs)
+
+    monkeypatch.setattr(type(zip_stage), "preprocess", record)
+    pipeline.preprocess_stages(str(tmp_path))
+    assert seen == [True]
     # Outside a MyST project it finds nothing, and MyST from this machine
     # is allowed if the stage requires it
     s = MystStage(

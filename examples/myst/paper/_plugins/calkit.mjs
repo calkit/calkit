@@ -267,7 +267,9 @@ function makeComponent(name, kind, options) {
     body: { type: "myst", doc: "The caption." },
     run(data, vfile, ctx) {
       const src = (data.arg || "").trim();
-      const relPath = path.posix.normalize(src.replace(/^\/+/, ""));
+      // Records are by what's written, the file by a POSIX path
+      const relPath = path.posix.normalize(
+        src.replace(/\\/g, "/").replace(/^\/+/, ""));
       const opts = data.options || {};
       const caption = data.body || [];
       const docPath = vfile.path ? path.resolve(vfile.path) : null;

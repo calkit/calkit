@@ -370,6 +370,7 @@ def test_build_as_stage(
         os.makedirs(folder)
     Path("site/myst.yml").write_text("version: 1\nsite: {}\n")
     Path("site/page.md").write_text("A page.\n")
+    Path("site/notes.md").write_text("---\nexports:\n  - format: md\n---\n")
     Path("other/myst.yml").write_text("version: 1\n")
     # Each build records what it ran, from where, and whether the plugin
     # was told it's building only exports
@@ -398,6 +399,8 @@ def test_build_as_stage(
             ["build", "page.md", "--typst"],
             "1",
         ),
+        # Markdown keeps the views, whether it's asked for or declared
+        (["../site/notes.md", "-e", "_system"], ["build", "notes.md"], "0"),
     ]:
         calls.clear()
         result = CliRunner().invoke(app, ["myst", "build", *args])
@@ -418,3 +421,22 @@ def test_build_as_stage(
         result = CliRunner().invoke(app, ["myst", "build", *args])
         assert result.exit_code != 0, args
         assert expected_text in result.output, (args, result.output)
+    # An environment in a container is passed whether it's exports only,
+    # since it doesn't inherit it
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {
+        "d": {"kind": "docker", "image": "x", "path": "Dockerfile"}
+    }
+    calkit.save_calkit_info(ck_info)
+    runs: list[dict] = []
+    monkeypatch.setattr(
+        calkit.cli.main.core,
+        "run_in_env",
+        lambda cmd, **kwargs: runs.append(kwargs),
+    )
+    result = CliRunner().invoke(
+        app, ["myst", "build", "../site/page.md", "-e", "d", "--", "--pdf"]
+    )
+    assert result.exit_code == 0, result.output
+    assert runs[0]["env_var"] == [f"{EXPORTS_ONLY_ENV_VAR}=1"]
+    assert runs[0]["wdir"] == "site"

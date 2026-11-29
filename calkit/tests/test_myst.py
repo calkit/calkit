@@ -250,19 +250,34 @@ def test_directives(tmp_path: Path) -> None:
     )
     site, html = "book/_build/site", "book/_build/html"
     exports, project_md = "book/_build/exports", "book/out/project.md"
+    index_pdf, paper_pdf = f"{exports}/index.pdf", "book/paper.pdf"
     for document, args, expected in [
-        (None, [], [site]),
-        (None, ["--site", "--ci"], [site]),
-        (None, ["--html"], [html]),
-        (None, ["--md"], [project_md]),
-        (None, ["--pdf"], ["book/paper.pdf", exports]),
-        (None, ["--all"], [site, project_md, "book/paper.pdf", exports]),
-        ("book/index.md", [], [exports]),
-        ("book/two.md", [], []),
-        ("book/two.md", ["--md"], [exports]),
-        ("book/index.md", ["--pdf"], [exports]),
-        ("book/three.md", ["--pdf"], ["book/paper.pdf"]),
-        ("book/three.md", ["--pdf", "--md"], ["book/paper.pdf", exports]),
+        (None, [], {site: None}),
+        (None, ["--site", "--ci"], {site: None}),
+        (None, ["--html"], {html: None}),
+        (None, ["--md"], {project_md: "md"}),
+        (None, ["--pdf"], {index_pdf: "pdf", paper_pdf: "pdf"}),
+        (
+            None,
+            ["--all"],
+            {index_pdf: "pdf", paper_pdf: "pdf", project_md: "md", site: None},
+        ),
+        ("book/index.md", [], {index_pdf: "pdf"}),
+        ("book/index.md", ["--site"], {index_pdf: "pdf"}),
+        ("book/two.md", [], {}),
+        ("book/two.md", ["--md"], {f"{exports}/two.md": "md"}),
+        ("book/two.md", ["--docx"], {f"{exports}/two.doc": "docx"}),
+        ("book/two.md", ["--tex"], {f"{exports}/two_tex/two.tex": "tex"}),
+        (
+            "book/two.md",
+            ["--typst"],
+            {f"{exports}/two_typst/two.pdf": "typst"},
+        ),
+        ("book/two.md", ["--docx", "-o", "w.docx"], {"book/w.docx": "docx"}),
+        ("book/index.md", ["--pdf"], {index_pdf: "pdf"}),
+        ("book/three.md", ["--pdf"], {paper_pdf: "pdf"}),
+        # Only declared exports, if any are in the formats given
+        ("book/three.md", ["--pdf", "--md"], {paper_pdf: "pdf"}),
     ]:
         assert (
             calkit.myst.get_build_outputs(
@@ -270,8 +285,75 @@ def test_directives(tmp_path: Path) -> None:
             )
             == expected
         ), (document, args)
-    (tmp_path / "book" / "myst.yml").write_text("version: 1\n")
-    assert calkit.myst.get_build_outputs("book", None, [], str(tmp_path)) == []
+    # Without a site in myst.yml, none's built, and an export's format is
+    # what it says, or what its output's extension or template is
+    more = tmp_path / "more"
+    more.mkdir()
+    (more / "myst.yml").write_text("version: 1\n")
+    (more / "a.md").write_text("---\nexports:\n  - output: a.docx\n---\n")
+    (more / "b.md").write_text(
+        "---\nexports:\n  - format: typst\n    output: b.pdf\n---\n"
+    )
+    (more / "c.md").write_text("---\nexports: [docx]\n---\n")
+    (more / "d.md").write_text(
+        "---\nexports:\n  - format: pdf\n    template: x-typst\n---\n"
+    )
+    (more / "01_My Paper.md").write_text("# Hi\n")
+    (more / "nb.ipynb").write_text(
+        json.dumps(
+            {
+                "cells": [
+                    {
+                        "cell_type": "markdown",
+                        "source": [
+                            "---\n",
+                            "exports:\n",
+                            "  - output: nb.md\n",
+                        ]
+                        + ["---\n"],
+                    }
+                ]
+            }
+        )
+    )
+    for document, args, expected in [
+        (None, [], {}),
+        (None, ["--site"], {}),
+        ("more/a.md", ["--docx"], {"more/a.docx": "docx"}),
+        ("more/b.md", ["--pdf"], {"more/b.pdf": "typst"}),
+        ("more/c.md", ["--docx"], {"more/_build/exports/c.doc": "docx"}),
+        (
+            "more/d.md",
+            ["--typst"],
+            {"more/_build/exports/d_typst/d.pdf": "typst"},
+        ),
+        (
+            "more/01_My Paper.md",
+            ["--md"],
+            {"more/_build/exports/my-paper.md": "md"},
+        ),
+        ("more/nb.ipynb", ["--md"], {"more/nb.md": "md"}),
+    ]:
+        assert (
+            calkit.myst.get_build_outputs(
+                "more", document, args, wdir=str(tmp_path)
+            )
+            == expected
+        ), (document, args)
+    # Named as MyST names them by default
+    for path, slug in [
+        ("index.md", "index"),
+        ("01_My Paper.md", "my-paper"),
+        ("2024-report.md", "2024-report"),
+        ("A & B.ipynb", "a-and-b"),
+        ("sub\\Page.md", "page"),
+    ]:
+        assert calkit.myst.get_slug(path) == slug, path
+    # Nor does an invalid myst.yml stop anything, e.g., while it's edited
+    (more / "myst.yml").write_text("title: [unclosed\n")
+    assert "more/a.md" in calkit.myst.find_documents("more", str(tmp_path))
+    assert calkit.myst.get_plugin_problem("more", str(tmp_path)) is not None
+    assert calkit.myst.get_build_outputs("more", None, [], str(tmp_path)) == {}
     # A target is a project's folder, its myst.yml, or a document in it,
     # whose project is the nearest folder above with a myst.yml
     (tmp_path / "elsewhere").mkdir()
@@ -327,6 +409,17 @@ def test_directives(tmp_path: Path) -> None:
     ]:
         assert calkit.myst.get_build_stage(target, ck_info, root) == expected
     del stages["site-myst"], stages["page"]
+    # Or one naming the project's folder from anywhere else
+    other = stages.pop("other")
+    stages["from-root"] = {
+        "kind": "command",
+        "command": "calkit myst build -e _system elsewhere -- --md",
+    }
+    assert calkit.myst.get_build_stage("elsewhere", ck_info, root) == (
+        "from-root"
+    )
+    del stages["from-root"]
+    stages["other"] = other
     # What it shows has to be among its inputs, or in one, unless it makes
     # it, for it to rebuild when that changes
     paths = ["figures/plot.svg", "data/a.csv", "site/_build/x.png", "b.csv"]

@@ -2190,7 +2190,7 @@ class MystStage(Stage):
     output_storage: Literal["git", "dvc"] | None = Field(
         default="dvc",
         description="Where to store what it builds, unless outputs lists "
-        "what it builds.",
+        "what it builds, or nowhere, as no output, if null.",
     )
 
     # The documents, their myst.yml, and the files they show or include,
@@ -2198,6 +2198,10 @@ class MystStage(Stage):
     # by preprocess
     _document_paths: list[str] = PrivateAttr(default_factory=list)
     _built_paths: list[str] = PrivateAttr(default_factory=list)
+    # The project's documents, found with what it builds, and the project
+    # both were just worked out for, which preprocessing then uses once
+    _documents: list[str] | None = PrivateAttr(default=None)
+    _built_for: str | None = PrivateAttr(default=None)
 
     @property
     def project_target_path(self) -> str:
@@ -2221,6 +2225,44 @@ class MystStage(Stage):
         return calkit.environments.is_app_required(
             "myst", {}, stage={"requirements": requirements}
         )
+
+    def set_built_paths(self, project_dir: str | None) -> None:
+        """Set what it builds, from its arguments and its project's
+        ``myst.yml`` and documents, unless ``outputs`` lists it, so other
+        stages see these as outputs before preprocessing.
+        """
+        import calkit.myst
+
+        self._built_for = os.path.abspath(project_dir or ".")
+        self._documents = None
+        self._built_paths = []
+        myst_dir, document = calkit.myst.get_target_paths(
+            self.project_target_path, wdir=project_dir
+        )
+        if myst_dir is None:
+            return
+        if document is None:
+            self._documents = calkit.myst.find_documents(
+                myst_dir, wdir=project_dir
+            )
+        if not self.outputs:
+            self._built_paths = list(
+                calkit.myst.get_build_outputs(
+                    myst_dir,
+                    document,
+                    self.args,
+                    wdir=project_dir,
+                    documents=self._documents,
+                )
+            )
+
+    @property
+    def build_outputs(self) -> list[PathOutput]:
+        """What it builds, so its storage can be respected."""
+        return [
+            PathOutput(path=p, storage=self.output_storage)
+            for p in self._built_paths
+        ]
 
     def preprocess(
         self,
@@ -2251,16 +2293,15 @@ class MystStage(Stage):
             )
 
         self._document_paths = []
-        self._built_paths = []
+        # Unless the pipeline just did, before collecting outputs
+        if self._built_for != os.path.abspath(project_dir or "."):
+            self.set_built_paths(project_dir)
+        self._built_for = None
         myst_dir, document = calkit.myst.get_target_paths(
             self.project_target_path, wdir=project_dir
         )
         if myst_dir is None:
             return
-        if not self.outputs:
-            self._built_paths = calkit.myst.get_build_outputs(
-                myst_dir, document, self.args, wdir=project_dir
-            )
         config_path = posixpath.normpath(posixpath.join(myst_dir, "myst.yml"))
         # Except what it makes itself, e.g., its build folder
         own_paths = [
@@ -2271,9 +2312,7 @@ class MystStage(Stage):
         shows = False
         try:
             documents = (
-                [document]
-                if document is not None
-                else calkit.myst.find_documents(myst_dir, wdir=project_dir)
+                [document] if document is not None else self._documents or []
             )
             results = None
             for document in documents:
@@ -2332,11 +2371,13 @@ class MystStage(Stage):
 
     @property
     def dvc_outs(self) -> list[str | dict]:
+        # Not an output at all without storage, as for a marimo app
         built: list[str | dict] = [
             self.path_from_wdir(p)
             if self.output_storage == "dvc"
             else {self.path_from_wdir(p): {"cache": False}}
             for p in self._built_paths
+            if self.output_storage is not None
         ]
         return built + super().dvc_outs
 
@@ -4409,6 +4450,9 @@ class Pipeline(Model):
         outputs: set[str] = set()
         patterns: list[re.Pattern[str]] = []
         for stage in self.stages.values():
+            # What a MyST stage builds is worked out from its project
+            if isinstance(stage, MystStage):
+                stage.set_built_paths(project_dir)
             try:
                 dvc_outs = stage.dvc_outs
             except Exception:

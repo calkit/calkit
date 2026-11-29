@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -314,7 +315,9 @@ function makeComponent(name, kind, options) {
     body: { type: "myst", doc: "The caption." },
     run(data, vfile, ctx) {
       const src = (data.arg || "").trim();
-      const relPath = path.posix.normalize(src.replace(/^\/+/, ""));
+      // Records are by what's written, the file by a POSIX path
+      const relPath = path.posix.normalize(
+        src.replace(/\\/g, "/").replace(/^\/+/, ""));
       const opts = data.options || {};
       const caption = data.body || [];
       const docPath = vfile.path ? path.resolve(vfile.path) : null;
@@ -775,7 +778,8 @@ def find_documents(myst_dir: str, wdir: str | None = None) -> list[str]:
     try:
         with open(os.path.join(root, "myst.yml"), encoding="utf-8") as f:
             config = calkit.core._load_yaml_readonly(f) or {}
-    except (OSError, ValueError):
+    # Including invalid YAML, e.g., while it's being edited
+    except Exception:
         config = {}
     project = config.get("project") if isinstance(config, dict) else None
     project = project if isinstance(project, dict) else {}
@@ -816,7 +820,7 @@ def get_plugin_problem(myst_dir: str, wdir: str | None = None) -> str | None:
     try:
         with open(fpath, encoding="utf-8") as f:
             config = calkit.core._load_yaml_readonly(f)
-    except (OSError, ValueError):
+    except Exception:
         config = None
     project = (
         (config or {}).get("project") if isinstance(config, dict) else None
@@ -868,19 +872,68 @@ def get_target_paths(
     return folder, target
 
 
-# The export formats 'myst build' options build, as exports name them
+# The export formats each 'myst build' option builds, as mystmd 1.14's
+# getAllowedExportFormats has them, and the one it builds a document in
+# that declares none
 EXPORT_FLAGS = {
-    "--pdf": "pdf",
-    "--tex": "tex",
-    "--typst": "typst",
-    "--word": "docx",
-    "--docx": "docx",
-    "--md": "md",
-    "--jats": "jats",
-    "--xml": "jats",
-    "--meca": "meca",
-    "--cff": "cff",
+    "--pdf": (("pdf", "pdf+tex", "typst"), "pdf"),
+    "--tex": (("tex", "pdf+tex"), "tex"),
+    "--typst": (("typst",), "typst"),
+    "--word": (("docx",), "docx"),
+    "--docx": (("docx",), "docx"),
+    "--md": (("md",), "md"),
+    "--jats": (("xml",), "xml"),
+    "--xml": (("xml",), "xml"),
+    "--meca": (("meca",), "meca"),
+    "--cff": (("cff",), "cff"),
 }
+
+# What mystmd names an export file by default and accepts, by format
+_EXPORT_EXTS = {
+    "docx": (".doc", ".docx"),
+    "md": (".md",),
+    "meca": (".zip", ".meca"),
+    "pdf": (".pdf",),
+    "pdf+tex": (".pdf", ".tex", ".zip"),
+    "tex": (".tex", ".zip"),
+    "typst": (".pdf", ".typ", ".typst", ".zip"),
+    "xml": (".xml", ".jats"),
+    "cff": (".cff",),
+}
+
+_EXT_TO_FORMAT = {
+    ".pdf": "pdf",
+    ".tex": "tex",
+    ".doc": "docx",
+    ".docx": "docx",
+    ".md": "md",
+    ".zip": "meca",
+    ".meca": "meca",
+    ".xml": "xml",
+    ".jats": "xml",
+    ".typ": "typst",
+    ".typst": "typst",
+    ".cff": "cff",
+}
+
+
+def get_slug(path: str) -> str:
+    """The name mystmd gives what it exports from a file by default, from
+    its name, e.g., ``my-paper`` for ``01_My Paper.md``.
+    """
+    name = posixpath.basename(path.replace("\\", "/"))
+    for ext in (".myst.json", ".md", ".ipynb", ".tex", ".yml"):
+        if name.lower().endswith(ext):
+            name = name[: -len(ext)]
+            break
+    # Leading numbering is dropped, but not a year or a long number
+    if not re.match(r"^[12][0-9]{3}", name) and not re.match(
+        r"^[0-9]{5}", name
+    ):
+        name = re.sub(r"^[0-9_.-]+", "", name) or name
+    name = name.replace("&", "-and-").lower()
+    name = re.sub(r"[^a-z0-9-]+", "-", name)
+    return re.sub(r"-+", "-", name).strip("-")[:50]
 
 
 def get_build_outputs(
@@ -888,17 +941,24 @@ def get_build_outputs(
     document: str | None,
     args: list[str],
     wdir: str | None = None,
-) -> list[str]:
+    documents: list[str] | None = None,
+) -> dict[str, str | None]:
     """What ``myst build`` writes, built from a MyST project's folder with
-    these arguments, given a document or not, as POSIX paths relative to
-    ``wdir``, like ``myst_dir`` and ``document``.
+    these arguments, given a document or not, each POSIX path relative to
+    ``wdir``, like ``myst_dir`` and ``document``, with the format it's
+    exported in, or None for a site.
 
-    The site goes to ``_build/site`` with ``--site`` or ``--all``, or with
-    no format given when ``myst.yml`` defines one, and ``--html`` to
-    ``_build/html``. Exports go where ``myst.yml``'s or a document's front
-    matter says, or else to ``_build/exports``: those of the formats
-    given, or all, with ``--all`` or for a document given without one.
+    This follows mystmd 1.14's ``build``: the site goes to ``_build/site``,
+    or ``_build/html`` with ``--html``, when ``myst.yml`` defines one and no
+    document is given, with ``--site``, ``--html``, ``--all``, or no format.
+    A document given is exported as its front matter declares, in the
+    formats given, or else in each format given, to ``_build/exports``.
+    Otherwise, what the project's documents and ``myst.yml`` declare is
+    exported, in the formats given, or all with ``--all``. ``documents`` is
+    the project's, if already found.
     """
+    import json
+
     import calkit
 
     def load_yaml(text: str) -> dict:
@@ -910,83 +970,202 @@ def get_build_outputs(
 
     def get_front_matter(path: str) -> dict:
         try:
-            with open(os.path.join(wdir or "", path), encoding="utf-8") as f:
+            with open(
+                os.path.join(wdir or "", path), encoding="utf-8-sig"
+            ) as f:
                 text = f.read()
         except OSError:
             return {}
+        # A notebook's is in its first cell
+        if path.lower().endswith(".ipynb"):
+            try:
+                cells = json.loads(text).get("cells") or []
+                source = cells[0].get("source", "") if cells else ""
+            except (ValueError, AttributeError):
+                return {}
+            text = "".join(source) if isinstance(source, list) else source
         if not text.startswith("---"):
             return {}
         end = text.find("\n---", 3)
         return load_yaml(text[3:end]) if end != -1 else {}
 
-    def get_exports(info: dict) -> list:
-        exports = info.get("exports") or []
-        return [e for e in exports if isinstance(e, dict)]
+    def get_exports(info: dict) -> list[dict]:
+        exports = info.get("exports", info.get("export")) or []
+        if not isinstance(exports, list):
+            exports = [exports]
+        valid = []
+        for export in exports:
+            # A string is a format, an extension, or a file to write
+            if isinstance(export, str):
+                if export.startswith("."):
+                    export = {"format": _EXT_TO_FORMAT.get(export)}
+                elif "." in export:
+                    export = {"output": export}
+                else:
+                    export = {"format": export}
+            if isinstance(export, dict):
+                valid.append(export)
+        return valid
+
+    def get_format(export: dict) -> str | None:
+        fmt = export.get("format")
+        if fmt is not None and not isinstance(fmt, str):
+            return None
+        if fmt is not None:
+            fmt = {"tex+pdf": "pdf+tex", "jats": "xml"}.get(fmt, fmt)
+        if fmt and fmt != "pdf":
+            return fmt
+        output = export.get("output")
+        ext = posixpath.splitext(output)[1] if isinstance(output, str) else ""
+        pdf_format = (
+            "pdf+tex" if isinstance(output, str) and not ext else "pdf"
+        )
+        template = export.get("template")
+        if isinstance(template, str):
+            for suffix, template_format in [
+                ("-tex", pdf_format),
+                ("-typst", "typst"),
+                ("-docx", "docx"),
+            ]:
+                if template.endswith(suffix):
+                    return template_format
+        if fmt:
+            return pdf_format
+        return _EXT_TO_FORMAT.get(ext.lower()) or pdf_format
+
+    def get_output(
+        fmt: str, output: object, source: str, article: str
+    ) -> str | None:
+        if isinstance(output, str) and output:
+            path = posixpath.normpath(
+                posixpath.join(
+                    posixpath.dirname(source), output.replace("\\", "/")
+                )
+            )
+        elif fmt == "cff":
+            path = myst_dir
+        else:
+            path = f"{build_dir}/exports"
+            if fmt in ("tex", "typst"):
+                path += f"/{get_slug(article)}_{fmt}"
+        if not posixpath.splitext(path)[1]:
+            name = "CITATION" if fmt == "cff" else get_slug(article)
+            path = posixpath.join(path, name + _EXPORT_EXTS[fmt][0])
+        # mystmd skips one with an extension its format doesn't write
+        if posixpath.splitext(path)[1] not in _EXPORT_EXTS[fmt]:
+            return None
+        return posixpath.normpath(path)
+
+    def add_declared(source: str, article: str, info: dict) -> int:
+        n_added = 0
+        for export in get_exports(info):
+            fmt = get_format(export)
+            if fmt not in _EXPORT_EXTS or (
+                allowed is not None and fmt not in allowed
+            ):
+                continue
+            path = get_output(fmt, export.get("output"), source, article)
+            if path is not None:
+                outputs.setdefault(path, fmt)
+                n_added += 1
+        return n_added
 
     build_dir = posixpath.normpath(posixpath.join(myst_dir, "_build"))
+    config_path = posixpath.normpath(posixpath.join(myst_dir, "myst.yml"))
     try:
         with open(
-            os.path.join(wdir or "", myst_dir, "myst.yml"), encoding="utf-8"
+            os.path.join(wdir or "", config_path), encoding="utf-8"
         ) as f:
             config = load_yaml(f.read())
     except OSError:
         config = {}
     project = config.get("project")
     project = project if isinstance(project, dict) else {}
-    options = args[: args.index("--")] if "--" in args else args
-    flags = {a for a in options if a.startswith("-")}
-    files = [a for a in options if not a.startswith("-")]
+    # Options, a file, and what follows '-o', which names the export
+    options = args[: args.index("--")] if "--" in args else list(args)
+    output_arg = None
+    files = []
+    flags = set()
+    i = 0
+    while i < len(options):
+        arg = options[i]
+        if arg in ("-o", "--output") and i + 1 < len(options):
+            output_arg = options[i + 1]
+            i += 1
+        elif arg.startswith("--output="):
+            output_arg = arg.split("=", 1)[1]
+        elif arg.startswith("-"):
+            flags.add(arg)
+        else:
+            files.append(arg)
+        i += 1
     if document is not None:
         files.append(posixpath.relpath(document, myst_dir))
-    formats = {EXPORT_FLAGS[f] for f in flags if f in EXPORT_FLAGS}
+    files = [
+        posixpath.normpath(posixpath.join(myst_dir, f.replace("\\", "/")))
+        for f in files
+    ]
+    requested = list(
+        dict.fromkeys(EXPORT_FLAGS[f][1] for f in EXPORT_FLAGS if f in flags)
+    )
     build_all = bool(flags & {"-a", "--all"})
-    outputs = []
-    if "--html" in flags:
-        outputs.append(f"{build_dir}/html")
-    if (
-        "--site" in flags
-        or build_all
-        or (not formats and not files and "--html" not in flags)
-    ) and ("site" in config or "--site" in flags):
-        outputs.append(f"{build_dir}/site")
-    # Exports, each from the file declaring it, and the project's only
-    # when no document is given
-    if formats or build_all or files:
-
-        def is_wanted(export: dict) -> bool:
-            fmt = str(export.get("format") or "").split("+")[0]
-            return build_all or not formats or fmt in formats
-
-        given = [
-            posixpath.normpath(posixpath.join(myst_dir, f)) for f in files
-        ]
-        declared = (
-            []
-            if given
-            else [(e, myst_dir) for e in get_exports(project) if is_wanted(e)]
+    # Any format with --all, or for a document given without one
+    allowed = (
+        None
+        if build_all or (files and not requested)
+        else {
+            fmt
+            for f in EXPORT_FLAGS
+            if f in flags
+            for fmt in EXPORT_FLAGS[f][0]
+        }
+    )
+    outputs: dict[str, str | None] = {}
+    # One export, named
+    if output_arg is not None and len(files) == 1:
+        output_path = output_arg.replace("\\", "/")
+        fmt = (
+            requested[0]
+            if requested
+            else _EXT_TO_FORMAT.get(posixpath.splitext(output_path)[1])
         )
-        to_default = "--force" in flags
-        for path in given or find_documents(myst_dir, wdir=wdir):
-            exports = [
-                e for e in get_exports(get_front_matter(path)) if is_wanted(e)
-            ]
-            declared += [(e, posixpath.dirname(path)) for e in exports]
-            # A document given is exported in each format given, declared
-            # or not
-            fmts = {str(e.get("format") or "").split("+")[0] for e in exports}
-            if path in given and formats - fmts:
-                to_default = True
-        for export, base in declared:
-            output = export.get("output")
-            if isinstance(output, str) and output:
-                outputs.append(
-                    posixpath.normpath(posixpath.join(base, output))
-                )
-            else:
-                to_default = True
-        if to_default:
-            outputs.append(f"{build_dir}/exports")
-    return list(dict.fromkeys(outputs))
+        if fmt is not None:
+            path = get_output(
+                fmt, output_path, f"{myst_dir}/myst.yml", files[0]
+            )
+            if path is not None:
+                outputs[path] = fmt
+    elif files:
+        # Each file's own exports, or else each format given, by default
+        for path in files:
+            if not add_declared(path, path, get_front_matter(path)):
+                for fmt in requested:
+                    out = get_output(fmt, None, path, path)
+                    if out is not None:
+                        outputs.setdefault(out, fmt)
+    elif requested or build_all:
+        if documents is None:
+            documents = find_documents(myst_dir, wdir=wdir)
+        for path in documents:
+            add_declared(path, path, get_front_matter(path))
+        # myst.yml's are named for the project's first document
+        article = documents[0] if documents else config_path
+        add_declared(config_path, article, project)
+    # The site
+    has_formats = bool(requested)
+    if "site" in config and (
+        build_all
+        or (
+            not files
+            and (
+                bool(flags & {"--site", "--html"})
+                or ("--force" not in flags and not has_formats)
+            )
+        )
+    ):
+        name = "html" if "--html" in flags else "site"
+        outputs[f"{build_dir}/{name}"] = None
+    return outputs
 
 
 def get_build_stage(
@@ -1020,13 +1199,32 @@ def get_build_stage(
         for name, paths in builds.items():
             if paths == wanted:
                 return name
+    # A command stage's target is what follows the command, after its
+    # options, from its wdir
     for name, stage in stages.items():
         command = stage.get("command")
-        if (
-            isinstance(command, str)
-            and re.search(r"\bcalkit myst build\b", command)
-            and posixpath.normpath(stage.get("wdir") or ".") == myst_dir
-        ):
+        if not isinstance(command, str):
+            continue
+        match = re.search(r"\bcalkit myst build\b(.*)", command)
+        if match is None:
+            continue
+        try:
+            tokens = shlex.split(match.group(1))
+        except ValueError:
+            continue
+        target = "."
+        i = 0
+        while i < len(tokens) and tokens[i] != "--":
+            if tokens[i] in ("-e", "--environment"):
+                i += 1
+            elif not tokens[i].startswith("-"):
+                target = tokens[i]
+                break
+            i += 1
+        stage_myst_dir, _ = get_target_paths(
+            posixpath.join(stage.get("wdir") or "", target), wdir=wdir
+        )
+        if stage_myst_dir == myst_dir:
             return name
     return None
 

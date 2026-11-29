@@ -730,11 +730,11 @@ Its outputs are what `myst build` writes with its arguments, e.g.,
 document's front matter puts them, or `_build/exports`, stored as
 `output_storage` says, unless `outputs` lists others.
 
-| Kind-specific parameter | Type                          | Required | Default | Description                                                                          |
-| ----------------------- | ----------------------------- | -------- | ------- | ------------------------------------------------------------------------------------ |
-| `target_path`           | str                           | yes      |         | Path to the MyST project's folder, its myst.yml, or a document in it to build alone. |
-| `args`                  | list[str]                     | no       |         | Extra arguments passed to 'myst build', e.g., ['--site'].                            |
-| `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store what it builds, unless outputs lists what it builds.                  |
+| Kind-specific parameter | Type                          | Required | Default | Description                                                                                            |
+| ----------------------- | ----------------------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| `target_path`           | str                           | yes      |         | Path to the MyST project's folder, its myst.yml, or a document in it to build alone.                   |
+| `args`                  | list[str]                     | no       |         | Extra arguments passed to 'myst build', e.g., ['--site'].                                              |
+| `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store what it builds, unless outputs lists what it builds, or nowhere, as no output, if null. |
 
 ### `procedure`
 

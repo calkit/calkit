@@ -161,11 +161,14 @@ def build(
     # Every document's, including what it includes, so a record can't
     # outlive what it was written for
     found = []
+    project_documents = (
+        None
+        if document is not None
+        else calkit.myst.find_documents(myst_dir, wdir=project_dir)
+    )
     try:
-        documents = (
-            [document]
-            if document is not None
-            else calkit.myst.find_documents(myst_dir, wdir=project_dir)
+        documents = project_documents or (
+            [] if document is None else [document]
         )
         for document_path in documents:
             text = calkit.quarto.read_document_text(
@@ -254,19 +257,16 @@ def build(
     # Building only exports that print, e.g., a PDF, the plugin leaves out
     # the views a page can collapse, while Markdown keeps them, since it
     # renders them
-    built = calkit.myst.get_build_outputs(
-        myst_dir, document, myst_args or [], wdir=project_dir
+    formats = set(
+        calkit.myst.get_build_outputs(
+            myst_dir,
+            document,
+            myst_args or [],
+            wdir=project_dir,
+            documents=project_documents,
+        ).values()
     )
-    site_built = any(
-        p.split("/")[-2:] in (["_build", "site"], ["_build", "html"])
-        for p in built
-    )
-    formats = {
-        calkit.myst.EXPORT_FLAGS[a]
-        for a in myst_args or []
-        if a in calkit.myst.EXPORT_FLAGS
-    }
-    exports_only = bool(built) and not site_built and formats != {"md"}
+    exports_only = bool(formats) and None not in formats and formats != {"md"}
     previous = os.environ.get(EXPORTS_ONLY_ENV_VAR)
     os.environ[EXPORTS_ONLY_ENV_VAR] = "1" if exports_only else "0"
     try:
@@ -294,8 +294,15 @@ def build(
             run_wdir = None if myst_dir == "." else myst_dir
         os.chdir(project_dir)
         try:
+            # Passed on too, for a container, which doesn't inherit it
             run_in_env(
-                cmd, env_name=environment, wdir=run_wdir, no_check=no_check
+                cmd,
+                env_name=environment,
+                wdir=run_wdir,
+                no_check=no_check,
+                env_var=[
+                    f"{EXPORTS_ONLY_ENV_VAR}={os.environ[EXPORTS_ONLY_ENV_VAR]}"
+                ],
             )
         finally:
             os.chdir(wdir)

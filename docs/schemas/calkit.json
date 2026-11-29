@@ -6254,7 +6254,7 @@
             }
           ],
           "default": "dvc",
-          "description": "Where to store what it builds, unless outputs lists what it builds.",
+          "description": "Where to store what it builds, unless outputs lists what it builds, or nowhere, as no output, if null.",
           "title": "Output Storage"
         },
         "outputs": {

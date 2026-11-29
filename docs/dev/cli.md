@@ -32,9 +32,10 @@ directly.
 ## Commands stages run
 
 `calkit latex build`, `calkit quarto render`, and `calkit myst build` are
-what LaTeX, Quarto, and MyST stages compile to, rather than the tools themselves run with
-`calkit xenv`, because some of Calkit's work has to happen after the stages
-before them in the same `calkit run`, and before the tool runs:
+what LaTeX, Quarto, and MyST stages compile to,
+rather than the tools themselves run with `calkit xenv`,
+because some of Calkit's work has to happen after the stages before them
+in the same `calkit run`, and before the tool runs:
 
 - checking the values a document shows against the results files just
   written

@@ -2824,7 +2824,7 @@ def check_kit(
     ):
         # Nothing ran, so there's nothing to look at
         if is_temp:
-            shutil.rmtree(dest_dir, ignore_errors=True)
+            calkit.git.rmtree(dest_dir)
         if not is_tty():
             raise_error("Rerun with --yes to run these")
         raise typer.Exit(1)
@@ -2866,4 +2866,4 @@ def check_kit(
         )
     typer.echo(f"Reproduced {kit.manifest.artifact.path}: identical")
     if is_temp:
-        shutil.rmtree(dest_dir, ignore_errors=True)
+        calkit.git.rmtree(dest_dir)

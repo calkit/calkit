@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import stat
+import sys
 import warnings
 from os import PathLike
 from pathlib import Path
+from typing import Any, Callable
 
 import git
 from git.exc import InvalidGitRepositoryError
@@ -18,6 +22,21 @@ __all__ = ["InvalidGitRepositoryError", "get_repo"]
 CALKIT_ATTRIBUTES_COMMENT = (
     "# Added by Calkit: pipeline outputs must be committed unfiltered"
 )
+
+
+def rmtree(path: str) -> None:
+    """Remove a directory, including Git's and DVC's read-only files, which
+    Windows won't delete otherwise.
+    """
+
+    def make_writable(func: Callable, p: str, _: Any) -> None:
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=make_writable)
+    else:
+        shutil.rmtree(path, onerror=make_writable)
 
 
 def get_repo(path: str | None = None) -> git.Repo:

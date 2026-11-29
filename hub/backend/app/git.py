@@ -959,6 +959,18 @@ def push_and_expire(
     to ``REMOTE_HEAD_TTL``, so a stage saved through the app reads back as
     though it was never saved.
     """
+    if project.path:
+        # Writes aren't scoped to the project's folder yet, so whatever was
+        # just committed may have landed at the repo root. Drop it.
+        try:
+            repo.git.reset(["--hard", "@{u}"])
+        except GitCommandError as e:
+            logger.warning(f"Could not reset {repo.working_dir}: {e}")
+        raise HTTPException(
+            409,
+            "Editing a project in a repo subfolder isn't supported on the hub "
+            "yet; push changes from your machine",
+        )
     name = branch or repo.active_branch.name
     repo.git.push(["origin", name])
     try:
@@ -996,6 +1008,13 @@ def commit_to_branch(
     from gitdb import IStream
 
     refuse_if_shared(repo)
+    if project.path:
+        # Paths in *files* are taken from the repo root
+        raise HTTPException(
+            409,
+            "Editing a project in a repo subfolder isn't supported on the hub "
+            "yet; push changes from your machine",
+        )
     name, email = author
     with tempfile.TemporaryDirectory() as tmp:
         env = {
@@ -1103,9 +1122,24 @@ def _configure_committer(
     repo.git.config(["user.email", email])
 
 
-def get_zip_path_map_from_repo(repo: git.Repo) -> dict:
+def get_project_dir(repo: git.Repo, path: str | None = None) -> str:
+    """Return the folder of the project at *path* in the repo's checkout.
+
+    ``path`` is the project's ``path`` field: None for a project at the root
+    of its repo, otherwise the subfolder holding its calkit.yaml.
+    """
+    if not path:
+        return str(repo.working_dir)
+    return os.path.join(str(repo.working_dir), path)
+
+
+def get_zip_path_map_from_repo(
+    repo: git.Repo, path: str | None = None
+) -> dict:
     """Return the dvc-zip workspace→zip path map from .calkit/zip/paths.json."""
-    paths_json = os.path.join(repo.working_dir, ".calkit", "zip", "paths.json")
+    paths_json = os.path.join(
+        get_project_dir(repo, path), ".calkit", "zip", "paths.json"
+    )
     if not os.path.isfile(paths_json):
         return {}
     try:
@@ -1115,8 +1149,11 @@ def get_zip_path_map_from_repo(repo: git.Repo) -> dict:
         return {}
 
 
-def get_ck_info_from_repo(repo: git.Repo, read_only: bool = False) -> dict:
-    """Load calkit.yaml from the repo's working tree.
+def get_ck_info_from_repo(
+    repo: git.Repo, read_only: bool = False, path: str | None = None
+) -> dict:
+    """Load calkit.yaml from the repo's working tree, or from the project
+    folder at *path* in it.
 
     Pass ``read_only=True`` when the result is only inspected, never written
     back: it swaps ruamel's round-trip parser for the C loader, which is far
@@ -1124,7 +1161,7 @@ def get_ck_info_from_repo(repo: git.Repo, read_only: bool = False) -> dict:
     """
     try:
         ck_info = calkit.load_calkit_info(
-            wdir=repo.working_dir,
+            wdir=get_project_dir(repo, path),
             read_only=read_only,
         )
     except (YAMLError, IndexError) as e:
@@ -1165,7 +1202,9 @@ def get_ck_info(
         ref=ref,
         read_only=read_only,
     )
-    return get_ck_info_from_repo(repo=repo, read_only=read_only)
+    return get_ck_info_from_repo(
+        repo=repo, read_only=read_only, path=project.path
+    )
 
 
 def get_dvc_pipeline(
@@ -1178,18 +1217,19 @@ def get_dvc_pipeline(
     repo = get_repo(
         project=project, user=user, session=session, ttl=ttl, ref=ref
     )
-    return get_dvc_pipeline_from_repo(repo)
+    return get_dvc_pipeline_from_repo(repo, path=project.path)
 
 
 def get_dvc_pipeline_from_repo(
-    repo: git.Repo, read_only: bool = False
+    repo: git.Repo, read_only: bool = False, path: str | None = None
 ) -> dict:
-    """Load dvc.yaml from the repo's working tree.
+    """Load dvc.yaml from the repo's working tree, or from the project
+    folder at *path* in it.
 
     ``read_only`` swaps ruamel's round-trip parser for the C loader; on a
     large dvc.yaml that is the difference between ~300ms and a few.
     """
-    fpath = os.path.join(repo.working_dir, "dvc.yaml")
+    fpath = os.path.join(get_project_dir(repo, path), "dvc.yaml")
     if not os.path.isfile(fpath):
         return {}
     with open(fpath) as f:
@@ -2359,10 +2399,24 @@ class GitTree(RepoTree):
     work around these calls still get to run that part concurrently.
     """
 
-    def __init__(self, repo: git.Repo, ref: str) -> None:
+    def __init__(
+        self, repo: git.Repo, ref: str, path: str | None = None
+    ) -> None:
         self._lock = odb_lock(repo)
         with self._lock:
-            self._git_tree = _resolve_commit(repo, ref).tree
+            tree = _resolve_commit(repo, ref).tree
+            if path:
+                try:
+                    tree = tree[path]
+                except KeyError:
+                    raise HTTPException(
+                        404, f"Project folder '{path}' not found at {ref}"
+                    )
+                if not isinstance(tree, git.Tree):
+                    raise HTTPException(
+                        400, f"Project path '{path}' isn't a folder"
+                    )
+            self._git_tree = tree
 
     def _get(self, path: str) -> git.Blob | git.Tree:
         # Caller must hold self._lock: resolving a path walks intermediate
@@ -2537,15 +2591,18 @@ def resolve_commit_sha(repo: git.Repo, ref: str | None) -> str | None:
         return None
 
 
-def get_repo_tree_for_ref(repo: git.Repo, ref: str | None) -> RepoTree:
-    """Return a ``RepoTree`` for *ref*.
+def get_repo_tree_for_ref(
+    repo: git.Repo, ref: str | None, path: str | None = None
+) -> RepoTree:
+    """Return a ``RepoTree`` for *ref*, rooted at the project folder *path*
+    when the project is in a subfolder of its repo.
 
     ``None`` returns a ``WorkingTree`` over the live checkout.  Any other
     value returns a ``GitTree`` that reads straight from the object database
     with no filesystem extraction.
     """
     if ref is None:
-        return WorkingTree(str(repo.working_dir))
+        return WorkingTree(get_project_dir(repo, path))
     if not ref or ref.startswith("-") or any(c in ref for c in " \t\n\r\x00"):
         raise HTTPException(400, f"Invalid Git ref: {ref!r}")
-    return GitTree(repo, ref)
+    return GitTree(repo, ref, path=path)

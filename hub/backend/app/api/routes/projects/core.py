@@ -114,6 +114,7 @@ from app.git import (
     get_commit_history,
     get_file_history,
     get_overleaf_repo,
+    get_project_dir,
     get_repo,
     get_repo_tree_for_ref,
     get_zip_path_map_from_repo,
@@ -920,6 +921,16 @@ def post_project(
         )
     owner_name, repo_name = repo_match.groups()
     project_in.git_repo_url = f"https://github.com/{owner_name}/{repo_name}"
+    try:
+        project_in.path = app.projects.normalize_project_path(project_in.path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    # Creating one means scaffolding a calkit.yaml and DVC config, which
+    # only know how to go at the repo root
+    if project_in.path is not None and not project_in.git_repo_exists:
+        raise HTTPException(
+            400, "A project in a repo subfolder must be in an existing repo"
+        )
     # Validate that the owner is either the current user or an org they belong
     # to before retrieving their GitHub token
     # This prevents users from using their token to make API calls for repos
@@ -1013,13 +1024,16 @@ def post_project(
     repo_html_url = f"https://github.com/{owner_name}/{repo_name}"
     repo_api_url = f"https://api.github.com/repos/{owner_name}/{repo_name}"
     resp = requests.get(repo_api_url, headers=headers)
-    # Check if the repo is already associated with a project
-    query = select(Project).where(Project.git_repo_url == repo_html_url)
-    project = session.exec(query).first()
-    git_repo_url_is_occupied = project is not None
-    if git_repo_url_is_occupied:
-        logger.info("Git repo is already occupied by another project")
-        raise HTTPException(409, "Repos can only be associated with 1 project")
+    # A repo can hold several projects, e.g., examples in subfolders, but
+    # each folder only one
+    occupied = any(
+        p.path == project_in.path
+        for p in app.projects.get_repo_projects(session, repo_html_url)
+    )
+    if occupied:
+        logger.info("Git repo folder is already occupied by another project")
+        where = f"'{project_in.path}'" if project_in.path else "the repo root"
+        raise HTTPException(409, f"A project already exists at {where}")
     elif resp.status_code == 404:
         if project_in.git_repo_exists:
             raise HTTPException(404, "GitHub repo not found")
@@ -1322,6 +1336,20 @@ def post_project(
             owner_account_id = org.account.id
         else:
             owner_account_id = current_user.account.id
+        if project_in.path is not None:
+            ck_resp = requests.get(
+                f"{repo_api_url}/contents/{project_in.path}/calkit.yaml",
+                headers=headers,
+                timeout=15,
+            )
+            if ck_resp.status_code == 404:
+                raise HTTPException(
+                    400, f"No calkit.yaml in '{project_in.path}'"
+                )
+            if ck_resp.status_code != 200:
+                raise HTTPException(
+                    502, f"Could not read calkit.yaml in '{project_in.path}'"
+                )
         # Make public visibility match that on GitHub
         project_in.is_public = not repo.get("private", True)
         if not project_in.description:
@@ -1343,6 +1371,7 @@ def post_project(
                 )
             )
             session.commit()
+        app.projects.scan_superprojects(session, project, headers)
     return project  # type: ignore
 
 
@@ -1394,6 +1423,10 @@ def _clear_template_pipeline_outputs(repo_dir: str) -> list[str]:
 class ProjectOptionalExtended(ProjectPublic):
     calkit_info_keys: list[str] | None = None
     readme_content: str | None = None
+    # As "owner/name", from the superproject's calkit.yaml; a project that
+    # only shares a repo with others has neither
+    superproject: str | None = None
+    subprojects: list[str] | None = None
 
 
 @router.get("/projects/{owner_name}/{project_name}")
@@ -1439,8 +1472,22 @@ def get_project(
             ref=ref,
         )
         resp.calkit_info_keys = list(ck_info.keys())
+        if project.superproject_id is not None:
+            superproject = session.get(Project, project.superproject_id)
+            if superproject is not None:
+                resp.superproject = (
+                    f"{superproject.owner_account_name}/{superproject.name}"
+                )
+        resp.subprojects = sorted(
+            f"{p.owner_account_name}/{p.name}"
+            for p in session.exec(
+                select(Project).where(Project.superproject_id == project.id)
+            ).all()
+        )
         # Read status if present
-        status_fpath = os.path.join(repo.working_dir, ".calkit", "status.csv")
+        status_fpath = os.path.join(
+            get_project_dir(repo, project.path), ".calkit", "status.csv"
+        )
         if os.path.isfile(status_fpath):
             logger.info("Reading latest status")
             last_line = app.read_last_line_from_csv(status_fpath)
@@ -2092,7 +2139,7 @@ def get_project_dvc_outputs(
         ttl=ttl,
         ref=ref,
     )
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     zip_path_map = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project=project, tree=tree
@@ -2167,7 +2214,9 @@ def get_project_dvc_output_text_diff(
         try:
             data = app.projects.read_project_file(
                 project,
-                app.projects.get_repo_tree_for_ref(repo, ref),
+                app.projects.get_repo_tree_for_ref(
+                    repo, ref, path=project.path
+                ),
                 path,
                 pdftext.MAX_PDF_BYTES,
                 dvc_only=True,
@@ -2223,7 +2272,7 @@ def get_project_content_paths(
         ref=ref,
         read_only=True,
     )
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project=project, tree=tree
     ).dvc_lock_outs
@@ -2948,7 +2997,7 @@ def _build_questions_public(
         stage_statuses: dict[str, PipelineStageStatus] = {}
         frozen_stages: set[str] = set()
         try:
-            tree = get_repo_tree_for_ref(repo, ev_ref)
+            tree = get_repo_tree_for_ref(repo, ev_ref, path=project.path)
             if tree.is_file("dvc.lock"):
                 dvc_lock = load_yaml_fast(tree.read_bytes("dvc.lock")) or {}
             if tree.is_file("dvc.yaml"):
@@ -3010,7 +3059,7 @@ def _build_questions_public(
         }
         if cited_paths:
             try:
-                tree = get_repo_tree_for_ref(repo, ev_ref)
+                tree = get_repo_tree_for_ref(repo, ev_ref, path=project.path)
                 present_paths = _get_present_paths(
                     cited_paths,
                     tree,
@@ -3204,7 +3253,7 @@ def post_project_question(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = app.projects.get_ck_info_from_repo(repo=repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo=repo, path=project.path)
     ck_questions = ck_info.get("questions", [])
     # A bare string is the compact form for a question with nothing else
     # attached; only expand to a mapping when there's a hypothesis to hold.
@@ -3331,7 +3380,7 @@ def put_project_question(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = app.projects.get_ck_info_from_repo(repo=repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo=repo, path=project.path)
     ck_questions = ck_info.get("questions", [])
     if number < 1 or number > len(ck_questions):
         raise HTTPException(404, "Question not found")
@@ -3390,7 +3439,7 @@ def delete_project_question(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = app.projects.get_ck_info_from_repo(repo=repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo=repo, path=project.path)
     ck_questions = ck_info.get("questions", [])
     if number < 1 or number > len(ck_questions):
         raise HTTPException(404, "Question not found")
@@ -3539,7 +3588,7 @@ def _discover_figures(
     declared_paths = {fig["path"] for fig in figures}
     # Pre-compute calkit.yaml / dvc.lock metadata once for the tree so we
     # don't re-read and re-expand on every iteration.
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     (
         ck_info_full,
         dvc_lock_outs,
@@ -3917,7 +3966,7 @@ def _build_results(
     except Exception:
         pass
     # Also auto-detect results from DVC lock outs (files stored with DVC)
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project, tree
     ).dvc_lock_outs
@@ -4080,7 +4129,7 @@ def _build_tables(
             _maybe_add_table(blob_path, tex_text=tex_text)
     except Exception as e:
         logger.warning(f"Failed to auto-detect tables from the tree: {e}")
-    tree = get_repo_tree_for_ref(repo, ref)
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     (
         ck_info_full,
         dvc_lock_outs,
@@ -4253,6 +4302,7 @@ def get_project_results(
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),
+        project_path=project.path,
     )
     for result in results:
         result.stage = result.stage or find_stage_for_path(
@@ -4587,7 +4637,7 @@ def post_project_comment(
     )
     # For figure comments, verify the path exists in the repo
     if comment_in.artifact_type == "figure" and comment_in.artifact_path:
-        ck_info = get_ck_info_from_repo(repo)
+        ck_info = get_ck_info_from_repo(repo, path=project.path)
         fig_paths = {fig["path"] for fig in ck_info.get("figures", [])}
         if comment_in.artifact_path not in fig_paths:
             try:
@@ -5575,7 +5625,7 @@ def post_project_dataset(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = app.projects.get_ck_info_from_repo(repo=repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo=repo, path=project.path)
     datasets = ck_info.get("datasets", [])
     if req.path in [ds.get("path") for ds in datasets]:
         raise HTTPException(400, "Dataset already exists")
@@ -5584,14 +5634,16 @@ def post_project_dataset(
     # project, or the entry points at nothing.
     if req.imported_from is None and not req.stage:
         local_path = os.path.join(repo.working_dir, req.path)
-        zip_path_map = get_zip_path_map_from_repo(repo=repo)
+        zip_path_map = get_zip_path_map_from_repo(repo=repo, path=project.path)
         # Tracked by Git (the checkout has it), tracked by DVC (a .dvc
         # pointer stands in for content that isn't pulled), or inside a
         # tracked zip. DVC-tracked data is checked by pointer rather than by
         # the file itself, which is absent in a fresh clone.
         dvc_outs = app.projects.dvc_outputs_from_tree(
             project=project,
-            tree=app.projects.get_repo_tree_for_ref(repo, ref=None),
+            tree=app.projects.get_repo_tree_for_ref(
+                repo, ref=None, path=project.path
+            ),
         )
         exists = (
             os.path.isfile(local_path)
@@ -5900,7 +5952,7 @@ def post_project_dataset_upload(
         project=project, user=current_user, session=session, ttl=None
     )
     # Handle projects that aren't yet Calkit projects
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     datasets = ck_info.get("datasets", [])
     # Make sure a dataset with this path doesn't already exist
     dspaths = [ds["path"] for ds in datasets]
@@ -6030,7 +6082,9 @@ def get_project_publications(
     ck_info = app.projects.get_ck_info_for_ref(
         project=project, repo=repo, ref=ref
     )
-    pipeline = app.projects.get_dvc_pipeline_for_ref(repo, ref)
+    pipeline = app.projects.get_dvc_pipeline_for_ref(
+        repo, ref, path=project.path
+    )
     publications = ck_info.get("publications", [])
     overleaf_info = calkit.overleaf.get_sync_info(
         wdir=repo.working_dir, ck_info=ck_info, fix_legacy=False
@@ -6051,7 +6105,7 @@ def get_project_publications(
             latex_stages[stage_name] = CkLatexStage.model_validate(stage_def)
         except ValidationError as e:
             logger.warning(f"Invalid LaTeX stage '{stage_name}': {e}")
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     (
         ck_info_full,
         dvc_lock_outs,
@@ -6312,7 +6366,7 @@ def get_project_publication_components(
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
     )
-    tree = get_repo_tree_for_ref(repo, ref)
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     ck_info = app.projects.get_ck_info_for_ref(
         project=project,
         repo=repo,
@@ -6364,7 +6418,9 @@ def get_project_publication_components(
         stage_kinds[name] = str(ck_stage.kind)
         for out in ck_stage.dvc_out_paths:
             produced_by.setdefault(normalize_artifact_path(out), name)
-    dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(repo, ref)
+    dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(
+        repo, ref, path=project.path
+    )
     for name, dvc_stage in (dvc_pipeline.get("stages") or {}).items():
         for out in (dvc_stage or {}).get("outs") or []:
             out_path = out if isinstance(out, str) else next(iter(out))
@@ -6587,7 +6643,7 @@ def post_project_latex_components(
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
     )
-    tree = get_repo_tree_for_ref(repo, ref)
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
 
@@ -6700,7 +6756,7 @@ def _fetch_import(
             "path": src_path,
             "git_repo_url": src_project.git_repo_url,
         }
-        tree = get_repo_tree_for_ref(src_repo, rev)
+        tree = get_repo_tree_for_ref(src_repo, rev, path=src_project.path)
         # From Git or DVC storage, including a DVC file that project
         # imported in turn, whose bytes are in its source's storage
         try:
@@ -6802,7 +6858,7 @@ def post_project_misc(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     try:
         ck_info, entry = calkit.provenance.add_origin(
             ck_info,
@@ -6835,7 +6891,7 @@ def post_project_misc(
         and not os.path.exists(os.path.join(wdir, path))
         and not os.path.isfile(os.path.join(wdir, path + ".dvc"))
     ):
-        tree = get_repo_tree_for_ref(repo, None)
+        tree = get_repo_tree_for_ref(repo, None, path=project.path)
         if path not in app.projects.dvc_outputs_from_tree(
             project=project, tree=tree
         ):
@@ -6892,7 +6948,9 @@ def post_project_import_update(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    found = calkit.provenance.find_artifact(get_ck_info_from_repo(repo), path)
+    found = calkit.provenance.find_artifact(
+        get_ck_info_from_repo(repo, path=project.path), path
+    )
     imported_from = (
         calkit.provenance.get_import_info(found[1].get("imported_from"))
         if (found)
@@ -6963,7 +7021,9 @@ def get_project_presentations(
     ck_info = app.projects.get_ck_info_for_ref(
         project=project, repo=repo, ref=ref
     )
-    pipeline = app.projects.get_dvc_pipeline_for_ref(repo, ref)
+    pipeline = app.projects.get_dvc_pipeline_for_ref(
+        repo, ref, path=project.path
+    )
     presentations = ck_info.get("presentations", [])
     # Paths explicitly declared under ``presentations`` in calkit.yaml. These
     # are always respected (like figures/publications): they're never
@@ -7028,7 +7088,7 @@ def get_project_presentations(
                         _maybe_add_presentation(actual_path)
     except Exception:
         pass
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     (
         ck_info_full,
         dvc_lock_outs,
@@ -7170,7 +7230,7 @@ def post_project_publication(
         project=project, user=current_user, session=session, ttl=None
     )
     # Handle projects that aren't yet Calkit projects
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     publications = ck_info.get("publications", [])
     # Make sure a publication with this path doesn't already exist
     pubpaths = [pub["path"] for pub in publications]
@@ -7389,7 +7449,7 @@ async def post_project_overleaf_publication(
         )
     replacing = path_exists and bool(replace_existing)
     # Handle projects that aren't yet Calkit projects
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     publications = ck_info.get("publications", [])
     pipeline = ck_info.get("pipeline", {})
     stages = pipeline.get("stages", {})
@@ -7806,7 +7866,7 @@ def post_project_overleaf_sync(
         min_access_level="write",
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     overleaf_sync_info = calkit.overleaf.get_sync_info(
         wdir=repo.working_dir, ck_info=ck_info
     )
@@ -7934,7 +7994,7 @@ def get_project_overleaf_sync_status(
         min_access_level="read",
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo, read_only=True)
+    ck_info = get_ck_info_from_repo(repo, read_only=True, path=project.path)
     sync_info = calkit.overleaf.get_sync_info(
         wdir=repo.working_dir, ck_info=deepcopy(ck_info)
     )
@@ -7953,7 +8013,9 @@ def get_project_overleaf_sync_status(
     stage_statuses: dict = {}
     dvc_lock: dict = {}
     try:
-        tree = app.projects.get_repo_tree_for_ref(repo, None)
+        tree = app.projects.get_repo_tree_for_ref(
+            repo, None, path=project.path
+        )
         if tree.is_file("dvc.lock"):
             dvc_lock = load_yaml_fast(tree.read_bytes("dvc.lock")) or {}
         dvc_yaml: dict = {}
@@ -8314,7 +8376,7 @@ def get_project_pipeline(
     # Read files at the requested ref rather than the live checkout, which
     # always reflects the default branch (get_repo only fetches a ref, it
     # does not check it out).
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     # See if we can read a Calkit pipeline
     calkit_content = None
     ck_info = app.projects.get_ck_info_for_ref(
@@ -8671,7 +8733,7 @@ def put_project_pipeline_stage(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     if stage_name not in stages:
         raise HTTPException(404, "Stage not found")
@@ -8770,7 +8832,7 @@ def put_project_pipeline(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     pipeline = _load_ck_pipeline(req.yaml)
     # Written as the user wrote it: same key order, same comments.
     ck_info["pipeline"] = pipeline
@@ -9537,7 +9599,7 @@ def get_project_references(
         ref=ref,
         read_only=True,
     )
-    ck_info = get_ck_info_from_repo(repo, read_only=True)
+    ck_info = get_ck_info_from_repo(repo, read_only=True, path=project.path)
     # An empty "references:" key in calkit.yaml parses to None.
     ref_collections = ck_info.get("references") or []
     declared_paths = {
@@ -9580,7 +9642,9 @@ def get_project_references(
                     dep_path_to_stages[norm].append(stage_name)
 
     try:
-        dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(repo, ref)
+        dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(
+            repo, ref, path=project.path
+        )
         _register_deps(
             (ck_info.get("pipeline") or {}).get("stages") or {}, "inputs"
         )
@@ -9752,7 +9816,7 @@ def post_project_references(
         min_access_level="write",
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     # An empty "references:" key in calkit.yaml parses to None, so coerce to a
     # list before iterating.
     references = ck_info.get("references") or []
@@ -9817,7 +9881,7 @@ def delete_project_references(
         min_access_level="write",
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     references = ck_info.get("references") or []
     kept = [
         rc
@@ -9946,7 +10010,7 @@ def post_project_reference_item(
     # A brand new collection is declared in calkit.yaml too, so it shows up
     # as a real collection rather than only being found by the .bib scan
     if created:
-        ck_info = get_ck_info_from_repo(repo)
+        ck_info = get_ck_info_from_repo(repo, path=project.path)
         collections = ck_info.get("references") or []
         if not any(
             isinstance(c, dict) and c.get("path") == req.path
@@ -10249,7 +10313,7 @@ def post_project_zotero_import(
         session=session, user=current_user
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     # Guard before any writes to Zotero, so a rejected import never leaves an
     # orphan collection behind. A .bib already on disk or declared in
     # calkit.yaml is only replaced when overwrite is set.
@@ -11203,7 +11267,7 @@ def post_project_environment(
     # Written back below, so it has to come through the round-trip parser
     # and without the path normalization ``get_ck_info_for_ref`` applies:
     # both would be silently saved into the user's calkit.yaml.
-    ck_info = app.projects.get_ck_info_from_repo(repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo, path=project.path)
     envs = ck_info.get("environments", {})
     if req.name in envs:
         raise HTTPException(400, "Environment with same name already exists")
@@ -11392,7 +11456,7 @@ def get_project_notebooks(
         repo=repo,
         ref=ref,
     )
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     notebooks = app.projects.notebooks_from_ck_info(ck_info)
     declared_paths = {nb["path"] for nb in notebooks}
     # Also detect undeclared .ipynb files not under hidden directories
@@ -11880,7 +11944,9 @@ def get_project_showcase(
     showcase_stage_statuses: dict = {}
     showcase_dvc_lock: dict = {}
     try:
-        showcase_tree = app.projects.get_repo_tree_for_ref(repo, ref)
+        showcase_tree = app.projects.get_repo_tree_for_ref(
+            repo, ref, path=project.path
+        )
         if showcase_tree.is_file("dvc.lock"):
             showcase_dvc_lock = (
                 load_yaml_fast(showcase_tree.read_bytes("dvc.lock")) or {}

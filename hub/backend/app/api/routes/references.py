@@ -161,7 +161,7 @@ def get_references(
             # One inaccessible project shouldn't sink the whole lookup
             logger.info(f"Skipping project '{project_spec}': {e.detail}")
             continue
-        ck_info = get_ck_info_from_repo(repo)
+        ck_info = get_ck_info_from_repo(repo, path=project.path)
         bib_paths = {
             rc["path"]
             for rc in (ck_info.get("references") or [])

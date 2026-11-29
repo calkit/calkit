@@ -210,11 +210,11 @@ def _steps() -> list[
         )
 
     def index(project: Project, user: User | None, session: Session) -> None:
-        # The one step that writes rather than warms a cache. It is what
-        # lets one query find an artifact across every project, and it runs
-        # here so no page load pays for it. Everything a project's own pages
-        # show is read from calkit.yaml, so this lagging costs nothing but a
-        # stale search result.
+        # The one step that writes rather than warms a cache: the search
+        # index, which lets one query find an artifact across every project,
+        # and subproject links. It runs here so no page load pays for it.
+        # Everything a project's own pages show is read from calkit.yaml, so
+        # this lagging costs nothing but a stale search result or link.
         import app.index
         import app.projects
         from app.git import get_repo
@@ -228,10 +228,15 @@ def _steps() -> list[
             ttl=routes.DEFAULT_REPO_TTL,
             read_only=True,
         )
+        ck_info = app.projects.get_ck_info_from_repo(
+            repo, read_only=True, path=project.path
+        )
         app.index.index_project(
-            session=session,
-            project=project,
-            ck_info=app.projects.get_ck_info_from_repo(repo, read_only=True),
+            session=session, project=project, ck_info=ck_info
+        )
+        # A push can add or drop subprojects, so the links are kept here too
+        app.projects.link_subprojects(
+            session=session, project=project, ck_info=ck_info
         )
 
     def datasets(

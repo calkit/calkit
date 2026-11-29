@@ -78,7 +78,7 @@ def get_project_provenance(
     ck_info = app.projects.get_ck_info_for_ref(
         project=project, repo=repo, ref=ref
     )
-    tree = get_repo_tree_for_ref(repo, ref)
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     pipeline = pipeline_at_ref(
         repo,
         ref,
@@ -87,6 +87,7 @@ def get_project_provenance(
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),
+        project_path=project.path,
     )
     out = Provenance.model_validate(
         calkit.provenance.get_path_provenance(
@@ -163,7 +164,9 @@ def get_project_provenance(
                 ttl=DEFAULT_REPO_TTL,
                 read_only=True,
             )
-            src_tree = get_repo_tree_for_ref(src_repo, None)
+            src_tree = get_repo_tree_for_ref(
+                src_repo, None, path=src_repo_project.path
+            )
             if isinstance(recorded, str):
                 # From Git or DVC storage, as importing reads it
                 data = app.projects.read_project_file(

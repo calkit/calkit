@@ -4693,6 +4693,10 @@ export type ProjectOptionalExtended = {
    */
   git_repo_url: string
   /**
+   * Path
+   */
+  path?: string | null
+  /**
    * Latest Git Rev
    */
   latest_git_rev?: string | null
@@ -4733,6 +4737,10 @@ export type ProjectOptionalExtended = {
    */
   current_user_access?: "read" | "write" | "admin" | "owner" | null
   /**
+   * Superproject Id
+   */
+  superproject_id?: string | null
+  /**
    * Calkit Info Keys
    */
   calkit_info_keys?: Array<string> | null
@@ -4740,6 +4748,14 @@ export type ProjectOptionalExtended = {
    * Readme Content
    */
   readme_content?: string | null
+  /**
+   * Superproject
+   */
+  superproject?: string | null
+  /**
+   * Subprojects
+   */
+  subprojects?: Array<string> | null
 }
 
 /**
@@ -4792,6 +4808,10 @@ export type ProjectPost = {
    * Git Repo Url
    */
   git_repo_url?: string | null
+  /**
+   * Path
+   */
+  path?: string | null
   /**
    * Latest Git Rev
    */
@@ -4863,6 +4883,10 @@ export type ProjectPublic = {
    */
   git_repo_url: string
   /**
+   * Path
+   */
+  path?: string | null
+  /**
    * Latest Git Rev
    */
   latest_git_rev?: string | null
@@ -4902,6 +4926,10 @@ export type ProjectPublic = {
    * Current User Access
    */
   current_user_access?: "read" | "write" | "admin" | "owner" | null
+  /**
+   * Superproject Id
+   */
+  superproject_id?: string | null
 }
 
 /**

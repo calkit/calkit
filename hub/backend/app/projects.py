@@ -55,6 +55,7 @@ from app.git import (
     RepoTree,
     get_ck_info_from_repo,
     get_dvc_pipeline_from_repo,
+    get_project_dir,
     get_repo_tree_for_ref,
 )
 from app.models import (
@@ -516,7 +517,7 @@ def read_app_file(
     if checked_dir is None or checked_rel is None or not checked_rel:
         return None
     dir_path, rel_path = checked_dir, checked_rel
-    tree = get_repo_tree_for_ref(repo, ref)
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     full_path = posixpath.join(dir_path, rel_path) if dir_path else rel_path
     if tree.is_file(full_path):
         # A symlink pointing out of the tree reads whatever it targets on
@@ -591,9 +592,119 @@ def get_contents_from_repo(
 ) -> ContentsItem:
     return get_contents_from_tree(
         project=project,
-        tree=get_repo_tree_for_ref(repo, ref),
+        tree=get_repo_tree_for_ref(repo, ref, path=project.path),
         path=path,
     )
+
+
+def normalize_project_path(path: str | None) -> str | None:
+    """Return a project's folder in its repo as a POSIX path, or None for
+    the repo root.
+
+    Raises ``ValueError`` for a path that isn't a folder inside the repo.
+    """
+    if path is None:
+        return None
+    path = path.strip().replace("\\", "/")
+    if path.startswith("/"):
+        raise ValueError("Project path must be relative to the repo root")
+    path = posixpath.normpath(path) if path else "."
+    if path == ".":
+        return None
+    if {"..", ".git"} & set(path.split("/")):
+        raise ValueError(f"Project path '{path}' isn't a folder in the repo")
+    return path
+
+
+def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
+    """Return every project backed by the repo at *git_repo_url*, e.g., a
+    project at its root and others in its subfolders.
+    """
+    url = git_repo_url.lower().removesuffix(".git")
+    return list(
+        session.exec(
+            select(Project).where(
+                sqlalchemy.func.lower(Project.git_repo_url).in_(
+                    [url, f"{url}.git"]
+                )
+            )
+        ).all()
+    )
+
+
+def link_subprojects(
+    session: Session, project: Project, ck_info: dict
+) -> None:
+    """Point the projects *ck_info* lists under ``subprojects`` at
+    *project* as their superproject, and unlink any it no longer lists.
+
+    Only projects in the same repo can be linked, since a subproject's path
+    is relative to its superproject's folder. Sharing a repo isn't enough:
+    a project in a subfolder that its neighbor doesn't list stays unlinked.
+    """
+    listed: set[str] = set()
+    for sub in ck_info.get("subprojects") or []:
+        sub_path = sub.get("path") if isinstance(sub, dict) else sub
+        if not isinstance(sub_path, str):
+            continue
+        try:
+            full = normalize_project_path(
+                posixpath.join(project.path or "", sub_path)
+            )
+        except ValueError:
+            continue
+        if full is not None:
+            listed.add(full)
+    changed = False
+    for other in get_repo_projects(session, project.git_repo_url):
+        if other.id == project.id:
+            continue
+        if other.path in listed and other.superproject_id != project.id:
+            other.superproject_id = project.id
+        elif other.path not in listed and other.superproject_id == project.id:
+            other.superproject_id = None
+        else:
+            continue
+        session.add(other)
+        changed = True
+    if changed:
+        session.commit()
+
+
+def scan_superprojects(
+    session: Session, project: Project, headers: dict[str, str]
+) -> None:
+    """Link a newly added project in a repo subfolder to a superproject,
+    if a project in an enclosing folder of the same repo lists it.
+
+    Reads each candidate's calkit.yaml through the GitHub API, a request
+    each, rather than cloning the repo.
+    """
+    if not project.path or not project.github_repo:
+        return
+    for other in get_repo_projects(session, project.git_repo_url):
+        encloses = other.path is None or project.path.startswith(
+            other.path + "/"
+        )
+        if other.id == project.id or not encloses:
+            continue
+        ck_fpath = posixpath.join(other.path or "", "calkit.yaml")
+        try:
+            resp = requests.get(
+                f"https://api.github.com/repos/{project.github_repo}"
+                f"/contents/{ck_fpath}",
+                headers=headers
+                | {"Accept": "application/vnd.github.raw+json"},
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            logger.info(f"Could not read {ck_fpath} for {other.id}: {e}")
+            continue
+        if resp.status_code != 200:
+            continue
+        ck_info = _yaml_load(resp.text)
+        if isinstance(ck_info, dict):
+            link_subprojects(session, other, ck_info)
 
 
 def readable_project_clause(current_user: User) -> Any:
@@ -745,9 +856,10 @@ def scan_overleaf_links(
             token = None
         if token is not None:
             try:
+                ck_fpath = posixpath.join(project.path or "", "calkit.yaml")
                 resp = requests.get(
                     f"https://api.github.com/repos/{project.github_repo}"
-                    "/contents/calkit.yaml",
+                    f"/contents/{ck_fpath}",
                     headers={
                         "Authorization": f"Bearer {token}",
                         "Accept": "application/vnd.github.raw+json",
@@ -785,7 +897,8 @@ def record_overleaf_links(
 
     try:
         sync_info = calkit.overleaf.get_sync_info(
-            wdir=repo.working_dir, ck_info=deepcopy(ck_info)
+            wdir=get_project_dir(repo, project.path),
+            ck_info=deepcopy(ck_info),
         )
     except Exception as e:
         logger.warning(f"Could not read Overleaf sync info: {e}")
@@ -1460,7 +1573,7 @@ def get_ck_info_for_ref(
     """
     if ref is None:
         return normalize_ck_info_paths(
-            get_ck_info_from_repo(repo=repo, read_only=True)
+            get_ck_info_from_repo(repo=repo, read_only=True, path=project.path)
         )
     try:
         ck_item = get_contents_from_repo(
@@ -1486,6 +1599,7 @@ def get_ck_info_for_ref(
 def get_dvc_pipeline_for_ref(
     repo: git.Repo,
     ref: str | None = None,
+    path: str | None = None,
 ) -> dict:
     """Return the parsed dvc.yaml for the requested ref, if provided.
 
@@ -1494,8 +1608,8 @@ def get_dvc_pipeline_for_ref(
     not check it out), so it must not be used for ref-scoped reads.
     """
     if ref is None:
-        return get_dvc_pipeline_from_repo(repo, read_only=True)
-    tree = get_repo_tree_for_ref(repo, ref)
+        return get_dvc_pipeline_from_repo(repo, read_only=True, path=path)
+    tree = get_repo_tree_for_ref(repo, ref, path=path)
     if not tree.is_file("dvc.yaml"):
         return {}
     # Read-only, so the fast loader rather than the round-trip parser

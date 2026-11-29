@@ -124,7 +124,7 @@ class _Document:
     branch: str | None
 
     def reader(self, rev: str) -> Read:
-        tree = get_repo_tree_for_ref(self.repo, rev)
+        tree = get_repo_tree_for_ref(self.repo, rev, path=self.project.path)
 
         def read(p: str) -> str | None:
             p = posixpath.normpath(p)
@@ -176,7 +176,7 @@ def _open_document(
     if rev is None:
         raise HTTPException(404, f"Git ref '{ref}' was not found")
     # The document a latex stage builds this PDF from
-    tree = get_repo_tree_for_ref(repo, rev)
+    tree = get_repo_tree_for_ref(repo, rev, path=project.path)
     ck_info = (
         ryaml.load(bytes(tree.read_bytes("calkit.yaml")).decode("utf-8"))
         if tree.is_file("calkit.yaml")
@@ -206,7 +206,7 @@ def _read_layout(
         return pdftext.PdfLayout(
             app.projects.read_project_file(
                 doc.project,
-                get_repo_tree_for_ref(doc.repo, rev),
+                get_repo_tree_for_ref(doc.repo, rev, path=doc.project.path),
                 doc.path,
                 pdftext.MAX_PDF_BYTES,
                 session=session,

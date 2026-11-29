@@ -80,6 +80,74 @@ def test_get_project_case_insensitive(db: Session) -> None:
     db.commit()
 
 
+def test_subprojects_are_told_apart_from_repo_neighbors(db: Session) -> None:
+    for given, expected in [
+        (None, None),
+        ("", None),
+        (".", None),
+        ("examples/demo/", "examples/demo"),
+        ("./examples//demo", "examples/demo"),
+        ("examples\\demo", "examples/demo"),
+    ]:
+        assert app.projects.normalize_project_path(given) == expected
+    for bad in ["/examples", "../elsewhere", "examples/../../x", ".git/x"]:
+        with pytest.raises(ValueError):
+            app.projects.normalize_project_path(bad)
+    suffix = uuid.uuid4().hex[:8]
+    account = Account(
+        id=uuid.uuid4(), name=f"mono{suffix}", github_name=f"mono{suffix}"
+    )
+    url = f"https://github.com/mono{suffix}/repo"
+    root, paper, figs, example = [
+        Project(
+            id=uuid.uuid4(),
+            name=name,
+            title=name,
+            git_repo_url=url + (".git" if name == "figs" else ""),
+            path=path,
+            owner_account_id=account.id,
+            owner_account=account,
+        )
+        for name, path in [
+            ("root", None),
+            ("paper", "paper"),
+            ("figs", "paper/figs"),
+            ("example", "examples/demo"),
+        ]
+    ]
+    db.add(account)
+    db.add_all([root, paper, figs, example])
+    db.commit()
+    # Listed relative to the superproject's own folder, and only listed ones
+    # are linked: the example shares the repo but isn't part of the root
+    app.projects.link_subprojects(
+        session=db, project=root, ck_info={"subprojects": [{"path": "paper"}]}
+    )
+    app.projects.link_subprojects(
+        session=db, project=paper, ck_info={"subprojects": ["figs"]}
+    )
+    db.refresh(paper)
+    db.refresh(figs)
+    db.refresh(example)
+    assert paper.superproject_id == root.id
+    assert figs.superproject_id == paper.id
+    assert example.superproject_id is None
+    # Dropping one from calkit.yaml unlinks it
+    app.projects.link_subprojects(session=db, project=root, ck_info={})
+    db.refresh(paper)
+    assert paper.superproject_id is None
+    assert {p.id for p in app.projects.get_repo_projects(db, url)} == {
+        root.id,
+        paper.id,
+        figs.id,
+        example.id,
+    }
+    for project in [figs, paper, root, example]:
+        db.delete(project)
+    db.delete(account)
+    db.commit()
+
+
 def test_get_project_with_caps_in_account_name(db: Session) -> None:
     from app import users
     from app.models import UserCreate

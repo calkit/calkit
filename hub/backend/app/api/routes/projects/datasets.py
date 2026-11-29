@@ -173,7 +173,7 @@ def get_project_dataset_csv(
     )
     data = app.projects.read_project_file(
         project,
-        get_repo_tree_for_ref(repo, ref),
+        get_repo_tree_for_ref(repo, ref, path=project.path),
         path,
         MAX_TABLE_BYTES,
         session=session,
@@ -324,7 +324,7 @@ def get_project_dataset_hdf5(
     )
     data = app.projects.read_project_file(
         project,
-        get_repo_tree_for_ref(repo, ref),
+        get_repo_tree_for_ref(repo, ref, path=project.path),
         path,
         MAX_TABLE_BYTES,
         session=session,

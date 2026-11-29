@@ -264,6 +264,64 @@ def test_get_ck_info_from_repo_valid(tmp_path):
     assert ck_info["name"] == "proj"
 
 
+def test_project_in_repo_subfolder(tmp_path):
+    from unittest.mock import patch
+
+    repo, _ = _init_repo(tmp_path / "repo")
+    (tmp_path / "repo" / "calkit.yaml").write_text("name: root\n")
+    sub = tmp_path / "repo" / "examples" / "demo"
+    sub.mkdir(parents=True)
+    (sub / "calkit.yaml").write_text("name: demo\n")
+    (sub / "dvc.yaml").write_text("stages:\n  plot:\n    cmd: echo\n")
+    repo.git.add(["calkit.yaml", "examples"])
+    repo.git.commit(["-m", "Add projects"])
+    sha = repo.head.commit.hexsha
+    path = "examples/demo"
+    # Reads come from the project's folder, in the checkout and at a ref
+    assert app.git.get_ck_info_from_repo(repo)["name"] == "root"
+    assert app.git.get_ck_info_from_repo(repo, path=path)["name"] == "demo"
+    assert (
+        "plot" in app.git.get_dvc_pipeline_from_repo(repo, path=path)["stages"]
+    )
+    assert app.git.get_dvc_pipeline_from_repo(repo) == {}
+    for ref in [None, sha]:
+        tree = app.git.get_repo_tree_for_ref(repo, ref, path=path)
+        assert sorted(tree.listdir(None)) == ["calkit.yaml", "dvc.yaml"]
+        assert tree.read_text("calkit.yaml") == "name: demo\n"
+        assert not tree.exists("notes.txt")
+    with pytest.raises(HTTPException) as e:
+        app.git.get_repo_tree_for_ref(repo, sha, path="missing")
+    assert e.value.status_code == 404
+    # Writes aren't scoped to the folder yet, so they're refused, and a
+    # commit made for one is dropped rather than left in the checkout
+    origin_dir = tmp_path / "origin.git"
+    git.Repo.init(str(origin_dir), bare=True)
+    writer = git.Repo.clone_from(str(origin_dir), str(tmp_path / "writer"))
+    _identify(writer)
+    _commit(writer, "notes.txt", "one")
+    writer.git.push(["-u", "origin", writer.active_branch.name])
+    before = writer.head.commit.hexsha
+    _commit(writer, "calkit.yaml", "name: oops\n")
+    project = _StubProject("ck-subfolder")
+    project.path = path
+    with patch("app.git.cache.set_json"):
+        with pytest.raises(HTTPException) as e:
+            app.git.push_and_expire(project, writer)
+        assert e.value.status_code == 409
+        assert writer.head.commit.hexsha == before
+        with pytest.raises(HTTPException) as e:
+            app.git.commit_to_branch(
+                project,
+                writer,
+                base=before,
+                files={"calkit.yaml": "name: oops\n"},
+                message="Edit",
+                author=("CI Test", "ci-test@example.com"),
+                branch="edit",
+            )
+        assert e.value.status_code == 409
+
+
 def test_get_ck_info_from_repo_malformed_yaml(tmp_path):
     """A malformed calkit.yaml degrades to an empty dict rather than raising.
 
@@ -331,6 +389,7 @@ class _StubProject:
         self.github_repo = "ck-test-owner/" + name
         self.is_public = True
         self.id = None
+        self.path: str | None = None
 
 
 def test_get_repo_requires_a_completed_clone(tmp_path, monkeypatch):

@@ -7954,6 +7954,18 @@ export const ProjectOptionalExtendedSchema = {
       maxLength: 2048,
       title: "Git Repo Url",
     },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
     latest_git_rev: {
       anyOf: [
         {
@@ -8037,6 +8049,18 @@ export const ProjectOptionalExtendedSchema = {
       ],
       title: "Current User Access",
     },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
+    },
     calkit_info_keys: {
       anyOf: [
         {
@@ -8061,6 +8085,31 @@ export const ProjectOptionalExtendedSchema = {
         },
       ],
       title: "Readme Content",
+    },
+    superproject: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject",
+    },
+    subprojects: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subprojects",
     },
   },
   type: "object",
@@ -8191,6 +8240,18 @@ export const ProjectPostSchema = {
         },
       ],
       title: "Git Repo Url",
+    },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
     },
     latest_git_rev: {
       anyOf: [
@@ -8352,6 +8413,18 @@ export const ProjectPublicSchema = {
       maxLength: 2048,
       title: "Git Repo Url",
     },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
     latest_git_rev: {
       anyOf: [
         {
@@ -8434,6 +8507,18 @@ export const ProjectPublicSchema = {
         },
       ],
       title: "Current User Access",
+    },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
     },
   },
   type: "object",

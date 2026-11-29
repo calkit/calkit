@@ -37,6 +37,7 @@ import {
 import { useQuery } from "@tanstack/react-query"
 import {
   Outlet,
+  Link as RouterLink,
   createFileRoute,
   notFound,
   useNavigate,
@@ -544,6 +545,18 @@ function ProjectLayout() {
                 <Box maxW="100%" mr={2}>
                   <Heading size={titleSize}>{project?.title}</Heading>
                 </Box>
+                {/* Only a superproject's calkit.yaml makes this a part of
+                    it; sharing a repo with it doesn't */}
+                {project?.superproject && (
+                  <Box mr={2} pb={0.5} alignSelf="center">
+                    <Text fontSize="sm">
+                      Part of{" "}
+                      <Link as={RouterLink} to={`/${project.superproject}`}>
+                        {project.superproject}
+                      </Link>
+                    </Text>
+                  </Box>
+                )}
                 {currentRef && currentRef !== defaultBranch?.name && (
                   <Box mr={2} pb={0.5} alignSelf="center">
                     <Code
@@ -609,15 +622,44 @@ function ProjectLayout() {
                     ""
                   )}
                 </Box>
-                {/* GitHub link */}
+                {/* GitHub link, to the project's folder when it's in one */}
                 {project?.git_repo_url ? (
                   <Box mr={2}>
-                    <Link href={safeHref(project?.git_repo_url)} isExternal>
+                    <Link
+                      href={safeHref(
+                        project.path
+                          ? `${project.git_repo_url}/tree/HEAD/${project.path}`
+                          : project.git_repo_url,
+                      )}
+                      isExternal
+                    >
                       <Flex alignItems="center">
                         <Icon as={FaGithub} pt={0.5} />
+                        {project.path && (
+                          <Code fontSize="xs" ml={1}>
+                            {project.path}
+                          </Code>
+                        )}
                         <Icon as={ExternalLinkIcon} />
                       </Flex>
                     </Link>
+                  </Box>
+                ) : (
+                  ""
+                )}
+                {project?.subprojects?.length ? (
+                  <Box mr={2} pb={0.5} alignSelf="center">
+                    <Text fontSize="sm">
+                      Subprojects:{" "}
+                      {project.subprojects.map((name, i) => (
+                        <span key={name}>
+                          {i > 0 && ", "}
+                          <Link as={RouterLink} to={`/${name}`}>
+                            {name}
+                          </Link>
+                        </span>
+                      ))}
+                    </Text>
                   </Box>
                 ) : (
                   ""

@@ -5427,6 +5427,127 @@ def test_post_project_org_repo_collaborator(
         assert [p["name"] for p in resp.json()["data"]] == expected
 
 
+def test_post_project_in_repo_subfolder(
+    client: TestClient, db: Session
+) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    gh_name = f"mono{suffix}"
+    user = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"mono-{suffix}@example.com",
+            password="testpassword123",
+            account_name=gh_name,
+            github_username=gh_name,
+        ),
+    )
+    headers = authentication_token_from_email(
+        client=client, email=user.email, db=db
+    )
+    # The repo's calkit.yaml files, by folder; the root lists one subproject
+    ck_files = {
+        "": "name: root\nsubprojects:\n  - path: paper\n",
+        "paper/": "name: paper\n",
+        "examples/demo/": "name: demo\n",
+    }
+
+    def fake_get(url: str, headers: dict, timeout: int | None = None):
+        if "/contents/" in url:
+            folder = url.split("/contents/", 1)[1].removesuffix("calkit.yaml")
+            if folder in ck_files:
+                return SimpleNamespace(
+                    status_code=200,
+                    text=ck_files[folder],
+                    json=lambda: {},
+                )
+            return SimpleNamespace(status_code=404, text="", json=lambda: {})
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "owner": {"login": gh_name, "type": "User"},
+                "private": False,
+                "description": "A repo of projects",
+            },
+        )
+
+    def post(name: str, path: str | None, git_repo_exists: bool = True):
+        with (
+            patch(
+                "app.api.routes.projects.core.users.get_github_token",
+                return_value="gh-token",
+            ),
+            patch(
+                "app.api.routes.projects.core.requests.get",
+                side_effect=fake_get,
+            ),
+            patch("app.projects.requests.get", side_effect=fake_get),
+        ):
+            return client.post(
+                "/projects",
+                headers=headers,
+                json={
+                    "name": name,
+                    "title": f"Project {name}",
+                    "git_repo_url": f"https://github.com/{gh_name}/repo",
+                    "git_repo_exists": git_repo_exists,
+                    "path": path,
+                },
+            )
+
+    # The root and two subfolders can each hold a project
+    resp = post("paper", "paper/")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["path"] == "paper"
+    resp = post("root", None)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["path"] is None
+    resp = post("demo", "./examples/demo")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["path"] == "examples/demo"
+    # But only one per folder
+    for name, path in [("root-again", "."), ("demo-again", "examples/demo")]:
+        resp = post(name, path)
+        assert resp.status_code == 409, resp.text
+    # A folder has to be in the repo and have a calkit.yaml, and a project
+    # in a subfolder can't be scaffolded into a new repo
+    for name, path, exists, detail in [
+        ("up", "../elsewhere", True, "isn't a folder"),
+        ("abs", "/paper", True, "relative"),
+        ("empty", "data", True, "No calkit.yaml"),
+        ("new", "fresh", False, "existing repo"),
+    ]:
+        resp = post(name, path, git_repo_exists=exists)
+        assert resp.status_code == 400, resp.text
+        assert detail in resp.json()["detail"]
+    # The paper was added before the root that lists it, and is linked once
+    # the root is; the example is a neighbor in the same repo, not a part
+    db.expire_all()
+    projects = {
+        p.name: p
+        for p in db.exec(
+            select(Project).where(
+                Project.git_repo_url == f"https://github.com/{gh_name}/repo"
+            )
+        ).all()
+    }
+    assert set(projects) == {"root", "paper", "demo"}
+    assert projects["paper"].superproject_id is None
+    projects_module.link_subprojects(
+        session=db,
+        project=projects["root"],
+        ck_info={"subprojects": [{"path": "paper"}]},
+    )
+    db.refresh(projects["paper"])
+    assert projects["paper"].superproject_id == projects["root"].id
+    assert projects["demo"].superproject_id is None
+    # Added after its superproject, a subproject is linked right away
+    ck_files["paper/figs/"] = "name: figs\n"
+    ck_files["paper/"] = "name: paper\nsubprojects:\n  - path: figs\n"
+    resp = post("figs", "paper/figs")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["superproject_id"] == str(projects["paper"].id)
+
+
 def test_post_project_dataset_provenance(
     client: TestClient, db: Session
 ) -> None:

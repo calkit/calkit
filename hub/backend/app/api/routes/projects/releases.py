@@ -122,6 +122,7 @@ def _get_pipeline_output_staleness(
     owner_name: str,
     project_name: str,
     storage_locations: list[ProjectStorage] | None = None,
+    project_path: str | None = None,
 ) -> ReleaseStaleness:
     """Report whether the pipeline stage that produces *path* is up-to-date.
 
@@ -133,7 +134,7 @@ def _get_pipeline_output_staleness(
     if not path or path == ".":
         return result
     try:
-        tree = get_repo_tree_for_ref(repo, git_rev)
+        tree = get_repo_tree_for_ref(repo, git_rev, path=project_path)
         dvc_lock: dict[str, Any] = {}
         if tree.is_file("dvc.lock"):
             dvc_lock = ryaml.load(tree.read_bytes("dvc.lock").decode()) or {}
@@ -365,7 +366,7 @@ def _store_internal_release_copy(
     path = (release_in.path or ".").strip()
     if not path or path == ".":
         return None
-    tree = get_repo_tree_for_ref(repo, git_rev)
+    tree = get_repo_tree_for_ref(repo, git_rev, path=project.path)
     dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project, tree
     ).dvc_lock_outs
@@ -548,7 +549,7 @@ def post_project_release(
             _ = repo.commit(git_rev).tree / release_in.path
         except Exception:
             try:
-                tree = get_repo_tree_for_ref(repo, git_rev)
+                tree = get_repo_tree_for_ref(repo, git_rev, path=project.path)
                 (
                     ck_info,
                     dvc_lock_outs,
@@ -635,6 +636,7 @@ def post_project_release(
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),
+            project_path=project.path,
         )
         if not staleness.up_to_date:
             raise HTTPException(
@@ -1330,6 +1332,7 @@ def get_release_staleness(
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),
+        project_path=project.path,
     )
 
 
@@ -1737,7 +1740,7 @@ def get_release_content(
         ttl=None,
         ref=release.git_rev,
     )
-    tree = get_repo_tree_for_ref(repo, release.git_rev)
+    tree = get_repo_tree_for_ref(repo, release.git_rev, path=project.path)
     (
         ck_info,
         dvc_lock_outs,

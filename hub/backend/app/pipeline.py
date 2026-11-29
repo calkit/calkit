@@ -876,6 +876,7 @@ def pipeline_at_ref(
     owner_name: str,
     project_name: str,
     storage_locations: list[ProjectStorage],
+    project_path: str | None = None,
 ) -> PipelineAtRef:
     """Read the pipeline at a ref and work out each stage's status.
 
@@ -887,7 +888,7 @@ def pipeline_at_ref(
     statuses: dict[str, StageStatus] = {}
     frozen: set[str] = set()
     try:
-        tree = get_repo_tree_for_ref(repo, ref)
+        tree = get_repo_tree_for_ref(repo, ref, path=project_path)
         if tree.is_file("dvc.lock"):
             dvc_lock = load_yaml_fast(tree.read_bytes("dvc.lock")) or {}
         if tree.is_file("dvc.yaml"):

@@ -825,6 +825,9 @@ class ProjectBase(SQLModel):
     created: datetime | None = Field(default_factory=utcnow)
     updated: datetime | None = Field(default_factory=utcnow)
     git_repo_url: str = Field(max_length=2048)
+    # The folder in the repo holding the project's calkit.yaml, as a POSIX
+    # path, or None for the repo root
+    path: str | None = Field(default=None, max_length=512)
     latest_git_rev: str | None = Field(
         max_length=40, nullable=True, default=None
     )
@@ -842,6 +845,12 @@ class Project(ProjectBase, table=True):
     overleaf_scanned: datetime | None = Field(default=None)
     parent_project_id: uuid.UUID | None = Field(
         foreign_key="project.id", default=None
+    )
+    # The project whose calkit.yaml lists this one under 'subprojects'. Set
+    # from that file, never from this project's path: a project in a
+    # subfolder of the same repo can just as well be an unrelated neighbor.
+    superproject_id: uuid.UUID | None = Field(
+        foreign_key="project.id", default=None, ondelete="SET NULL"
     )
     # Where DVC objects go; null means the hub's own object storage
     dvc_storage_id: uuid.UUID | None = Field(
@@ -957,6 +966,7 @@ class ProjectPublic(ProjectBase):
     current_user_access: Literal["read", "write", "admin", "owner"] | None = (
         None
     )
+    superproject_id: uuid.UUID | None = None
 
 
 class ProjectsPublic(SQLModel):

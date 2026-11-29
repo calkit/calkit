@@ -139,7 +139,7 @@ def post_project_map_paths(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     legacy_target = _legacy_target(stages, req.target_stage, wdir)
     stage_name = req.stage_name or _default_stage_name(
@@ -157,7 +157,7 @@ def post_project_map_paths(
     existing = stage.setdefault("paths", [])
     # What's in the project, for telling a directory from a file: the
     # checkout for Git-tracked paths, DVC's outputs for the rest
-    tree = get_repo_tree_for_ref(repo, None)
+    tree = get_repo_tree_for_ref(repo, None, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     for entry in req.paths:
         src = _clean_rel_path(entry.src, "source path")
@@ -238,7 +238,7 @@ def delete_project_map_paths(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     stage = stages.get(stage_name)
     if stage is None or stage.get("kind") != "map-paths":
@@ -605,8 +605,8 @@ def post_project_stage_from_script_or_notebook(
             raise HTTPException(422, str(e))
     finally:
         repo.git.worktree("remove", "--force", scan_dir)
-    ck_info = get_ck_info_from_repo(repo=repo)
-    tree = get_repo_tree_for_ref(repo, None)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
+    tree = get_repo_tree_for_ref(repo, None, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     try:
         plan = calkit.pipeline.detect.get_stage_from_script_plan(
@@ -789,7 +789,7 @@ def post_project_pipeline_stage(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     stage = dict(req.stage)
     stage["outputs"] = [
         (

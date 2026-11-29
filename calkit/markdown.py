@@ -2726,19 +2726,20 @@ def get_pdf_file_parts(
     markdown_path: str,
     ck_info: dict,
     project_dir: str | None = None,
+    uses_template: bool = False,
 ) -> list[str]:
     """The parts of ``calkit.yaml`` building the Markdown file at *fpath*
-    into a PDF reads: whose project it is, for its URL, the questions citing
-    the files its values show, which they link to, and the values it quotes
-    from references."""
+    into a PDF reads: the questions citing the files its values show, which
+    they link to, the values it quotes from references, and whose project it
+    is, for its URL, when a value links to a question or a template, which
+    gets the URL, is used."""
     import calkit.file_parts as file_parts
     from calkit.references.values import get_values_by_key, get_values_path
 
     values = get_shown_values(fpath, markdown_path, ck_info, project_dir)
     source = file_parts.CALKIT_YAML
-    parts = [
-        file_parts.get_path(source, key) for key in ("owner", "name", "hub")
-    ]
+    parts: list[str] = []
+    links_to_questions = False
     shown = {path for path, _ in values}
     for n, q in enumerate(ck_info.get("questions") or [], start=1):
         evidence = q.get("evidence") if isinstance(q, dict) else None
@@ -2748,6 +2749,7 @@ def get_pdf_file_parts(
         ):
             item = file_parts.get_question_item(n, q)
             parts.append(file_parts.get_path(source, "questions", item))
+            links_to_questions = True
     # Only references with values have a part, and adding one adds it here
     quoted = get_values_by_key(ck_info)
     for _, key in values:
@@ -2755,6 +2757,13 @@ def get_pdf_file_parts(
             path = get_values_path(key)
             if path not in parts:
                 parts.append(path)
+    # Pandoc's own template doesn't use the URL, so without a link to a
+    # question it's in the PDF only through a template
+    if links_to_questions or uses_template:
+        parts = [
+            file_parts.get_path(source, key)
+            for key in ("owner", "name", "hub")
+        ] + parts
     return parts
 
 

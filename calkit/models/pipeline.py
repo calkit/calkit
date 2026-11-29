@@ -4041,7 +4041,11 @@ class _MarkdownPdfStage(Stage):
             project_dir or ".", self.wdir or "", self.target_path
         )
         return calkit.markdown.get_pdf_file_parts(
-            fpath, self.target_path, ck_info, project_dir
+            fpath,
+            self.target_path,
+            ck_info,
+            project_dir,
+            uses_template=self.template_path is not None,
         )
 
     @property

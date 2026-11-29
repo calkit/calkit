@@ -588,6 +588,17 @@ def test_markdown_pdf(tmp_path, monkeypatch):
     ]
     assert f"{parts}/questions/speed.json" in compiled.dvc_deps
     assert "calkit.yaml" not in compiled.dvc_deps
+    # Whose project it is only matters for a link to it, from a value to a
+    # question citing it or through a template, since pandoc's own doesn't
+    # use it
+    from calkit.markdown import get_pdf_file_parts
+
+    no_links = {"owner": "o", "name": "p", "questions": ["Unrelated?"]}
+    md_path = str(tmp_path / "docs/doc/main.md")
+    assert get_pdf_file_parts(md_path, "docs/doc/main.md", no_links) == []
+    assert get_pdf_file_parts(
+        md_path, "docs/doc/main.md", no_links, uses_template=True
+    ) == [f"{parts}/owner.json", f"{parts}/name.json", f"{parts}/hub.json"]
     # An unchanged file isn't read again when the pipeline is compiled: one
     # edited without changing its size or time keeps what was found
     md = tmp_path / "docs/doc/main.md"

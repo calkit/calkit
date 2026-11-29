@@ -634,7 +634,8 @@ function ProjectLayout() {
                       isExternal
                     >
                       <Flex alignItems="center" gap={1}>
-                        <Icon as={FaGithub} />
+                        {/* Down a pixel to center with the badges */}
+                        <Icon as={FaGithub} position="relative" top="1px" />
                         {project.path && (
                           <Text fontSize="sm">{project.path}</Text>
                         )}

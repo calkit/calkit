@@ -64,10 +64,12 @@ e.g., examples, or a lab's related studies kept in one repo.
 
 ## On the hub
 
-A subproject doesn't get a project of its own on the hub.
-It's listed on its superproject's page,
-and found by searching the hub,
+A subproject gets a page under its superproject's on the hub,
+e.g., `calkit.io/owner/study/subprojects/pilot`,
+with its own pipeline, figures, files, and so on,
 once the superproject is pushed.
+It's listed on the superproject's home page and found by searching the hub,
+but not listed with its owner's other projects.
 If a subproject is already its own project on the hub,
 e.g., a Git submodule whose repo was added to the hub separately,
 it keeps its page and is shown as part of the superproject.

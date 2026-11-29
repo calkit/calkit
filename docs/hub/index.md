@@ -67,8 +67,8 @@ A project is added to the hub when:
   [share a repo](../subprojects.md#projects-that-share-a-repo).
 
 [Subprojects](../subprojects.md#on-the-hub) aren't added as projects of
-their own.
-They're listed on their superproject's page.
+their own:
+each gets a page under its superproject's when the superproject is pushed.
 
 Pushing never creates a Git repo without asking.
 A project that doesn't name a hub is never added to one,

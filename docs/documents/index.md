@@ -69,3 +69,9 @@ which builds it as its stage does unless an environment is given,
 and Word documents and PowerPoint decks with `calkit office word-to-pdf`
 and `calkit export pptx`.
 See the [CLI reference](../cli-reference.md) for their options.
+
+<!-- TODO: needs human review -->
+
+To send a built document to someone along with what made it,
+embed a [kit](../kits.md) in a copy of its PDF or HTML,
+e.g., with `calkit new kit paper/main.pdf`.

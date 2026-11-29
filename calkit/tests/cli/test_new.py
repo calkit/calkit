@@ -2842,3 +2842,205 @@ def test_new_comment(tmp_dir):
             capture_output=True,
         )
         assert res.returncode != 0, args
+
+
+def test_new_release_kit(kit_project):
+    import calkit.kits
+
+    # Uncommitted changes are refused, as 'new kit' does, since a calkit
+    # records the commit it came from
+    with open(".dvcignore", "a") as f:
+        f.write("something\n")
+    res = runner.invoke(
+        app,
+        [
+            "new",
+            "release",
+            "-n",
+            "v0",
+            "--internal",
+            "--no-push",
+            "--kit",
+            "figures/fig.svg",
+        ],
+    )
+    assert res.exit_code != 0
+    assert "Uncommitted changes" in res.stdout + res.stderr
+    subprocess.check_call(["git", "checkout", "--", ".dvcignore"])
+    # A release can carry a calkit, but not of the whole project, and not
+    # with --pipeline as well
+    res = runner.invoke(
+        app,
+        [
+            "new",
+            "release",
+            "-n",
+            "v1",
+            "--internal",
+            "--no-push",
+            "--kit",
+            "figures/fig.svg",
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    stored = [
+        os.path.join(".calkit/releases/v1", f)
+        for f in os.listdir(".calkit/releases/v1")
+        if f.endswith(".svg")
+    ]
+    assert len(stored) == 1
+    kit = calkit.kits.read(stored[0])
+    assert kit is not None
+    assert kit.artifact_unchanged
+    for args in [
+        ["--kit", "."],
+        ["--kit", "--pipeline", "figures/fig.svg"],
+        ["--kit", "data/raw.csv"],
+        ["--kit", "figures"],
+        ["--kit", "figures/missing.png"],
+    ]:
+        res = runner.invoke(
+            app,
+            ["new", "release", "-n", "v2", "--internal", "--no-push", *args],
+        )
+        assert res.exit_code != 0
+
+
+def test_new_kit(kit_project, monkeypatch, tmp_path):
+    import hashlib
+
+    import calkit.kits
+
+    remote = tmp_path / "remote.git"
+    subprocess.check_call(["git", "init", "-q", "--bare", str(remote)])
+    subprocess.check_call(["git", "remote", "set-url", "origin", str(remote)])
+    head_sha = git.Repo().head.commit.hexsha
+    # Written beside where it's run, leaving the original alone
+    res = runner.invoke(app, ["new", "kit", "figures/fig.png"])
+    assert res.exit_code == 0, res.stdout
+    assert "Wrote fig.calkit.png (calkit:" in res.stdout
+    kit = calkit.kits.read("fig.calkit.png")
+    assert kit is not None
+    assert kit.manifest.source.up_to_date
+    assert calkit.kits.read("figures/fig.png") is None
+    # It's recorded as a tag at its commit, pushed with that commit, without
+    # changing the project's files
+    assert "Recorded as tag kit/figures/fig.png/" in res.stdout
+    records = calkit.kits.get_records()
+    assert len(records) == 1
+    assert records[0]["artifact_path"] == "figures/fig.png"
+    assert records[0]["commit_sha"] == head_sha
+    assert records[0]["calkit_sha256"] == hashlib.sha256(kit.kit).hexdigest()
+    tag_name = records[0]["name"]
+    assert git.Repo().commit(tag_name).hexsha == head_sha
+    assert not git.Repo().is_dirty()
+    remote_tags = subprocess.check_output(
+        ["git", "ls-remote", "--tags", str(remote)], text=True
+    )
+    assert f"refs/tags/{tag_name}" in remote_tags
+    res = runner.invoke(app, ["new", "kit", "figures/fig.svg", "--no-record"])
+    assert res.exit_code == 0, res.stdout
+    assert len(calkit.kits.get_records()) == 1
+    # Changes elsewhere in the project, even to calkit.yaml, don't stop a
+    # calkit being created and recorded, but changes to what's in it do
+    ck_info = calkit.load_calkit_info()
+    ck_info["title"] = "New title"
+    ck_info["pipeline"]["stages"]["other"] = {
+        "kind": "command",
+        "environment": "_system",
+        "command": "echo hi > other.txt",
+        "outputs": ["other.txt"],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    with open("notes.md", "w") as f:
+        f.write("Notes\n")
+    subprocess.check_call(["git", "add", "notes.md"])
+    res = runner.invoke(app, ["new", "kit", "figures/fig.svg"])
+    assert res.exit_code == 0, res.stdout
+    assert "Recorded as tag kit/figures/fig.svg/" in res.stdout
+    kit = calkit.kits.read("fig.calkit.svg")
+    assert kit is not None
+    assert kit.manifest.source.uncommitted_paths == []
+    with open(".dvcignore", "a") as f:
+        f.write("# changed\n")
+    res = runner.invoke(app, ["new", "kit", "figures/fig.svg"])
+    assert res.exit_code != 0
+    assert "Uncommitted changes: .dvcignore" in res.stdout + str(res.stderr)
+    subprocess.check_call(
+        ["git", "checkout", "calkit.yaml", "dvc.yaml", ".dvcignore"]
+    )
+    subprocess.check_call(["git", "rm", "-q", "--cached", "notes.md"])
+    # Data that doesn't fit is left out and reported
+    res = runner.invoke(
+        app,
+        [
+            "new",
+            "kit",
+            "figures/fig.pdf",
+            "-o",
+            "small.pdf",
+            "--max-size",
+            "1KB",
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Left out 4 files" in res.stdout
+    res = runner.invoke(
+        app, ["new", "kit", "figures/fig.pdf", "--max-size", "big"]
+    )
+    assert res.exit_code != 0
+    assert "Invalid size" in res.stdout + str(res.stderr)
+    # An out-of-date pipeline needs --force, and the calkit says so
+    with open("data/raw.csv", "a") as f:
+        f.write("1,1\n")
+    args = ["new", "kit", "figures/fig.png", "-o", "a.png"]
+    res = runner.invoke(app, args)
+    assert res.exit_code != 0
+    assert "Out of date: make" in res.stdout + str(res.stderr)
+    res = runner.invoke(app, [*args, "--force"])
+    assert res.exit_code == 0, res.stdout
+    kit = calkit.kits.read("a.png")
+    assert kit is not None
+    assert not kit.manifest.source.up_to_date
+    assert "isn't recorded" in res.stdout + str(res.stderr)
+    # Only the calkits created normally are recorded
+    paths = [r["artifact_path"] for r in calkit.kits.get_records()]
+    assert sorted(paths) == [
+        "figures/fig.pdf",
+        "figures/fig.png",
+        "figures/fig.svg",
+    ]
+    subprocess.check_call(["dvc", "checkout", "-q", "--force", "data/raw.csv"])
+    # Copied to the clipboard as a file
+    copied = []
+    monkeypatch.setattr(
+        "calkit.kits.copy_to_clipboard", lambda path: copied.append(path)
+    )
+    res = runner.invoke(
+        app, ["new", "kit", "figures/fig.svg", "--to-clipboard"]
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Couldn't record" not in res.stdout + str(res.stderr)
+    assert "Recorded as tag kit/figures/fig.svg/" in res.stdout
+    assert copied == ["fig.calkit.svg"]
+    assert "Copied fig.calkit.svg to clipboard" in res.stdout
+    # Modifying the DVC-tracked artifact itself marks it uncommitted so
+    # --force leaves it unrecorded
+    with open("figures/fig.png", "ab") as f:
+        f.write(b"x")
+    res = runner.invoke(
+        app, ["new", "kit", "figures/fig.png", "-o", "mod.png", "--force"]
+    )
+    assert res.exit_code == 0, res.stdout
+    mod_kit = calkit.kits.read("mod.png")
+    assert mod_kit is not None
+    assert "figures/fig.png" in mod_kit.manifest.source.uncommitted_paths
+    assert "isn't recorded" in res.stdout + str(res.stderr)
+    subprocess.check_call(
+        ["dvc", "checkout", "-q", "--force", "figures/fig.png"]
+    )
+    # Only what a stage makes can carry a calkit
+    res = runner.invoke(app, ["new", "kit", "scripts/make.py"])
+    assert res.exit_code != 0
+    assert "No pipeline stage makes" in res.stdout + str(res.stderr)

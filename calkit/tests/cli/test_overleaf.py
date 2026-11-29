@@ -1723,7 +1723,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
     # On another machine there's no mirror, so the last sync is rebuilt from
     # the project history: edits on both sides survive rather than Overleaf
     # overwriting the project's
-    calkit.overleaf.rmtree(calkit.overleaf.get_project_dir("abc123"))
+    calkit.git.rmtree(calkit.overleaf.get_project_dir("abc123"))
     overleaf.files["main.tex"] += b"More from Overleaf\n"
     with open("paper/refs.bib", "a", newline="") as f:
         f.write("@article{b}\n")
@@ -1800,7 +1800,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
         f.write("@article{newer}\n")
     shutil.copy("shared/refs.bib", "paper/shared.bib")
     repo.git.commit(["shared/refs.bib", "-m", "Add shared reference"])
-    calkit.overleaf.rmtree(calkit.overleaf.get_project_dir("abc123"))
+    calkit.git.rmtree(calkit.overleaf.get_project_dir("abc123"))
     sync()
     with open("shared/refs.bib") as f:
         assert f.read() == "@article{shared}\n@article{newer}\n"
@@ -1849,7 +1849,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
     assert "Changed files" not in res.output
     # Status rebuilds a missing last sync once, however often it's checked
     mirror_dir = calkit.overleaf.get_project_dir("abc123")
-    calkit.overleaf.rmtree(mirror_dir)
+    calkit.git.rmtree(mirror_dir)
     res = runner.invoke(overleaf_app, ["status"])
     assert res.exit_code == 0, res.output
     assert "Rebuilding the last sync" in res.output
@@ -1873,7 +1873,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
         f.write("Only in the project\n")
     repo.git.add("paper/extra.tex")
     repo.git.commit(["-m", "Add a section"])
-    calkit.overleaf.rmtree(mirror_dir)
+    calkit.git.rmtree(mirror_dir)
     res = runner.invoke(overleaf_app, ["sync", "--allow-stale"])
     assert res.exit_code != 0
     assert "Calkit didn't make" in res.output
@@ -1885,7 +1885,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
     info["paper"]["last_sync_commit"] = "deadbeef" * 5
     with open(calkit.overleaf.get_sync_info_fpath(), "w") as f:
         json.dump(info, f)
-    calkit.overleaf.rmtree(calkit.overleaf.get_project_dir("abc123"))
+    calkit.git.rmtree(calkit.overleaf.get_project_dir("abc123"))
     overleaf.files["main.tex"] = b"Overwritten\n"
     res = runner.invoke(overleaf_app, ["sync", "--allow-stale"])
     assert res.exit_code != 0
@@ -1988,7 +1988,7 @@ def test_overleaf_sync_token_and_session(
 
     # With a session on a machine without the clone, the last sync is
     # recorded in a mirror Overleaf's Git integration doesn't have
-    calkit.overleaf.rmtree(clone_dir)
+    calkit.git.rmtree(clone_dir)
     auth[0] = web
     edit_on_overleaf("\nFrom Overleaf 1")
     edit_locally("@article{a}\n")
@@ -2033,7 +2033,7 @@ def test_overleaf_sync_token_and_session(
         assert f.read().endswith("From Overleaf 3")
     assert not repo.git.status("--porcelain")
     # A conflict after rebuilding the last sync is resolved as usual
-    calkit.overleaf.rmtree(clone_dir)
+    calkit.git.rmtree(clone_dir)
     auth[0] = web
     sync()
     auth[0] = "tok"

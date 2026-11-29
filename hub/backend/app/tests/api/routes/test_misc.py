@@ -22,7 +22,6 @@ from app.models import (
     Machine,
     Project,
     RefreshToken,
-    Subproject,
     User,
     UserCreate,
     UserExternalCredential,
@@ -763,7 +762,7 @@ def test_global_search_finds_subprojects(
     )
     db.add(account)
     db.commit()
-    projects = [
+    parents = [
         Project(
             name=f"{name}-{suffix}",
             title=name,
@@ -773,31 +772,31 @@ def test_global_search_finds_subprojects(
         )
         for name, is_public in [("open", True), ("closed", False)]
     ]
-    db.add_all(projects)
+    db.add_all(parents)
     db.commit()
-    for project in projects:
-        db.add(
-            Subproject(
-                project_id=project.id,
-                path="analysis",
-                name=f"analysis-{project.name}",
-                title=f"Wake analysis {suffix}",
-            )
+    subs = [
+        Project(
+            name=f"{parent.name}~analysis",
+            title=f"Wake analysis {suffix}",
+            git_repo_url=parent.git_repo_url,
+            path="analysis",
+            is_public=parent.is_public,
+            owner_account_id=account.id,
+            superproject_id=parent.id,
         )
+        for parent in parents
+    ]
+    db.add_all(subs)
     db.commit()
-    # Found by its title, leading to the project it's part of, and only
-    # where that project can be seen
+    # Found by its title, as a project named after its superproject, and
+    # only where that can be seen
     resp = client.get("/search", params={"q": f"wake analysis {suffix}"})
     assert resp.status_code == 200, resp.text
-    subs = [r for r in resp.json()["results"] if r["kind"] == "subproject"]
-    assert [(r["name"], r["owner_name"], r["project_name"]) for r in subs] == [
-        (
-            f"analysis-open-{suffix}",
-            account.name,
-            f"open-{suffix}",
-        )
-    ]
-    for project in projects:
+    assert [
+        (r["kind"], r["name"], r["owner_name"]) for r in resp.json()["results"]
+    ] == [("project", f"open-{suffix}~analysis", account.name)]
+    for project in subs + parents:
         db.delete(project)
+        db.commit()
     db.delete(account)
     db.commit()

@@ -659,33 +659,6 @@ function ProjectLayout() {
                 ) : (
                   ""
                 )}
-                {project?.subprojects?.length ? (
-                  <Box mr={2} pb={0.5} alignSelf="center">
-                    <Text fontSize="sm">
-                      Subprojects:{" "}
-                      {/* To its own page if it has one, else its folder or
-                          repo on GitHub */}
-                      {project.subprojects.map((sub, i) => (
-                        <span key={sub.path || sub.name}>
-                          {i > 0 && ", "}
-                          {sub.project ? (
-                            <Link as={RouterLink} to={`/${sub.project}`}>
-                              {sub.title ?? sub.name}
-                            </Link>
-                          ) : sub.url ? (
-                            <Link href={safeHref(sub.url)} isExternal>
-                              {sub.title ?? sub.name}
-                            </Link>
-                          ) : (
-                            sub.title ?? sub.name
-                          )}
-                        </span>
-                      ))}
-                    </Text>
-                  </Box>
-                ) : (
-                  ""
-                )}
                 <Box mr={2}>
                   <Flex>
                     {project ? (

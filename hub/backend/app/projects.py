@@ -69,7 +69,6 @@ from app.models import (
     OverleafLink,
     Project,
     Publication,
-    Subproject,
     User,
     UserOrgMembership,
     UserProjectAccess,
@@ -634,6 +633,30 @@ def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
     )
 
 
+# Joins a subproject's name to its superproject's to make its name on the
+# hub, e.g., 'paper~figs'. Not allowed in a project's own name, so it can't
+# collide with one, and left as is in URLs, so the routes that take a
+# project's name address a subproject unchanged.
+SUBPROJECT_SEP = "~"
+
+
+def get_subproject_name(superproject_name: str, name: str) -> str:
+    """Return the hub's name for the subproject *name* of the project named
+    *superproject_name*, which is unique to its owner as long as *name* is
+    unique within the superproject.
+    """
+    return f"{superproject_name}{SUBPROJECT_SEP}{name}"
+
+
+def top_level_clause() -> Any:
+    """Return a SQL predicate for projects that aren't nested in another,
+    i.e., the ones listed as an owner's projects.
+    """
+    return sqlalchemy.not_(
+        sqlalchemy.func.strpos(Project.name, SUBPROJECT_SEP) > 0
+    )
+
+
 def get_subproject_entries(
     project_path: str | None, ck_info: dict
 ) -> list[tuple[str, dict]]:
@@ -715,7 +738,12 @@ def link_subprojects(
         ) or (other.path is None and other_repo in listed_repos)
         if listed and other.superproject_id != project.id:
             other.superproject_id = project.id
-        elif not listed and other.superproject_id == project.id:
+        elif (
+            not listed
+            and other.superproject_id == project.id
+            and SUBPROJECT_SEP not in other.name
+        ):
+            # A nested one stays, since its name is its superproject's
             other.superproject_id = None
         else:
             continue
@@ -723,82 +751,6 @@ def link_subprojects(
         changed = True
     if changed:
         session.commit()
-
-
-def index_subprojects(
-    session: Session,
-    project: Project,
-    ck_info: dict,
-    ck_infos: dict[str | None, dict],
-    submodule_urls: dict[str, str],
-) -> None:
-    """Index the subprojects *ck_info* lists, so they can be found across
-    projects and listed on *project*'s page.
-
-    Each is described by its own calkit.yaml, from *ck_infos* by folder, or
-    for a submodule, by its repo's hub project if it has one. Rows are kept
-    by folder, so a subproject's stays put while it's edited.
-    """
-    from app.github import parse_github_repo
-
-    existing = {
-        sub.path: sub
-        for sub in session.exec(
-            select(Subproject).where(Subproject.project_id == project.id)
-        ).all()
-    }
-    seen: set[str] = set()
-    for full, entry in get_subproject_entries(project.path, ck_info):
-        if full in seen:
-            continue
-        seen.add(full)
-        own = ck_infos.get(full) or {}
-        url = submodule_urls.get(full)
-        if url is not None and not own:
-            key = parse_github_repo(url)
-            linked = next(
-                (
-                    p
-                    for p in get_repo_projects(
-                        session, f"https://github.com/{key}" if key else url
-                    )
-                    if p.path is None
-                ),
-                None,
-            )
-            if linked is not None:
-                own = {
-                    "name": linked.name,
-                    "title": linked.title,
-                    "description": linked.description,
-                }
-        name = own.get("name")
-        title = own.get("title")
-        description = own.get("description") or entry.get("description")
-        sub = existing.get(full) or Subproject(
-            project_id=project.id, path=full
-        )
-        sub.name = (
-            name.strip()[:255]
-            if isinstance(name, str) and name.strip()
-            else posixpath.basename(full)
-        )
-        sub.title = (
-            title.strip()[:255]
-            if isinstance(title, str) and title.strip()
-            else None
-        )
-        sub.description = (
-            description.strip()[:2048] or None
-            if isinstance(description, str)
-            else None
-        )
-        sub.git_repo_url = url
-        session.add(sub)
-    for path, sub in existing.items():
-        if path not in seen:
-            session.delete(sub)
-    session.commit()
 
 
 class RepoSync(NamedTuple):
@@ -831,9 +783,11 @@ def sync_repo_projects(
     shallowest folder, adds projects, so two warms of the same push can't
     both add one. It adds one for each folder whose calkit.yaml has a
     ``name`` and sets ``hub`` to this hub, owned and shown like the lead,
-    unless another project lists the folder as a subproject: subprojects
-    are indexed under their superproject instead. A name its owner already
-    uses is skipped. What isn't done is logged and returned.
+    unless another project lists the folder as a subproject. Each folder a
+    project on the hub lists is added nested under it instead, named after
+    it (see ``get_subproject_name``), unless the folder is a project of its
+    own already, which is linked to it. A name its owner already uses is
+    skipped. What isn't done is logged and returned.
     """
     import calkit.config
     import calkit.hub
@@ -886,10 +840,11 @@ def sync_repo_projects(
     for other in repo_projects:
         ck_info = ck_infos.get(other.path) or {}
         name = ck_info.get("name")
-        if isinstance(name, str) and name.strip().lower() != other.name:
+        own_name = other.name.rpartition(SUBPROJECT_SEP)[2]
+        if isinstance(name, str) and name.strip().lower() != own_name:
             skipped.append(
                 f"{other.path or 'the repo root'}: calkit.yaml names "
-                f"'{name.strip()}', but the hub keeps '{other.name}' "
+                f"'{name.strip()}', but the hub keeps '{own_name}' "
                 "until it's renamed there"
             )
         title = ck_info.get("title")
@@ -992,15 +947,76 @@ def sync_repo_projects(
             added.append(name)
     for reason in skipped:
         logger.warning(f"Not applied for {project.github_repo}: {reason}")
-    # Subprojects, indexed by the lead for the same reason it adds projects
+    n_skipped = len(skipped)
+    # Subprojects, added by the lead for the same reason it adds projects,
+    # and superprojects before theirs, so a nested one's parent exists
+    if lead.id == project.id:
+        queue = sorted(repo_projects, key=lambda p: (p.path or "").count("/"))
+        while queue:
+            other = queue.pop(0)
+            for full, _ in get_subproject_entries(
+                other.path, ck_infos.get(other.path) or {}
+            ):
+                if full in submodule_urls or full not in ck_infos:
+                    continue
+                if any(p.path == full for p in repo_projects):
+                    continue
+                ck_info = ck_infos[full]
+                declared = ck_info.get("name")
+                own_name = (
+                    declared.strip().lower()
+                    if isinstance(declared, str) and declared.strip()
+                    else posixpath.basename(full).lower()
+                )
+                if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", own_name):
+                    skipped.append(f"{full}: '{own_name}' isn't a valid name")
+                    continue
+                name = get_subproject_name(other.name, own_name)
+                if session.exec(
+                    select(Project).where(
+                        Project.owner_account_id == other.owner_account_id,
+                        Project.name == name,
+                    )
+                ).first():
+                    skipped.append(
+                        f"{full}: '{own_name}' is already a subproject of "
+                        f"'{other.name}'"
+                    )
+                    continue
+                title = ck_info.get("title")
+                if (
+                    not isinstance(title, str)
+                    or not 3 <= len(title.strip()) <= 255
+                ):
+                    title = own_name
+                description = ck_info.get("description")
+                subproject = Project(
+                    name=name,
+                    title=title.strip(),
+                    description=(
+                        description.strip()[:2048] or None
+                        if isinstance(description, str)
+                        else None
+                    ),
+                    is_public=other.is_public,
+                    git_repo_url=other.git_repo_url,
+                    path=full,
+                    owner_account_id=other.owner_account_id,
+                    superproject_id=other.id,
+                )
+                session.add(subproject)
+                session.commit()
+                session.refresh(subproject)
+                repo_projects.append(subproject)
+                queue.append(subproject)
+                added.append(name)
     for other in repo_projects:
-        ck_info = ck_infos.get(other.path) or {}
-        if lead.id == project.id:
-            index_subprojects(
-                session, other, ck_info, ck_infos, submodule_urls
-            )
         if other.path in ck_infos:
-            link_subprojects(session, other, ck_info, submodule_urls)
+            link_subprojects(
+                session, other, ck_infos[other.path], submodule_urls
+            )
+    for reason in skipped[n_skipped:]:
+        logger.warning(f"Not applied for {project.github_repo}: {reason}")
     return RepoSync(
         added=added,
         skipped=skipped,

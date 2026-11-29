@@ -150,7 +150,6 @@ def test_subprojects_are_told_apart_from_repo_neighbors(db: Session) -> None:
 
 def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     from app.config import settings
-    from app.models import Subproject
 
     suffix = uuid.uuid4().hex[:8]
     account = Account(
@@ -190,11 +189,13 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
             "  - path: code\n    description: The model\n"
             "  - path: ../outside\n"
         ),
-        # A subproject isn't a project of its own, whatever its hub says
+        # A subproject is nested under its superproject rather than a
+        # project of its own, whatever its hub says, and so is one of its own
         "paper/calkit.yaml": (
             f"name: paper-{suffix}\ntitle: The paper\n"
-            f"hub: {settings.frontend_host}\n"
+            f"hub: {settings.frontend_host}\nsubprojects:\n  - figs\n"
         ),
+        "paper/figs/calkit.yaml": "title: Figures\n",
         "kept/calkit.yaml": f"name: kept-{suffix}\ntitle: Kept\n",
         # A neighbor on the same hub, written without a scheme
         "examples/demo/calkit.yaml": (
@@ -225,14 +226,49 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     result = app.projects.sync_repo_projects(
         session=db, project=root, repo=repo
     )
-    # Only the neighbor is added
-    assert result.added == [f"demo-{suffix}"]
+    # The neighbor is added as a project, and the subprojects nested, named
+    # after their superprojects, the second after the first
+    paper_name = f"root-{suffix}~paper-{suffix}"
+    assert result.added == [
+        f"demo-{suffix}",
+        paper_name,
+        f"{paper_name}~figs",
+    ]
     assert len(result.skipped) == 1
     assert "taken" in result.skipped[0] and "already used" in result.skipped[0]
     assert result.lead_name is None
     db.expire_all()
     by_path = {p.path: p for p in app.projects.get_repo_projects(db, url)}
-    assert set(by_path) == {None, "kept", "examples/demo"}
+    assert set(by_path) == {
+        None,
+        "kept",
+        "examples/demo",
+        "paper",
+        "paper/figs",
+    }
+    paper = by_path["paper"]
+    assert (paper.name, paper.title, paper.superproject_id) == (
+        paper_name,
+        "The paper",
+        root.id,
+    )
+    assert paper.owner_account_id == account.id and paper.is_public
+    figs = by_path["paper/figs"]
+    assert (figs.name, figs.title, figs.superproject_id) == (
+        f"{paper_name}~figs",
+        "Figures",
+        paper.id,
+    )
+    # Nested ones aren't listed as the owner's projects
+    assert {
+        p.name
+        for p in db.exec(
+            select(Project).where(
+                Project.owner_account_id == account.id,
+                app.projects.top_level_clause(),
+            )
+        ).all()
+    } == {root.name, elsewhere.name, kept.name, code.name, f"demo-{suffix}"}
     assert by_path[None].title == "New title"
     assert by_path[None].description == "From calkit.yaml"
     demo = by_path["examples/demo"]
@@ -246,24 +282,7 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     assert by_path["kept"].superproject_id == root.id
     db.refresh(code)
     assert code.superproject_id == root.id
-    # Every subproject is indexed under the root, described by its own
-    # calkit.yaml, or for the submodule, by its repo's project
-    subs = {
-        s.path: s
-        for s in db.exec(
-            select(Subproject).where(Subproject.project_id == root.id)
-        ).all()
-    }
-    assert set(subs) == {"paper", "kept", "code"}
-    assert (subs["paper"].name, subs["paper"].title) == (
-        f"paper-{suffix}",
-        "The paper",
-    )
-    assert subs["paper"].git_repo_url is None
-    assert subs["code"].name == code.name
-    assert subs["code"].description == "The model"
-    assert subs["code"].git_repo_url == f"git@github.com:sync{suffix}/code.git"
-    # Only the lead adds and indexes, and a name is reported, not applied
+    # Only the lead adds projects, and a name is reported, not applied
     (tmp_path / "repo" / "later").mkdir()
     (tmp_path / "repo" / "later" / "calkit.yaml").write_text(
         f"name: later-{suffix}\nhub: {this_hub}\n"
@@ -291,21 +310,18 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
         session=db, project=root, repo=repo
     )
     assert result.added == [f"later-{suffix}"]
-    # Dropped from the list, the others are unlinked and unindexed
+    # Dropped from the list, projects of their own are unlinked, and nested
+    # ones stay, since their names are their superprojects'
     db.expire_all()
     assert db.get(Project, kept.id).superproject_id is None
     assert db.get(Project, code.id).superproject_id is None
-    assert [
-        s.path
-        for s in db.exec(
-            select(Subproject).where(Subproject.project_id == root.id)
-        ).all()
-    ] == ["paper"]
-    for project in app.projects.get_repo_projects(db, url) + [
-        elsewhere,
-        db.get(Project, code.id),
-    ]:
+    assert db.get(Project, paper.id).superproject_id == root.id
+    for project in sorted(
+        app.projects.get_repo_projects(db, url),
+        key=lambda p: -(p.path or "").count("/"),
+    ) + [elsewhere, db.get(Project, code.id)]:
         db.delete(project)
+        db.commit()
     db.delete(account)
     db.commit()
 

@@ -5561,19 +5561,21 @@ def test_post_project_in_repo_subfolder(
     resp = post("figs", "paper/figs")
     assert resp.status_code == 200, resp.text
     assert resp.json()["superproject_id"] == str(projects["paper"].id)
-    # A project's page lists the subprojects indexed from its calkit.yaml,
-    # leading to the hub project of one that has its own, and otherwise to
-    # its folder on GitHub, or its repo for a submodule
-    projects_module.index_subprojects(
-        db,
-        projects["root"],
-        ck_info={"subprojects": ["paper", "notes", "code"]},
-        ck_infos={
-            "paper": {"name": "paper", "title": "The paper"},
-            "notes": {"name": "notes", "title": "Notes"},
-        },
-        submodule_urls={"code": f"git@github.com:{gh_name}/code.git"},
+    # A subproject nested in the root is named after it, which the routes
+    # address it by, and is listed on the root's page with the root's own
+    # subprojects of their own, but not among the owner's projects
+    nested = Project(
+        name="root~notes",
+        title="Notes",
+        description="Lab notes",
+        git_repo_url=f"https://github.com/{gh_name}/repo",
+        path="notes",
+        owner_account_id=projects["root"].owner_account_id,
+        superproject_id=projects["root"].id,
+        is_public=projects["root"].is_public,
     )
+    db.add(nested)
+    db.commit()
     repo = git.Repo.init(tmp_path / "checkout")
     repo.git.config(["user.name", "CI Test"])
     repo.git.config(["user.email", "ci-test@example.com"])
@@ -5594,23 +5596,17 @@ def test_post_project_in_repo_subfolder(
     root = get_extended("root")
     assert root["repo_project"] is None
     assert [
-        (s["path"], s["title"], s["project"], s["url"])
+        (s["name"], s["title"], s["project"], s["nested"], s["path"])
         for s in root["subprojects"]
     ] == [
-        ("code", None, None, f"https://github.com/{gh_name}/code"),
-        (
-            "notes",
-            "Notes",
-            None,
-            f"https://github.com/{gh_name}/repo/tree/HEAD/notes",
-        ),
-        (
-            "paper",
-            "The paper",
-            f"{gh_name}/paper",
-            f"https://github.com/{gh_name}/repo/tree/HEAD/paper",
-        ),
+        ("notes", "Notes", f"{gh_name}/root~notes", True, "notes"),
+        ("paper", "Project paper", f"{gh_name}/paper", False, "paper"),
     ]
+    notes = get_extended("root~notes")
+    assert (notes["superproject"], notes["repo_project"]) == (
+        f"{gh_name}/root",
+        f"{gh_name}/root",
+    )
     # A project in a folder names the repo's root project, and a subproject
     # its superproject too; a neighbor names only the root
     paper = get_extended("paper")
@@ -5618,12 +5614,25 @@ def test_post_project_in_repo_subfolder(
         f"{gh_name}/root",
         f"{gh_name}/root",
     )
-    assert [s["project"] for s in paper["subprojects"]] == [f"{gh_name}/figs"]
     demo = get_extended("demo")
     assert (demo["superproject"], demo["repo_project"]) == (
         None,
         f"{gh_name}/root",
     )
+    listed = {
+        p["name"]
+        for p in client.get("/user/projects", headers=headers).json()["data"]
+    }
+    assert "root~notes" not in listed and "root" in listed
+    found = client.get(
+        "/projects",
+        headers=headers,
+        params={"github_repo": f"{gh_name}/repo"},
+    ).json()["data"]
+    assert "root~notes" in {p["name"] for p in found}
+    # And nobody can name a project like one
+    resp = post("odd~name", "odd")
+    assert resp.status_code == 400, resp.text
 
 
 def test_post_project_dataset_provenance(

@@ -12159,7 +12159,7 @@ export const SearchResultItemSchema = {
   properties: {
     kind: {
       type: "string",
-      enum: ["project", "org", "dataset", "subproject"],
+      enum: ["project", "org", "dataset"],
       title: "Kind",
     },
     name: {
@@ -12898,14 +12898,6 @@ export const StorageUsageSchema = {
 export const SubprojectPublicSchema = {
   properties: {
     path: {
-      type: "string",
-      title: "Path",
-    },
-    name: {
-      type: "string",
-      title: "Name",
-    },
-    title: {
       anyOf: [
         {
           type: "string",
@@ -12914,6 +12906,14 @@ export const SubprojectPublicSchema = {
           type: "null",
         },
       ],
+      title: "Path",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    title: {
+      type: "string",
       title: "Title",
     },
     description: {
@@ -12928,32 +12928,19 @@ export const SubprojectPublicSchema = {
       title: "Description",
     },
     project: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
+      type: "string",
       title: "Project",
     },
-    url: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Url",
+    nested: {
+      type: "boolean",
+      title: "Nested",
     },
   },
   type: "object",
-  required: ["path", "name"],
+  required: ["name", "title", "project", "nested"],
   title: "SubprojectPublic",
-  description: "A subproject a project lists in its calkit.yaml.",
+  description:
+    "A project's subproject, nested under it or a project of its own.",
 } as const
 
 export const SubscriptionPlanSchema = {

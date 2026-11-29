@@ -20,6 +20,7 @@ from sqlalchemy.exc import DataError
 from sqlmodel import Session, and_, col, or_, select
 from starlette.requests import Request
 
+import app.projects
 import app.tasks
 from app import arxiv, mixpanel, version
 from app.api.deps import (
@@ -45,7 +46,6 @@ from app.models import (
     Org,
     Project,
     RefreshToken,
-    Subproject,
     User,
     UserExternalCredential,
     UserOrgMembership,
@@ -388,6 +388,7 @@ def get_hub_stats(
     # Projects
     project_filter = [
         col(Project.parent_project_id).is_(None),
+        app.projects.top_level_clause(),
         col(Project.owner_account_id).not_in(excluded_account_ids),
     ]
     n_public = count_projects(col(Project.is_public))
@@ -661,7 +662,7 @@ def get_subscription_plans(
 
 
 class SearchResultItem(BaseModel):
-    kind: Literal["project", "org", "dataset", "subproject"]
+    kind: Literal["project", "org", "dataset"]
     name: str
     title: str | None = None
     description: str | None = None
@@ -680,8 +681,7 @@ def global_search(
     current_user: CurrentUserOptional,
     limit: int = 5,
 ) -> SearchResults:
-    """Search projects, orgs, datasets, and subprojects visible to the
-    current user.
+    """Search projects, orgs, and datasets visible to the current user.
 
     Parameters
     ----------
@@ -796,41 +796,6 @@ def global_search(
                 description=d.description,
                 owner_name=d.project.owner_account_name,
                 project_name=d.project.name,
-            )
-        )
-    # Subprojects, which lead to the project they're part of, seen by whoever
-    # can see a dataset there
-    if current_user is None:
-        sub_where = Project.is_public
-    else:
-        sub_where = or_(
-            Project.is_public,
-            Project.owner_account_id == current_user.account.id,
-        )
-    sub_where = and_(
-        sub_where,
-        or_(
-            Subproject.name.ilike(pattern),  # type: ignore
-            Subproject.title.ilike(pattern),  # type: ignore
-            Subproject.description.ilike(pattern),  # type: ignore
-        ),
-    )
-    subprojects = session.exec(
-        select(Subproject, Project)
-        .join(Project, Project.id == Subproject.project_id)  # type: ignore
-        .where(sub_where)
-        .order_by(Subproject.name)  # type: ignore
-        .limit(limit)
-    ).all()
-    for sub, parent in subprojects:
-        results.append(
-            SearchResultItem(
-                kind="subproject",
-                name=sub.name,
-                title=sub.title,
-                description=sub.description,
-                owner_name=parent.owner_account_name,
-                project_name=parent.name,
             )
         )
     return SearchResults(results=results)

@@ -6938,7 +6938,7 @@ export type SearchResultItem = {
   /**
    * Kind
    */
-  kind: "project" | "org" | "dataset" | "subproject"
+  kind: "project" | "org" | "dataset"
   /**
    * Name
    */
@@ -7376,13 +7376,13 @@ export type StorageUsage = {
 /**
  * SubprojectPublic
  *
- * A subproject a project lists in its calkit.yaml.
+ * A project's subproject, nested under it or a project of its own.
  */
 export type SubprojectPublic = {
   /**
    * Path
    */
-  path: string
+  path?: string | null
   /**
    * Name
    */
@@ -7390,7 +7390,7 @@ export type SubprojectPublic = {
   /**
    * Title
    */
-  title?: string | null
+  title: string
   /**
    * Description
    */
@@ -7398,11 +7398,11 @@ export type SubprojectPublic = {
   /**
    * Project
    */
-  project?: string | null
+  project: string
   /**
-   * Url
+   * Nested
    */
-  url?: string | null
+  nested: boolean
 }
 
 /**

@@ -175,7 +175,6 @@ from app.models import (
     QuestionSignOff,
     Result,
     StageStatus,
-    Subproject,
     Table,
     User,
     UserOrgMembership,
@@ -370,6 +369,10 @@ def get_projects(
             func.lower(Project.git_repo_url) == f"{repo_url.lower()}.git",
         )
         where_clause = and_(where_clause, repo_clause)
+    else:
+        # Subprojects nested in another are listed on its page, not here;
+        # a lookup by repo still finds them, so a folder's is recognized
+        where_clause = and_(where_clause, app.projects.top_level_clause())
     if search_for is not None:
         search_for = f"%{search_for}%"
         where_clause = and_(
@@ -778,6 +781,8 @@ def get_owned_projects(
                 Project.git_repo_url.ilike(search_for),  # type: ignore
             ),
         )
+    # Subprojects nested in another are listed on its page
+    where_clause = and_(where_clause, app.projects.top_level_clause())
     count_statement = (
         select(func.count()).select_from(Project).where(where_clause)
     )
@@ -864,6 +869,11 @@ def post_project(
             "A linked GitHub account is required to create or own projects.",
         )
     project_in.name = project_in.name.lower()
+    if app.projects.SUBPROJECT_SEP in project_in.name:
+        raise HTTPException(
+            400,
+            f"Project names can't contain '{app.projects.SUBPROJECT_SEP}'",
+        )
     # Starting from Overleaf, the title is in the paper already, so asking
     # for it again is asking the user to copy it across.
     if not project_in.title and project_in.overleaf_project_url:
@@ -1431,17 +1441,18 @@ def _clear_template_pipeline_outputs(repo_dir: str) -> list[str]:
 
 
 class SubprojectPublic(BaseModel):
-    """A subproject a project lists in its calkit.yaml."""
+    """A project's subproject, nested under it or a project of its own."""
 
-    # Its folder from the top of the superproject's repo
-    path: str
+    # Its folder from the top of its repo, for one in the same repo
+    path: str | None = None
+    # Its own name, without its superproject's
     name: str
-    title: str | None = None
+    title: str
     description: str | None = None
-    # As "owner/name", for one that's also a hub project
-    project: str | None = None
-    # Its folder on GitHub, or its own repo for a submodule
-    url: str | None = None
+    # As "owner/name", the name on the hub, which a nested one's page is at
+    project: str
+    # Whether it's nested under the superproject, rather than its own
+    nested: bool
 
 
 class ProjectOptionalExtended(ProjectPublic):
@@ -1499,7 +1510,6 @@ def get_project(
             ref=ref,
         )
         resp.calkit_info_keys = list(ck_info.keys())
-        from app.github import parse_github_repo
 
         def get_readable_name(other: Project | None) -> str | None:
             # Named only to someone who can open it
@@ -1534,72 +1544,32 @@ def get_project(
                     None,
                 )
             )
-        # Those listed in calkit.yaml, then any linked before they were
-        # indexed, e.g., by adding a project in a folder through the API
-        linked = list(
-            session.exec(
-                select(Project).where(Project.superproject_id == project.id)
-            ).all()
-        )
+        # Nested ones first, then ones that are projects of their own
         subprojects: list[SubprojectPublic] = []
-        for sub in session.exec(
-            select(Subproject)
-            .where(Subproject.project_id == project.id)
-            .order_by(Subproject.path)  # type: ignore[arg-type]
+        for other in session.exec(
+            select(Project).where(Project.superproject_id == project.id)
         ).all():
-            sub_repo = (
-                parse_github_repo(sub.git_repo_url)
-                if sub.git_repo_url
-                else None
-            )
-            match = next(
-                (
-                    p
-                    for p in linked
-                    if (
-                        sub.git_repo_url is None
-                        and p.path == sub.path
-                        and p.git_repo_url == project.git_repo_url
-                    )
-                    or (
-                        sub_repo is not None
-                        and p.path is None
-                        and parse_github_repo(p.git_repo_url) == sub_repo
-                    )
-                ),
-                None,
-            )
-            if match is not None:
-                linked.remove(match)
-            if sub.git_repo_url is None:
-                url = f"{project.git_repo_url}/tree/HEAD/{sub.path}"
-            elif sub_repo is not None:
-                url = f"https://github.com/{sub_repo}"
-            else:
-                url = None
+            name = get_readable_name(other)
+            if name is None:
+                continue
+            sep = app.projects.SUBPROJECT_SEP
             subprojects.append(
                 SubprojectPublic(
-                    path=sub.path,
-                    name=sub.name,
-                    title=sub.title,
-                    description=sub.description,
-                    project=get_readable_name(match),
-                    url=url,
+                    path=(
+                        other.path
+                        if other.git_repo_url == project.git_repo_url
+                        else None
+                    ),
+                    name=other.name.rpartition(sep)[2],
+                    title=other.title,
+                    description=other.description,
+                    project=name,
+                    nested=sep in other.name,
                 )
             )
-        for other in linked:
-            name = get_readable_name(other)
-            if name is not None:
-                subprojects.append(
-                    SubprojectPublic(
-                        path=other.path or "",
-                        name=other.name,
-                        title=other.title,
-                        description=other.description,
-                        project=name,
-                    )
-                )
-        resp.subprojects = subprojects
+        resp.subprojects = sorted(
+            subprojects, key=lambda sub: (not sub.nested, sub.path or "")
+        )
         # Read status if present
         status_fpath = os.path.join(
             get_project_dir(repo, project.path), ".calkit", "status.csv"

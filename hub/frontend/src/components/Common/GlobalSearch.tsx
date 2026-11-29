@@ -15,15 +15,10 @@ import {
 import { useQuery } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
-import {
-  FaDatabase,
-  FaFlask,
-  FaFolderOpen,
-  FaSearch,
-  FaUsers,
-} from "react-icons/fa"
+import { FaDatabase, FaFlask, FaSearch, FaUsers } from "react-icons/fa"
 
 import { MiscService, type SearchResults } from "../../client"
+import { formatProjectName } from "../../lib/subprojects"
 
 type SearchResultItem = SearchResults["results"][number]
 
@@ -31,14 +26,12 @@ const KIND_ICON = {
   project: FaFlask,
   org: FaUsers,
   dataset: FaDatabase,
-  subproject: FaFolderOpen,
 }
 
 const KIND_LABEL = {
   project: "Projects",
   org: "Orgs",
   dataset: "Datasets",
-  subproject: "Subprojects",
 }
 
 function useDebounce(value: string, delay: number) {
@@ -109,9 +102,8 @@ export default function GlobalSearch() {
   }, [])
 
   const results = data?.results ?? []
-  const kinds: Array<"project" | "org" | "dataset" | "subproject"> = [
+  const kinds: Array<"project" | "org" | "dataset"> = [
     "project",
-    "subproject",
     "org",
     "dataset",
   ]
@@ -132,10 +124,6 @@ export default function GlobalSearch() {
     }
     if (item.kind === "org") {
       return `/${item.name}`
-    }
-    // A subproject's page is the project it's part of
-    if (item.kind === "subproject") {
-      return `/${item.owner_name}/${item.project_name}`
     }
     // dataset: navigate to the project's datasets tab
     return `/${item.owner_name}/${item.project_name}/datasets`
@@ -284,8 +272,9 @@ export default function GlobalSearch() {
                         />
                         <Box minW={0}>
                           <Text fontSize="sm" fontWeight="medium" noOfLines={1}>
+                            {/* A subproject as "owner/parent › name" */}
                             {item.kind === "project"
-                              ? `${item.owner_name}/${item.name}`
+                              ? `${item.owner_name}/${formatProjectName(item.name)}`
                               : item.title ?? item.name}
                           </Text>
                           {item.kind === "project" && item.title && (
@@ -297,8 +286,7 @@ export default function GlobalSearch() {
                               {item.title}
                             </Text>
                           )}
-                          {(item.kind === "dataset" ||
-                            item.kind === "subproject") && (
+                          {item.kind === "dataset" && (
                             <Text
                               fontSize="xs"
                               color={labelColor}

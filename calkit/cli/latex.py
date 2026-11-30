@@ -2359,7 +2359,7 @@ def to_arxiv(
                 tex_file,
                 "--flatten",
             ]
-    if collapse
+    if collapse:
         cmd += "--collapse"
     
     # latex2arxiv requires .gls files at root, so copy them

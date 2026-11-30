@@ -28,6 +28,7 @@ import typer
 from typing_extensions import Annotated, Optional
 
 import calkit
+import calkit.file_parts
 import calkit.merge
 import calkit.progress
 from calkit import (
@@ -1287,7 +1288,10 @@ def get_status(
                 # Show modified inputs making the stage stale
                 if stale_stage.modified_inputs:
                     typer.echo("          modified inputs:")
-                    for input_path in stale_stage.modified_inputs:
+                    # Parts of a file are shown as the file, naming them
+                    for input_path in calkit.file_parts.describe(
+                        stale_stage.modified_inputs
+                    ):
                         ignored = stale_stage.ignored_files_in_inputs.get(
                             input_path
                         )
@@ -1313,8 +1317,8 @@ def get_status(
         # hashes its input differently there and looks stale, e.g., in CI
         if pipeline_status and pipeline_status.ignored_files_in_inputs:
             warn(
-                "Stage inputs contain Git-ignored files, which can make "
-                "stages stale on other machines, e.g., in CI:"
+                "Git-ignored files in stage inputs, so these stages will be "
+                "stale on other machines, e.g., in CI:"
             )
             for (
                 stage_name,
@@ -2599,6 +2603,17 @@ def push(
             has_data = False
         if has_data and not offer_dvc_remote():
             selected.discard("dvc")
+    # The hub has to exist before its storage can take the data
+    if selected & {"git", "dvc"} and not _ensure_on_declared_hub():
+        try:
+            on_hub_storage = any(
+                calkit.dvc.detect_calkit_remote_type(name, url) is not None
+                for name, url in calkit.dvc.get_remotes().items()
+            )
+        except Exception:
+            on_hub_storage = False
+        if on_hub_storage:
+            selected.discard("dvc")
     if "dvc" in selected:
         remotes = dvc_remotes or calkit.dvc.get_remotes()
         if not no_check_auth:
@@ -2773,20 +2788,148 @@ def _offer_to_connect() -> bool:
     from calkit.cli.update import update_hub
     from calkit.core import is_tty
 
+    # Not remembered when declined: running 'calkit push' is asking to push
+    skipping = (
+        "Skipping push; run 'calkit update hub' to connect, "
+        "or add a Git or DVC remote of your own"
+    )
     typer.echo(
         "This project isn't connected to a hub, so there's nowhere to "
         "push its code and data."
     )
     if not is_tty():
-        warn("Skipping push; run 'calkit update hub' to connect")
+        warn(skipping)
         return False
     answer = typer.prompt(
         "Connect it now? [Y/n]", default="y", show_default=False
     )
     if answer.strip().lower() not in ("", "y", "yes"):
-        warn("Skipping push; run 'calkit update hub' when you want to")
+        warn(skipping)
         return False
     update_hub()
+    return True
+
+
+def _ensure_on_declared_hub() -> bool:
+    """Put a project that names a hub in ``calkit.yaml`` on it, if missing.
+
+    Naming the hub is the consent, so a project that was never there is
+    created without asking. One that stores data on the hub but is gone
+    was likely deleted on purpose, so recreating it is asked first. False
+    if the project should be on its hub but isn't, so the hub's storage
+    can't be pushed to.
+    """
+    import calkit.hub
+    from calkit.cli.update import (
+        find_hub_project,
+        get_repo_url_and_path,
+        hub_project_is_here,
+        update_hub,
+    )
+    from calkit.core import is_tty
+
+    def say_yes(question: str) -> bool:
+        answer = typer.prompt(question, default="y", show_default=False)
+        return answer.strip().lower() in ("", "y", "yes")
+
+    def names_project(url: str) -> bool:
+        # A remote for this project's storage, not one whose name only
+        # starts the same, e.g., 'o/paper' for 'o/paper-figs'
+        url = url.rstrip("/")
+        return (
+            url.endswith(f"/{project}")
+            or f"/{project}/" in url
+            or url == f"ck://{project}"
+        )
+
+    try:
+        ck_info = calkit.load_calkit_info()
+        declared = ck_info.get("hub")
+        project = calkit.hub.get_project_name()
+    except Exception:
+        return True
+    if not declared or not isinstance(declared, str):
+        return True
+    try:
+        git_repo_url, project_path = get_repo_url_and_path(ck_info)
+    except ValueError:
+        git_repo_url, project_path = None, None
+    # A subproject goes on the hub when its superproject is pushed, unless
+    # it was made a project of its own there
+    if "~" in project:
+        on_hub = find_hub_project(git_repo_url, project_path)
+        if on_hub is None or "~" in str(on_hub.get("name", "~")):
+            return True
+        project = f"{on_hub['owner_account_name']}/{on_hub['name']}"
+    hub_url = calkit.hub.get_hub_url()
+    # Logged out is asked about once, then the lookup is tried again
+    for attempt in range(2):
+        try:
+            info = calkit.hub.get(
+                f"/projects/{project}", allow_login=False, max_retries=0
+            )
+        except Exception as e:
+            status_code = getattr(
+                getattr(e, "response", None), "status_code", 0
+            )
+            if status_code == 404:
+                break
+            # No token raises ValueError; a rejected one, 401 or 403
+            if not isinstance(e, ValueError) and status_code not in (
+                401,
+                403,
+            ):
+                warn(f"Failed to reach {hub_url}: {e}")
+                return False
+            not_logged_in = f"Not logged in to {hub_url}"
+            if (
+                attempt
+                or not is_tty()
+                or not calkit.hub.is_interactive_login_allowed()
+            ):
+                warn(f"{not_logged_in}; run 'calkit hub login'")
+                return False
+            typer.echo(not_logged_in)
+            if not say_yes("Log in now? [Y/n]"):
+                warn(f"{not_logged_in}; run 'calkit hub login'")
+                return False
+            try:
+                calkit.hub.run_device_flow()
+            except Exception as e:
+                warn(f"Failed to log in to {hub_url}: {e}")
+                return False
+            continue
+        # Found, but the same name on another repo or folder is another
+        # project, e.g., the one this was forked from, and pushing as this
+        # one would mix them up, so the push stops
+        if git_repo_url is not None and not hub_project_is_here(
+            info, git_repo_url, project_path
+        ):
+            raise_error(
+                f"'{project}' on {hub_url} is another project; give this "
+                "one a different 'name' in calkit.yaml"
+            )
+        return True
+    # Data on this project's storage on the hub means it was there before
+    try:
+        was_there = any(
+            calkit.dvc.detect_calkit_remote_type(name, url) is not None
+            and names_project(url)
+            for name, url in calkit.dvc.get_remotes().items()
+        )
+    except Exception:
+        was_there = False
+    if was_there:
+        typer.echo(f"{project} isn't on {hub_url}; it may have been deleted")
+        not_recreating = (
+            "Not recreating it; run 'calkit update hub' to recreate it, or "
+            "remove 'hub' from calkit.yaml to disconnect"
+        )
+        if not is_tty() or not say_yes("Recreate it? [Y/n]"):
+            warn(not_recreating)
+            return False
+    # Failing to, e.g., since another project has its name, stops the push
+    update_hub(hub=declared)
     return True
 
 
@@ -2850,7 +2993,7 @@ def _tell_hub_we_pushed(targets: list[str], git_args: list[str]) -> None:
     if not _is_connected_to_a_hub():
         return
     try:
-        project = calkit.detect_project_name()
+        project = calkit.hub.get_project_name()
     except Exception:
         return
     # What was pushed and where. The hub reads the repo itself to find the

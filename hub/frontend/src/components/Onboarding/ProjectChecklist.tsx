@@ -7,10 +7,11 @@ import { useEffect } from "react"
 
 import { ProjectsService } from "../../client"
 import useOnboardingFlags from "../../hooks/useOnboarding"
-import { useProjectQuestions } from "../../hooks/useProject"
+import useProject, { useProjectQuestions } from "../../hooks/useProject"
 import { DISMISSED, buildProjectSteps } from "../../lib/onboarding"
 import NewDataset from "../Datasets/NewDataset"
 import FigureEditor from "../Figures/FigureEditor"
+import { getCloneCommands } from "../Projects/CloneProject"
 import CreateQuestion from "../Projects/CreateQuestion"
 import ImportOverleaf from "../Publications/ImportOverleaf"
 import NewPublication from "../Publications/NewPublication"
@@ -44,6 +45,10 @@ const ProjectChecklist = ({
 }: ProjectChecklistProps) => {
   const { projectFlags, setFlag, flagsLoading } = useOnboardingFlags(projectId)
   const { questionsRequest } = useProjectQuestions(accountName, projectName)
+  const { projectRequest } = useProject(accountName, projectName)
+  const [cloneCommand, cdCommand] = projectRequest.data
+    ? getCloneCommands(projectRequest.data)
+    : [`calkit clone ${accountName}/${projectName}`, `cd ${projectName}`]
   const isDismissed = projectFlags.includes(DISMISSED)
   // A dismissed checklist renders nothing at all, and until the flags land
   // we don't know which it is. Both queries below read the whole repo --
@@ -217,13 +222,10 @@ const ProjectChecklist = ({
           label="Install the CLI (macOS, Linux, or Git Bash)"
           command="curl -LsSf install.calkit.org | sh"
         />
-        <CommandBlock
-          label="Clone the project"
-          command={`calkit clone ${accountName}/${projectName}`}
-        />
+        <CommandBlock label="Clone the project" command={cloneCommand} />
         <CommandBlock
           label="Run it and push the results"
-          command={`cd ${projectName} && calkit run -m "Run pipeline"`}
+          command={`${cdCommand} && calkit run -m "Run pipeline"`}
         />
       </>
     ),

@@ -56,7 +56,7 @@ def test_storage_resources_and_project_storage(
     project = Project(
         name=f"storage-{uuid.uuid4().hex[:8]}",
         title="Storage project",
-        git_repo_url="https://github.com/someone/storage",
+        git_repo_url=f"https://github.com/someone/storage-{uuid.uuid4().hex[:8]}",
         owner_account_id=owner.account.id,
         owner_account=owner.account,
         is_public=True,
@@ -139,7 +139,7 @@ def test_storage_resources_and_project_storage(
     other_project = Project(
         name=f"storage-{uuid.uuid4().hex[:8]}",
         title="Other storage project",
-        git_repo_url="https://github.com/someone/other",
+        git_repo_url=f"https://github.com/someone/other-{uuid.uuid4().hex[:8]}",
         owner_account_id=owner.account.id,
         owner_account=owner.account,
         is_public=True,
@@ -235,7 +235,7 @@ def test_project_box_folder(client: TestClient, db: Session) -> None:
     project = Project(
         name=f"box-{uuid.uuid4().hex[:8]}",
         title="Box project",
-        git_repo_url="https://github.com/someone/box",
+        git_repo_url=f"https://github.com/someone/box-{uuid.uuid4().hex[:8]}",
         owner_account_id=user.account.id,
         owner_account=user.account,
     )
@@ -334,7 +334,7 @@ def test_project_s3_bucket(client: TestClient, db: Session) -> None:
         project = Project(
             name=f"s3-{uuid.uuid4().hex[:8]}",
             title="S3 project",
-            git_repo_url="https://github.com/someone/s3",
+            git_repo_url=f"https://github.com/someone/s3-{uuid.uuid4().hex[:8]}",
             owner_account_id=user.account.id,
             owner_account=user.account,
         )

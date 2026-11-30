@@ -8846,6 +8846,9 @@ export class ProjectsService {
       row_limit?: number
       col_offset?: number
       col_limit?: number
+      sort_col?: number | null
+      descending?: boolean
+      q?: string | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -8866,6 +8869,9 @@ export class ProjectsService {
             { in: "query", key: "row_limit" },
             { in: "query", key: "col_offset" },
             { in: "query", key: "col_limit" },
+            { in: "query", key: "sort_col" },
+            { in: "query", key: "descending" },
+            { in: "query", key: "q" },
           ],
         },
       ],

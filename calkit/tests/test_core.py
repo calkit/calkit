@@ -1684,3 +1684,20 @@ def test_write_text(tmp_dir):
     calkit.write_text("lf.md", "é\n")
     with open("lf.md", "rb") as f:
         assert f.read() == "é\n".encode("utf-8")
+
+
+def test_normalize_git_url():
+    # Every way of writing a GitHub repo, credentials and all, is its plain
+    # HTTPS URL
+    for url in [
+        "git@github.com:o/r.git",
+        "ssh://git@github.com/o/r.git",
+        "git://github.com/o/r.git/",
+        "https://x-access-token:abc@github.com/o/r.git",
+        "http://www.github.com/o/r/",
+        "https://github.com/o/r",
+    ]:
+        assert calkit.normalize_git_url(url) == "https://github.com/o/r", url
+    # Another host's is left as it is
+    url = "https://gitlab.com/o/r.git"
+    assert calkit.normalize_git_url(url) == url

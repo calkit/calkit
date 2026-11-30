@@ -814,6 +814,16 @@ def test_new_project_cloud(tmp_dir, monkeypatch, httpserver):
     repo = git.Repo()
     assert repo.remotes.origin.url == "https://github.com/test-user/my-project"
     assert not repo.is_dirty(untracked_files=True)
+    # In a folder of the repo, creating on the hub would nest a second repo,
+    # so it says to connect the folder's project instead, asking nothing
+    result = subprocess.run(
+        ["calkit", "new", "project", "sub", "--title", "Sub", "--cloud"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "calkit update hub" in result.stderr + result.stdout
+    assert not os.path.exists("sub")
     # Test 403: remote owner is an org not in Calkit hub; error should
     # surface the detected org name and a helpful hint
     httpserver.expect_ordered_request(
@@ -2206,6 +2216,42 @@ def test_new_project_from_a_known_template_skips_the_hub(tmp_dir, monkeypatch):
     ) is (None)
 
 
+def test_new_project_from_a_template_drops_its_owner_and_hub(tmp_dir):
+    tpl = os.path.abspath("tpl")
+    os.makedirs(tpl)
+    with open(os.path.join(tpl, "calkit.yaml"), "w") as f:
+        f.write(
+            "owner: someone\nname: example-thing\ntitle: Example\n"
+            "hub: https://calkit.io\n"
+        )
+    for args in [
+        ["init", "-q"],
+        ["config", "user.email", "test@test.com"],
+        ["config", "user.name", "Test"],
+        ["add", "-A"],
+        ["commit", "-q", "-m", "Init"],
+    ]:
+        subprocess.check_call(["git", *args], cwd=tpl)
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "project",
+            "mine",
+            "--from",
+            f"file://{tpl}",
+            "--title",
+            "Mine",
+        ]
+    )
+    ck_info = calkit.load_calkit_info(wdir="mine")
+    assert ck_info["name"] == "mine"
+    assert ck_info["title"] == "Mine"
+    assert "owner" not in ck_info
+    assert "hub" not in ck_info
+    assert ck_info["derived_from"]["project"] == f"file://{tpl}"
+
+
 def test_release_with_pipeline(tmp_dir):
     ck_info = {
         "title": "Test Project",
@@ -3044,3 +3090,74 @@ def test_new_kit(kit_project, monkeypatch, tmp_path):
     res = runner.invoke(app, ["new", "kit", "scripts/make.py"])
     assert res.exit_code != 0
     assert "No pipeline stage makes" in res.stdout + str(res.stderr)
+
+
+def test_new_subproject(tmp_dir):
+    def new_subproject(*args: str):
+        return runner.invoke(app, ["new", "subproject", *args])
+
+    repo = git.Repo.init()
+    repo.git.config(["user.email", "test@example.com"])
+    repo.git.config(["user.name", "Calkit Test"])
+    with open("calkit.yaml", "w") as f:
+        f.write("name: parent\ntitle: Parent\n")
+    os.makedirs("existing")
+    with open(os.path.join("existing", "calkit.yaml"), "w") as f:
+        f.write("# Kept as written\nname: keep-me\ntitle: Kept\n")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Start"])
+    # A new folder gets a calkit.yaml named for it, and is listed and
+    # committed, with nothing else
+    res = new_subproject("studies/sub_1/")
+    assert res.exit_code == 0, res.output
+    sub_info = calkit.load_calkit_info(wdir="studies/sub_1")
+    assert sub_info["name"] == "sub-1"
+    assert sub_info["title"] == "Sub 1"
+    assert "hub" not in sub_info
+    with open("studies/sub_1/calkit.yaml") as f:
+        assert f.readline().startswith("# yaml-language-server")
+    assert calkit.load_calkit_info()["subprojects"] == [
+        {"path": "studies/sub_1"}
+    ]
+    assert repo.head.commit.message.strip() == "Add subproject studies/sub_1"
+    assert not repo.is_dirty(untracked_files=True)
+    # Listing it twice, or a folder outside the project, is refused
+    for path in ["studies/sub_1", "../outside", "."]:
+        res = new_subproject(path)
+        assert res.exit_code != 0, path
+    # A folder that already holds a project keeps its calkit.yaml, apart
+    # from what's given, and the description goes in the listing too
+    res = new_subproject("existing", "-d", "Already here", "--no-commit")
+    assert res.exit_code == 0, res.output
+    with open(os.path.join("existing", "calkit.yaml")) as f:
+        text = f.read()
+    assert "# Kept as written" in text
+    sub_info = calkit.load_calkit_info(wdir="existing")
+    assert sub_info["name"] == "keep-me"
+    assert sub_info["description"] == "Already here"
+    assert calkit.load_calkit_info()["subprojects"][-1] == {
+        "path": "existing",
+        "description": "Already here",
+    }
+    assert repo.head.commit.message.strip() == "Add subproject studies/sub_1"
+    assert repo.is_dirty()
+    # Run outside a project, there's nothing to add it to
+    os.chdir("studies")
+    res = new_subproject("other")
+    assert res.exit_code != 0
+    assert "No calkit.yaml here" in res.output
+    # From a project in a folder of the repo, its files are committed, and
+    # a name too short for a hub has to be given
+    repo.git.commit(["-am", "Keep existing"])
+    os.chdir("sub_1")
+    res = new_subproject("ab")
+    assert res.exit_code != 0
+    assert "--name" in res.output
+    assert not os.path.exists("ab")
+    res = new_subproject("ab", "--name", "abc")
+    assert res.exit_code == 0, res.output
+    assert repo.head.commit.message.strip() == "Add subproject ab"
+    assert sorted(
+        repo.git.show("--name-only", "--format=", "HEAD").split()
+    ) == ["studies/sub_1/ab/calkit.yaml", "studies/sub_1/calkit.yaml"]
+    assert not repo.is_dirty(untracked_files=True)

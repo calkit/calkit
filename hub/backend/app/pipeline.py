@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import logging
+import posixpath
 import re
 import threading
 import time
@@ -27,6 +28,7 @@ from typing import Any, Literal, NamedTuple
 import ruamel.yaml
 from pydantic import BaseModel, Field, ValidationError
 
+import calkit.file_parts
 import calkit.notebooks
 import calkit.pipeline
 from app import cache
@@ -341,8 +343,11 @@ def _stage_status_cache_put(cache_key: str, value: _CachedStatuses) -> None:
     )
 
 
-def _build_outs_index(lock_stages: dict) -> dict[str, str | None]:
-    """Map out path -> md5 across the given lock stages.
+def _build_outs_index(
+    lock_stages: dict, wdirs: dict[str, str | None] | None = None
+) -> dict[str, str | None]:
+    """Map out path, from the project root, -> md5 across the given lock
+    stages, with each stage's out paths taken from its ``wdirs`` entry.
 
     Pass only the stages that belong to the current pipeline (see
     ``calkit.pipeline.get_live_lock_stages``). A dead entry left in the lock often claims the
@@ -351,11 +356,14 @@ def _build_outs_index(lock_stages: dict) -> dict[str, str | None]:
     a hash nothing has produced in a while and flags its consumers stale.
     """
     out_map: dict[str, str | None] = {}
-    for stage in lock_stages.values():
+    for name, stage in lock_stages.items():
+        wdir = (wdirs or {}).get(name) or ""
         for out in stage.get("outs") or []:
             p = out.get("path")
             if p:
-                out_map[p] = out.get("md5")
+                out_map[posixpath.normpath(posixpath.join(wdir, p))] = out.get(
+                    "md5"
+                )
     return out_map
 
 
@@ -386,6 +394,45 @@ def _resolve_current_dep_md5(
 
 
 CLEANED_NOTEBOOKS_DIR = ".calkit/notebooks/cleaned/"
+# Where Calkit writes files every compile makes on each machine, which are
+# never committed, e.g., parts of files and schedules' current periods
+LOCAL_DIR = ".calkit/local/"
+
+
+def _is_local_dep(path: str) -> bool:
+    return path.startswith(LOCAL_DIR) or f"/{LOCAL_DIR}" in path
+
+
+def _file_part_md5(
+    path: str, tree: RepoTree, sources: dict[str, dict | None]
+) -> str | None:
+    """The md5 a part of a file would have, worked out from that file at
+    the ref, since parts are written by every compile and never committed,
+    or None for anything else under ``.calkit/local``, e.g., a schedule's
+    current period, which the hub can't check. ``sources`` keeps each file
+    read, since a stage can read many parts of one.
+    """
+    parsed = calkit.file_parts.parse_path(path)
+    if parsed is None:
+        return None
+    source, section, item = parsed
+    if posixpath.basename(source) != calkit.file_parts.CALKIT_YAML:
+        return None
+    if source not in sources:
+        sources[source] = (
+            _safe_yaml_load(tree.read_bytes(source))
+            if tree.is_file(source)
+            else None
+        )
+    ck_info = sources[source]
+    if ck_info is None:
+        return None
+    data = calkit.file_parts.get_calkit_yaml_data(ck_info, section, item)
+    # A reference with no values has no part, so nothing to compare
+    if section == calkit.file_parts.REFERENCE_VALUES and data is None:
+        return None
+    text = calkit.file_parts.dump(data)
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
 
 
 def _cleaned_notebook_md5(path: str, tree: RepoTree) -> str | None:
@@ -406,9 +453,9 @@ def _cleaned_notebook_md5(path: str, tree: RepoTree) -> str | None:
     except Exception as e:
         logger.warning(f"Could not parse notebook {source}: {e}")
         return None
-    # The same cleaning and the same ``json.dump(indent=2)`` as ``calkit
-    # run`` uses, which is what makes this hash match the lock's
-    text = json.dumps(calkit.notebooks.clean_notebook(nb), indent=2)
+    # Written as ``calkit run`` writes it, which is what makes this hash
+    # match the lock's
+    text = calkit.notebooks.get_cleaned_notebook_text(nb)
     return hashlib.md5(text.encode("utf-8")).hexdigest()
 
 
@@ -509,7 +556,13 @@ def compute_stage_statuses(
     live_lock_stages = calkit.pipeline.get_live_lock_stages(
         lock_stages, yaml_stages
     )
-    outs_index = _build_outs_index(live_lock_stages)
+    # Lock paths are from each stage's wdir
+    stage_wdirs: dict[str, str | None] = {}
+    for name in live_lock_stages:
+        yaml_stage = yaml_stages.get(_get_base_stage_name(name))
+        if isinstance(yaml_stage, dict):
+            stage_wdirs[name] = yaml_stage.get("wdir")
+    outs_index = _build_outs_index(live_lock_stages, stage_wdirs)
     storage_start = time.perf_counter()
     presence = _precompute_storage_presence(
         {"stages": live_lock_stages},
@@ -541,6 +594,8 @@ def compute_stage_statuses(
             result[stage_name] = StageStatus(status="not-run")
     # What a later call has to look for in storage to trust a cached result
     missing_md5s: set[str] = set()
+    # Files parts of which stages read, as read at the ref
+    ck_sources: dict[str, dict | None] = {}
     for stage_name, lock_stage in live_lock_stages.items():
         base = _get_base_stage_name(stage_name)
         yaml_stage = yaml_stages[base]
@@ -559,10 +614,23 @@ def compute_stage_statuses(
             and yaml_cmd != lock_cmd
         ):
             modified_command = True
+        stage_wdir = (
+            yaml_stage.get("wdir") if isinstance(yaml_stage, dict) else None
+        )
         for dep in lock_stage.get("deps") or []:
             dep_path = dep.get("path")
             lock_md5 = dep.get("md5") or dep.get("hash")
             if not dep_path:
+                continue
+            project_path = posixpath.normpath(
+                posixpath.join(str(stage_wdir or ""), dep_path)
+            )
+            if _is_local_dep(project_path):
+                # Not in the checkout, so never missing: a part of a file is
+                # worked out from the file, and anything else can't be checked
+                current = _file_part_md5(project_path, tree, ck_sources)
+                if current is not None and lock_md5 not in (None, current):
+                    modified_inputs.append(dep_path)
                 continue
             if _is_dir_md5(lock_md5):
                 # Directory dep: trust object storage, otherwise assume current
@@ -570,7 +638,7 @@ def compute_stage_statuses(
                 # prove it changed -- don't flag stale (same rationale as the
                 # unobservable file-dep case below).
                 continue
-            current = _resolve_current_dep_md5(dep_path, tree, outs_index)
+            current = _resolve_current_dep_md5(project_path, tree, outs_index)
             if current is None:
                 # The hub can't observe this dep: it's not in the git tree,
                 # has no .dvc pointer, isn't another stage's out, and isn't in
@@ -607,20 +675,24 @@ def compute_stage_statuses(
             lock_md5 = out.get("md5") or out.get("hash")
             if not out_path:
                 continue
-            zip_stored = out_path.rstrip("/") in zip_workspace_paths
+            # Where it is from the project root, for a stage with a wdir
+            tree_path = posixpath.normpath(
+                posixpath.join(str(stage_wdir or ""), out_path)
+            )
+            zip_stored = tree_path.rstrip("/") in zip_workspace_paths
             cache_false = out_path in cache_false_outs
             if _is_dir_md5(lock_md5):
                 if presence.get(lock_md5, False) or zip_stored:
                     continue
-                if not tree.exists(out_path) and not cache_false:
+                if not tree.exists(tree_path) and not cache_false:
                     missing_outputs.append(out_path)
                     missing_md5s.add(lock_md5)
                 continue
             available_md5: str | None = None
-            if tree.is_file(out_path):
-                available_md5 = _hash_tree_file(tree, out_path)
+            if tree.is_file(tree_path):
+                available_md5 = _hash_tree_file(tree, tree_path)
             else:
-                ptr = _read_dvc_pointer_md5(tree, out_path)
+                ptr = _read_dvc_pointer_md5(tree, tree_path)
                 if ptr is not None:
                     available_md5 = ptr
             if available_md5 is None:
@@ -876,6 +948,7 @@ def pipeline_at_ref(
     owner_name: str,
     project_name: str,
     storage_locations: list[ProjectStorage],
+    project_path: str | None = None,
 ) -> PipelineAtRef:
     """Read the pipeline at a ref and work out each stage's status.
 
@@ -887,7 +960,7 @@ def pipeline_at_ref(
     statuses: dict[str, StageStatus] = {}
     frozen: set[str] = set()
     try:
-        tree = get_repo_tree_for_ref(repo, ref)
+        tree = get_repo_tree_for_ref(repo, ref, path=project_path)
         if tree.is_file("dvc.lock"):
             dvc_lock = load_yaml_fast(tree.read_bytes("dvc.lock")) or {}
         if tree.is_file("dvc.yaml"):

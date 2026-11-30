@@ -911,7 +911,7 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
             }
         if path not in existing:
             raise RuntimeError("404: Not found")
-        return {}
+        return {"git_repo_url": remote["url"]}
 
     remote_names: list[str] = []
 
@@ -1689,3 +1689,151 @@ def test_update_license(tmp_dir):
     )
     assert res.returncode != 0
     assert "--copyright-holder" in res.stderr
+
+
+def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
+    import calkit.dvc
+    import calkit.hub
+
+    def git(*args, cwd="."):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True)
+
+    posted: list[dict] = []
+    on_hub: list[dict] = []
+    taken: set[str] = set()
+
+    def post(path, json=None, **kwargs):
+        posted.append(json)
+        if json["name"] in taken:
+            raise RuntimeError(f"409: Name '{json['name']}' is already used")
+        return {"owner_account_name": "someone", "name": json["name"]}
+
+    def get(path, params=None, allow_login=True, **kwargs):
+        if path == "/user":
+            return {"github_username": "someone"}
+        if path == "/projects":
+            return {"data": list(on_hub), "count": len(on_hub)}
+        raise RuntimeError("404: Not found")
+
+    def get_late(path, params=None, allow_login=True, **kwargs):
+        if path == "/projects" and lookups_left[0] == 0:
+            lookups_left[0] += 1
+            return {"data": [], "count": 0}
+        return get(path, params=params, allow_login=allow_login, **kwargs)
+
+    def post_occupied(path, json=None, **kwargs):
+        posted.append(json)
+        raise RuntimeError(f"409: A project already exists at '{folder}'")
+
+    monkeypatch.setattr(calkit.hub, "post", post)
+    monkeypatch.setattr(calkit.hub, "get", get)
+    monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "https://hub.test")
+    monkeypatch.setattr(calkit.dvc, "configure_remote", lambda: "calkit")
+    monkeypatch.setattr(
+        calkit.dvc, "set_remote_auth", lambda remote_name: None
+    )
+    top = os.getcwd()
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "test@test.com")
+    git("config", "user.name", "Test")
+    with open("calkit.yaml", "w") as f:
+        f.write("name: root\ntitle: Root\n")
+    folder = os.path.join("examples", "demo")
+    os.makedirs(os.path.join(folder, ".dvc"))
+    with open(os.path.join(folder, ".dvc", "config"), "w") as f:
+        f.write("")
+    with open(os.path.join(folder, "calkit.yaml"), "w") as f:
+        f.write("name: demo\ntitle: Demo\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "Start")
+    os.chdir(folder)
+    # A folder of a repo with no remote isn't offered a repo of its own
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "add one to the repo" in result.output
+    assert posted == []
+    # With one, the hub adopts it, and is told which folder the project is
+    # in, even though the repo's root project is already there
+    git("remote", "add", "origin", "git@github.com:someone/mono.git")
+    mono = "https://github.com/someone/mono"
+    on_hub.append(
+        {"owner_account_name": "someone", "name": "root", "git_repo_url": mono}
+    )
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert posted[-1]["path"] == "examples/demo"
+    assert posted[-1]["git_repo_exists"] is True
+    assert posted[-1]["git_repo_url"] == "https://github.com/someone/mono"
+    # What's committed is this folder's, not the repo root's
+    assert git("status", "--porcelain", cwd=top) == ""
+    committed = git("show", "--name-only", "--format=", "HEAD").split()
+    assert "examples/demo/calkit.yaml" in committed
+    assert "calkit.yaml" not in committed
+    assert calkit.load_calkit_info()["hub"] == "https://hub.test"
+    with open(os.path.join(top, "calkit.yaml")) as f:
+        assert f.read() == "name: root\ntitle: Root\n"
+    # Once the folder's project is on the hub it's connected to, not made
+    on_hub.append(
+        {
+            "owner_account_name": "someone",
+            "name": "demo",
+            # As the hub has it, whatever the separator here
+            "path": "examples/demo",
+            "git_repo_url": mono,
+        }
+    )
+    with open("calkit.yaml", "w") as f:
+        f.write("name: demo\ntitle: Demo\n")
+    n_posted = len(posted)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert "already exists" in result.output
+    assert len(posted) == n_posted
+    # The repo root is still the root, with no path sent
+    os.chdir(top)
+    on_hub.clear()
+    result = runner.invoke(
+        update_app, ["hub", "https://hub.test", "--no-commit"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "path" not in posted[-1]
+    # A name its owner already uses elsewhere is another project's, so
+    # connecting fails rather than sharing that project's storage
+    os.chdir(folder)
+    taken.add("demo")
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "is another project" in result.output
+    # Listed as a subproject of the repo's root, it's on the hub with that
+    taken.clear()
+    with open(os.path.join(top, "calkit.yaml"), "a") as f:
+        f.write("subprojects:\n  - path: examples/demo\n")
+    n_posted = len(posted)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "subproject" in result.output
+    assert len(posted) == n_posted
+    # Unless the hub has it as a project of its own, e.g., one made before
+    # subprojects were nested, which it's connected to
+    on_hub.append(
+        {
+            "owner_account_name": "someone",
+            "name": "demo",
+            "path": "examples/demo",
+            "git_repo_url": mono,
+        }
+    )
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert len(posted) == n_posted
+    # A folder the hub has a project for, e.g., one a push just added, which
+    # the first lookup missed, is connected to once creating it says so
+    with open(os.path.join(top, "calkit.yaml"), "w") as f:
+        f.write("name: root\ntitle: Root\n")
+    lookups_left = [0]
+    monkeypatch.setattr(calkit.hub, "get", get_late)
+    monkeypatch.setattr(calkit.hub, "post", post_occupied)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert "already exists" in result.output
+    assert calkit.load_calkit_info()["name"] == "demo"

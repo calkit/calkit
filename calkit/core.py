@@ -2485,15 +2485,28 @@ def detect_project_name(
 
 
 def normalize_git_url(url: str) -> str:
-    """An SSH GitHub URL as its HTTPS form; anything else unchanged.
+    """A GitHub URL, e.g., an SSH one, as its plain HTTPS form; anything
+    else unchanged.
 
     ``git@github.com:owner/repo.git`` and ``https://github.com/owner/repo``
     name the same repo, and only the latter is a link, so that's the one
     worth recording.
     """
+    import re
+
     url = url.strip()
     if url.startswith("git@github.com:"):
         url = "https://github.com/" + url[len("git@github.com:") :]
+    # Any other form of a GitHub URL, e.g., ssh://, or with credentials
+    # embedded, as in CI, which aren't part of which repo it is
+    match = re.fullmatch(
+        r"(?:ssh|git|https?)://(?:[^@/]+@)?(?:www\.)?github\.com(?::\d+)?/"
+        r"(.+?)/*",
+        url,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        url = "https://github.com/" + match.group(1)
     if url.startswith("https://github.com/") and url.endswith(".git"):
         url = url[: -len(".git")]
     return url

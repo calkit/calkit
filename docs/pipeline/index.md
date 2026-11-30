@@ -810,9 +810,9 @@ Model class: `QuestionsToLatexStage`
 
 The project's questions and answers, rendered for a LaTeX document.
 
-Its inputs are `calkit.yaml` and every file the questions cite as
-evidence, added when the pipeline is compiled, so the output reruns
-when an answer or a value it reads changes.
+Its inputs are the questions from `calkit.yaml` and every file they
+cite as evidence, added when the pipeline is compiled, so the output
+reruns when an answer or a value it reads changes.
 
 | Kind-specific parameter | Type | Required | Default     | Description                                                                                                        |
 | ----------------------- | ---- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |

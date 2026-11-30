@@ -1669,7 +1669,7 @@ class ProvenanceGap:
 
 #: Where Calkit writes the values documents quote from references, as
 #: ``calkit.references.values.VALUES_DIR`` names it
-REF_VALUES_DIR = ".calkit/reference-values"
+REF_VALUES_DIR = ".calkit/local/file-parts/calkit.yaml/reference-values"
 
 
 def find_provenance_gaps(
@@ -1947,9 +1947,10 @@ def get_path_provenance(
         )
 
     def get_ck_stage(stage: str) -> dict | None:
-        # A matrix stage's expansions share one definition
+        # A matrix stage's expansions share one definition, and a stage one
+        # generates, e.g., a Markdown file's `name/pdf`, is from that one
         stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-        ck_stage = stages.get(stage.split("@")[0])
+        ck_stage = stages.get(stage.split("@")[0].split("/")[0])
         return ck_stage if isinstance(ck_stage, dict) else None
 
     def get_value() -> tuple[object, str | None]:
@@ -2010,6 +2011,7 @@ def get_path_provenance(
         "message": None,
         "inputs": [],
         "input_to_stages": [],
+        "used_in": [],
         "stage_status": None,
         "stale_reason": None,
         "copied_from": None,
@@ -2151,6 +2153,23 @@ def get_path_provenance(
                 out["input_to_stages"].append(base)
                 break
     out["input_to_stages"] = list(dict.fromkeys(out["input_to_stages"]))
+    # What those stages make, e.g., a figure from this data
+    for name in list(lock_stages) + list(yaml_stages):
+        base = name.split("@")[0]
+        if base not in out["input_to_stages"]:
+            continue
+        dvc_wdir = (yaml_stages.get(base) or {}).get("wdir") or ""
+        outs = (lock_stages.get(name) or {}).get("outs") or (
+            yaml_stages.get(name) or {}
+        ).get("outs")
+        for stage_out in outs or []:
+            if isinstance(stage_out, dict):
+                stage_out = stage_out.get("path")
+            if not isinstance(stage_out, str) or "${" in stage_out:
+                continue
+            stage_out = posixpath.normpath(posixpath.join(dvc_wdir, stage_out))
+            if all(u["path"] != stage_out for u in out["used_in"]):
+                out["used_in"].append({"path": stage_out, "stage": base})
     if stage is None:
         return out
     out["stage"] = stage

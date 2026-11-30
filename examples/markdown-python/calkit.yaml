@@ -1,4 +1,6 @@
 # yaml-language-server: $schema=https://docs.calkit.org/schemas/calkit.json
+name: example-markdown-python
+hub: https://calkit.io
 pipeline:
   stages:
     README.md:

@@ -13,6 +13,7 @@ import typer
 from pydantic import BaseModel, Field, computed_field, field_validator
 
 import calkit
+import calkit.file_parts
 from calkit.models.iteration import expand_project_parameters
 from calkit.models.pipeline import (
     InputsFromStageOutputs,
@@ -2051,6 +2052,13 @@ def get_status(
                 ).as_posix()
                 if not os.path.isdir(dep_path):
                     continue
+                # Calkit writes these when compiling, on every machine, e.g.,
+                # the folder a document's components are copied into
+                local_dir = calkit.core.LOCAL_DIR
+                if calkit.latex.COMPONENTS_DIR in dep_path.split("/") or (
+                    f"{dep_path}/".startswith(f"{local_dir}/")
+                ):
+                    continue
                 if targets and not any(
                     target in {name, f"dvc.yaml:{name}"}
                     or _paths_overlap(Path(target).as_posix(), dep_path)
@@ -3321,6 +3329,8 @@ def to_dvc(
     # via --all-pipelines so no wrapper stage is needed.
     wrapper_stages: dict[str, dict] = {}
     isolated_sp_paths: list[str] = []
+    # Parts of subprojects' calkit.yaml files their wrappers read
+    sp_parts: list[str] = []
     for subproject in ck_info.get("subprojects", []):
         if not isinstance(subproject, dict) or not subproject.get("path"):
             raise ValueError("Subprojects must have a 'path' defined")
@@ -3361,11 +3371,18 @@ def to_dvc(
                 "Changes made here will be overwritten."
             ),
         )
-        # calkit.yaml is the source of truth for the subproject pipeline;
-        # tracking it ensures the wrapper goes stale when the pipeline
-        # definition changes.
-        if "calkit.yaml" not in wrapper["deps"]:
-            wrapper["deps"] = sorted(wrapper["deps"] + ["calkit.yaml"])
+        # The subproject's pipeline, a part of its calkit.yaml kept with this
+        # project's parts, so the wrapper goes stale when its definition
+        # changes, but not when, e.g., its description does
+        sp_source = posixpath.join(Path(sp).as_posix(), "calkit.yaml")
+        part = calkit.file_parts.get_path(sp_source, "pipeline")
+        sp_parts.append(part)
+        if write:
+            sp_info = calkit.load_calkit_info(wdir=sp_dir, read_only=True)
+            calkit.file_parts.write(part, sp_info.get("pipeline"), wdir=wdir)
+        dep = posixpath.relpath(part, Path(sp).as_posix())
+        if dep not in wrapper["deps"]:
+            wrapper["deps"] = sorted(wrapper["deps"] + [dep])
         wrapper_stages[sp_stage_name] = wrapper
     if "pipeline" not in ck_info:
         if write and wrapper_stages:
@@ -3585,6 +3602,9 @@ def to_dvc(
     # Stages that work out what they depend on from the project, which only
     # the pipeline knows the location of
     pipeline.preprocess_stages(wdir, write_files=preprocess_stages)
+    # The parts of calkit.yaml each stage reads, which it depends on instead
+    # of all of it, once preprocessing has found what each stage reads
+    parts_read = pipeline.set_file_parts(ck_info, project_dir=wdir)
     if write:
         # The resolved setup commands each stage runs, written beside the
         # pipeline so the compiled command can name a path instead of
@@ -3637,6 +3657,26 @@ def to_dvc(
                 marker="calkit stage env vars",
                 lines=["/.calkit/env-vars/"],
             )
+        # The parts stages read, except the values quoted from references,
+        # which are written above for documents to read, then any left from
+        # stages that no longer read them
+        written = set(sp_parts)
+        for part in parts_read:
+            parsed = calkit.file_parts.parse_path(part)
+            if (
+                parsed is None
+                or parsed[1] == calkit.file_parts.REFERENCE_VALUES
+            ):
+                continue
+            calkit.file_parts.write(
+                part,
+                calkit.file_parts.get_calkit_yaml_data(
+                    ck_info, parsed[1], parsed[2]
+                ),
+                wdir=wdir,
+            )
+            written.add(part)
+        calkit.file_parts.remove_unused(written, wdir=wdir)
         # The current period of each schedule a stage runs on, so the stage
         # goes out of date when the next period starts
         for stage in pipeline.stages.values():

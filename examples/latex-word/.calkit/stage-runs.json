@@ -19,21 +19,21 @@
     }
   },
   "figs-to-paper": {
-    "start_time": "2026-11-30T17:57:03.560000",
-    "end_time": "2026-11-30T17:57:04.017000",
-    "git_rev": "67205ee1d56ae58d97c100f23b60aa5c7d4394e6",
-    "git_dirty": true,
+    "start_time": "2026-11-30T18:33:03.490000",
+    "end_time": "2026-11-30T18:33:04.100000",
+    "git_rev": "bf9c7a91757d8875e52e9711556e95ffb0cda615",
+    "git_dirty": false,
     "dvc_lock_hash": "sha256:b4e3863acfc56d2fa7d78c4395a2ade7b56ab1ac25b14dad640ff5f832314694",
-    "calkit_version": "0.54.1.dev8+g67205ee1d",
-    "calkit_git_rev": "67205ee1d56ae58d97c100f23b60aa5c7d4394e6",
+    "calkit_version": "0.54.1.dev11+gbf9c7a917",
+    "calkit_git_rev": "bf9c7a91757d8875e52e9711556e95ffb0cda615",
     "system": {
-      "machine_id": "ca28fd2600df4422aa47c00aa83b8a79",
+      "machine_id": "ec2970d2218e57f00b06b121cf92a04e",
       "os": "Linux",
-      "os_version": "7.0.0-1020-azure",
+      "os_version": "7.0.0-1018-aws",
       "machine": "x86_64",
       "processor": "",
       "cpu_count": 4,
-      "memory_gb": 15.6
+      "memory_gb": 15.3
     }
   },
   "plot-wake": {

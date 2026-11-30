@@ -19,13 +19,13 @@
     }
   },
   "figs-to-paper": {
-    "start_time": "2026-11-30T17:33:25.042000",
-    "end_time": "2026-11-30T17:33:25.783000",
-    "git_rev": "a26fdf8eb6e0f24c6982303cb8a88d64677ae0d6",
+    "start_time": "2026-11-30T17:57:03.560000",
+    "end_time": "2026-11-30T17:57:04.017000",
+    "git_rev": "67205ee1d56ae58d97c100f23b60aa5c7d4394e6",
     "git_dirty": true,
     "dvc_lock_hash": "sha256:b4e3863acfc56d2fa7d78c4395a2ade7b56ab1ac25b14dad640ff5f832314694",
-    "calkit_version": "0.54.1.dev2+ga26fdf8eb",
-    "calkit_git_rev": "a26fdf8eb6e0f24c6982303cb8a88d64677ae0d6",
+    "calkit_version": "0.54.1.dev8+g67205ee1d",
+    "calkit_git_rev": "67205ee1d56ae58d97c100f23b60aa5c7d4394e6",
     "system": {
       "machine_id": "ca28fd2600df4422aa47c00aa83b8a79",
       "os": "Linux",

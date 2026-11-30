@@ -9091,7 +9091,14 @@ export const ProvenanceUseSchema = {
       anyOf: [
         {
           type: "string",
-          enum: ["figure", "publication", "table", "result", "dataset"],
+          enum: [
+            "figure",
+            "publication",
+            "document",
+            "table",
+            "result",
+            "dataset",
+          ],
         },
         {
           type: "null",

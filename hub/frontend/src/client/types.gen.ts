@@ -5240,7 +5240,14 @@ export type ProvenanceUse = {
   /**
    * Kind
    */
-  kind?: "figure" | "publication" | "table" | "result" | "dataset" | null
+  kind?:
+    | "figure"
+    | "publication"
+    | "document"
+    | "table"
+    | "result"
+    | "dataset"
+    | null
   /**
    * Title
    */

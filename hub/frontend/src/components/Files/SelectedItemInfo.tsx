@@ -63,7 +63,18 @@ const PUBLICATION_DIRS = new Set([
   "article",
 ])
 
-export type FileKind = ArtifactKind | "result"
+export type FileKind = ArtifactKind | "result" | "document"
+
+// Stage kinds that build a document, e.g., a PDF from Markdown or LaTeX,
+// which is what an undeclared file they make is
+const DOCUMENT_STAGE_KINDS = new Set([
+  "latex",
+  "markdown",
+  "markdown-pdf",
+  "myst",
+  "quarto",
+  "word-to-pdf",
+])
 
 export function inferKindFromPath(path: string): FileKind | undefined {
   const lower = path.toLowerCase()
@@ -89,9 +100,9 @@ export function inferKindFromPath(path: string): FileKind | undefined {
   )
     return "result"
 
-  // Fall back to extension only; exclude .json since it's too ambiguous (configs, etc.)
+  // Fall back to extension only; exclude .json since it's too ambiguous
+  // (configs, etc.), and a PDF, which is as often a document as a figure
   if (FIGURE_EXTS.has(ext) && ext !== ".json") return "figure"
-  if (ext === ".pdf") return "figure"
 
   return undefined
 }
@@ -200,11 +211,6 @@ function SelectedItemInfo({
   const uploadNewVersionModal = useDisclosure()
 
   const declaredKind = selectedItem.calkit_object?.kind as string | undefined
-  const artifactKind: FileKind | undefined =
-    (declaredKind as FileKind | undefined) ??
-    (selectedItem.type === "file"
-      ? inferKindFromPath(selectedItem.path)
-      : undefined)
   // Shared with the figure viewer, which asks the same question
   const provenanceQuery = useQuery({
     queryKey: [
@@ -226,6 +232,13 @@ function SelectedItemInfo({
     retry: false,
   })
   const provenance = provenanceQuery.data
+  const artifactKind: FileKind | undefined =
+    (declaredKind as FileKind | undefined) ??
+    (selectedItem.type !== "file"
+      ? undefined
+      : DOCUMENT_STAGE_KINDS.has(provenance?.stage_kind ?? "")
+        ? "document"
+        : inferKindFromPath(selectedItem.path))
   const stage = selectedItem.stage ?? provenance?.stage
   const exportApp = provenance?.stage_app
   const exportedFrom = exportApp ? provenance?.source : null
@@ -332,18 +345,20 @@ function SelectedItemInfo({
       {provenance?.input_to_stages?.length ? (
         <Text>
           Input to:{" "}
-          {provenance.input_to_stages.map((name, i) => (
-            <span key={name}>
-              {i > 0 ? ", " : ""}
-              <Link
-                as={RouterLink}
-                to={pipelineTo}
-                search={{ stage: name, ref: gitRef } as any}
-              >
-                <Code>{name}</Code>
-              </Link>
-            </span>
-          ))}
+          {[...new Set(provenance.input_to_stages.map(getCalkitStageName))].map(
+            (name, i) => (
+              <span key={name}>
+                {i > 0 ? ", " : ""}
+                <Link
+                  as={RouterLink}
+                  to={pipelineTo}
+                  search={{ stage: name, ref: gitRef } as any}
+                >
+                  <Code>{name}</Code>
+                </Link>
+              </span>
+            ),
+          )}
         </Text>
       ) : null}
       <InputsRow

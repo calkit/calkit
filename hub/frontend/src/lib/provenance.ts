@@ -380,6 +380,8 @@ export function declaredInputs(
 const KIND_PAGES: Record<string, string> = {
   figure: "figures",
   publication: "publications",
+  // A document a stage builds has no page of its own, so it's opened there
+  document: "files",
   table: "tables",
   result: "results",
 }
@@ -394,7 +396,7 @@ export const getUsedInLinks = (
   basePath: string,
   gitRef?: string,
 ): InputLink[] => {
-  const order = ["figure", "publication", "table", "result"]
+  const order = ["figure", "publication", "document", "table", "result"]
   return (usedIn ?? [])
     .filter((use) => use.kind && KIND_PAGES[use.kind])
     .sort((a, b) => order.indexOf(a.kind ?? "") - order.indexOf(b.kind ?? ""))

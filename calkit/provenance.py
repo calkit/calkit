@@ -1947,9 +1947,10 @@ def get_path_provenance(
         )
 
     def get_ck_stage(stage: str) -> dict | None:
-        # A matrix stage's expansions share one definition
+        # A matrix stage's expansions share one definition, and a stage one
+        # generates, e.g., a Markdown file's `name/pdf`, is from that one
         stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-        ck_stage = stages.get(stage.split("@")[0])
+        ck_stage = stages.get(stage.split("@")[0].split("/")[0])
         return ck_stage if isinstance(ck_stage, dict) else None
 
     def get_value() -> tuple[object, str | None]:

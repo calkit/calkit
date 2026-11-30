@@ -1511,9 +1511,13 @@ class ProvenanceUse(SQLModel):
 
     path: str
     stage: str
-    # What it is, if declared or it looks like one, e.g., "figure"
+    # What it is, if declared or it looks like one, e.g., "figure", or a
+    # document a stage builds, e.g., a PDF from Markdown
     kind: (
-        Literal["figure", "publication", "table", "result", "dataset"] | None
+        Literal[
+            "figure", "publication", "document", "table", "result", "dataset"
+        ]
+        | None
     ) = None
     title: str | None = None
 

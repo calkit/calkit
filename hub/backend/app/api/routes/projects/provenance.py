@@ -35,6 +35,18 @@ router = APIRouter()
 IMPORT_LOCK_PATH = calkit.provenance.IMPORT_LOCK_FPATH.replace("\\", "/")
 
 
+# Stage kinds that build documents, and what a document they build is
+DOCUMENT_STAGE_KINDS = {
+    "latex",
+    "markdown",
+    "markdown-pdf",
+    "myst",
+    "quarto",
+    "word-to-pdf",
+}
+DOCUMENT_EXTS = (".pdf", ".html", ".docx")
+
+
 @router.get("/projects/{owner_name}/{project_name}/provenance")
 def get_project_provenance(
     owner_name: str,
@@ -129,17 +141,31 @@ def get_project_provenance(
         for item in ck_info.get(key) or []
         if isinstance(item, dict) and isinstance(item.get("path"), str)
     }
+    ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     for use in out.used_in:
         kind, title = declared.get(use.path, (None, None))
+        ck_stage = ck_stages.get(use.stage.split("@")[0].split("/")[0])
+        stage_kind = (
+            ck_stage.get("kind") if isinstance(ck_stage, dict) else None
+        )
         if kind is None:
-            if use.path.lower().endswith(
+            if (
+                stage_kind in DOCUMENT_STAGE_KINDS
+                and use.path.lower().endswith(DOCUMENT_EXTS)
+            ):
+                kind = "document"
+            elif use.path.lower().endswith(
                 (".png", ".jpg", ".jpeg", ".svg", ".gif")
             ) or _looks_like_figure(use.path):
                 kind = "figure"
             elif _is_table_path(use.path):
                 kind = "table"
         use.kind = kind
-        use.title = title or (title_from_path(use.path) if kind else None)
+        # A document's file name, e.g., main.pdf, is no title, so it's shown
+        # by its path unless it has one of its own
+        use.title = title or (
+            title_from_path(use.path) if kind and kind != "document" else None
+        )
     # What the hub adds for an import from another project or a Git repo:
     # a link to the source on the hub, and whether it can be updated, and
     # has been since, which only the hub can read the other project to tell

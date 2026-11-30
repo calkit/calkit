@@ -110,7 +110,18 @@ def read_table_window(
         tmp.flush()
         lf = scan_table(tmp.name, path)
         try:
-            names = lf.collect_schema().names()
+            schema = lf.collect_schema()
+            names = schema.names()
+            # Nested values, e.g., objects in JSON lines, as JSON text, since
+            # CSV can't hold them and search and sort need text
+            lf = lf.with_columns(
+                pl.struct(pl.col(name).alias("v"))
+                .struct.json_encode()
+                .str.json_path_match("$.v")
+                .alias(name)
+                for name, dtype in schema.items()
+                if dtype.is_nested()
+            )
             if q:
                 # Case-insensitive, in any column, as the viewer searches
                 lf = lf.filter(

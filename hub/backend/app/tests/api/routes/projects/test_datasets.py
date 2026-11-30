@@ -29,6 +29,10 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
     pl.DataFrame(
         {"u": [1.5, 2.5, None], "name": ["a", "b", "c"]}
     ).write_parquet(d / "wind.parquet")
+    (d / "repos.jsonl").write_text(
+        '{"name": "b", "owner": {"login": "x"}, "topics": ["ocean"]}\n'
+        '{"name": "a", "owner": {"login": "y"}, "topics": []}\n'
+    )
     (d / "notes.txt").write_text("not a table\n")
     repo.git.add(all=True)
     repo.git.commit("-m", "Data")
@@ -70,6 +74,21 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
         resp = client.get(f"{BASE}/data/wind.parquet")
         assert resp.status_code == 200, resp.text
         assert _csv(resp).splitlines() == ["u,name", "1.5,a", "2.5,b", ",c"]
+        # Nested values come back as JSON, and search and sort see it
+        resp = client.get(
+            f"{BASE}/data/repos.jsonl", params={"q": '"y"', "sort_col": 0}
+        )
+        assert resp.status_code == 200, resp.text
+        assert _csv(resp).splitlines() == [
+            "name,owner,topics",
+            'a,"{""login"":""y""}",[]',
+        ]
+        resp = client.get(f"{BASE}/data/repos.jsonl", params={"sort_col": 1})
+        assert [row.split(",")[0] for row in _csv(resp).splitlines()] == [
+            "name",
+            "b",
+            "a",
+        ]
         # Not a table format, and not a file
         assert client.get(f"{BASE}/data/notes.txt").status_code == 415
         assert client.get(f"{BASE}/data/missing.csv").status_code == 404

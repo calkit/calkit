@@ -15,7 +15,7 @@ import {
 } from "@chakra-ui/react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { AiOutlinePython } from "react-icons/ai"
 import { BsFiletypeYml } from "react-icons/bs"
 import {
@@ -41,6 +41,7 @@ import {
   Hdf5Browser,
   getTableSearchParams,
 } from "../../../../../components/Datasets/DatasetViewer"
+import FigureView from "../../../../../components/Figures/FigureView"
 import FileContent from "../../../../../components/Files/FileContent"
 import FileEditorModal, {
   isEditableText,
@@ -56,6 +57,7 @@ import LatexEditor from "../../../../../components/Publications/LatexEditor"
 import { isLoggedIn } from "../../../../../hooks/useAuth"
 import useProject from "../../../../../hooks/useProject"
 import useRefreshProject from "../../../../../hooks/useRefreshProject"
+import { decodeBase64Utf8 } from "../../../../../lib/strings"
 
 const fileSearchSchema = z.object({
   path: z.string().catch(""),
@@ -468,6 +470,17 @@ function Files() {
   const showTable = isTabular && (view !== "raw" || !hasRaw)
   // Markdown renders, with its source a toggle away too
   const isMarkdown = suffix === "md" || suffix === "qmd"
+  // And so does a Plotly figure, which is JSON with data and a layout
+  const selectedContent = selectedItemQuery?.data?.content
+  const isPlotly = useMemo(() => {
+    if (suffix !== "json" || !selectedContent) return false
+    try {
+      const spec = JSON.parse(decodeBase64Utf8(selectedContent))
+      return Boolean(spec?.data && spec?.layout)
+    } catch {
+      return false
+    }
+  }, [suffix, selectedContent])
   const setView = (next: "raw" | undefined) =>
     navigate({ search: (prev) => ({ ...prev, view: next }) })
 
@@ -552,13 +565,13 @@ function Files() {
                   </Button>
                 </ButtonGroup>
               ) : null}
-              {hasRaw || (isMarkdown && selectedItemQuery?.data?.content) ? (
+              {hasRaw || isPlotly || (isMarkdown && selectedContent) ? (
                 <ButtonGroup size="xs" isAttached variant="outline" mb={2}>
                   <Button
                     onClick={() => setView(undefined)}
                     isActive={view !== "raw"}
                   >
-                    {isTabular ? "Table" : "Rendered"}
+                    {isTabular ? "Table" : isPlotly ? "Figure" : "Rendered"}
                   </Button>
                   <Button
                     onClick={() => setView("raw")}
@@ -599,6 +612,17 @@ function Files() {
                       }
                     />
                   )}
+                </Box>
+              ) : isPlotly && view !== "raw" && selectedPath ? (
+                <Box height="calc(100vh - 200px)">
+                  <FigureView
+                    figure={{
+                      path: selectedPath,
+                      title: selectedItemQuery.data?.name ?? selectedPath,
+                      content: selectedContent,
+                    }}
+                    fillHeight
+                  />
                 </Box>
               ) : showExecuted ? (
                 notebooksQuery.isPending || !notebook ? (

@@ -210,12 +210,12 @@ runs:
           if ! command -v rig >/dev/null 2>&1; then
             here=$(Rscript --version 2>&1 | grep -oE '[0-9]+\.[0-9]+' \
               | head -n 1 || true)
-            for lock in $(git ls-files -- '*renv.lock'); do
+            while IFS= read -r -d '' lock; do
               locked=$(jq -r '.R.Version // empty' "$lock" || true)
               if [ -n "$locked" ] && [ "${locked%.*}" != "$here" ]; then
                 needs_rig=true
               fi
-            done
+            done < <(git ls-files -z -- '*renv.lock')
           fi
         fi
         if has_kind "matlab"; then

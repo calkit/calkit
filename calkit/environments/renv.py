@@ -210,7 +210,7 @@ def describe_missing_r(env_dir: str, r_version: str | None = None) -> str:
     elif not can_use_rig(rig):
         fix = f"update rig ({rig}) so Calkit can install it"
     else:
-        fix = f"rig failed to install it; run 'rig add {wanted}' to see why"
+        fix = f"run 'rig add {wanted}' to install it"
     return f"R {wanted} not installed; {fix}"
 
 

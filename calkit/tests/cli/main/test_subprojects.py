@@ -843,3 +843,126 @@ def test_save_and_push_data_in_folder_of_repo(tmp_dir, tmp_path_factory):
         ["git", "rev-list", "--count", "@{u}..HEAD"], text=True
     )
     assert n_unpushed.strip() == "0"
+
+
+def test_save_kinds_of_changes_in_folder_of_repo(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    for path in ["inl", "nb", "nbd"]:
+        os.makedirs(f"{path}/sub")
+        write_ck_info(f"{path}/calkit.yaml", {"name": path})
+        for fname in ["f.txt", "é.txt", "gone.txt"]:
+            with open(f"{path}/{fname}", "w", encoding="utf-8") as f:
+                f.write(f"one {fname}\n" * 20)
+    write_ck_info("calkit.yaml", {"subprojects": [{"path": "inl"}]})
+    subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd="nbd")
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+    with open(".gitignore", "a") as f:
+        f.write("ignored\n")
+    subprocess.check_call(["git", "add", ".gitignore"])
+
+    def get_tracked(path: str) -> list[str]:
+        listed = subprocess.check_output(
+            ["git", "ls-tree", "-rz", "--name-only", "HEAD", "--", path]
+        )
+        return listed.decode().split("\0")
+
+    for path in ["inl", "nbd"]:
+        # Both sides of a rename, other alphabets, and deletions
+        subprocess.check_call(["git", "mv", "f.txt", "g.txt"], cwd=path)
+        with open(f"{path}/é.txt", "a", encoding="utf-8") as f:
+            f.write("two\n")
+        os.remove(f"{path}/gone.txt")
+        with open(f"{path}/sub/ü.txt", "w", encoding="utf-8") as f:
+            f.write("new\n")
+        subprocess.check_call(
+            ["calkit", "-C", path, "save", "-am", "Save", "--no-push"]
+        )
+        tracked = get_tracked(path)
+        assert f"{path}/g.txt" in tracked
+        assert f"{path}/f.txt" not in tracked
+        assert f"{path}/gone.txt" not in tracked
+        assert f"{path}/sub/ü.txt" in tracked
+        shown = subprocess.check_output(
+            ["git", "show", f"HEAD:{path}/é.txt"]
+        ).decode()
+        assert shown.splitlines()[-1] == "two"
+        status = subprocess.check_output(
+            ["git", "status", "--porcelain", "--", path], text=True
+        )
+        assert status == ""
+    # What was staged above is still staged
+    staged = subprocess.check_output(
+        ["git", "diff", "--staged", "--name-only"], text=True
+    ).split()
+    assert staged == [".gitignore"]
+
+
+def test_save_dvc_data_by_project(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    for path in ["inl", "iso", "nb", "nbd"]:
+        os.makedirs(f"{path}/sub")
+        write_ck_info(f"{path}/calkit.yaml", {"name": path})
+    os.makedirs("scripts")
+    write_ck_info(
+        "calkit.yaml", {"subprojects": [{"path": "inl"}, {"path": "iso"}]}
+    )
+    for path in ["iso", "nbd"]:
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+
+    def write(fpath: str, text: str) -> None:
+        with open(fpath, "w") as f:
+            f.write(text)
+
+    def save(path: str) -> None:
+        subprocess.check_call(
+            ["calkit", "-C", path, "save", "-am", "Save", "--no-push"]
+        )
+
+    def has_data(dvc_dir: str, text: str) -> bool:
+        cache = os.path.join(dvc_dir, ".dvc", "cache", "files")
+        for root, _, fnames in os.walk(cache):
+            for fname in fnames:
+                with open(os.path.join(root, fname), "rb") as f:
+                    if f.read() == text.encode():
+                        return True
+        return False
+
+    # From a folder of a project, new data elsewhere in it
+    write("top.h5", "top")
+    save("scripts")
+    assert os.path.isfile("top.h5.dvc") and has_data(".", "top")
+    # Changed data of a subproject that shares the superproject's DVC repo,
+    # leaving that of the superproject
+    write("inl/a.h5", "a")
+    save("inl")
+    write("inl/a.h5", "a2")
+    write("top.h5", "top2")
+    save("inl")
+    assert has_data(".", "a2")
+    assert not has_data(".", "top2")
+    # From below a neighbor with no DVC repo, it gets one
+    write("nb/sub/z.h5", "z")
+    save("nb/sub")
+    assert os.path.isfile("nb/.dvc/config")
+    assert has_data("nb", "z") and not has_data(".", "z")
+    # From the top, data goes in the DVC repo of the project it's in
+    for path in ["iso", "nbd"]:
+        write(f"{path}/sub/big.h5", path)
+    save(".")
+    for path in ["iso", "nbd"]:
+        assert os.path.isfile(f"{path}/sub/big.h5.dvc")
+        assert has_data(path, path) and not has_data(".", path)
+    # Nor does DVC itself, run through Calkit, use another project's repo
+    os.makedirs("nb2")
+    write_ck_info("nb2/calkit.yaml", {"name": "nb2"})
+    write("nb2/z.h5", "z2")
+    result = subprocess.run(
+        ["calkit", "-C", "nb2", "dvc", "add", "z.h5"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "no DVC repo of its own" in result.stderr + result.stdout

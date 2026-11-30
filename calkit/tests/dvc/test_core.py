@@ -700,6 +700,14 @@ def test_run_dvc_command_lock_timeout(monkeypatch):
     assert seen["timeout"] == base
 
 
+def test_run_dvc_command_restores_wdir(tmp_dir: str) -> None:
+    os.makedirs("sub")
+    prev_wdir = os.getcwd()
+    assert calkit.dvc.run_dvc_command(["version"], cwd="sub") == 0
+    assert calkit.dvc.run_dvc_command(["--cd", "sub", "version"]) == 0
+    assert os.getcwd() == prev_wdir
+
+
 def test_init_detects_subdir(tmp_path, monkeypatch):
     # DVC won't initialize inside a Git repo unless told it's a subdir. A
     # self-contained project living within a larger repo is exactly that
@@ -1615,6 +1623,24 @@ def test_implied_remotes(tmp_dir: str) -> None:
     subprocess.check_call(
         ["dvc", "remote", "remove", "-q", "x:y"], cwd="examples/a"
     )
+    # Its own name is needed, since the Git remote names the project at the
+    # top of the repo
+    subprocess.check_call(
+        ["git", "remote", "add", "origin", "https://github.com/o/top"]
+    )
+    write("examples/b/calkit.yaml", "hub: calkit.io\n")
+    assert calkit.dvc.get_remotes("examples/b") == {}
+    # A neighbor's subproject has the neighbor's, not that of the DVC repo
+    # the neighbor is below
+    write(
+        "examples/c/calkit.yaml",
+        "owner: o\nname: c\nhub: calkit.io\nsubprojects:\n  - path: sub\n",
+    )
+    write("examples/c/sub/calkit.yaml", "name: sub\n")
+    init("examples/c/sub")
+    assert calkit.dvc.get_remotes("examples/c/sub") == {"calkit": "ck://o/c"}
+    # An HTTP remote a subproject shares isn't in its own config
+    assert calkit.dvc.get_remotes("subs/isolated", include_implied=False) == {}
     # A configured remote wins
     subprocess.check_call(
         ["dvc", "remote", "add", "-q", "-d", "own", "s3://own/path"],
@@ -1629,7 +1655,7 @@ def test_implied_remotes(tmp_dir: str) -> None:
     assert calkit.dvc.get_remotes("examples/a") == {}
 
 
-def test_is_in_neighbors_repo(tmp_dir: str) -> None:
+def test_find_project_needing_repo(tmp_dir: str) -> None:
     def write(path: str, text: str) -> None:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "w") as f:
@@ -1639,18 +1665,30 @@ def test_is_in_neighbors_repo(tmp_dir: str) -> None:
     subprocess.check_call(["dvc", "init", "-q"])
     write("examples/a/calkit.yaml", "name: a\n")
     # The folder above isn't a project
-    assert not calkit.dvc.is_in_neighbors_repo("examples/a")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None
     write("calkit.yaml", "name: top\nsubprojects:\n  - path: sub\n")
     write("sub/calkit.yaml", "name: sub\n")
-    assert calkit.dvc.is_in_neighbors_repo("examples/a")
-    assert not calkit.dvc.is_in_neighbors_repo("sub")
-    assert not calkit.dvc.is_in_neighbors_repo(".")
+    assert calkit.dvc.find_project_needing_repo(
+        "examples/a"
+    ) == os.path.realpath("examples/a")
+    assert calkit.dvc.find_project_needing_repo("sub") is None
+    assert calkit.dvc.find_project_needing_repo(".") is None
+    # Wherever in the project it's asked
+    os.makedirs("examples/a/scripts")
+    for path in ["examples/a/scripts", "examples/a/sub"]:
+        os.makedirs(path, exist_ok=True)
+        found = calkit.dvc.find_project_needing_repo(path)
+        assert found == os.path.realpath("examples/a")
+    write("examples/a/calkit.yaml", "name: a\nsubprojects: [{path: sub}]\n")
+    write("examples/a/sub/calkit.yaml", "name: sub\n")
+    found = calkit.dvc.find_project_needing_repo("examples/a/sub")
+    assert found == os.path.realpath("examples/a")
     # One that already uses the repo keeps using it
     write("examples/a/data/raw.csv.dvc", "outs: []\n")
-    assert not calkit.dvc.is_in_neighbors_repo("examples/a")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None
     os.remove("examples/a/data/raw.csv.dvc")
     write("examples/a/dvc.lock", "schema: '2.0'\n")
-    assert not calkit.dvc.is_in_neighbors_repo("examples/a")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None
     os.remove("examples/a/dvc.lock")
     subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd="examples/a")
-    assert not calkit.dvc.is_in_neighbors_repo("examples/a")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None

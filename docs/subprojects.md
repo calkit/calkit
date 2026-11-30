@@ -57,7 +57,9 @@ and each one has its own name, which has to be unique for its owner,
 like any project's.
 
 Each has its own storage too,
-so saving, pushing, or pulling one leaves the others' files and data alone.
+so saving, pushing, or pulling one leaves the others' files and data alone,
+except that saving the project at the top of the repo saves the whole repo's
+files.
 To work with one from the top of the repo, use `-C`, e.g.:
 
 ```sh

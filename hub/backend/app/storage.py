@@ -587,12 +587,10 @@ def get_storage_project(session: "Session", project: "Project") -> "Project":
 
     from app.models import Project
 
+    if project.dvc_storage is not None or project.storage_history:
+        return project
     top_name = project.name.split(SUBPROJECT_SEP, 1)[0]
-    if (
-        top_name == project.name
-        or project.dvc_storage is not None
-        or project.storage_history
-    ):
+    if top_name == project.name:
         return project
     top = session.exec(
         select(Project).where(

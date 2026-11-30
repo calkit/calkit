@@ -2482,8 +2482,13 @@ def hub_project_is_here(
     folder, rather than another that has the same owner and name.
     """
 
+    import re
+
     def normalize(url: object) -> str:
-        url = calkit.normalize_git_url(str(url or ""))
+        # A local path on Windows, e.g., in tests, can come back from Git's
+        # config with its backslashes doubled, and URLs have none
+        url = re.sub(r"\\+", "/", str(url or ""))
+        url = calkit.normalize_git_url(url)
         return url.lower().rstrip("/").removesuffix(".git")
 
     return (

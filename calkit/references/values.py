@@ -35,17 +35,17 @@ from typing import Any, Callable
 
 import calkit.file_parts as file_parts
 
-#: Where downloaded PDFs are kept, under the gitignored local directory
+# Where downloaded PDFs are kept, under the gitignored local directory
 PDF_CACHE_DIR = os.path.join(".calkit", "local", "references")
-#: Zotero desktop's local API, which mirrors its web API
+# Zotero desktop's local API, which mirrors its web API
 ZOTERO_LOCAL_URL = "http://localhost:23119/api"
-#: Seconds to wait for Zotero desktop, which answers at once or not at all
+# Seconds to wait for Zotero desktop, which answers at once or not at all
 ZOTERO_LOCAL_TIMEOUT_S = 2
-#: Where the Calkit Cloud records which collections are linked to Zotero,
-#: and each entry's Zotero item and attachment keys
+# Where the Calkit Cloud records which collections are linked to Zotero,
+# and each entry's Zotero item and attachment keys
 ZOTERO_SYNC_INFO_PATH = os.path.join(".calkit", "zotero", "sync.json")
 ZOTERO_ITEMS_PATH = os.path.join(".calkit", "zotero", "items.json")
-#: How much of a page to show on either side of a number found on it
+# How much of a page to show on either side of a number found on it
 QUOTE_CHARS = 70
 
 
@@ -789,14 +789,14 @@ def add_value(
     return collection
 
 
-#: Where Calkit writes the values quoted from references, from
-#: calkit.yaml, one part of it per citation key, so a document depends on
-#: the references it quotes rather than on all of calkit.yaml, or on every
-#: value; see calkit.file_parts
+# Where Calkit writes the values quoted from references, from
+# calkit.yaml, one part of it per citation key, so a document depends on
+# the references it quotes rather than on all of calkit.yaml, or on every
+# value; see calkit.file_parts
 VALUES_DIR = (
     f"{file_parts.DIR}/{file_parts.CALKIT_YAML}/{file_parts.REFERENCE_VALUES}"
 )
-#: Where they were written before they became parts of calkit.yaml
+# Where they were written before they became parts of calkit.yaml
 LEGACY_VALUES_DIR = ".calkit/reference-values"
 
 

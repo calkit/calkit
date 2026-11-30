@@ -151,6 +151,9 @@ and classes from other packages, e.g., pydantic's `BaseModel`.
 
 Don't be verbose in comments. One sentence is usually fine, if anything at all.
 
+Write comments with a plain `#`, not Sphinx's `#:` attribute comments, even
+above a module constant.
+
 Agents may make minor corrections to prose for human consumption,
 e.g., fixing a sentence a change made inaccurate, without changing what it
 argues.

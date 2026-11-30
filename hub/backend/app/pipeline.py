@@ -394,8 +394,8 @@ def _resolve_current_dep_md5(
 
 
 CLEANED_NOTEBOOKS_DIR = ".calkit/notebooks/cleaned/"
-#: Where Calkit writes files every compile makes on each machine, which are
-#: never committed, e.g., parts of files and schedules' current periods
+# Where Calkit writes files every compile makes on each machine, which are
+# never committed, e.g., parts of files and schedules' current periods
 LOCAL_DIR = ".calkit/local/"
 
 

@@ -2665,9 +2665,9 @@ def get_question_url(
     return f"{project_url}/questions/{first}" if first else None
 
 
-#: What each Markdown file shows, by its path, with its size and time and
-#: the results it was read against, so compiling the pipeline, which happens
-#: on every 'calkit status', doesn't read a file that hasn't changed
+# What each Markdown file shows, by its path, with its size and time and
+# the results it was read against, so compiling the pipeline, which happens
+# on every 'calkit status', doesn't read a file that hasn't changed
 SHOWN_VALUES_FPATH = os.path.join(".calkit", "local", "markdown-values.json")
 
 

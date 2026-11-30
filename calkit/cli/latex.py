@@ -2333,6 +2333,16 @@ def to_arxiv(
     tex_file: Annotated[
         str, typer.Argument(help="The main .tex file for the arxiv upload.")
     ],
+    collapse: Annotated[
+        bool,
+        typer.Option(
+            "--collapse",
+            help=(
+                "Whether to collapse subfolders so all files are at the zip's root. "
+                "This option is required for Elsevier zip uploads."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Export zip folder for arxiv upload."""
     import sysconfig
@@ -2340,6 +2350,18 @@ def to_arxiv(
     scripts_dir = Path(sysconfig.get_path("scripts"))
     cli_path = scripts_dir / "latex2arxiv"
     output_folder = (Path(target_folder) / tex_file).as_posix() + "_arxiv.zip"
+    # create command
+    cmd = [
+                cli_path.as_posix(),
+                target_folder,
+                output_folder,
+                "--main",
+                tex_file,
+                "--flatten",
+            ]
+    if collapse
+        cmd += "--collapse"
+    
     # latex2arxiv requires .gls files at root, so copy them
     copied = []
     for gls_file in Path(target_folder).rglob("*.gls"):
@@ -2352,17 +2374,7 @@ def to_arxiv(
         shutil.copy2(gls_file, destination)
         copied.append(destination)
     try:
-        subprocess.run(
-            [
-                cli_path.as_posix(),
-                target_folder,
-                output_folder,
-                "--main",
-                tex_file,
-                "--flatten",
-            ],
-            check=True,
-        )
+        subprocess.run(cmd, check=True)
     finally:
         # Clean up the copied .gls files
         for gls_file in copied:

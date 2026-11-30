@@ -1819,7 +1819,7 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
         {
             "owner_account_name": "someone",
             "name": "demo",
-            "path": folder,
+            "path": "examples/demo",
             "git_repo_url": mono,
         }
     )

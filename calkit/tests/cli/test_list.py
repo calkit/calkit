@@ -3,8 +3,12 @@
 import json
 import os
 import subprocess
+from unittest import mock
+
+from typer.testing import CliRunner
 
 import calkit
+from calkit.cli.main.core import app as calkit_app
 
 
 def test_list_environments(tmp_dir):
@@ -124,12 +128,6 @@ def test_list_releases(tmp_dir):
 
 
 def test_list_installed() -> None:
-    from unittest import mock
-
-    from typer.testing import CliRunner
-
-    from calkit.cli.main.core import app as calkit_app
-
     runner = CliRunner()
     registry = {"uv": {}, "pixi": {}}
     log = [

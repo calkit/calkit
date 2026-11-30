@@ -544,7 +544,7 @@ def list_installed(
         bool, typer.Option("--json", help="Output result as JSON.")
     ] = False,
 ) -> None:
-    """List installed apps Calkit knows how to install.
+    """List apps installed on this machine that Calkit can install.
 
     What's reported is whether the app is on this machine, not whether
     Calkit put it there, since an app installed another way satisfies a

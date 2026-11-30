@@ -284,7 +284,7 @@ constraint-dependencies = ["chardet<6"]
 
 [tool.uv.sources.latex2arxiv]
 git = "https://github.com/rebeccamccabe/latex2arxiv"
-branch = "whitespace-empty-files"
+branch = "patch-1"
 
 [tool.pytest.ini_options]
 env = [

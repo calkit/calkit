@@ -4038,6 +4038,19 @@ def test_project_dir_option(tmp_dir):
 
 
 def test_commit(tmp_dir):
+    # With nothing tracked, or the only file taken out of Git
+    subprocess.check_call(["git", "init", "-q", "other"])
+    Path("other/a.txt").touch()
+    commit_all = ["calkit", "-C", "other", "commit", "-am", "Commit"]
+    subprocess.check_call(commit_all)
+    subprocess.check_call(["git", "add", "a.txt"], cwd="other")
+    subprocess.check_call(commit_all)
+    subprocess.check_call(
+        ["git", "rm", "-q", "--cached", "a.txt"], cwd="other"
+    )
+    subprocess.check_call(commit_all)
+    assert git.Repo("other").git.ls_tree("HEAD") == ""
+    calkit.git.rmtree("other")
     subprocess.check_call(["calkit", "init"])
     os.makedirs("test")
     Path("test/yo.txt").touch()
@@ -4047,6 +4060,12 @@ def test_commit(tmp_dir):
     subprocess.check_call(["calkit", "add", "test/sup.txt"])
     subprocess.check_call(["calkit", "commit", "hey.txt", "-M"])
     assert calkit.git.get_staged_files() == ["test/sup.txt"]
+    # Names Git quotes
+    for fname in ["é.txt", "é 2.txt"]:
+        Path(fname).touch()
+        subprocess.check_call(["calkit", "save", fname, "-M", "--no-push"])
+        repo = calkit.git.get_repo()
+        assert repo.head.commit.message.strip() == f"Add {fname}"
     # Test committing to DVC, where the path itself is kept out of Git, so
     # only its pointer and ignore rule can be committed for it
     Path("data.csv").write_text("data\n")

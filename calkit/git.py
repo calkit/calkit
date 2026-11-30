@@ -259,12 +259,13 @@ def get_staged_files(
     """
     if repo is None:
         repo = get_repo(path)
-    cmd = ["--staged", "--name-only"]
+    # Null-separated, since Git quotes other alphabets otherwise
+    cmd = ["--staged", "--name-only", "-z"]
     if path is not None:
         # A staged deletion's path is gone, so Git would read it as a ref
         cmd += ["--", path]
     diff = repo.git.diff(cmd)
-    paths = diff.split("\n")
+    paths = diff.split("\0")
     return [p for p in paths if p]
 
 
@@ -314,21 +315,21 @@ def get_staged_files_with_status(
 ) -> list[dict]:
     if repo is None:
         repo = get_repo(path)
-    cmd = ["--staged", "--name-status"]
+    cmd = ["--staged", "--name-status", "-z"]
     if path is not None:
         # A staged deletion's path is gone, so Git would read it as a ref
         cmd += ["--", path]
-    diff = repo.git.diff(cmd)
-    paths = diff.split("\n")
+    fields = iter(repo.git.diff(cmd).split("\0"))
     res = []
-    for pathi in paths:
-        # Make sure line is not empty, e.g., a trailing newline
-        if pathi:
-            # A rename or copy is reported as 'R100\told\tnew', so the path
-            # the commit is about is the last field, not the second
-            fields = pathi.split("\t")
-            status = fields[0]
-            res.append({"status": status, "path": fields[-1]})
+    for status in fields:
+        # Make sure it's not empty, e.g., after the last null
+        if status:
+            path = next(fields)
+            # A rename or copy is reported as the old path and then the new
+            # one, and the commit is about the new one
+            if status[0] in "RC":
+                path = next(fields)
+            res.append({"status": status, "path": path})
     return res
 
 

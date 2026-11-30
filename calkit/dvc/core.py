@@ -1808,15 +1808,32 @@ def get_isolated_subproject_paths() -> list[str]:
     """Paths of subprojects with their own DVC repos, i.e., isolated ones,
     including nested ones.
     """
-    paths = []
-    for wdir, info in calkit.core.iter_projects(read_only=True):
-        for entry in info.get("subprojects") or []:
+
+    def visit(wdir: str) -> None:
+        try:
+            info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+            entries = info.get("subprojects") or []
+        except Exception as e:
+            # One that can't be read shouldn't hold up the others
+            logger.warning(f"Can't read subprojects of {wdir}: {e}")
+            return
+        for entry in entries:
             path = entry.get("path") if isinstance(entry, dict) else None
             if not isinstance(path, str):
                 continue
             path = Path(os.path.normpath(os.path.join(wdir, path))).as_posix()
-            if path not in paths and os.path.isdir(os.path.join(path, ".dvc")):
+            real = os.path.realpath(path)
+            if real in seen:
+                continue
+            seen.add(real)
+            if os.path.isdir(os.path.join(path, ".dvc")):
                 paths.append(path)
+            if os.path.isfile(os.path.join(path, "calkit.yaml")):
+                visit(path)
+
+    paths: list[str] = []
+    seen = {os.path.realpath(".")}
+    visit(".")
     return paths
 
 

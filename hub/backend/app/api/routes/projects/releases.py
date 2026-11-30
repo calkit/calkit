@@ -170,14 +170,11 @@ def _get_pipeline_output_staleness(
 def _get_member_access(
     session: SessionDep, project: Project, current_user: User | None
 ) -> str | None:
-    """The caller's project access level, or None if they aren't a member.
+    """The caller's project access level, or None if they have none.
 
-    Never raises -- a logged-in user with no access to a private project comes
-    back as None (or ``read`` for a public project) so the share-token path can
-    still authorize them.
+    Never raises -- anyone with no access, e.g., to a private project, comes
+    back as None so the share-token path can still authorize them.
     """
-    if current_user is None:
-        return "read" if project.is_public else None
     try:
         p = app.projects.get_project(
             session=session,
@@ -188,7 +185,7 @@ def _get_member_access(
         )
         return p.current_user_access
     except HTTPException:
-        return "read" if project.is_public else None
+        return None
 
 
 def _hash_share_token(token: str) -> str:

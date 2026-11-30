@@ -1426,7 +1426,8 @@ def post_project(
         if not project_in.description:
             project_in.description = repo.get("description", None)
         # The owner's submodule nested under one of its projects, on the hub
-        # only as part of that, becomes this project, keeping its data. One
+        # only as part of that, becomes this project, keeping its data, if
+        # whoever adds it runs that project, whose discussion it takes. One
         # nested under another owner's stays theirs.
         repo_key = github.parse_github_repo(project_in.git_repo_url)
         nested = (
@@ -1443,6 +1444,17 @@ def post_project(
             if project_in.path is None
             else []
         )
+        if len(nested) == 1:
+            try:
+                app.projects.get_project(
+                    session=session,
+                    owner_name=nested[0].root.owner_account_name,
+                    project_name=nested[0].root.address,
+                    current_user=current_user,
+                    min_access_level="admin",
+                )
+            except HTTPException:
+                nested = []
         if len(nested) == 1:
             project = nested[0]
             project.name = project_in.name
@@ -1658,11 +1670,14 @@ def get_project(
                     nested=True,
                 )
             )
+        nested_folders = {sub.path for sub in subprojects}
         for folder, other in app.projects.get_submodule_subprojects(
             session, project, ck_info, submodule_urls
         ):
+            # One nested before its repo was added to the hub is shown
+            # instead, until it's deleted
             name = get_readable_name(other)
-            if name is None:
+            if name is None or folder in nested_folders:
                 continue
             subprojects.append(
                 SubprojectPublic(
@@ -1902,10 +1917,16 @@ def delete_project(
     """Delete a project, and optionally its DVC objects in the hub's own
     storage. Connected storage, e.g., an HF bucket, is left alone.
     """
-    project = app.projects.get_project(
+    project = app.projects.find_project(session, owner_name, project_name)
+    if project is None:
+        raise HTTPException(404)
+    # Whoever owns a subproject's top-level project owns it, even a submodule
+    # whose repo GitHub won't let them write to, since deleting it only
+    # removes the hub's view of that
+    app.projects.get_project(
         session=session,
         owner_name=owner_name,
-        project_name=project_name,
+        project_name=project.root.address,
         current_user=current_user,
         min_access_level="owner",
     )

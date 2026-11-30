@@ -480,6 +480,7 @@ def test_sync_repo_projects(
 def test_subprojects_follow_their_superproject(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import fsspec
     from fastapi import HTTPException
 
     from app import users
@@ -613,18 +614,33 @@ def test_subprojects_follow_their_superproject(
         ).current_user_access
         == "write"
     )
-    # A project with DVC objects pushed to it under its own name isn't
-    # nested, which would leave them behind
-    assert not app.projects.has_pushed_objects(db, neighbor)
-    db.add(ProjectDvcPush(project_id=neighbor.id, user_id=owner.id))
-    db.commit()
-    assert app.projects.has_pushed_objects(db, neighbor)
+    # A project with DVC objects stored under its own name isn't nested,
+    # which would leave them behind, nor is a subproject with objects pushed
+    # to it made top-level
+    store = ProjectStorage(
+        backend="s3", fs=fsspec.filesystem("memory"), data_prefix="/subdata"
+    )
+    monkeypatch.setattr(
+        app.projects, "get_project_storage_locations", lambda s, p: [store]
+    )
+    assert not app.projects.has_stored_objects(db, neighbor)
+    store.fs.pipe(
+        store.make_project_path(
+            owner.account.name, neighbor.name, "files/md5/ab/cd"
+        ),
+        b"x",
+    )
+    assert app.projects.has_stored_objects(db, neighbor)
     not_nested = app.projects.link_subprojects(
         db, parent, {"subprojects": ["neighbor"]}
     )
     assert len(not_nested) == 1 and "DVC objects" in not_nested[0]
     db.refresh(neighbor)
     assert neighbor.superproject_id is None
+    assert not app.projects.has_stored_objects(db, nested)
+    db.add(ProjectDvcPush(project_id=nested.id, user_id=owner.id))
+    db.commit()
+    assert app.projects.has_stored_objects(db, nested)
     # The database refuses a nested row with a name of its own, which would
     # be found by owner and name as if it were top-level
     neighbor.superproject_id = parent.id
@@ -633,7 +649,7 @@ def test_subprojects_follow_their_superproject(
         db.commit()
     db.rollback()
     for push in db.exec(
-        select(ProjectDvcPush).where(ProjectDvcPush.project_id == neighbor.id)
+        select(ProjectDvcPush).where(ProjectDvcPush.project_id == nested.id)
     ).all():
         db.delete(push)
     for project in [nested, neighbor, lib, parent]:

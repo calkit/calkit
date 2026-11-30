@@ -121,6 +121,10 @@ def test_dedicated_storage() -> None:
     assert internal.make_project_path("someone", "Paper~figs~panel") == (
         "/internal/data/someone/paper"
     )
+    # Where its DVC remote puts them too, so the hub's pages find them
+    assert storage.make_data_fpath("someone", "Paper~figs", "ab", "cd") == (
+        storage.make_data_fpath("someone", "paper", "ab", "cd")
+    )
     # Dedicated buckets follow their project's visibility
     session = SimpleNamespace(
         exec=lambda _: SimpleNamespace(all=lambda: [dedicated.resource])

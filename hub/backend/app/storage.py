@@ -182,6 +182,9 @@ def make_data_fpath(
     (without 'files/md5/') for backward compatibility with existing data.
     New uploads should use the new format.
     """
+    # A subproject's objects are its top superproject's, as in
+    # ProjectStorage.make_project_path, e.g., 'paper~figs' -> 'paper'
+    project_name = project_name.split(SUBPROJECT_SEP, 1)[0]
     prefix = get_data_prefix_for_owner(owner_name, lowercase=not legacy)
     if legacy:
         return f"{prefix}/{project_name}/{idx}/{md5}"

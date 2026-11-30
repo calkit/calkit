@@ -815,21 +815,39 @@ def get_submodule_subprojects(
     return found
 
 
-def has_pushed_objects(session: Session, project: Project) -> bool:
-    """Whether DVC objects were pushed to *project* in the hub's own
-    storage, where they're under its top-level project's name, so nesting it
-    or making it top-level would leave them behind.
+def has_stored_objects(session: Session, project: Project) -> bool:
+    """Whether *project* has DVC objects that nesting it, or making it
+    top-level, would leave behind, since they're stored under its top-level
+    project's name, unless its storage is its own.
     """
-    if project.dvc_storage_id is not None or project.storage_history:
-        return False
-    return (
-        session.exec(
-            select(ProjectDvcPush.id).where(
-                ProjectDvcPush.project_id == project.id
+    if project.superproject_id is not None:
+        # Mixed in with its top-level project's, so known only by its pushes
+        return (
+            session.exec(
+                select(ProjectDvcPush.id).where(
+                    ProjectDvcPush.project_id == project.id
+                )
+            ).first()
+            is not None
+        )
+    for storage in get_project_storage_locations(session, project):
+        if storage.is_dedicated:
+            continue
+        base = storage.fs._strip_protocol(
+            storage.make_project_path(
+                project.owner_account_name, project.address
             )
-        ).first()
-        is not None
-    )
+        )
+        try:
+            if storage.fs.ls(base):
+                return True
+        except FileNotFoundError:
+            continue
+        except Exception as e:
+            # Can't tell, so it's left where it is
+            logger.info(f"Can't list {base}: {e}")
+            return True
+    return False
 
 
 def link_subprojects(
@@ -883,9 +901,9 @@ def link_subprojects(
                 f"'{project.address}'"
             )
             continue
-        if current is None and has_pushed_objects(session, other):
+        if current is None and has_stored_objects(session, other):
             not_nested.append(
-                f"{other.path}: has DVC objects pushed as '{own_name}', so "
+                f"{other.path}: has DVC objects stored as '{own_name}', so "
                 f"it isn't nested in '{project.address}'"
             )
             continue
@@ -1260,7 +1278,7 @@ def sync_repo_projects(
             if other.path in listed:
                 continue
             address = other.address
-            if has_pushed_objects(session, other):
+            if has_stored_objects(session, other):
                 skipped.append(
                     f"{other.path}: no longer listed by '{parent.address}', "
                     "but has DVC objects pushed as its subproject, so it "

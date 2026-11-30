@@ -5715,6 +5715,23 @@ def test_post_project_in_repo_subfolder(
         )
         assert resp.status_code == 400, resp.text
         assert "which subprojects share" in resp.json()["detail"]
+    # Its top-level project's owner can delete a submodule nested in it,
+    # though GitHub may not let them write to its repo, which only removes
+    # the hub's view of it
+    vendored = Project(
+        subproject_name="vendored",
+        title="Vendored",
+        git_repo_url=f"https://github.com/other{suffix}/vendored",
+        owner_account_id=projects["root"].owner_account_id,
+        superproject_id=projects["root"].id,
+    )
+    db.add(vendored)
+    db.commit()
+    vendored_id = vendored.id
+    resp = client.delete(f"/projects/{gh_name}/root~vendored", headers=headers)
+    assert resp.status_code == 200, resp.text
+    db.expire_all()
+    assert db.get(Project, vendored_id) is None
     # Its repo added as a project, the submodule's row becomes it, keeping
     # its data, and its superproject finds it when shown
     resp = post("solver", None, repo_name="solver")

@@ -95,8 +95,14 @@ readable to them or not,
 so GitHub decides who can do more than read a public one,
 for each user,
 and its title isn't searched while it's private.
-Each superproject nesting a submodule has its own row for it,
-which becomes the repo's project if its owner adds the repo to the hub.
+Each superproject nesting a submodule has its own row for it.
+When the repo is added to the hub,
+the adding account's one nested row for it becomes the repo's project,
+keeping its data,
+if whoever adds it can administer the superproject,
+whose discussion that data is.
+Otherwise the nested rows stay,
+and each superproject shows its own until it's deleted.
 
 ## Later
 
@@ -116,8 +122,16 @@ which becomes the repo's project if its owner adds the repo to the hub.
 - Subprojects of a nested submodule.
 - DVC objects stored by project rather than under the top-level project's
   name,
-  so a project with objects pushed to it can be nested or made top-level,
+  so a project with objects stored can be nested or made top-level,
   which for now is refused.
+  A subproject's own objects are mixed in with its top-level project's,
+  so they're only known by its DVC pushes,
+  not, e.g., files uploaded through the web app.
+- A nested submodule's visibility for listings that read `is_public`,
+  e.g., datasets,
+  is only rechecked on a push to its superproject.
+- Warming an org's nested submodule as a member GitHub lets read it,
+  rather than the org's top member.
 - A nested submodule's DVC objects are looked for in its top-level
   project's storage,
   though its own `.dvc/config` may name another remote.

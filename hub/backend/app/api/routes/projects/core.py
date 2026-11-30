@@ -127,6 +127,7 @@ from app.git import (
     search_refs,
     seed_shared_read_clone,
 )
+from app.github import parse_github_repo
 from app.models import (
     Account,
     ContentsItem,
@@ -1043,12 +1044,19 @@ def post_project(
     repo_api_url = f"https://api.github.com/repos/{owner_name}/{repo_name}"
     resp = requests.get(repo_api_url, headers=headers)
     # A repo can hold several projects, e.g., examples in subfolders, but
-    # each folder only one
-    occupied = any(
-        p.path == project_in.path
-        for p in app.projects.get_repo_projects(session, repo_html_url)
+    # each folder only one. A submodule nested under a project, on the hub
+    # only as part of it, becomes this project instead, keeping its data.
+    occupant = next(
+        (
+            p
+            for p in app.projects.get_repo_projects(session, repo_html_url)
+            if p.path == project_in.path
+        ),
+        None,
     )
-    if occupied:
+    if occupant is not None and (
+        occupant.path is not None or occupant.superproject_id is None
+    ):
         logger.info("Git repo folder is already occupied by another project")
         where = f"'{project_in.path}'" if project_in.path else "the repo root"
         raise HTTPException(409, f"A project already exists at {where}")
@@ -1425,9 +1433,19 @@ def post_project(
                 project_in.description = ck_info["description"] or None
         if not project_in.description:
             project_in.description = repo.get("description", None)
-        project = Project.model_validate(
-            project_in, update={"owner_account_id": owner_account_id}
-        )
+        if occupant is not None:
+            project = occupant
+            project.name = project_in.name
+            project.subproject_name = None
+            project.superproject_id = None
+            project.owner_account_id = owner_account_id
+            project.title = project_in.title
+            project.description = project_in.description
+            project.is_public = project_in.is_public
+        else:
+            project = Project.model_validate(
+                project_in, update={"owner_account_id": owner_account_id}
+            )
         logger.info("Adding project to database")
         session.add(project)
         _commit_new_project(session)
@@ -1494,7 +1512,7 @@ def _clear_template_pipeline_outputs(repo_dir: str) -> list[str]:
 class SubprojectPublic(BaseModel):
     """A project's subproject, nested under it or a project of its own."""
 
-    # Its folder from the top of its repo, for one in the same repo
+    # Its folder from the top of its superproject's repo
     path: str | None = None
     # Its own name, without its superproject's
     name: str
@@ -1593,7 +1611,14 @@ def get_project(
                     None,
                 )
             )
-        # Nested ones first, then submodules, which are projects of their own
+        # Nested ones first, then submodules that are projects of their own
+        sha = repo.commit(ref).hexsha if ref else repo.head.commit.hexsha
+        submodule_urls = app.projects.get_submodule_urls(repo, sha)
+        # A nested submodule's row has no folder, being its own repo's root
+        submodule_folders = {
+            parse_github_repo(url): full
+            for full, url in submodule_urls.items()
+        }
         subprojects: list[SubprojectPublic] = []
         for other in session.exec(
             select(Project).where(Project.superproject_id == project.id)
@@ -1603,7 +1628,13 @@ def get_project(
                 continue
             subprojects.append(
                 SubprojectPublic(
-                    path=other.path,
+                    path=(
+                        other.path
+                        if other.path is not None
+                        else submodule_folders.get(
+                            parse_github_repo(other.git_repo_url)
+                        )
+                    ),
                     name=other.subproject_name,
                     title=other.title,
                     description=other.description,
@@ -1611,18 +1642,15 @@ def get_project(
                     nested=True,
                 )
             )
-        sha = repo.commit(ref).hexsha if ref else repo.head.commit.hexsha
-        for _, other in app.projects.get_submodule_subprojects(
-            session,
-            project,
-            ck_info,
-            app.projects.get_submodule_urls(repo, sha),
+        for folder, other in app.projects.get_submodule_subprojects(
+            session, project, ck_info, submodule_urls
         ):
             name = get_readable_name(other)
             if name is None:
                 continue
             subprojects.append(
                 SubprojectPublic(
+                    path=folder,
                     name=other.address,
                     title=other.title,
                     description=other.description,

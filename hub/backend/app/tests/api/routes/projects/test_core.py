@@ -5529,7 +5529,12 @@ def test_post_project_in_repo_subfolder(
             },
         )
 
-    def post(name: str, path: str | None, git_repo_exists: bool = True):
+    def post(
+        name: str,
+        path: str | None,
+        git_repo_exists: bool = True,
+        repo_name: str = "repo",
+    ):
         with (
             patch(
                 "app.api.routes.projects.core.users.get_github_token",
@@ -5547,7 +5552,7 @@ def test_post_project_in_repo_subfolder(
                 json={
                     "name": name,
                     "title": f"Project {name}",
-                    "git_repo_url": f"https://github.com/{gh_name}/repo",
+                    "git_repo_url": f"https://github.com/{gh_name}/{repo_name}",
                     "git_repo_exists": git_repo_exists,
                     "path": path,
                 },
@@ -5623,13 +5628,28 @@ def test_post_project_in_repo_subfolder(
         superproject_id=projects["root"].id,
         is_public=projects["root"].is_public,
     )
-    db.add(nested)
+    # So is a submodule whose repo isn't a project of its own, at its folder
+    solver = Project(
+        subproject_name="solver",
+        title="Solver",
+        git_repo_url=f"https://github.com/{gh_name}/solver",
+        owner_account_id=projects["root"].owner_account_id,
+        superproject_id=projects["root"].id,
+        is_public=projects["root"].is_public,
+    )
+    db.add_all([nested, solver])
     db.commit()
     repo = git.Repo.init(tmp_path / "checkout")
     repo.git.config(["user.name", "CI Test"])
     repo.git.config(["user.email", "ci-test@example.com"])
-    (tmp_path / "checkout" / "calkit.yaml").write_text("name: root\n")
-    repo.git.add(["calkit.yaml"])
+    (tmp_path / "checkout" / "calkit.yaml").write_text(
+        "name: root\nsubprojects:\n  - path: vendor/solver\n"
+    )
+    (tmp_path / "checkout" / ".gitmodules").write_text(
+        '[submodule "solver"]\n\tpath = vendor/solver\n'
+        f"\turl = git@github.com:{gh_name}/solver.git\n"
+    )
+    repo.git.add(["calkit.yaml", ".gitmodules"])
     repo.git.commit(["-m", "Start"])
 
     def get_extended(name: str) -> dict:
@@ -5650,6 +5670,7 @@ def test_post_project_in_repo_subfolder(
     ] == [
         ("notes", "Notes", f"{gh_name}/root~notes", True, "notes"),
         ("paper", "The paper", f"{gh_name}/root~paper", True, "paper"),
+        ("solver", "Solver", f"{gh_name}/root~solver", True, "vendor/solver"),
     ]
     notes = get_extended("root~notes")
     assert (notes["superproject"], notes["repo_project"]) == (
@@ -5679,6 +5700,19 @@ def test_post_project_in_repo_subfolder(
         params={"github_repo": f"{gh_name}/repo"},
     ).json()["data"]
     assert "root~notes" in {p["name"] for p in found}
+    # Its repo added as a project, the submodule's row becomes it, keeping
+    # its data, and its superproject finds it when shown
+    resp = post("solver", None, repo_name="solver")
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["id"], resp.json()["name"]) == (
+        str(solver.id),
+        "solver",
+    )
+    assert resp.json()["superproject_id"] is None
+    assert [
+        (s["name"], s["project"], s["nested"], s["path"])
+        for s in get_extended("root")["subprojects"]
+    ][-1] == ("solver", f"{gh_name}/solver", False, "vendor/solver")
     # And nobody can name a project like one
     resp = post("odd~name", "odd")
     assert resp.status_code == 400, resp.text

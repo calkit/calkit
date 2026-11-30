@@ -86,31 +86,16 @@ since anyone who can read the repo can read the folder.
 
 ## Submodules
 
-On #2247 today,
-a listed submodule is shown only if its repo is a project of its own on
-the hub
-and the superproject's owner can write to it,
-found when the page is read and never stored.
-So a submodule whose repo isn't on the hub isn't shown.
-
-Agreed, not built yet:
-
-- A submodule whose repo isn't a project of its own on the hub is a
-  subproject row with its superproject's access,
-  except that under a public superproject,
-  a private submodule is visible only to the superproject's members,
-  as on GitHub.
-- One whose repo is a project of its own,
-  added on the hub or pushed from itself,
-  keeps its own access,
-  and its superproject links to it.
-  Its subproject row,
-  if it had one,
-  becomes that project.
-- The hub's checkout of the superproject has an empty folder for a
-  submodule,
-  so reading its files means fetching its repo at the commit the
-  superproject pins.
+A submodule's folder is empty in the hub's checkout of its superproject,
+so a nested submodule's row has its own repo's URL and no path,
+and is read from that repo.
+So the hub shows its latest commit,
+not the one its superproject pins,
+and two superprojects can't both nest the same one;
+the second is reported.
+If its repo is added to the hub later,
+its row becomes that project,
+so a submodule is never two projects.
 
 ## Later
 
@@ -126,6 +111,10 @@ Agreed, not built yet:
   Git shows every folder to anyone who can read the repo,
   so its files would have to be in private DVC storage or a private
   submodule.
+- Reading a nested submodule at the commit its superproject pins.
+- A nested submodule's DVC objects are looked for in its top-level
+  project's storage,
+  though its own `.dvc/config` may name another remote.
 - A normalized `repo_key` column,
   e.g., `github.com/o/r`,
   so `uq_project_repo_path` is a plain index
@@ -138,9 +127,9 @@ Agreed, not built yet:
 - A `project_id` on `MachineWorkspace`,
   which refers to projects by owner and name,
   so a move or rename doesn't orphan a workspace.
-- A foreign key on `(superproject_id, owner_account_id, repo)`,
-  so the database enforces that a subproject has its superproject's owner
-  and repo.
+- A foreign key on `(superproject_id, owner_account_id)`,
+  so the database enforces that a subproject has its superproject's
+  owner.
 - Redirects from a neighbor's old URL once it becomes a subproject.
 
 ## Open questions

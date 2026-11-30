@@ -851,7 +851,7 @@ class Project(ProjectBase, table=True):
             "(superproject_id IS NULL AND name IS NOT NULL"
             " AND subproject_name IS NULL)"
             " OR (superproject_id IS NOT NULL AND name IS NULL"
-            " AND subproject_name IS NOT NULL AND path IS NOT NULL)",
+            " AND subproject_name IS NOT NULL)",
             name="ck_project_name_or_subproject_name",
         ),
         sqlalchemy.Index(
@@ -893,10 +893,11 @@ class Project(ProjectBase, table=True):
     derived_from_project_id: uuid.UUID | None = Field(
         foreign_key="project.id", default=None, ondelete="SET NULL"
     )
-    # The project whose calkit.yaml lists this folder of its repo under
-    # 'subprojects'. Set from that file, never from this project's path: a
-    # project in a subfolder of the same repo can just as well be an
-    # unrelated neighbor. A submodule isn't linked here; it's its own repo.
+    # The project whose calkit.yaml lists this one under 'subprojects', as a
+    # folder of its repo, or as a Git submodule whose repo isn't a project
+    # of its own, with that repo's URL and no path. Set from that file,
+    # never from this project's path: a project in a subfolder of the same
+    # repo can just as well be an unrelated neighbor.
     superproject_id: uuid.UUID | None = Field(
         foreign_key="project.id", default=None, ondelete="CASCADE"
     )
@@ -1018,7 +1019,7 @@ class Project(ProjectBase, table=True):
 
     @current_user_access.setter
     def current_user_access(
-        self, val: Literal["read", "write", "admin", "owner"]
+        self, val: Literal["read", "write", "admin", "owner"] | None
     ):
         self._current_user_access = val
 

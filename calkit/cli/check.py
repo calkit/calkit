@@ -1222,13 +1222,7 @@ def check_renv(
     # Use the R the environment needs, installing it if possible
     rscript = renv.find_rscript(env_dir, r_version, install=True)
     if rscript is None:
-        wanted = renv.get_wanted_r_version(env_dir, r_version)
-        raise_error(
-            f"R {wanted} not installed; run 'calkit install rig' so Calkit "
-            "can install it"
-            if wanted is not None
-            else "R not installed"
-        )
+        raise_error(renv.describe_missing_r(env_dir, r_version))
     used_version = renv.get_r_version(rscript)
     locked_version = renv.get_locked_r_version(env_dir)
     # First, ensure renv is installed in that R

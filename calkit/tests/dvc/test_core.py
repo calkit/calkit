@@ -1605,6 +1605,16 @@ def test_implied_remotes(tmp_dir: str) -> None:
         "subprojects:\n  - path: subs/isolated\n",
     )
     assert calkit.dvc.get_remotes("subs/isolated") == {"calkit": "ck://o/top"}
+    # One added for imports is only for reading another project's data
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "x:y", "s3://other"], cwd="examples/a"
+    )
+    config = calkit.dvc.get_dvc_repo("examples/a").config
+    assert config["core"]["remote"] == "calkit"
+    assert set(config["remote"]) == {"calkit", "x:y"}
+    subprocess.check_call(
+        ["dvc", "remote", "remove", "-q", "x:y"], cwd="examples/a"
+    )
     # A configured remote wins
     subprocess.check_call(
         ["dvc", "remote", "add", "-q", "-d", "own", "s3://own/path"],

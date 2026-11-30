@@ -74,7 +74,6 @@ def get_wanted_r_version(
     """
     locked = get_locked_r_version(env_dir)
     if r_version and not (locked and satisfies(locked, r_version)):
-        # A bare 4.5 in YAML is a number
         return str(r_version)
     return locked
 
@@ -116,7 +115,7 @@ def run_rig(*args: str) -> list[dict]:
     from calkit.install import find
 
     rig = find("rig")
-    if rig is None:
+    if rig is None or not can_use_rig(rig):
         return []
     try:
         result = subprocess.run(
@@ -135,9 +134,9 @@ def find_rscript(
 ) -> str | None:
     """Find the ``Rscript`` of the R an environment needs.
 
-    With ``install``, it's installed if it's missing and rig, which can do
-    that, isn't. If it can't be had, one that only differs in its patch
-    version does.
+    One that only differs from it in its patch version does. With
+    ``install``, it's installed if there's neither and rig, which can do
+    that, is.
     """
 
     def rscript_of(installation: dict) -> str | None:
@@ -157,23 +156,62 @@ def find_rscript(
         return on_path
     # In a user's own folder, so it never asks for a password
     mode = [] if os.environ.get("RIG_MODE") else ["--user"]
-    commands: list[list[str]] = [["list", *mode]]
+    installed = run_rig("list", *mode)
     if mode:
-        commands.append(["list", "--admin"])
-    if install:
-        # Without becoming the R that's run outside of Calkit
-        commands.append(
-            ["add", *mode, "--no-default", "--without-path", wanted]
-        )
-    for command in commands:
-        for installation in run_rig(*command):
-            found = str(installation.get("version") or "")
-            rscript = rscript_of(installation)
-            if rscript is not None and satisfies(found, wanted):
-                return rscript
+        installed += run_rig("list", "--admin")
+    stand_in = None
     if version is not None and can_stand_in(version, wanted, r_version):
-        return on_path
+        stand_in = on_path
+    for installation in installed:
+        found = str(installation.get("version") or "")
+        rscript = rscript_of(installation)
+        if rscript is None:
+            continue
+        if satisfies(found, wanted):
+            return rscript
+        if stand_in is None and can_stand_in(found, wanted, r_version):
+            stand_in = rscript
+    if stand_in is not None or not install:
+        return stand_in
+    # Without becoming the R that's run outside of Calkit
+    added = run_rig("add", *mode, "--no-default", "--without-path", wanted)
+    for installation in added:
+        found = str(installation.get("version") or "")
+        rscript = rscript_of(installation)
+        if rscript is not None and satisfies(found, wanted):
+            return rscript
     return None
+
+
+@functools.lru_cache
+def can_use_rig(rig: str) -> bool:
+    """Whether a program named rig is the one that installs R, and recent
+    enough to do it for another program.
+    """
+    try:
+        result = subprocess.run(
+            [rig, "add", "--help"], capture_output=True, text=True, timeout=30
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "--without-path" in result.stdout
+
+
+def describe_missing_r(env_dir: str, r_version: str | None = None) -> str:
+    """What to say if an environment's R isn't installed."""
+    from calkit.install import find
+
+    wanted = get_wanted_r_version(env_dir, r_version)
+    if wanted is None:
+        return "R not installed"
+    rig = find("rig")
+    if rig is None:
+        fix = "run 'calkit install rig' so Calkit can install it"
+    elif not can_use_rig(rig):
+        fix = f"update rig ({rig}) so Calkit can install it"
+    else:
+        fix = f"rig failed to install it; run 'rig add {wanted}' to see why"
+    return f"R {wanted} not installed; {fix}"
 
 
 def get_required_app(env: dict) -> str:

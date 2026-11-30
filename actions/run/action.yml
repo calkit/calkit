@@ -205,9 +205,17 @@ runs:
             needs_r=true
           fi
           # Calkit installs the version of R each environment was locked with
-          # through rig, as it does Julia's through juliaup
+          # through rig, as it does Julia's through juliaup, unless the one
+          # here has the same minor version
           if ! command -v rig >/dev/null 2>&1; then
-            needs_rig=true
+            here=$(Rscript --version 2>&1 | grep -oE '[0-9]+\.[0-9]+' \
+              | head -n 1 || true)
+            for lock in $(git ls-files -- '*renv.lock'); do
+              locked=$(jq -r '.R.Version // empty' "$lock" || true)
+              if [ -n "$locked" ] && [ "${locked%.*}" != "$here" ]; then
+                needs_rig=true
+              fi
+            done
           fi
         fi
         if has_kind "matlab"; then
@@ -290,17 +298,43 @@ runs:
       if: ${{ steps.detect.outputs.needs_r == 'true' }}
       uses: r-lib/actions/setup-r@v2
 
+    # A pinned release, checked against what it was when it was pinned. Where
+    # there's none, or it fails, Calkit says which R is missing.
     - name: Setup rig
       if: ${{ steps.detect.outputs.needs_rig == 'true' }}
+      continue-on-error: true
       shell: bash
       run: |
         set -euo pipefail
-        if [ "$RUNNER_OS" = Windows ]; then
-          choco install rig -y
-        else
-          curl -LsSf https://r-lib.github.io/rig/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        fi
+        version=0.11.1
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64)
+            name=linux-x86_64
+            sha=757b5b7886b09a8a97f35ab6e71546b68044d323ffbcaa68adcbe818409af156
+            ;;
+          Linux-ARM64)
+            name=linux-aarch64
+            sha=2b796885bc0398ae7700f8c95847a855e29c359769f31e1993569274316fb508
+            ;;
+          macOS-ARM64)
+            name=macos-arm64
+            sha=ee9b1eceaa99382e2b88a69e14ba4c178d14dcb5c64241bc58ef01d1750afe4b
+            ;;
+          macOS-X64)
+            name=macos-x86_64
+            sha=8434e9c11205c6606aa0a4fd619a2bb0dafb25c951ad2f3d9dea5f4fc48a579c
+            ;;
+          *)
+            echo "::warning::Not setting up rig on $RUNNER_OS-$RUNNER_ARCH"
+            exit 0
+            ;;
+        esac
+        archive="$RUNNER_TEMP/rig.tar.gz"
+        curl -fsSL -o "$archive" "https://github.com/r-lib/rig/releases/download/v$version/rig-$name-$version.tar.gz"
+        echo "$sha  $archive" | shasum -a 256 -c -
+        mkdir -p "$HOME/.local"
+        tar -xzf "$archive" -C "$HOME/.local"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
     - name: Setup MATLAB
       if: ${{ steps.detect.outputs.needs_matlab == 'true' }}
@@ -464,9 +498,11 @@ runs:
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
 
     # Saving pushes only with a commit, but outputs that came out just as
-    # recorded can still be missing from storage, e.g., if never pushed
+    # recorded can still be missing from storage, e.g., if never pushed. A
+    # project that can't push here, and had nothing to save, hasn't failed.
     - run: calkit push --no-git --no-docker
       if: ${{ inputs.save == 'true' }}
+      continue-on-error: true
       shell: bash
       working-directory: ${{ inputs.working_directory }}
       env:

@@ -2978,7 +2978,7 @@ def new_renv(
 ):
     """Create a new R environment with renv."""
     from calkit.environments import create_r_description_content
-    from calkit.environments.renv import find_rscript
+    from calkit.environments.renv import describe_missing_r, find_rscript
 
     if path is not None and not path.endswith("DESCRIPTION"):
         raise_error("Environment path must end with 'DESCRIPTION'")
@@ -3026,12 +3026,7 @@ def new_renv(
     renv_already_initialized = os.path.isfile(lock_path)
     rscript = find_rscript(envdir, r_version, install=True)
     if rscript is None and not renv_already_initialized:
-        raise_error(
-            f"R {r_version} not installed; run 'calkit install rig' so "
-            "Calkit can install it"
-            if r_version
-            else "R not installed"
-        )
+        raise_error(describe_missing_r(envdir, r_version))
     # Initialize renv if not already initialized
     if not renv_already_initialized:
         assert rscript is not None

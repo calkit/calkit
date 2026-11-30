@@ -3,6 +3,8 @@
 \usepackage{natbib}
 \usepackage{amsmath}
 \usepackage{booktabs}
+% Figures and values from the pipeline, by their path in the project
+\usepackage{calkit}
 \newcommand{\Uinf}{U_\infty}
 \title{Wake recovery behind a model turbine}
 \author{P. Bachant \and A. Reviewer}
@@ -29,7 +31,7 @@ non-breaking~space and an em dash---like this one.
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.9\linewidth]{figures/wake-deficit.pdf}
+  \ckfigure[width=0.9\linewidth]{figures/wake-deficit.pdf}
   \caption{Modeled wake velocity deficit.}
   \label{fig:one}
 \end{figure}
@@ -42,8 +44,9 @@ non-breaking~space and an em dash---like this one.
     \toprule
     Parameter & Symbol & Value \\
     \midrule
-    Thrust coefficient & $C_T$ & 0.8 \\
-    Growth rate & $k$ & 0.05 \\
+    Thrust coefficient & $C_T$ &
+      \ckvalue{results/wake-model.json}{thrust_coefficient} \\
+    Growth rate & $k$ & \ckvalue{results/wake-model.json}{growth_rate} \\
     \bottomrule
   \end{tabular}
 \end{table}

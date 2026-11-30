@@ -769,3 +769,72 @@ def test_save_in_folder_of_repo(tmp_dir):
     repo = calkit.git.get_repo()
     assert "b/tracked.txt" in calkit.git.get_changed_files(repo=repo)
     assert "b/.calkit/env-locks/new.txt" in repo.untracked_files
+
+
+def test_save_and_push_data_in_folder_of_repo(tmp_dir, tmp_path_factory):
+    remotes = tmp_path_factory.mktemp("remotes")
+    git_remote = remotes / "git"
+    subprocess.check_call(["git", "init", "-q", "--bare", str(git_remote)])
+    subprocess.check_call(["calkit", "init"])
+    subprocess.check_call(["git", "remote", "add", "origin", str(git_remote)])
+    stages = {"make": make_stage("echo hi > out.txt", outputs=["out.txt"])}
+    for path in ["a", "b", "c"]:
+        os.makedirs(path)
+        write_ck_info(f"{path}/calkit.yaml", {"pipeline": {"stages": stages}})
+    for path in ["a", "b"]:
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+        subprocess.check_call(
+            ["dvc", "remote", "add", "-q", "-d", "r", str(remotes / path)],
+            cwd=path,
+        )
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+
+    def get_saved() -> list[str]:
+        return subprocess.check_output(
+            ["git", "show", "--name-only", "--format=", "HEAD"], text=True
+        ).split()
+
+    # The data goes with the commit that has its hash, and what a run in
+    # another project staged isn't in it
+    for path in ["a", "b"]:
+        subprocess.check_call(["calkit", "-C", path, "run"])
+    subprocess.check_call(["git", "add", "b/dvc.lock"])
+    subprocess.check_call(["calkit", "-C", "a", "save", "-am", "Save"])
+    assert "a/dvc.lock" in get_saved()
+    assert all(p.startswith("a/") for p in get_saved())
+    assert any(p.is_file() for p in (remotes / "a").rglob("*"))
+    assert not (remotes / "b").exists()
+    # From a folder in a project, all of the project is saved
+    for fname in ["b/top.txt", "b/scripts/s.txt"]:
+        os.makedirs(os.path.dirname(fname), exist_ok=True)
+        with open(fname, "w") as f:
+            f.write("new")
+    subprocess.check_call(["calkit", "-C", "b/scripts", "save", "-am", "Save"])
+    assert {"b/top.txt", "b/scripts/s.txt", "b/dvc.lock"} <= set(get_saved())
+    # A project's first data doesn't go in the DVC repo it's below
+    with open("c/raw.bin", "w") as f:
+        f.write("raw")
+    subprocess.check_call(["calkit", "-C", "c", "add", "--to=dvc", "raw.bin"])
+    assert os.path.isfile("c/.dvc/config")
+    # A subproject that can't be pushed doesn't hold up this project's push,
+    # nor does it get args meant for this one
+    write_ck_info("calkit.yaml", {"subprojects": [{"path": "a"}]})
+    subprocess.check_call(
+        ["dvc", "remote", "modify", "r", "url", "/proc/no/such"], cwd="a"
+    )
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "-d", "top", str(remotes / "top")]
+    )
+    subprocess.check_call(["git", "commit", "-qam", "Nest a"])
+    subprocess.check_call(["calkit", "push", "--dvc-arg", "a.txt", "--no-dvc"])
+    subprocess.check_call(["git", "commit", "-q", "--allow-empty", "-m", "x"])
+    result = subprocess.run(
+        ["calkit", "push", "--no-check-auth"], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "DVC push failed in subprojects: a" in result.stderr + result.stdout
+    n_unpushed = subprocess.check_output(
+        ["git", "rev-list", "--count", "@{u}..HEAD"], text=True
+    )
+    assert n_unpushed.strip() == "0"

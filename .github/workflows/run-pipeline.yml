@@ -106,6 +106,8 @@ jobs:
             examples:
               - "examples/**"
               - "calkit/**"
+              - "pyproject.toml"
+              - "uv.lock"
               - "actions/run/**"
               - ".github/workflows/run-pipeline.yml"
 

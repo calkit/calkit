@@ -1566,7 +1566,12 @@ def _imply_remotes() -> None:
         original_load(self, *args, **kwargs)
         # The local one, since the other can be in a Git commit
         dvc_dir = self.local_dvc_dir
-        if not dvc_dir or self.get("remote"):
+        if not dvc_dir or self["core"].get("remote"):
+            return
+        # Those added for imports, e.g., "calkit:owner/project", are only for
+        # reading other projects' data
+        remotes = self.get("remote") or {}
+        if any(":" not in name for name in remotes):
             return
         project_dir = os.path.dirname(os.path.abspath(dvc_dir))
         if not os.path.isfile(os.path.join(project_dir, "calkit.yaml")):
@@ -1579,8 +1584,8 @@ def _imply_remotes() -> None:
         if not implied:
             return
         register_ck_scheme()
-        self["remote"] = implied["remote"]
-        if "core" in implied and not self["core"].get("remote"):
+        self["remote"] = {**implied["remote"], **remotes}
+        if "core" in implied:
             self["core"]["remote"] = implied["core"]["remote"]
 
     Config.load = load

@@ -1026,6 +1026,28 @@ def get_subprojects(ck_info: dict | None = None) -> dict[str, dict]:
     return {p: found[p] for p in projects if p in found}
 
 
+def find_project_dir(wdir: str | None = None) -> str:
+    """The folder of the project a folder is in, i.e., the nearest one with a
+    ``calkit.yaml`` up to the top of the Git repo, or else the top of the
+    repo, or the folder itself outside of one.
+    """
+    import calkit.git
+
+    start_dir = os.path.realpath(wdir or ".")
+    try:
+        top_dir = os.path.realpath(
+            str(calkit.git.get_repo(start_dir).working_tree_dir)
+        )
+    except Exception:
+        return start_dir
+    project_dir = start_dir
+    while project_dir != top_dir and not os.path.isfile(
+        os.path.join(project_dir, "calkit.yaml")
+    ):
+        project_dir = os.path.dirname(project_dir)
+    return project_dir
+
+
 def get_superproject_dir(wdir: str | None = None) -> str | None:
     """The folder of the project that lists this one as a subproject, if any.
 
@@ -1046,28 +1068,23 @@ def get_superproject_dir(wdir: str | None = None) -> str | None:
         )
     except Exception:
         top_dir = None
-    if project_dir == top_dir:
-        return None
-    # The nearest project above, which only nests this one if it lists it
-    parent = os.path.dirname(project_dir)
-    while (
-        parent != os.path.dirname(parent)
-        and parent != top_dir
-        and not os.path.isfile(os.path.join(parent, "calkit.yaml"))
-    ):
+    # The nearest project above that lists it
+    parent = project_dir
+    while parent != top_dir and parent != os.path.dirname(parent):
         parent = os.path.dirname(parent)
-    if not os.path.isfile(os.path.join(parent, "calkit.yaml")):
-        return None
-    info = load_calkit_info(wdir=parent, read_only=True)
-    listed = {
-        posixpath.normpath(
-            s.get("path", "") if isinstance(s, dict) else str(s)
-        )
-        for s in info.get("subprojects") or []
-    }
-    if Path(project_dir).relative_to(parent).as_posix() not in listed:
-        return None
-    return parent
+        if not os.path.isfile(os.path.join(parent, "calkit.yaml")):
+            continue
+        info = load_calkit_info(wdir=parent, read_only=True)
+        listed = {
+            posixpath.normpath(path)
+            for s in info.get("subprojects") or []
+            if isinstance(
+                path := s.get("path") if isinstance(s, dict) else s, str
+            )
+        }
+        if Path(project_dir).relative_to(parent).as_posix() in listed:
+            return parent
+    return None
 
 
 def describe_project(wdir: str) -> str:

@@ -1517,6 +1517,8 @@ def add(
         repo = calkit.git.get_repo()
     try:
         dvc_repo = calkit.dvc.get_dvc_repo()
+        if calkit.dvc.is_in_neighbors_repo():
+            raise NotDvcRepoError("Found another project's DVC repo")
     except NotDvcRepoError:
         if dry_run:
             dvc_repo = None
@@ -1632,8 +1634,9 @@ def add(
                 )
             )
     # In this project, which can be in a folder of the repo
+    project_dir = calkit.core.find_project_dir()
     untracked_git_files = calkit.git.get_paths_in_dir(
-        repo, repo.untracked_files
+        repo, repo.untracked_files, project_dir
     )
     if existing_only:
         # Swap each path for the changed files Git tracks within it, so an
@@ -1733,7 +1736,12 @@ def add(
             if not disable_auto_ignore and not existing_only:
                 auto_ignored = set()
                 for untracked_file in untracked_git_files:
-                    ignore_path = calkit.get_auto_ignore_path(untracked_file)
+                    # As written in the project's .gitignore
+                    ignore_path = calkit.get_auto_ignore_path(
+                        os.path.relpath(
+                            os.path.realpath(untracked_file), project_dir
+                        )
+                    )
                     if ignore_path is None or ignore_path in auto_ignored:
                         continue
                     auto_ignored.add(ignore_path)
@@ -1741,19 +1749,22 @@ def add(
                         typer.echo(f"Would ignore {ignore_path}")
                     else:
                         typer.echo(f"Automatically ignoring {ignore_path}")
-                        with open(".gitignore", "a") as f:
+                        gitignore_path = os.path.relpath(
+                            os.path.join(project_dir, ".gitignore")
+                        )
+                        with open(gitignore_path, "a") as f:
                             f.write("\n" + ignore_path + "\n")
-                        if ".gitignore" not in paths:
-                            paths.append(".gitignore")
+                        if gitignore_path not in paths:
+                            paths.append(gitignore_path)
             # TODO: Figure out if we should group large folders for dvc
             # Now add untracked files automatically
             if not existing_only:
                 paths += calkit.git.get_paths_in_dir(
-                    repo, repo.untracked_files
+                    repo, repo.untracked_files, project_dir
                 )
             # Now add changed files
             paths += calkit.git.get_paths_in_dir(
-                repo, calkit.git.get_changed_files(repo=repo)
+                repo, calkit.git.get_changed_files(repo=repo), project_dir
             )
         zip_path_map = calkit.dvc.zip.get_zip_path_map()
         lock_out_paths = calkit.dvc.get_lock_out_paths()
@@ -1965,12 +1976,21 @@ def commit(
     ] = False,
 ) -> bool:
     """Commit a change to the repo."""
+    import posixpath
+
     from git.exc import GitCommandError
 
     repo = calkit.git.get_repo()
+    # This project's folder, as Git lists paths, from the top of the repo,
+    # which can hold other projects
+    project_dir = calkit.core.find_project_dir()
+    project_path = Path(
+        os.path.relpath(
+            project_dir, os.path.realpath(str(repo.working_tree_dir))
+        )
+    ).as_posix()
     if all_changed:
-        # Git runs from the top of the repo, which can hold other projects
-        repo.git.add(["-u", "--", os.getcwd()])
+        repo.git.add(["-u", "--", project_dir])
     staged_status = calkit.git.get_staged_files_with_status(repo=repo)
     staged_paths = [f["path"] for f in staged_status]
     if not staged_paths:
@@ -1991,6 +2011,10 @@ def commit(
     )
     if requested_paths and merging:
         warn("Committing all staged changes since a merge is in progress")
+    # Whatever else is staged, e.g., by a run in another project, is left
+    whole_project = all_changed and not paths and project_path != "."
+    if whole_project and not merging:
+        requested_paths = [project_path]
     restrict = bool(requested_paths) and not merging
     if restrict:
         zip_path_map = calkit.dvc.zip.get_zip_path_map()
@@ -2006,7 +2030,10 @@ def commit(
                 candidates.add(zip_path_map[path] + ".dvc")
             # These are shared bookkeeping files Calkit writes on behalf of
             # whatever is being added, so they ride along if they're staged
-            candidates.update(["dvc.lock", calkit.dvc.zip.PATH_MAP_PATH])
+            candidates.update(
+                posixpath.normpath(posixpath.join(project_path, p))
+                for p in ["dvc.lock", calkit.dvc.zip.PATH_MAP_PATH]
+            )
             # What .dvcignore excludes decides the hashes in dvc.lock
             for parent in [Path(path)] + list(Path(path).parents):
                 candidates.add((parent / ".gitignore").as_posix())
@@ -2060,7 +2087,8 @@ def commit(
     # Figure out if we have any DVC files in this commit, and if not, we can
     # skip pushing to DVC
     any_dvc = any(
-        [path == "dvc.lock" or path.endswith(".dvc") for path in commit_paths]
+        os.path.basename(path) == "dvc.lock" or path.endswith(".dvc")
+        for path in commit_paths
     )
     cmd = ["-m", message]
     modified: list[str] = []
@@ -2442,7 +2470,8 @@ def pull(
 
     try:
         dvc.repo.Repo.find_root()
-        has_dvc = True
+        # One that shares a repo with this project isn't its own
+        has_dvc = not calkit.dvc.is_in_neighbors_repo()
     except NotDvcRepoError:
         # E.g., a project that keeps everything in Git
         has_dvc = False
@@ -2636,6 +2665,12 @@ def push(
             on_hub_storage = False
         if on_hub_storage:
             selected.discard("dvc")
+    # A project with no DVC repo of its own has nothing to push, and finds
+    # that of another it shares the repo with
+    if "dvc" in selected and calkit.dvc.is_in_neighbors_repo():
+        selected.discard("dvc")
+    # Reported once everything else is pushed
+    failed_subprojects: list[str] = []
     if "dvc" in selected:
         remotes = dvc_remotes or calkit.dvc.get_remotes()
         if not no_check_auth:
@@ -2656,7 +2691,12 @@ def push(
                 raise_error("DVC push failed")
         else:
             warn("No DVC remotes configured; skipping DVC push")
-        if not no_recursive:
+        # Args naming targets or a remote mean this project's
+        recurse = not no_recursive and all(
+            a.startswith("-") and not a.startswith(("-r", "--remote"))
+            for a in dvc_args
+        )
+        if recurse:
             # Subprojects with their own DVC repos have their own data
             for sp_path in calkit.dvc.get_isolated_subproject_paths():
                 # Nothing here to push, e.g., someone else's submodule
@@ -2665,20 +2705,37 @@ def push(
                     for p in calkit.dvc.get_cached_out_paths(wdir=sp_path)
                 ):
                     continue
-                if not calkit.dvc.get_remotes(wdir=sp_path):
+                sp_remotes = calkit.dvc.get_remotes(wdir=sp_path)
+                if not sp_remotes:
                     warn(
                         f"No DVC remotes for subproject {sp_path}; "
                         "skipping DVC push"
                     )
                     continue
+                if not no_check_auth:
+                    configured = calkit.dvc.get_remotes(
+                        wdir=sp_path, include_implied=False
+                    )
+                    for name, url in configured.items():
+                        remote_type = calkit.dvc.detect_calkit_remote_type(
+                            name, url
+                        )
+                        if remote_type == "http":
+                            calkit.dvc.set_remote_auth(
+                                remote_name=name, wdir=sp_path
+                            )
                 typer.echo(f"DVC pushing subproject: {sp_path}")
                 result = calkit.dvc.run_dvc_command(
                     ["push"] + dvc_args,
                     cwd=sp_path,
                     lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
                 )
-                if result != 0:
-                    raise_error(f"DVC push failed in subproject: {sp_path}")
+                if result == 0:
+                    continue
+                warn(f"DVC push failed in subproject: {sp_path}")
+                # A submodule is a repo of its own, perhaps someone else's
+                if not os.path.exists(os.path.join(sp_path, ".git")):
+                    failed_subprojects.append(sp_path)
     if "docker" in selected:
         from calkit.environments import docker as env_docker
 
@@ -2778,6 +2835,10 @@ def push(
         if process.returncode != 0:
             raise_error("Git push failed")
     _tell_hub_we_pushed(sorted(selected), git_args)
+    if failed_subprojects:
+        raise_error(
+            "DVC push failed in subprojects: " + ", ".join(failed_subprojects)
+        )
 
 
 def merge_remote_changes(commit_first: bool = False) -> bool:
@@ -6276,8 +6337,8 @@ def run_in_env(
     elif env["kind"] == "renv":
         from calkit.cli.check import check_renv
         from calkit.environments.renv import (
+            describe_missing_r,
             find_rscript,
-            get_wanted_r_version,
         )
 
         env_path = env.get("path")
@@ -6305,8 +6366,7 @@ def run_in_env(
         # Run with the R the environment needs, including what it runs
         rscript = find_rscript(env_dir, env.get("r"))
         if rscript is None:
-            wanted = get_wanted_r_version(env_dir, env.get("r"))
-            raise_error(f"R {wanted or ''}".strip() + " not installed")
+            raise_error(describe_missing_r(env_dir, env.get("r")))
         if rscript != shutil.which("Rscript"):
             env_vars["PATH"] = os.pathsep.join(
                 [os.path.dirname(rscript), env_vars.get("PATH", "")]

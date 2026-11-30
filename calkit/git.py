@@ -282,19 +282,20 @@ def get_changed_files(
 
 
 def get_paths_in_dir(
-    repo: git.Repo, paths: list[str], dir_path: str | None = None
+    repo: git.Repo, paths: list[str], dir_path: str
 ) -> list[str]:
     """Those of ``paths``, which Git lists from the top of the repo, in a
-    folder of it, e.g., a project's, or the working directory's, relative to
-    that folder.
+    folder of it, e.g., a project's, relative to the working directory.
     """
     top_dir = os.path.realpath(str(repo.working_tree_dir))
-    prefix = os.path.relpath(os.path.realpath(dir_path or "."), top_dir)
-    prefix = prefix.replace(os.sep, "/")
-    if prefix == ".":
-        return list(paths)
-    prefix += "/"
-    return [p.removeprefix(prefix) for p in paths if p.startswith(prefix)]
+    dir_path = os.path.realpath(dir_path)
+    cwd = os.path.realpath(".")
+    in_dir = []
+    for path in paths:
+        full_path = os.path.join(top_dir, path)
+        if dir_path == top_dir or full_path.startswith(dir_path + os.sep):
+            in_dir.append(os.path.relpath(full_path, cwd).replace(os.sep, "/"))
+    return in_dir
 
 
 def get_untracked_files(

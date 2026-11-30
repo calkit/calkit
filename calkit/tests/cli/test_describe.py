@@ -269,6 +269,14 @@ def test_describe_project(tmp_dir):
     ck_info = calkit.load_calkit_info()
     ck_info |= {
         "title": "Rectifier study",
+        "publications": [
+            {
+                "path": "paper.pdf",
+                "kind": "journal-article",
+                "title": "The paper",
+                "stage": "paper",
+            }
+        ],
         "pipeline": {
             "stages": {
                 "count": {
@@ -281,9 +289,19 @@ def test_describe_project(tmp_dir):
                 "plot": {
                     "kind": "shell-command",
                     "environment": "_system",
-                    "command": "cp n.json fig.png",
+                    "command": "cp n.json fig.png && cp n.json alone.csv",
                     "inputs": ["n.json"],
-                    "outputs": [{"path": "fig.png", "storage": "git"}],
+                    "outputs": [
+                        {"path": "fig.png", "storage": "git"},
+                        {"path": "alone.csv", "storage": "git"},
+                    ],
+                },
+                "paper": {
+                    "kind": "shell-command",
+                    "environment": "_system",
+                    "command": "cp fig.png paper.pdf",
+                    "inputs": ["fig.png"],
+                    "outputs": [{"path": "paper.pdf", "storage": "git"}],
                 },
             }
         },
@@ -317,6 +335,10 @@ def test_describe_project(tmp_dir):
     assert "3 of them." in out
     assert "n.json:n (count)" in out
     assert "Figures: fig.png (plot)" in out
+    # What another stage uses isn't final
+    assert "Final outputs (2):" in out
+    assert "- paper.pdf (publication, paper): The paper" in out
+    assert "- alone.csv (plot)" in out
     assert "Out of date" not in out
     # An input changed: the stage that reads it and what's downstream
     with open("raw.txt", "w") as f:
@@ -324,7 +346,12 @@ def test_describe_project(tmp_dir):
     out = describe()
     assert "1. [stale]" in out
     assert "- count: modified raw.txt" in out
-    assert "so also out of date: plot" in out
+    assert "so also out of date: paper, plot" in out
     desc = json.loads(describe("--json"))
     assert desc["out_of_date"]["count"]["modified_inputs"] == ["raw.txt"]
     assert desc["questions"][0]["answer"] == "3 of them."
+    assert desc["n_questions"] == 1
+    assert [o["path"] for o in desc["final_outputs"]] == [
+        "paper.pdf",
+        "alone.csv",
+    ]

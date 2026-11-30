@@ -2758,15 +2758,15 @@ Options:
 
 Describe things.
 
-| Command                                                             | Description                                                                                                                                                 |
-| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                                                                                                                        |
-| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths.                                                                                          |
-| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.                                                                                              |
-| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                                                                                                                |
-| [`project`](#subcommand-describe-desc-project)                      | Describe the project: its questions and answers with what backs them and whether that's current, what's out of date and why, and its figures and documents. |
-| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                                                                                                                     |
-| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                                                                                                                      |
+| Command                                                             | Description                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                                                                                                                                                                                                               |
+| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths.                                                                                                                                                                                 |
+| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.                                                                                                                                                                                     |
+| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                                                                                                                                                                                                       |
+| [`project`](#subcommand-describe-desc-project)                      | Describe the project: its questions and answers with what backs them and whether that's current, what's out of date and why, its final outputs, i.e., publications, presentations, and outputs no other stage uses, and its figures and documents. |
+| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                                                                                                                                                                                                            |
+| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                                                                                                                                                                                                             |
 
 <a id="subcommand-describe-desc-system"></a>
 
@@ -2848,7 +2848,7 @@ Options:
 
 #### `calkit describe|desc project`
 
-Describe the project: its questions and answers with what backs them and whether that's current, what's out of date and why, and its figures and documents.
+Describe the project: its questions and answers with what backs them and whether that's current, what's out of date and why, its final outputs, i.e., publications, presentations, and outputs no other stage uses, and its figures and documents.
 
 The quickest way into a project, before reading its code.
 

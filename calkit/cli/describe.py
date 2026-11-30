@@ -151,6 +151,75 @@ FIGURE_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".pdf", ".eps", ".gif"}
 DOCUMENT_EXTS = {".md", ".tex", ".docx", ".html", ".qmd", ".pptx"}
 
 
+def get_final_outputs(ck_info: dict, wdir: str = ".") -> list[dict]:
+    """What a project makes for the world: its publications and
+    presentations, then the pipeline outputs no other stage uses.
+    """
+    import posixpath
+
+    import calkit.dvc
+
+    def get_path(item: object) -> str | None:
+        if isinstance(item, dict) and "path" not in item:
+            # As in dvc.yaml, where a path with options is the only key
+            item = next(iter(item), None)
+        path = item.get("path") if isinstance(item, dict) else item
+        return path if isinstance(path, str) else None
+
+    # The compiled pipeline has what's generated, e.g., a LaTeX stage's PDF
+    makers: dict[str, str] = {}
+    used: set[str] = set()
+    stages = calkit.dvc.read_pipeline(wdir).get("stages") or {}
+    for name, stage in stages.items():
+        stage = stage.get("do") or stage
+        for key in ("deps", "outs"):
+            for item in stage.get(key) or []:
+                path = get_path(item)
+                if path is None:
+                    continue
+                path = posixpath.normpath(
+                    posixpath.join(stage.get("wdir") or "", path)
+                )
+                if key == "outs":
+                    makers[path] = name
+                else:
+                    used.add(path)
+    outputs: dict[str, dict] = {}
+    for kind in ("publication", "presentation"):
+        for item in ck_info.get(f"{kind}s") or []:
+            path = get_path(item) if isinstance(item, dict) else None
+            if path is not None:
+                outputs[path] = {
+                    "path": path,
+                    "kind": kind,
+                    "title": item.get("title"),
+                    "stage": makers.get(path) or item.get("stage"),
+                }
+    for path, name in makers.items():
+        # Including through a folder it's in, or one that it is
+        is_used = any(
+            path == u or path.startswith(u + "/") or u.startswith(path + "/")
+            for u in used
+        )
+        if is_used or path in outputs or path.startswith(".calkit/"):
+            continue
+        ext = os.path.splitext(path)[1].lower()
+        output_kind = (
+            "figure"
+            if ext in FIGURE_EXTS
+            else "document"
+            if ext in DOCUMENT_EXTS
+            else None
+        )
+        outputs[path] = {
+            "path": path,
+            "kind": output_kind,
+            "title": None,
+            "stage": name,
+        }
+    return list(outputs.values())
+
+
 def get_project_description(wdir: str = ".") -> dict:
     """What a project asks, what it answers and how current that is, and
     what its pipeline makes, in one pass over the pipeline's status.
@@ -245,7 +314,9 @@ def get_project_description(wdir: str = ".") -> dict:
         "name": ck_info.get("name"),
         "title": ck_info.get("title"),
         "description": ck_info.get("description"),
+        "n_questions": len(questions),
         "questions": questions,
+        "final_outputs": get_final_outputs(ck_info, wdir=wdir),
         "n_stages": len(stages),
         "out_of_date": out_of_date,
         "downstream_of_out_of_date": sorted(stale - set(out_of_date)),
@@ -307,6 +378,14 @@ def format_project_description(desc: dict) -> str:
                 "Downstream of those, so also out of date: "
                 + ", ".join(desc["downstream_of_out_of_date"])
             )
+    if desc["final_outputs"]:
+        lines.append(f"Final outputs ({len(desc['final_outputs'])}):")
+        for o in desc["final_outputs"]:
+            about = [o[k] for k in ["kind", "stage"] if o[k]]
+            item = f"- {o['path']}"
+            if about:
+                item += f" ({', '.join(about)})"
+            lines.append(item + (f": {o['title']}" if o["title"] else ""))
     for kind in ["figures", "documents"]:
         if desc[kind]:
             items = [f"{o['path']} ({o['stage']})" for o in desc[kind]]
@@ -332,8 +411,9 @@ def describe_project(
     ] = False,
 ) -> None:
     """Describe the project: its questions and answers with what backs them
-    and whether that's current, what's out of date and why, and its figures
-    and documents.
+    and whether that's current, what's out of date and why, its final
+    outputs, i.e., publications, presentations, and outputs no other stage
+    uses, and its figures and documents.
 
     The quickest way into a project, before reading its code.
     """

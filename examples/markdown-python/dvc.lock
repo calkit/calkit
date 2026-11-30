@@ -18,9 +18,9 @@ stages:
       size: 5
     - path: src/wavetools
       hash: md5
-      md5: eefe2b12474d4b3e49a53b287d963291.dir
-      size: 1703
-      nfiles: 2
+      md5: 2993973ed9328ccd56ed20cfe8bd5531.dir
+      size: 508
+      nfiles: 1
     - path: uv.lock
       hash: md5
       md5: e956bfe5b8c433b91d12f19a4907996e
@@ -43,9 +43,9 @@ stages:
       size: 5
     - path: src/wavetools
       hash: md5
-      md5: eefe2b12474d4b3e49a53b287d963291.dir
-      size: 1703
-      nfiles: 2
+      md5: 2993973ed9328ccd56ed20cfe8bd5531.dir
+      size: 508
+      nfiles: 1
     - path: uv.lock
       hash: md5
       md5: e956bfe5b8c433b91d12f19a4907996e
@@ -53,5 +53,5 @@ stages:
     outs:
     - path: figures/waves.png
       hash: md5
-      md5: 02c6ede86fb309a0a6af2cac1f681b73
-      size: 66633
+      md5: d5cf5806a70452d4e5801f1bd7434b48
+      size: 61443

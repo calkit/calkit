@@ -1,8 +1,7 @@
 schema: '2.0'
 stages:
   README.md/analysis:
-    cmd: calkit xenv -n py --no-check -- python 
-      .calkit/markdown/README.md/analysis.py
+    cmd: calkit xenv -n py --no-check -- python .calkit/markdown/README.md/analysis.py
     deps:
     - path: .calkit/envs/py/.python-version
       hash: md5
@@ -30,8 +29,7 @@ stages:
       md5: f3b321b7601658cd1a3edd05945391f5
       size: 83
   README.md/figure:
-    cmd: calkit xenv -n py --no-check -- python 
-      .calkit/markdown/README.md/figure.py
+    cmd: calkit xenv -n py --no-check -- python .calkit/markdown/README.md/figure.py
     deps:
     - path: .calkit/envs/py/.python-version
       hash: md5
@@ -79,8 +77,8 @@ stages:
     deps:
     - path: .calkit/envs/r/renv.lock
       hash: md5
-      md5: f7038ce1316ef2201bb2ce6551b24dad
-      size: 40549
+      md5: 5a12dedb93e6fd7c3cb3583db7a6b450
+      size: 39723
     - path: .calkit/markdown/README.md/r.R
       hash: md5
       md5: bcef4d19723209aa568273387c316fa6
@@ -96,5 +94,5 @@ stages:
     outs:
     - path: figures/data2.png
       hash: md5
-      md5: fefa7ddcc255e4ca2f2fab4a34471bce
-      size: 27627
+      md5: 54449ad875676a734d4d9967bbd498e0
+      size: 34837

@@ -1,38 +1,38 @@
 {
   "README.md/figure": {
-    "start_time": "2026-11-30T17:39:01.893000",
-    "end_time": "2026-11-30T17:39:03.933000",
-    "git_rev": "ad3694f2a8b0fa55801d74e39f7006190221a4ee",
-    "git_dirty": false,
-    "dvc_lock_hash": "sha256:a6d7c93b8ab3a5c0f678252ad4b1d3ce5947dd011d90e79efbb47ecf79c94772",
-    "calkit_version": "0.54.1.dev4+gad3694f2a",
-    "calkit_git_rev": "ad3694f2a8b0fa55801d74e39f7006190221a4ee",
+    "start_time": "2026-11-30T17:47:29.106000",
+    "end_time": "2026-11-30T17:47:30.263000",
+    "git_rev": "57db58ec5b42fc4beabc978bf18bc42b93e0d8ae",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:807c7fbfa063bcd18e5a34c7bfb012078dfe06ff418c7fd56864e0f34f2c534c",
+    "calkit_version": "0.53.2.dev30+g9246627a9",
+    "calkit_git_rev": "57db58ec5b42fc4beabc978bf18bc42b93e0d8ae",
     "system": {
-      "machine_id": "ca28fd2600df4422aa47c00aa83b8a79",
-      "os": "Linux",
-      "os_version": "7.0.0-1020-azure",
-      "machine": "x86_64",
-      "processor": "",
-      "cpu_count": 4,
-      "memory_gb": 15.6
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
     }
   },
   "README.md/usage": {
-    "start_time": "2026-11-30T17:39:01.172000",
-    "end_time": "2026-11-30T17:39:01.893000",
-    "git_rev": "ad3694f2a8b0fa55801d74e39f7006190221a4ee",
-    "git_dirty": false,
-    "dvc_lock_hash": "sha256:bbed220d45aed25e8512b732bbe72700996fdd8c366401c1099642a8c9e8d87e",
-    "calkit_version": "0.54.1.dev4+gad3694f2a",
-    "calkit_git_rev": "ad3694f2a8b0fa55801d74e39f7006190221a4ee",
+    "start_time": "2026-11-30T17:47:28.522000",
+    "end_time": "2026-11-30T17:47:29.106000",
+    "git_rev": "57db58ec5b42fc4beabc978bf18bc42b93e0d8ae",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:e2d9ab785242eacbe58472c70a87731a06977e8f48f327c5b88a4ad40ed7f809",
+    "calkit_version": "0.53.2.dev30+g9246627a9",
+    "calkit_git_rev": "57db58ec5b42fc4beabc978bf18bc42b93e0d8ae",
     "system": {
-      "machine_id": "ca28fd2600df4422aa47c00aa83b8a79",
-      "os": "Linux",
-      "os_version": "7.0.0-1020-azure",
-      "machine": "x86_64",
-      "processor": "",
-      "cpu_count": 4,
-      "memory_gb": 15.6
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
     }
   }
 }

@@ -4253,7 +4253,7 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
         calkit.cli.update, "update_hub", lambda hub: connected.append(hub)
     )
     monkeypatch.setattr(typer, "prompt", lambda *a, **kw: answers.pop(0))
-    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kw: {})
     monkeypatch.setattr(
         calkit.dvc,
         "detect_calkit_remote_type",
@@ -4294,7 +4294,7 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     # it's only recreated when someone says to
     connected.clear()
     monkeypatch.setattr(
-        calkit.dvc, "get_remotes", lambda: {"calkit": "ck://o/p"}
+        calkit.dvc, "get_remotes", lambda **kw: {"calkit": "ck://o/p"}
     )
     lookups[:] = [http_error(404)]
     assert not cli_core._ensure_on_declared_hub()
@@ -4339,7 +4339,7 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
         cli_core._ensure_on_declared_hub()
     # As does failing to create it, e.g., since the name is taken
     monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
-    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kw: {})
     lookups[:] = [http_error(404)]
     with pytest.raises(typer.Exit):
         cli_core._ensure_on_declared_hub()
@@ -4347,7 +4347,7 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     # one's storage, so it was never on the hub, and is created
     monkeypatch.setattr(calkit.cli.update, "update_hub", connect)
     monkeypatch.setattr(
-        calkit.dvc, "get_remotes", lambda: {"calkit": "ck://o/p-figs"}
+        calkit.dvc, "get_remotes", lambda **kw: {"calkit": "ck://o/p-figs"}
     )
     lookups[:] = [http_error(404)]
     connected.clear()

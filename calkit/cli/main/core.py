@@ -185,6 +185,29 @@ APP_OPTIONS_WITH_VALUES = {
 }
 
 
+def find_command_index(args: list[str]) -> int:
+    """Index of the command in ``args``, i.e., what's after the top level's
+    options, or the length of ``args`` if there's no command.
+    """
+    takes_value = {
+        flag for flags in APP_OPTIONS_WITH_VALUES.values() for flag in flags
+    }
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in takes_value else 1
+    return min(i, len(args))
+
+
+def get_passthrough_args(depth: int = 1) -> list[str]:
+    """Arguments after a command that passes them to another program, which
+    Typer would otherwise take ``--`` and ``--help`` out of.
+
+    ``depth`` is how many words the command is, e.g., 2 for 'dev python'.
+    """
+    args = sys.argv[1:]
+    return args[find_command_index(args) + depth :]
+
+
 @app.callback()
 def main(
     ctx: typer.Context,
@@ -2442,13 +2465,7 @@ def pull(
         calkit.dvc.zip.sync_all(direction="to-workspace")
     if not no_dvc and not no_recursive:
         # Pull DVC in isolated subprojects (those with their own .dvc folder)
-        ck_info = calkit.load_calkit_info()
-        for sp in ck_info.get("subprojects", []):
-            if not isinstance(sp, dict) or not sp.get("path"):
-                continue
-            sp_path = sp["path"]
-            if not os.path.isdir(os.path.join(sp_path, ".dvc")):
-                continue
+        for sp_path in calkit.dvc.get_isolated_subproject_paths():
             typer.echo(f"DVC pulling subproject: {sp_path}")
             sp_result = calkit.dvc.run_dvc_command(
                 ["pull"] + dvc_args,
@@ -2475,10 +2492,6 @@ def pull(
 
 # What ``calkit push`` can send, in the order it sends them
 PUSH_TARGETS = ["dvc", "docker", "git"]
-# Where it's noted that data stays on this machine, so a push doesn't ask
-DECLINED_DVC_STORAGE_PATH = os.path.join(
-    calkit.core.LOCAL_DIR, "declined-dvc-storage"
-)
 
 
 @app.command(name="push")
@@ -2549,7 +2562,7 @@ def push(
         if answer.strip().lower() not in ("", "y", "yes"):
             # Keeping data local is a fine choice, so it's asked about once
             ensure_local_dir()
-            Path(DECLINED_DVC_STORAGE_PATH).touch()
+            Path(calkit.dvc.DECLINED_STORAGE_PATH).touch()
             warn(
                 "Skipping DVC push, and not asking again on this machine; "
                 "run 'calkit update hub' to store data on a hub, or "
@@ -2591,7 +2604,9 @@ def push(
     if selected & {"git", "dvc"} and not _has_somewhere_to_push():
         if not _offer_to_connect():
             return
-    elif "dvc" in selected and not os.path.isfile(DECLINED_DVC_STORAGE_PATH):
+    elif "dvc" in selected and not os.path.isfile(
+        calkit.dvc.DECLINED_STORAGE_PATH
+    ):
         try:
             dvc_remotes = calkit.dvc.get_remotes()
             # Only outputs that exist here have anything to push
@@ -2634,6 +2649,29 @@ def push(
                 raise_error("DVC push failed")
         else:
             warn("No DVC remotes configured; skipping DVC push")
+        if not no_recursive:
+            # Subprojects with their own DVC repos have their own data
+            for sp_path in calkit.dvc.get_isolated_subproject_paths():
+                # Nothing here to push, e.g., someone else's submodule
+                if not any(
+                    os.path.exists(os.path.join(sp_path, p))
+                    for p in calkit.dvc.get_cached_out_paths(wdir=sp_path)
+                ):
+                    continue
+                if not calkit.dvc.get_remotes(wdir=sp_path):
+                    warn(
+                        f"No DVC remotes for subproject {sp_path}; "
+                        "skipping DVC push"
+                    )
+                    continue
+                typer.echo(f"DVC pushing subproject: {sp_path}")
+                result = calkit.dvc.run_dvc_command(
+                    ["push"] + dvc_args,
+                    cwd=sp_path,
+                    lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
+                )
+                if result != 0:
+                    raise_error(f"DVC push failed in subproject: {sp_path}")
     if "docker" in selected:
         from calkit.environments import docker as env_docker
 
@@ -2915,7 +2953,9 @@ def _ensure_on_declared_hub() -> bool:
         was_there = any(
             calkit.dvc.detect_calkit_remote_type(name, url) is not None
             and names_project(url)
-            for name, url in calkit.dvc.get_remotes().items()
+            for name, url in calkit.dvc.get_remotes(
+                include_implied=False
+            ).items()
         )
     except Exception:
         was_there = False
@@ -4513,6 +4553,8 @@ def run(
         nothing_for_dvc = not (dvc_yaml_stages or ck_info.get("subprojects"))
         try:
             calkit.dvc.get_dvc_repo()
+            if calkit.dvc.is_in_neighbors_repo():
+                raise NotDvcRepoError("Found another project's DVC repo")
         except NotDvcRepoError:
             if not nothing_for_dvc:
                 step("Initializing DVC repo")
@@ -7161,8 +7203,9 @@ def call_dvc(
     Useful if Calkit is installed as a tool, e.g., with `uv tool` or `pipx`,
     and DVC is not installed.
     """
-    result = calkit.dvc.run_dvc_command(sys.argv[2:])
-    if result != 0 and len(sys.argv) > 2 and sys.argv[2] == "add":
+    args = get_passthrough_args()
+    result = calkit.dvc.run_dvc_command(args)
+    if result != 0 and args[:1] == ["add"]:
         typer.secho(
             "Hint: If DVC failed because a .dvc pointer file is git-ignored, "
             "use `calkit add --to=dvc <path>` instead so Calkit can "
@@ -7186,7 +7229,7 @@ def run_jupyter(
     help: Annotated[bool, typer.Option("-h", "--help")] = False,
 ) -> None:
     """Run a command with the Jupyter CLI."""
-    args = sys.argv[2:]
+    args = get_passthrough_args()
     # Starting a server, not a subcommand like `server list`, in a scheduler
     # job is an interactive session worth tracking
     if (

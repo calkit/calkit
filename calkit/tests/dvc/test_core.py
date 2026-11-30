@@ -1556,3 +1556,91 @@ def test_running_processes_in_project_below_dvc_root(tmp_dir):
     finally:
         proc.terminate()
         proc.wait()
+
+
+def test_implied_remotes(tmp_dir: str) -> None:
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def init(path: str) -> None:
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+
+    subprocess.check_call(["git", "init", "-q"])
+    write(
+        "calkit.yaml",
+        "owner: o\nname: top\nsubprojects:\n  - path: subs/isolated\n",
+    )
+    write("subs/isolated/calkit.yaml", "name: isolated\n")
+    write("examples/a/calkit.yaml", "owner: o\nname: a\nhub: calkit.io\n")
+    write("examples/b/calkit.yaml", "owner: o\nname: b\n")
+    subprocess.check_call(["dvc", "init", "-q"])
+    for path in ["subs/isolated", "examples/a", "examples/b"]:
+        init(path)
+    # Only a project naming a hub implies a remote, its own, and never the
+    # one of the project whose repo it's in
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "-d", "mine", "s3://bucket/path"]
+    )
+    assert calkit.dvc.get_remotes() == {"mine": "s3://bucket/path"}
+    assert calkit.dvc.get_remotes("examples/a") == {"calkit": "ck://o/a"}
+    assert calkit.dvc.get_remotes("examples/b") == {}
+    assert calkit.dvc.get_remotes("examples/a", include_implied=False) == {}
+    config = calkit.dvc.get_dvc_repo("examples/a").config
+    assert config["core"]["remote"] == "calkit"
+    with open("examples/a/.dvc/config") as f:
+        assert "ck://" not in f.read()
+    # A subproject shares its superproject's
+    assert calkit.dvc.get_remotes("subs/isolated") == {
+        "mine": "s3://bucket/path"
+    }
+    config = calkit.dvc.get_dvc_repo("subs/isolated").config
+    assert config["core"]["remote"] == "mine"
+    # Including one it implies
+    subprocess.check_call(["dvc", "remote", "remove", "-q", "mine"])
+    write(
+        "calkit.yaml",
+        "owner: o\nname: top\nhub: calkit.io\n"
+        "subprojects:\n  - path: subs/isolated\n",
+    )
+    assert calkit.dvc.get_remotes("subs/isolated") == {"calkit": "ck://o/top"}
+    # A configured remote wins
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "-d", "own", "s3://own/path"],
+        cwd="examples/a",
+    )
+    assert calkit.dvc.get_remotes("examples/a") == {"own": "s3://own/path"}
+    subprocess.check_call(
+        ["dvc", "remote", "remove", "-q", "own"], cwd="examples/a"
+    )
+    # As does keeping data on this machine
+    write(os.path.join("examples/a", calkit.dvc.DECLINED_STORAGE_PATH), "")
+    assert calkit.dvc.get_remotes("examples/a") == {}
+
+
+def test_is_in_neighbors_repo(tmp_dir: str) -> None:
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["dvc", "init", "-q"])
+    write("examples/a/calkit.yaml", "name: a\n")
+    # The folder above isn't a project
+    assert not calkit.dvc.is_in_neighbors_repo("examples/a")
+    write("calkit.yaml", "name: top\nsubprojects:\n  - path: sub\n")
+    write("sub/calkit.yaml", "name: sub\n")
+    assert calkit.dvc.is_in_neighbors_repo("examples/a")
+    assert not calkit.dvc.is_in_neighbors_repo("sub")
+    assert not calkit.dvc.is_in_neighbors_repo(".")
+    # One that already uses the repo keeps using it
+    write("examples/a/data/raw.csv.dvc", "outs: []\n")
+    assert not calkit.dvc.is_in_neighbors_repo("examples/a")
+    os.remove("examples/a/data/raw.csv.dvc")
+    write("examples/a/dvc.lock", "schema: '2.0'\n")
+    assert not calkit.dvc.is_in_neighbors_repo("examples/a")
+    os.remove("examples/a/dvc.lock")
+    subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd="examples/a")
+    assert not calkit.dvc.is_in_neighbors_repo("examples/a")

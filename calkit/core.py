@@ -1026,6 +1026,50 @@ def get_subprojects(ck_info: dict | None = None) -> dict[str, dict]:
     return {p: found[p] for p in projects if p in found}
 
 
+def get_superproject_dir(wdir: str | None = None) -> str | None:
+    """The folder of the project that lists this one as a subproject, if any.
+
+    A project that's only in a folder of another's repo, i.e., a neighbor,
+    has none.
+    """
+    import posixpath
+    from pathlib import Path
+
+    import calkit.git
+
+    project_dir = os.path.realpath(wdir or ".")
+    # A superproject is in the same repo, so a Git submodule, which is a
+    # repo of its own, is never nested in the one it's checked out in
+    try:
+        top_dir: str | None = os.path.realpath(
+            str(calkit.git.get_repo(project_dir).working_tree_dir)
+        )
+    except Exception:
+        top_dir = None
+    if project_dir == top_dir:
+        return None
+    # The nearest project above, which only nests this one if it lists it
+    parent = os.path.dirname(project_dir)
+    while (
+        parent != os.path.dirname(parent)
+        and parent != top_dir
+        and not os.path.isfile(os.path.join(parent, "calkit.yaml"))
+    ):
+        parent = os.path.dirname(parent)
+    if not os.path.isfile(os.path.join(parent, "calkit.yaml")):
+        return None
+    info = load_calkit_info(wdir=parent, read_only=True)
+    listed = {
+        posixpath.normpath(
+            s.get("path", "") if isinstance(s, dict) else str(s)
+        )
+        for s in info.get("subprojects") or []
+    }
+    if Path(project_dir).relative_to(parent).as_posix() not in listed:
+        return None
+    return parent
+
+
 def describe_project(wdir: str) -> str:
     """How to name a subproject in a message, and nothing for the project
     itself."""

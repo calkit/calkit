@@ -669,3 +669,70 @@ def test_subproject_checks(tmp_dir, monkeypatch):
     assert res.returncode == 0, res.stderr
     assert "sub-env" in res.stdout
     assert "sub/nested:nested-env" in res.stdout
+
+
+def test_neighbors_and_subprojects_data(tmp_dir, tmp_path):
+    subprocess.check_call(["calkit", "init"])
+    root_remote = tmp_path / "root-remote"
+    neighbor_remote = tmp_path / "neighbor-remote"
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-d", "origin", str(root_remote)]
+    )
+    stages = {"make": make_stage("echo hi > out.txt", outputs=["out.txt"])}
+    for path in ["sub", "neighbor", "fresh"]:
+        os.makedirs(path)
+    write_ck_info("calkit.yaml", {"subprojects": [{"path": "sub"}]})
+    write_ck_info(
+        "sub/calkit.yaml",
+        {
+            "pipeline": {
+                "stages": {
+                    "make": make_stage(
+                        "echo sub > out.txt", outputs=["out.txt"]
+                    )
+                }
+            }
+        },
+    )
+    for path in ["neighbor", "fresh"]:
+        write_ck_info(f"{path}/calkit.yaml", {"pipeline": {"stages": stages}})
+    for path in ["sub", "neighbor"]:
+        subprocess.check_call(["dvc", "init", "--subdir"], cwd=path)
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-d", "own", str(neighbor_remote)],
+        cwd="neighbor",
+    )
+    subprocess.check_call(["calkit", "run"])
+    assert os.path.isfile("sub/out.txt")
+    assert not os.path.exists("neighbor/out.txt")
+    # A neighbor gets its own DVC repo rather than storing its data as the
+    # other project's, but a subproject never does
+    subprocess.check_call(["calkit", "-C", "fresh", "run"])
+    assert os.path.isfile("fresh/.dvc/config")
+    # Pushing covers subprojects, whose remote is the superproject's, and
+    # leaves neighbors to be pushed on their own
+    subprocess.check_call(["calkit", "-C", "neighbor", "run"])
+    push = ["push", "--no-git", "--no-check-auth"]
+    subprocess.check_call(["calkit", *push])
+    pushed = [p.read_text() for p in root_remote.rglob("*") if p.is_file()]
+    assert "sub\n" in pushed
+    assert "hi\n" not in pushed
+    assert not neighbor_remote.exists()
+    subprocess.check_call(["calkit", "-C", "neighbor", "dvc", "push"])
+    assert any(
+        p.read_text() == "hi\n"
+        for p in neighbor_remote.rglob("*")
+        if p.is_file()
+    )
+    for path in ["sub", "neighbor"]:
+        os.remove(f"{path}/out.txt")
+        calkit.git.rmtree(f"{path}/.dvc/cache")
+    subprocess.check_call(["calkit", "--directory=neighbor", "dvc", "pull"])
+    assert os.path.isfile("neighbor/out.txt")
+    subprocess.check_call(["calkit", "pull", "--no-git", "--no-check-auth"])
+    assert os.path.isfile("sub/out.txt")
+    # Options DVC takes aren't taken by Calkit
+    out = subprocess.check_output(
+        ["calkit", "-C", "neighbor", "dvc", "push", "--help"], text=True
+    )
+    assert "--run-cache" in out

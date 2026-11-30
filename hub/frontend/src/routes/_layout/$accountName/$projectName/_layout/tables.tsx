@@ -42,7 +42,10 @@ import {
 import TableThumbnail from "../../../../../components/Tables/TableThumbnail"
 import TableView from "../../../../../components/Tables/TableView"
 import { useProjectTables } from "../../../../../hooks/useProject"
-import { getUsedInLinks } from "../../../../../lib/provenance"
+import {
+  getCalkitStageName,
+  getUsedInLinks,
+} from "../../../../../lib/provenance"
 import { safeHref } from "../../../../../lib/strings"
 
 const tablesSearchSchema = z.object({
@@ -208,10 +211,15 @@ function TableModal({
                       as={RouterLink}
                       to="../pipeline"
                       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      search={{ stage: table.stage, ref: gitRef } as any}
+                      search={
+                        {
+                          stage: getCalkitStageName(table.stage),
+                          ref: gitRef,
+                        } as any
+                      }
                     >
                       <Code fontSize="xs" cursor="pointer">
-                        {table.stage}
+                        {getCalkitStageName(table.stage)}
                       </Code>
                     </Link>
                   </Text>

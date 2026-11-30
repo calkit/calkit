@@ -39,9 +39,9 @@ import {
   type Table,
   type TableText,
 } from "../../client"
-import { getUsedInLinks } from "../../lib/provenance"
-import { parseSort } from "../../lib/tables"
+import { getCalkitStageName, getUsedInLinks } from "../../lib/provenance"
 import { decodeBase64Utf8, safeHref } from "../../lib/strings"
+import { parseSort } from "../../lib/tables"
 import InputsRow from "../Common/InputsRow"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
@@ -681,10 +681,12 @@ const DatasetViewer = ({
                 <Link
                   as={RouterLink}
                   to={`/${ownerName}/${projectName}/pipeline` as any}
-                  search={{ stage, ref: gitRef } as any}
+                  search={
+                    { stage: getCalkitStageName(stage), ref: gitRef } as any
+                  }
                   onClick={onClose}
                 >
-                  <Code fontSize="xs">{stage}</Code>
+                  <Code fontSize="xs">{getCalkitStageName(stage)}</Code>
                 </Link>
               </Text>
             ) : provenanceQuery.data?.origin ? (

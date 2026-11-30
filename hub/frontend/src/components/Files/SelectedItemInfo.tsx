@@ -21,9 +21,9 @@ import { MdEdit } from "react-icons/md"
 import type { ContentsItem } from "../../client"
 import { ProjectsService } from "../../client"
 import useAuth from "../../hooks/useAuth"
-import { getUsedInLinks } from "../../lib/provenance"
-import InputsRow from "../Common/InputsRow"
+import { getCalkitStageName, getUsedInLinks } from "../../lib/provenance"
 import type { ArtifactKind } from "../Common/ArtifactCompareModal"
+import InputsRow from "../Common/InputsRow"
 import EditFileInfo from "./EditFileInfo"
 import UploadFile from "./UploadFile"
 
@@ -276,9 +276,9 @@ function SelectedItemInfo({
           <Link
             as={RouterLink}
             to={pipelineTo}
-            search={{ stage, ref: gitRef } as any}
+            search={{ stage: getCalkitStageName(stage), ref: gitRef } as any}
           >
-            <Code>{stage}</Code>
+            <Code>{getCalkitStageName(stage)}</Code>
           </Link>
           {exportedFrom ? (
             <>

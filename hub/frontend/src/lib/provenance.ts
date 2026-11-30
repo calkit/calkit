@@ -407,3 +407,11 @@ export const getUsedInLinks = (
       code: !use.title,
     }))
 }
+
+/**
+ * Return the calkit.yaml stage a pipeline stage comes from: one it generates,
+ * e.g., a Markdown file's `name/pdf`, or a matrix item, `name@item`, is from
+ * `name`, since calkit.yaml stage names can have neither character.
+ */
+export const getCalkitStageName = (stage: string): string =>
+  stage.split("@")[0].split("/")[0]

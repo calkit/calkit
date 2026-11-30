@@ -69,8 +69,11 @@ import { handleError } from "../../lib/errors"
 import {
   canBeCreatedByPerson,
   declaredInputs,
+  getCalkitStageName,
   matchDepsToDatasets,
 } from "../../lib/provenance"
+import { safeHref } from "../../lib/strings"
+import DatasetViewer, { type ViewedData } from "../Datasets/DatasetViewer"
 import {
   IMPORTED_FROM_DEFAULTS,
   type ImportSource,
@@ -90,12 +93,10 @@ import PathPicker from "../Releases/PathPicker"
 import SharedCommentsPanel, {
   projectCommentToPanelComment,
 } from "./CommentsPanel"
-import DatasetViewer, { type ViewedData } from "../Datasets/DatasetViewer"
 import InputsRow, { type InputLink } from "./InputsRow"
 import Markdown from "./Markdown"
 import PdfCanvas from "./PdfCanvas"
 import PdfDocumentViewer from "./PdfDocumentViewer"
-import { safeHref } from "../../lib/strings"
 const IpynbRenderer = lazy(() =>
   import("react-ipynb-renderer").then(async (m) => {
     await import("react-ipynb-renderer/dist/styles/monokai.css")
@@ -506,10 +507,10 @@ function FigureInfo({
             <Link
               as={RouterLink}
               to={pipelineTo}
-              search={{ stage, ref: gitRef } as any}
+              search={{ stage: getCalkitStageName(stage), ref: gitRef } as any}
             >
               <Code fontSize="xs" cursor="pointer">
-                {stage}
+                {getCalkitStageName(stage)}
               </Code>
             </Link>
             {exportedFrom ? (

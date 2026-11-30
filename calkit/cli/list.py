@@ -534,6 +534,63 @@ def list_templates(
                     typer.echo(f"    {entry[key]}")
 
 
+@list_app.command(name="installed")
+def list_installed(
+    show_all: Annotated[
+        bool,
+        typer.Option("--all", help="Include apps that aren't installed."),
+    ] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+) -> None:
+    """List installed apps Calkit knows how to install.
+
+    What's reported is whether the app is on this machine, not whether
+    Calkit put it there, since an app installed another way satisfies a
+    requirement just the same. ``installed_by_calkit`` says which ones
+    Calkit installed, so this doubles as a record of what it changed here.
+    The resolved path is reported rather than a yes, because which copy is
+    found is usually the thing worth seeing, e.g., a system Julia ahead of
+    the one a project's environment loads.
+    """
+    installed_at: dict[str, str] = {
+        rec["app"]: rec["installed_at"]
+        for rec in calkit.install.read_install_log()
+    }
+    # The log can name an app the registry no longer carries, which is
+    # still worth reporting, since Calkit installed it
+    names = sorted(set(calkit.install.INSTALLERS) | set(installed_at))
+    apps: list[tuple[str, str | None, str | None]] = []
+    for name in names:
+        path = calkit.install.find(name)
+        if path is None and not show_all:
+            continue
+        apps.append((name, path, installed_at.get(name)))
+    if json_output:
+        echo_json(
+            [
+                {
+                    "name": name,
+                    "installed": path is not None,
+                    "path": path,
+                    "installed_by_calkit": at,
+                }
+                for name, path, at in apps
+            ]
+        )
+        return
+    if not apps:
+        typer.echo("No apps installed")
+        return
+    width = max(len(name) for name, _, _ in apps)
+    for name, path, at in apps:
+        line = f"{name:<{width}}  " + (path or "not installed")
+        if at:
+            line += f"  [installed by Calkit {at}]"
+        typer.echo(line)
+
+
 @list_app.command(name="installers")
 def list_installers(
     json_output: Annotated[

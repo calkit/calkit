@@ -736,3 +736,36 @@ def test_neighbors_and_subprojects_data(tmp_dir, tmp_path):
         ["calkit", "-C", "neighbor", "dvc", "push", "--help"], text=True
     )
     assert "--run-cache" in out
+
+
+def test_save_in_folder_of_repo(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    for path in ["a", "b"]:
+        os.makedirs(path)
+        write_ck_info(f"{path}/calkit.yaml", {"name": path})
+        with open(f"{path}/tracked.txt", "w") as f:
+            f.write("one")
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+    for path in ["a", "b"]:
+        os.makedirs(f"{path}/.calkit/env-locks")
+        for fname in [".calkit/env-locks/new.txt", "tracked.txt"]:
+            with open(f"{path}/{fname}", "w") as f:
+                f.write("two")
+        os.makedirs(f"{path}/.ipynb_checkpoints")
+        with open(f"{path}/.ipynb_checkpoints/x.ipynb", "w") as f:
+            f.write("{}")
+    # New files are saved as well as changed ones, and only this project's
+    subprocess.check_call(
+        ["calkit", "-C", "a", "save", "-am", "Save", "--no-push"]
+    )
+    saved = subprocess.check_output(
+        ["git", "show", "--name-only", "--format=", "HEAD"], text=True
+    ).split()
+    assert {"a/.calkit/env-locks/new.txt", "a/tracked.txt"} <= set(saved)
+    assert all(p.startswith("a/") for p in saved), saved
+    assert not any("checkpoints" in p for p in saved)
+    repo = calkit.git.get_repo()
+    assert "b/tracked.txt" in calkit.git.get_changed_files(repo=repo)
+    assert "b/.calkit/env-locks/new.txt" in repo.untracked_files

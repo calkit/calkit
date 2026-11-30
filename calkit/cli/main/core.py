@@ -1631,7 +1631,10 @@ def add(
                     [Path(os.path.relpath(f)).as_posix() for f in too_large]
                 )
             )
-    untracked_git_files = repo.untracked_files
+    # In this project, which can be in a folder of the repo
+    untracked_git_files = calkit.git.get_paths_in_dir(
+        repo, repo.untracked_files
+    )
     if existing_only:
         # Swap each path for the changed files Git tracks within it, so an
         # untracked file in a directory doesn't come along with it
@@ -1658,7 +1661,9 @@ def add(
             return
     if auto_commit_message:
         # See if this path is in the repo already
-        if paths[0] in dvc_paths or repo.git.ls_files(paths[0]):
+        if paths[0] in dvc_paths or repo.git.ls_files(
+            "--", os.path.abspath(paths[0])
+        ):
             commit_message = f"Update {paths[0]}"
         else:
             commit_message = f"Add {paths[0]}"
@@ -1743,12 +1748,13 @@ def add(
             # TODO: Figure out if we should group large folders for dvc
             # Now add untracked files automatically
             if not existing_only:
-                paths += repo.untracked_files
+                paths += calkit.git.get_paths_in_dir(
+                    repo, repo.untracked_files
+                )
             # Now add changed files
-            for changed_file in [
-                d.a_path for d in repo.index.diff(None) if d.a_path is not None
-            ]:
-                paths.append(changed_file)
+            paths += calkit.git.get_paths_in_dir(
+                repo, calkit.git.get_changed_files(repo=repo)
+            )
         zip_path_map = calkit.dvc.zip.get_zip_path_map()
         lock_out_paths = calkit.dvc.get_lock_out_paths()
         cached_out_paths: set[str] | None = None
@@ -1784,7 +1790,7 @@ def add(
                 continue
             # Detect if this file should be tracked with Git or DVC
             # First see if it's in Git
-            if repo.git.ls_files(path):
+            if repo.git.ls_files("--", os.path.abspath(path)):
                 if dry_run:
                     typer.echo(
                         f"Would add {path} to Git (already tracked in repo)"
@@ -1864,7 +1870,7 @@ def add(
                     gitignore = dvc_scm.ignore(os.path.abspath(locked_out))
                     if gitignore:
                         repo.git.add(gitignore)
-                    repo.git.add("dvc.lock")
+                    repo.git.add(os.path.abspath("dvc.lock"))
             elif os.path.splitext(path)[-1] in DVC_EXTENSIONS:
                 if dry_run:
                     typer.echo(f"Would add {path} to DVC (per extension)")
@@ -1963,7 +1969,8 @@ def commit(
 
     repo = calkit.git.get_repo()
     if all_changed:
-        repo.git.add(["-u"])
+        # Git runs from the top of the repo, which can hold other projects
+        repo.git.add(["-u", "--", os.getcwd()])
     staged_status = calkit.git.get_staged_files_with_status(repo=repo)
     staged_paths = [f["path"] for f in staged_status]
     if not staged_paths:

@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 import app.dvc
+import app.github
 import app.projects
 import app.storage
 from app.models import Account, Project, StorageResource
@@ -180,8 +181,6 @@ def test_subprojects_are_told_apart_from_repo_neighbors(db: Session) -> None:
 def test_sync_repo_projects(
     tmp_path: Path, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from types import SimpleNamespace
-
     from app.config import settings
 
     suffix = uuid.uuid4().hex[:8]
@@ -280,12 +279,9 @@ def test_sync_repo_projects(
         )
     repo.git.commit(["-m", "Add projects"])
     # Whether GitHub says a submodule's repo is public
+    repo_public = {"value": True}
     monkeypatch.setattr(
-        app.projects.requests,
-        "get",
-        lambda url, **kwargs: SimpleNamespace(
-            status_code=200, json=lambda: {"private": False}
-        ),
+        app.github, "repo_is_public", lambda repo: repo_public["value"]
     )
     result = app.projects.sync_repo_projects(
         session=db, project=root, repo=repo
@@ -374,9 +370,13 @@ def test_sync_repo_projects(
         app.projects.get_ck_info_from_repo(repo, read_only=True),
         app.projects.get_submodule_urls(repo, repo.head.commit.hexsha),
     ) == [("code", code), ("lib", lib)]
-    # One whose repo isn't is nested, read from its own repo
+    # One whose repo isn't is nested, read from its own repo, and isn't one
+    # of that repo's projects, which aren't its superproject's to change
     solver_url = f"https://github.com/other{suffix}/solver"
-    (solver,) = app.projects.get_repo_projects(db, solver_url)
+    assert app.projects.get_repo_projects(db, solver_url) == []
+    solver = db.exec(
+        select(Project).where(Project.git_repo_url == solver_url)
+    ).one()
     assert (
         solver.superproject_id,
         solver.subproject_name,
@@ -384,6 +384,12 @@ def test_sync_repo_projects(
         solver.title,
         solver.is_public,
     ) == (root.id, "solver", None, "Solver", True)
+    # Its visibility follows its repo's on each push, unless GitHub can't say
+    for value, expected in [(None, True), (False, False), (True, True)]:
+        repo_public["value"] = value
+        app.projects.sync_repo_projects(session=db, project=root, repo=repo)
+        db.refresh(solver)
+        assert solver.is_public is expected
     # Its own repo's warm takes its title, but adds none of its folders as
     # its superproject's owner's projects
     solver_repo = git.Repo.init(tmp_path / "solver")
@@ -402,7 +408,7 @@ def test_sync_repo_projects(
         session=db, project=solver, repo=solver_repo
     )
     assert result.added == []
-    assert app.projects.get_repo_projects(db, solver_url) == [solver]
+    assert app.projects.get_repo_projects(db, solver_url) == []
     db.refresh(solver)
     assert (solver.title, solver.superproject_id) == ("The solver", root.id)
     # Only the lead adds projects, and a name is reported, not applied
@@ -471,11 +477,13 @@ def test_sync_repo_projects(
     db.commit()
 
 
-def test_subprojects_follow_their_superproject(db: Session) -> None:
+def test_subprojects_follow_their_superproject(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from fastapi import HTTPException
 
     from app import users
-    from app.models import UserCreate, UserProjectAccess
+    from app.models import ProjectDvcPush, UserCreate, UserProjectAccess
     from app.models.core import ROLE_IDS
 
     def make_user(name: str):
@@ -549,9 +557,22 @@ def test_subprojects_follow_their_superproject(db: Session) -> None:
     # Its DVC objects are in its superproject's storage
     assert app.storage.get_storage_project(db, nested).id == parent.id
     assert app.storage.get_storage_project(db, neighbor).id == neighbor.id
-    # A public superproject's folders are public, but a private submodule
-    # nested under it is only for those with access of their own, and
-    # checking that leaves the superproject's own access as it was
+    # A public superproject's folders are public, but a submodule nested in
+    # it is a repo of its own, which its superproject's author can name
+    # without being able to read, so beyond reading a public one, each user
+    # gets only what GitHub gives them
+    repo_public = {"value": False}
+    monkeypatch.setattr(
+        app.github, "repo_is_public", lambda repo: repo_public["value"]
+    )
+    on_github = {collaborator.id: "read", owner.id: "write"}
+
+    def resolve(session, project, user):
+        project.current_user_access = on_github.get(user.id)
+
+    monkeypatch.setattr(
+        app.projects, "_resolve_github_collaborator_access", resolve
+    )
     parent.is_public = nested.is_public = True
     lib = Project(
         subproject_name="lib",
@@ -579,12 +600,31 @@ def test_subprojects_follow_their_superproject(db: Session) -> None:
     readers = [None, stranger, collaborator]
     assert [can_read(u, "paper~figs") for u in readers] == [True, True, True]
     assert [can_read(u, "paper~lib") for u in readers] == [False, False, True]
-    top = app.projects.get_project(
-        session=db, owner_name=owner.account.name, project_name="paper"
+    repo_public["value"] = True
+    assert [can_read(u, "paper~lib") for u in readers] == [True, True, True]
+    # And no more than that, even for its superproject's owner
+    assert get(owner).current_user_access == "owner"
+    assert (
+        app.projects.get_project(
+            session=db,
+            owner_name=owner.account.name,
+            project_name="paper~lib",
+            current_user=owner,
+        ).current_user_access
+        == "write"
     )
-    assert top.current_user_access == "read"
-    assert not can_read(None, "paper~lib")
-    assert top.current_user_access == "read"
+    # A project with DVC objects pushed to it under its own name isn't
+    # nested, which would leave them behind
+    assert not app.projects.has_pushed_objects(db, neighbor)
+    db.add(ProjectDvcPush(project_id=neighbor.id, user_id=owner.id))
+    db.commit()
+    assert app.projects.has_pushed_objects(db, neighbor)
+    not_nested = app.projects.link_subprojects(
+        db, parent, {"subprojects": ["neighbor"]}
+    )
+    assert len(not_nested) == 1 and "DVC objects" in not_nested[0]
+    db.refresh(neighbor)
+    assert neighbor.superproject_id is None
     # The database refuses a nested row with a name of its own, which would
     # be found by owner and name as if it were top-level
     neighbor.superproject_id = parent.id
@@ -592,6 +632,10 @@ def test_subprojects_follow_their_superproject(db: Session) -> None:
     with pytest.raises(IntegrityError):
         db.commit()
     db.rollback()
+    for push in db.exec(
+        select(ProjectDvcPush).where(ProjectDvcPush.project_id == neighbor.id)
+    ).all():
+        db.delete(push)
     for project in [nested, neighbor, lib, parent]:
         db.delete(project)
         db.commit()

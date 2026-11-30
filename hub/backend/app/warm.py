@@ -18,6 +18,7 @@ minutes and the threadpool is what serves requests.
 import time
 from typing import Any, Callable
 
+from fastapi import HTTPException
 from sqlmodel import Session, col, select
 
 from app import cache
@@ -85,6 +86,20 @@ def warm_project(
 
         slug = f"{owner_name}/{project_name}".lower()
         warmed_key = cache.make_key("warmed", slug)
+        # The clone below reads with the project's credentials, so whoever
+        # it's warmed as has to be able to read it, e.g., a submodule nested
+        # in their project, whose repo GitHub may not let them read
+        try:
+            app.projects.get_project(
+                session=session,
+                owner_name=owner_name,
+                project_name=project_name,
+                current_user=user,
+                min_access_level="read",
+            )
+        except HTTPException:
+            logger.warning(f"Can't warm {slug}, which it can't read")
+            return {"project": slug, "unreadable": True}
         try:
             # Read-only, so this warms the checkout readers land on.
             repo = get_repo(

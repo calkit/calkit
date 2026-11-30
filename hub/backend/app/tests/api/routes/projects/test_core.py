@@ -5653,7 +5653,10 @@ def test_post_project_in_repo_subfolder(
     repo.git.commit(["-m", "Start"])
 
     def get_extended(name: str) -> dict:
-        with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        with (
+            patch("app.api.routes.projects.core.get_repo", return_value=repo),
+            patch("app.github.repo_is_public", return_value=True),
+        ):
             resp = client.get(
                 f"/projects/{gh_name}/{name}",
                 headers=headers,
@@ -5700,6 +5703,18 @@ def test_post_project_in_repo_subfolder(
         params={"github_repo": f"{gh_name}/repo"},
     ).json()["data"]
     assert "root~notes" in {p["name"] for p in found}
+    # Its collaborators are its top-level project's
+    for route, body in [
+        ("invitations", {"role": "read"}),
+        ("collaborators/by-email", {"email": user.email}),
+    ]:
+        resp = client.post(
+            f"/projects/{gh_name}/root~notes/{route}",
+            headers=headers,
+            json=body,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "which subprojects share" in resp.json()["detail"]
     # Its repo added as a project, the submodule's row becomes it, keeping
     # its data, and its superproject finds it when shown
     resp = post("solver", None, repo_name="solver")

@@ -88,14 +88,15 @@ since anyone who can read the repo can read the folder.
 
 A submodule's folder is empty in the hub's checkout of its superproject,
 so a nested submodule's row has its own repo's URL and no path,
-and is read from that repo.
-So the hub shows its latest commit,
-not the one its superproject pins,
-and two superprojects can't both nest the same one;
-the second is reported.
-If its repo is added to the hub later,
-its row becomes that project,
-so a submodule is never two projects.
+and is read from that repo,
+at its latest commit rather than the one its superproject pins.
+Anyone who can push to the superproject can name any repo there,
+readable to them or not,
+so GitHub decides who can do more than read a public one,
+for each user,
+and its title isn't searched while it's private.
+Each superproject nesting a submodule has its own row for it,
+which becomes the repo's project if its owner adds the repo to the hub.
 
 ## Later
 
@@ -112,6 +113,11 @@ so a submodule is never two projects.
   so its files would have to be in private DVC storage or a private
   submodule.
 - Reading a nested submodule at the commit its superproject pins.
+- Subprojects of a nested submodule.
+- DVC objects stored by project rather than under the top-level project's
+  name,
+  so a project with objects pushed to it can be nested or made top-level,
+  which for now is refused.
 - A nested submodule's DVC objects are looked for in its top-level
   project's storage,
   though its own `.dvc/config` may name another remote.

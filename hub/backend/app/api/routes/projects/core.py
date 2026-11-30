@@ -127,7 +127,6 @@ from app.git import (
     search_refs,
     seed_shared_read_clone,
 )
-from app.github import parse_github_repo
 from app.models import (
     Account,
     ContentsItem,
@@ -1044,19 +1043,12 @@ def post_project(
     repo_api_url = f"https://api.github.com/repos/{owner_name}/{repo_name}"
     resp = requests.get(repo_api_url, headers=headers)
     # A repo can hold several projects, e.g., examples in subfolders, but
-    # each folder only one. A submodule nested under a project, on the hub
-    # only as part of it, becomes this project instead, keeping its data.
-    occupant = next(
-        (
-            p
-            for p in app.projects.get_repo_projects(session, repo_html_url)
-            if p.path == project_in.path
-        ),
-        None,
+    # each folder only one
+    occupied = any(
+        p.path == project_in.path
+        for p in app.projects.get_repo_projects(session, repo_html_url)
     )
-    if occupant is not None and (
-        occupant.path is not None or occupant.superproject_id is None
-    ):
+    if occupied:
         logger.info("Git repo folder is already occupied by another project")
         where = f"'{project_in.path}'" if project_in.path else "the repo root"
         raise HTTPException(409, f"A project already exists at {where}")
@@ -1433,15 +1425,39 @@ def post_project(
                 project_in.description = ck_info["description"] or None
         if not project_in.description:
             project_in.description = repo.get("description", None)
-        if occupant is not None:
-            project = occupant
+        # The owner's submodule nested under one of its projects, on the hub
+        # only as part of that, becomes this project, keeping its data. One
+        # nested under another owner's stays theirs.
+        repo_key = github.parse_github_repo(project_in.git_repo_url)
+        nested = (
+            [
+                p
+                for p in session.exec(
+                    select(Project)
+                    .where(Project.owner_account_id == owner_account_id)
+                    .where(col(Project.superproject_id).is_not(None))
+                    .where(col(Project.path).is_(None))
+                ).all()
+                if github.parse_github_repo(p.git_repo_url) == repo_key
+            ]
+            if project_in.path is None
+            else []
+        )
+        if len(nested) == 1:
+            project = nested[0]
             project.name = project_in.name
             project.subproject_name = None
             project.superproject_id = None
-            project.owner_account_id = owner_account_id
             project.title = project_in.title
             project.description = project_in.description
             project.is_public = project_in.is_public
+            # Access worked out for it as a submodule, which it isn't now
+            for access in session.exec(
+                select(UserProjectAccess).where(
+                    UserProjectAccess.project_id == project.id
+                )
+            ).all():
+                session.delete(access)
         else:
             project = Project.model_validate(
                 project_in, update={"owner_account_id": owner_account_id}
@@ -1616,7 +1632,7 @@ def get_project(
         submodule_urls = app.projects.get_submodule_urls(repo, sha)
         # A nested submodule's row has no folder, being its own repo's root
         submodule_folders = {
-            parse_github_repo(url): full
+            github.parse_github_repo(url): full
             for full, url in submodule_urls.items()
         }
         subprojects: list[SubprojectPublic] = []
@@ -1632,7 +1648,7 @@ def get_project(
                         other.path
                         if other.path is not None
                         else submodule_folders.get(
-                            parse_github_repo(other.git_repo_url)
+                            github.parse_github_repo(other.git_repo_url)
                         )
                     ),
                     name=other.subproject_name,
@@ -1842,12 +1858,27 @@ def patch_project(
             logger.exception("Failed to change GitHub repo visibility")
             raise HTTPException(502, "Failed to change GitHub repo visibility")
         project.is_public = req.is_public
-        for other in app.projects.get_repo_projects(
+        repo_projects = app.projects.get_repo_projects(
             session, project.git_repo_url
-        ):
+        )
+        for other in repo_projects:
             if other.is_public != req.is_public:
                 other.is_public = req.is_public
                 session.add(other)
+        # A submodule nested under one is public only if its repo is too
+        for sub in session.exec(
+            select(Project)
+            .where(
+                col(Project.superproject_id).in_([p.id for p in repo_projects])
+            )
+            .where(col(Project.path).is_(None))
+        ).all():
+            sub.is_public = bool(
+                req.is_public
+                and sub.github_repo
+                and github.repo_is_public(sub.github_repo)
+            )
+            session.add(sub)
         mixpanel.user_changed_project_visibility(
             current_user,
             owner_name,
@@ -9227,6 +9258,12 @@ def put_project_collaborator(
         current_user=current_user,
         min_access_level="admin",
     )
+    if project.superproject_id is not None:
+        raise HTTPException(
+            400,
+            f"Add collaborators to {project.root.address}, which subprojects "
+            "share",
+        )
     user = session.exec(
         select(User)
         .join(Account, Account.user_id == User.id)  # type: ignore[arg-type]
@@ -9345,6 +9382,12 @@ def post_project_collaborator_by_email(
         current_user=current_user,
         min_access_level="admin",
     )
+    if project.superproject_id is not None:
+        raise HTTPException(
+            400,
+            f"Add collaborators to {project.root.address}, which subprojects "
+            "share",
+        )
     user = users.get_user_by_email(session=session, email=req.email)
     if user is None:
         raise HTTPException(
@@ -9433,6 +9476,12 @@ def post_project_invitation(
         current_user=current_user,
         min_access_level="admin",
     )
+    if project.superproject_id is not None:
+        raise HTTPException(
+            400,
+            f"Add collaborators to {project.root.address}, which subprojects "
+            "share",
+        )
     token = generate_refresh_token()
     expires = (
         utcnow() + timedelta(days=req.expires_days)
@@ -9560,6 +9609,9 @@ def post_project_invitation_redemption(
     project = session.get(Project, invitation.project_id)
     if project is None:
         raise HTTPException(404, "Project not found")
+    # Made before the project was nested, so it's not what it was for
+    if project.superproject_id is not None:
+        raise HTTPException(410, "Invitation is no longer valid")
     # Project owners already have full access; don't create a lesser membership.
     if project.owner_account.user_id == current_user.id:
         return ProjectInvitationRedeemed(

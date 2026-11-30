@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, col, or_, select
 
+import app.github
 import app.users
 from app.config import settings
 from calkit.notebooks import (
@@ -68,6 +69,7 @@ from app.models import (
     Org,
     OverleafLink,
     Project,
+    ProjectDvcPush,
     Publication,
     User,
     UserOrgMembership,
@@ -241,13 +243,14 @@ def get_project(
     if_not_exists: Literal["ignore", "error"] = "error",
     current_user: User | None = None,
     min_access_level: Literal["read", "write", "admin", "owner"] | None = None,
-    members_only: bool = False,
 ) -> Project:
-    """Fetch a project by owner and name.
-
-    With *members_only*, a public project is read only by those with access
-    of their own, e.g., for a private submodule nested under it.
-    """
+    """Fetch a project by owner and name."""
+    levels: list[Literal["read", "write", "admin", "owner"]] = [
+        "read",
+        "write",
+        "admin",
+        "owner",
+    ]
     if current_user is None:
         user_name = "anonymous"
     else:
@@ -260,27 +263,52 @@ def get_project(
         logger.info(f"Project {owner_name}/{project_name} does not exist")
         raise HTTPException(404)
     # Whoever has access to a subproject's top-level project has the same
-    # access to it, except that a public one doesn't make a private
-    # submodule public, as on GitHub
+    # access to it
     if project is not None and project.superproject_id is not None:
-        top = project.root
-        # Restored after, since it's the top-level project's own access only
-        # when it isn't members only
-        top_access = top.current_user_access
-        try:
-            get_project(
-                session=session,
-                owner_name=owner_name,
-                project_name=top.address,
-                current_user=current_user,
-                min_access_level=min_access_level,
-                members_only=members_only or not project.is_public,
+        access = get_project(
+            session=session,
+            owner_name=owner_name,
+            project_name=project.root.address,
+            current_user=current_user,
+            min_access_level=min_access_level,
+        ).current_user_access
+        # But a submodule nested in it is a repo of its own, which can be
+        # named without being readable, so beyond reading a public one, it's
+        # only as far as GitHub lets each user
+        if project.path is None and access is not None:
+            repo_access: Literal["read", "write", "admin", "owner"] | None = (
+                None
             )
-            project.current_user_access = top.current_user_access
-        finally:
-            top.current_user_access = top_access
+            if current_user is not None:
+                project.current_user_access = None
+                _resolve_github_collaborator_access(
+                    session, project, current_user
+                )
+                repo_access = project.current_user_access
+            if repo_access not in levels:
+                repo_access = (
+                    "read"
+                    if project.github_repo
+                    and app.github.repo_is_public(project.github_repo)
+                    else None
+                )
+            access = (
+                None
+                if repo_access is None
+                else levels[
+                    min(levels.index(access), levels.index(repo_access))
+                ]
+            )
+        project.current_user_access = access
+        if access is None:
+            if current_user is not None or min_access_level is not None:
+                raise HTTPException(403)
+        elif min_access_level is not None and levels.index(
+            access
+        ) < levels.index(min_access_level):
+            raise HTTPException(403)
         return project
-    is_public = project.is_public and not members_only
+    is_public = project.is_public
     if min_access_level is not None and current_user is None and not is_public:
         raise HTTPException(403, "User is not authenticated")
     if current_user is None:
@@ -665,13 +693,23 @@ def normalize_project_path(path: str | None) -> str | None:
 def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
     """Return every project backed by the repo at *git_repo_url*, e.g., a
     project at its root and others in its subfolders.
+
+    Not a submodule nested under a project, which is that project's, maybe
+    another owner's, rather than the repo's.
     """
     url = git_repo_url.lower().removesuffix(".git")
     return list(
         session.exec(
-            select(Project).where(
+            select(Project)
+            .where(
                 sqlalchemy.func.lower(Project.git_repo_url).in_(
                     [url, f"{url}.git"]
+                )
+            )
+            .where(
+                or_(
+                    col(Project.superproject_id).is_(None),
+                    col(Project.path).is_not(None),
                 )
             )
         ).all()
@@ -777,6 +815,23 @@ def get_submodule_subprojects(
     return found
 
 
+def has_pushed_objects(session: Session, project: Project) -> bool:
+    """Whether DVC objects were pushed to *project* in the hub's own
+    storage, where they're under its top-level project's name, so nesting it
+    or making it top-level would leave them behind.
+    """
+    if project.dvc_storage_id is not None or project.storage_history:
+        return False
+    return (
+        session.exec(
+            select(ProjectDvcPush.id).where(
+                ProjectDvcPush.project_id == project.id
+            )
+        ).first()
+        is not None
+    )
+
+
 def link_subprojects(
     session: Session,
     project: Project,
@@ -828,13 +883,24 @@ def link_subprojects(
                 f"'{project.address}'"
             )
             continue
+        if current is None and has_pushed_objects(session, other):
+            not_nested.append(
+                f"{other.path}: has DVC objects pushed as '{own_name}', so "
+                f"it isn't nested in '{project.address}'"
+            )
+            continue
         other.superproject_id = project.id
         other.subproject_name = own_name
         other.name = None
         session.add(other)
         changed = True
     if changed:
-        session.commit()
+        # Another warm of the same push may have nested one first
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            not_nested.append(f"Nesting in '{project.address}' clashed")
     return not_nested
 
 
@@ -940,7 +1006,16 @@ def sync_repo_projects(
         for folder, ck_info in ck_infos.items()
         for full, _ in get_subproject_entries(folder, ck_info)
     }
-    repo_projects = get_repo_projects(session, project.git_repo_url)
+    # A submodule nested under a project is that project's, maybe another
+    # owner's, so it takes only its title and description from its repo
+    is_nested_submodule = (
+        project.superproject_id is not None and project.path is None
+    )
+    repo_projects = (
+        [project]
+        if is_nested_submodule
+        else get_repo_projects(session, project.git_repo_url)
+    )
     skipped: list[str] = []
     # Titles and descriptions
     for other in repo_projects:
@@ -968,6 +1043,9 @@ def sync_repo_projects(
                 changed = True
         if changed:
             session.add(other)
+    if is_nested_submodule:
+        session.commit()
+        return RepoSync(added=[], skipped=skipped, lead_name=None)
     # A repo is public or private as a whole, so every project on it
     # follows the one at its root
     root = next((p for p in repo_projects if p.path is None), None)
@@ -988,9 +1066,7 @@ def sync_repo_projects(
         ),
     )
     added: list[str] = []
-    # A submodule nested under a project is someone's repo, maybe not its
-    # owner's, so its folders aren't added as projects of that owner's
-    if lead.id == project.id and lead.superproject_id is None:
+    if lead.id == project.id:
         occupied = {p.path for p in repo_projects}
         for folder, ck_info in sorted(
             ck_infos.items(), key=lambda item: item[0] or ""
@@ -1066,39 +1142,38 @@ def sync_repo_projects(
                         skipped.append(f"{full}: submodule isn't on GitHub")
                         continue
                     git_repo_url = f"https://github.com/{key}"
-                    found = next(
+                    if any(
+                        p.path is None
+                        for p in get_repo_projects(session, git_repo_url)
+                    ):
+                        continue
+                    # Public only if its repo is too, checked on each push,
+                    # and kept as it was when GitHub can't say
+                    repo_public = app.github.repo_is_public(key)
+                    nested = next(
                         (
                             p
-                            for p in get_repo_projects(session, git_repo_url)
-                            if p.path is None
+                            for p in session.exec(
+                                select(Project)
+                                .where(Project.superproject_id == other.id)
+                                .where(col(Project.path).is_(None))
+                            ).all()
+                            if parse_github_repo(p.git_repo_url) == key
                         ),
                         None,
                     )
-                    if found is not None:
-                        if found.superproject_id not in (None, other.id):
-                            skipped.append(
-                                f"{full}: {git_repo_url} is already a "
-                                "subproject of another project"
-                            )
+                    if nested is not None:
+                        if repo_public is not None and nested.is_public != (
+                            other.is_public and repo_public
+                        ):
+                            nested.is_public = other.is_public and repo_public
+                            session.add(nested)
+                            session.commit()
                         continue
                     ck_info = {}
                     path = None
                     default_title = posixpath.basename(full)
-                    # Public only if its repo is too, which GitHub tells
-                    # anyone, so a private one stays private
-                    is_public = False
-                    if other.is_public:
-                        try:
-                            resp = requests.get(
-                                f"https://api.github.com/repos/{key}",
-                                timeout=15,
-                            )
-                            is_public = (
-                                resp.status_code == 200
-                                and resp.json().get("private") is False
-                            )
-                        except requests.RequestException as e:
-                            logger.info(f"Can't tell if {key} is public: {e}")
+                    is_public = bool(other.is_public and repo_public)
                 elif full in ck_infos and not any(
                     p.path == full for p in repo_projects
                 ):
@@ -1185,6 +1260,13 @@ def sync_repo_projects(
             if other.path in listed:
                 continue
             address = other.address
+            if has_pushed_objects(session, other):
+                skipped.append(
+                    f"{other.path}: no longer listed by '{parent.address}', "
+                    "but has DVC objects pushed as its subproject, so it "
+                    "stays one"
+                )
+                continue
             name = get_hub_name(ck_infos.get(other.path) or {})
             if name is None or not re.fullmatch(
                 r"[a-z0-9][a-z0-9._-]{2,254}", name
@@ -1210,7 +1292,13 @@ def sync_repo_projects(
             other.subproject_name = None
             other.name = name
             session.add(other)
-            session.commit()
+            # Another warm of the same push may have taken the name first
+            try:
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                skipped.append(f"{other.path}: '{name}' was just taken")
+                continue
             added.append(name)
             logger.info(f"{address} is now its own project, {name}")
         # A submodule has no folder of this repo to become a project in, so

@@ -729,7 +729,8 @@ def global_search(
         )
 
     # A subproject can be read by whoever can read the top-level project
-    # it's nested in, at any depth
+    # it's nested in, at any depth, except a private submodule, which GitHub
+    # decides for each user, so it isn't searched
     readable = (
         select(col(Project.id).label("id"))
         .where(col(Project.superproject_id).is_(None))
@@ -738,7 +739,9 @@ def global_search(
     )
     child = aliased(Project)
     readable = readable.union_all(
-        select(child.id).where(child.superproject_id == readable.c.id)
+        select(child.id)
+        .where(child.superproject_id == readable.c.id)
+        .where(or_(col(child.path).is_not(None), col(child.is_public)))
     )
     proj_where = col(Project.id).in_(select(readable.c.id))
     proj_where = and_(

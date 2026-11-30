@@ -103,6 +103,7 @@ def upgrade():
         "project",
         [sa.text(REPO_KEY), sa.text("coalesce(path, '')")],
         unique=True,
+        postgresql_where=sa.text("superproject_id IS NULL OR path IS NOT NULL"),
     )
     # The project one was made from, e.g., a template, which it doesn't stay
     # part of, so deleting that one leaves it

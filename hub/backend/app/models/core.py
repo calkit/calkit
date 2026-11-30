@@ -866,6 +866,8 @@ class Project(ProjectBase, table=True):
             sqlalchemy.text("lower(subproject_name)"),
             unique=True,
         ),
+        # One project per folder of a repo, except submodules nested under
+        # projects, of which each superproject has its own
         sqlalchemy.Index(
             "uq_project_repo_path",
             sqlalchemy.text(
@@ -873,6 +875,9 @@ class Project(ProjectBase, table=True):
             ),
             sqlalchemy.text("coalesce(path, '')"),
             unique=True,
+            postgresql_where=sqlalchemy.text(
+                "superproject_id IS NULL OR path IS NOT NULL"
+            ),
         ),
     )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)

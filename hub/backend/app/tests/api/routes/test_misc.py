@@ -790,6 +790,18 @@ def test_global_search_finds_subprojects(
         )
         for parent in parents
     ]
+    # A private repo nested as a submodule, which isn't searched, since
+    # GitHub decides for each user whether they can read it
+    subs.append(
+        Project(
+            subproject_name="secret",
+            title=f"Wake analysis {suffix} data",
+            git_repo_url=f"https://github.com/other{suffix}/secret",
+            is_public=False,
+            owner_account_id=account.id,
+            superproject_id=parents[0].id,
+        )
+    )
     db.add_all(subs)
     db.commit()
     # Found by its title, as a project named after its superproject, and

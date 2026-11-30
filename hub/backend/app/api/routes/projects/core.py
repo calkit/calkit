@@ -1891,7 +1891,7 @@ def _delete_project_objects(project: Project) -> None:
     try:
         app.storage.delete_project_objects(project)
     except Exception:
-        logger.exception(f"Failed to delete storage for {project.name}")
+        logger.exception(f"Failed to delete storage for {project.address}")
         raise HTTPException(502, "Failed to delete project storage")
 
 

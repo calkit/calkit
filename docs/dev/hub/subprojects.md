@@ -6,295 +6,147 @@
 
 <!-- TODO: needs human review -->
 
-How the Calkit Hub stores projects that live in folders of a Git repo,
-including subprojects,
-why it works this way,
-and what's left for later.
+Why the Calkit Hub stores subprojects the way it does,
+and what's left to build.
+The model says what's stored:
+`Project` in `hub/backend/app/models/core.py`,
+with how a push changes it in `sync_repo_projects` in
+`hub/backend/app/projects.py`.
+Added in #2247.
 
-- PR: #2247
-- Code: `Project` in `hub/backend/app/models/core.py`,
-  `find_project`, `sync_repo_projects`, `link_subprojects`, and
-  `get_submodule_subprojects` in `hub/backend/app/projects.py`,
-  the migration `3b7c1e9d4a20`, and `hub/frontend/src/lib/subprojects.ts`
+## What a subproject is for
 
-## Terms
+A subproject is a project its superproject's `calkit.yaml` lists under
+`subprojects`,
+so the superproject's pipeline can depend on its outputs and run it.
+Its files come from a folder of the superproject's repo or from a Git
+submodule,
+and perhaps a subtree someday;
+either way it's a subproject.
+For example,
+a thesis can list a repo per experiment, simulation, and paper as
+submodules,
+so they share data and figures.
 
-A Calkit project is a folder with a `calkit.yaml`.
-One Git repo can hold several:
+A project in a folder that nothing lists is a neighbor:
+it shares the repo and nothing else.
 
-| Kind                 | What it is                                                                          | Page                                   |
-| -------------------- | ----------------------------------------------------------------------------------- | -------------------------------------- |
-| Root project         | The project at the top of the repo                                                  | `/{owner}/{name}`                      |
-| Neighbor             | A project in a folder, independent of the others in the repo                        | `/{owner}/{name}`                      |
-| Subproject           | A folder its parent's `calkit.yaml` lists under `subprojects`, part of that parent  | `/{owner}/{parent}/subprojects/{name}` |
-| Submodule subproject | A Git submodule its parent lists under `subprojects`, whose repo is its own project | Its own project's page                 |
+## Why a row in `project`
 
-A subproject can have subprojects of its own,
-e.g., `experiment/calibration`.
+Everything the hub does for a project,
+e.g., its pipeline, figures, storage, and comments,
+hangs off `project.id`:
+about 17 tables point at it,
+and about 149 API routes look a project up by owner and name.
 
-## Requirements
+## Why `subproject_name`
 
-- Every hub feature works on a subproject,
-  e.g., its pipeline, figures, tables, provenance, and storage.
-  About 17 tables point at `project.id`,
-  and about 149 API routes look a project up by owner and name,
-  so a subproject has to be a `project` row.
-- A subproject's name only has to be unique within its parent.
-  Two parents of one owner can each have a `figs`,
-  and a top-level `decisions` can exist alongside calkit/calkit's
-  `decisions` subproject.
-- A subproject isn't listed among its owner's projects,
-  in top-level search results, or in the hub's stats.
-- Whoever can read a project can read its subprojects.
-  A subproject is a folder of the same repo,
-  so its parent's access already reaches its files.
-- A submodule subproject keeps its own access,
-  and linking one requires that the parent's owner can write to it.
-- The repo is the source of truth:
-  pushes add projects and change titles,
-  and the hub's rows follow.
+These were considered:
 
-## Schema
+- **The address in `name`, e.g., `calkit~decisions`.**
+  What #2247 did first.
+  The lookup by owner and name finds it without a join,
+  but the chain is stored twice,
+  in the string and in `superproject_id`,
+  with only our code keeping them agreeing,
+  and renaming a parent means renaming every descendant.
+- **The subproject's own name in `name`,
+  with `superproject_id` in the unique index.**
+  Every lookup by owner and name then has to add
+  `superproject_id IS NULL`,
+  or `calkit/decisions` quietly finds a subproject.
+- **The superproject's name in `name`, with `subproject_name` beside it.**
+  The lookup by owner and name then matches the superproject and all its
+  subprojects,
+  and the unique index has to be partial.
+- **An `is_subproject` flag in the unique index.**
+  Two projects of one owner then can't both have a `figs`.
+- **A `subproject` table holding the subproject itself.**
+  Its rows have no `project.id`,
+  so nothing above works for them.
+- **A link table.**
+  A folder has one superproject and goes with it,
+  which a many-to-many table doesn't enforce.
 
-Subprojects are `project` rows.
-`superproject_id` means containment only,
-i.e., the row is a folder of its parent's repo.
-A nested row has no `name`;
-it has a `subproject_name` instead,
-unique within its parent:
+## Addresses
 
-```sql
-ALTER TABLE project ALTER name DROP NOT NULL;
-ALTER TABLE project ADD path varchar(512);  -- NULL for the repo root
-ALTER TABLE project ADD superproject_id uuid
-  REFERENCES project (id) ON DELETE CASCADE;
-ALTER TABLE project ADD subproject_name varchar(255);
-ALTER TABLE project ADD CHECK (
-  (superproject_id IS NULL AND name IS NOT NULL AND subproject_name IS NULL)
-  OR (
-    superproject_id IS NOT NULL
-    AND name IS NULL
-    AND subproject_name IS NOT NULL
-    AND path IS NOT NULL
-  )
-);
-CREATE UNIQUE INDEX uq_project_owner_name
-  ON project (owner_account_id, lower(name));
-CREATE UNIQUE INDEX uq_project_subproject_name
-  ON project (superproject_id, lower(subproject_name));
-CREATE UNIQUE INDEX uq_project_repo_path
-  ON project (
-    regexp_replace(lower(git_repo_url), '\.git$', ''),
-    coalesce(path, '')
-  );
-```
-
-Both name indexes are plain ones,
-since NULLs never collide in a unique index:
-top-level rows have no `subproject_name`,
-and nested rows have no `name`,
-so each index only compares the rows it's for.
-They compare lowercase names,
-as the lookups do.
-All three are declared in the model's `__table_args__`,
-so an autogenerated migration doesn't drop them.
-
-A nested row's `name` is NULL so that every existing query finding a
-project by owner and name,
-e.g., the lookup behind the API routes, listings, stats, and search,
-can't match a subproject,
-with no filter to add or forget.
-Code that does mean a subproject uses `subproject_name` explicitly.
-Code that assumes `name` is set fails type checks or raises,
-rather than quietly acting on another project.
-
-Deleting a project deletes its subprojects.
-They're folders of its repo,
-so their data goes with it.
-
-### Lineage is separate
-
-`parent_project_id` is renamed to `derived_from_project_id`.
-It records the project a project was made from,
-e.g., a template, which isn't family:
-the new project doesn't stay part of the one it came from.
-It's `ON DELETE SET NULL`,
-so deleting a template leaves the projects made from it,
-which today fails on the foreign key.
-
-## Addressing
-
-A nested row has no `name`,
-so anything that refers to a project by a string,
-e.g., a page URL, an API path, a warm job, a cache key, or a log line,
-uses its address instead.
-`Project.address` walks up the parents to build it,
-and `Project.root` returns the top-level ancestor,
-for code that means the repo's project,
-e.g., storage.
-For a top-level project, the address is its name,
-so code that reads it behaves as it did before subprojects.
-The API's `ProjectPublic.name` is the address,
-so the frontend and the CLI see the same names as before.
-
-Pages nest:
-`/calkit/calkit/subprojects/decisions`,
-and `/{owner}/{parent}/subprojects/{sub}/subprojects/{subsub}` deeper
-down.
-
-The API needs a project in one path segment,
-so its routes keep the form `/projects/{owner}/{project}/...`.
-For a subproject, that segment joins the names along the chain with a
-character a name can't contain,
-e.g., `/projects/calkit/calkit~decisions/figures`.
-`find_project` splits it and walks down:
-the top-level row by `(owner, lower(name))`,
-then each child by `(superproject_id, lower(subproject_name))`.
-`get_project` uses it,
-and so do the lookups that don't check access,
-e.g., the warm job and release share links.
-The joined form is only an address;
-it's never stored.
-The alternative,
-a `/subprojects/{name}` prefix repeated per level,
-can't be matched by one route pattern at any depth,
-so it would mean rewriting URLs before routing,
-which is the joined form again,
-only hidden.
-It's `~`, which the routes and the frontend already used.
+The API's routes take a project in one path segment,
+so a subproject goes by its chain's names joined with `~`.
+A `/subprojects/{name}` prefix per level,
+as in the web app's URLs,
+can't be matched by one route pattern at any depth.
+It's not `:`,
+since the CLI already reads `someone/paper:figures/plot.png` as a file
+in a project.
 
 ## Access
 
-A nested row's access is its root's,
-found by walking up the parents.
-It has no grants of its own.
-A submodule subproject isn't in that chain,
-so reading a parent never grants reading it.
-
-## On push
-
-`sync_repo_projects` brings the rows for a repo in line with the
-`calkit.yaml` files at the pushed commit.
-Only the repo's lead project,
-the root or else the shallowest folder,
-adds rows,
-so two warms of one push can't both add one.
-
-- A folder whose `calkit.yaml` has a `name` and sets `hub` to this hub
-  becomes a neighbor,
-  unless a project lists it as a subproject.
-  A folder without `hub` is never added,
-  so a copied example or a test fixture doesn't end up on the hub.
-- A folder a project lists under `subprojects` becomes a nested row under
-  it.
-- A neighbor a project starts listing becomes nested:
-  the same row gets `superproject_id`,
-  and its `name` moves to `subproject_name`,
-  so its id and data survive.
-  Its old page URL stops working.
-- A subproject its parent stops listing becomes a neighbor if its folder
-  qualifies as one and its name is free.
-  Otherwise it stays nested and is reported,
-  rather than deleted with its comments and pipeline runs.
-- What isn't done,
-  e.g., a name already used,
-  is logged.
-  It should also be shown on the lead project's page until a push no
-  longer hits it,
-  and `calkit push` should warn before pushing when two `calkit.yaml` files
-  in the repo declare the same `name` for the same `hub`;
-  neither is built yet.
+A subproject in a folder has its root's access and no grants of its own,
+since anyone who can read the repo can read the folder.
 
 ## Submodules
 
-A submodule subproject stores no link.
-Its parent's page finds it when it's read,
-from the parent's `subprojects` list and `.gitmodules`,
-by looking up the project at the root of the submodule's repo,
-and shows it only if the parent's owner can write to that project.
-So a submodule can be a subproject of several parents,
-and the link can't go stale.
+On #2247 today,
+a listed submodule is shown only if its repo is a project of its own on
+the hub
+and the superproject's owner can write to it,
+found when the page is read and never stored.
+So a submodule whose repo isn't on the hub isn't shown.
 
-## Migration
+Agreed, not built yet:
 
-The PR's migration, which hasn't shipped, is rewritten to:
-
-1. Check for duplicates on `(owner_account_id, lower(name))` and on repo
-   and folder,
-   and raise listing their ids if there are any,
-   so nothing is applied halfway.
-   Duplicates in production are removed by hand before deploying.
-2. Add `path`, `superproject_id`, and `subproject_name`,
-   the check, and the indexes.
-3. Rename `parent_project_id` to `derived_from_project_id`,
-   with `ON DELETE SET NULL`.
-
-## Alternatives considered
-
-- **A `subproject` table holding the subproject itself.**
-  The branch had this at first (998624192).
-  A row there has no `project.id`,
-  so no table pointing at a project and no API route works for it.
-- **A link table for every subproject.**
-  Containment is a tree:
-  one parent, deleted with it, access from it.
-  A many-to-many table allows several parents and cycles for nested
-  folders,
-  and finding top-level projects becomes a `NOT EXISTS`.
-  Only submodules are many-to-many,
-  and those are resolved when read instead.
-- **The parent's name joined into `name`, e.g., `calkit~decisions`.**
-  What the branch does now.
-  It hides structure in a string:
-  nothing ties the separator to `superproject_id`,
-  so a deleted parent leaves a row that's hidden from listings but treated
-  as top-level,
-  and a neighbor linked as a subproject keeps its own name and stays
-  listed.
-- **The subproject's own name in `name`,
-  with `superproject_id` in the unique index.**
-  Every existing lookup by owner and name then has to add
-  `superproject_id IS NULL`,
-  or `calkit/decisions` quietly resolves to a subproject.
-- **The parent's name in `name`, with `subproject_name` beside it.**
-  The lookup by owner and name then matches the parent and all its
-  subprojects,
-  the unique index has to be partial,
-  and renaming a parent has to rewrite every descendant.
-- **An `is_subproject` flag in the unique index.**
-  Two parents of one owner then can't both have a `figs`.
+- A submodule whose repo isn't a project of its own on the hub is a
+  subproject row with its superproject's access,
+  except that under a public superproject,
+  a private submodule is visible only to the superproject's members,
+  as on GitHub.
+- One whose repo is a project of its own,
+  added on the hub or pushed from itself,
+  keeps its own access,
+  and its superproject links to it.
+  Its subproject row,
+  if it had one,
+  becomes that project.
+- The hub's checkout of the superproject has an empty folder for a
+  submodule,
+  so reading its files means fetching its repo at the commit the
+  superproject pins.
 
 ## Later
 
-- A canonical `repo_key` column,
+- Show what a push skipped,
+  e.g., a name already used,
+  on the lead project's page until a push no longer hits it,
+  and have `calkit push` warn when two `calkit.yaml` files in a repo
+  declare the same `name` for the same `hub`.
+  Today it's only logged.
+- Private folders,
+  e.g., for a journal review:
+  a subproject row with grants of its own.
+  Git shows every folder to anyone who can read the repo,
+  so its files would have to be in private DVC storage or a private
+  submodule.
+- A normalized `repo_key` column,
   e.g., `github.com/o/r`,
-  so the repo and folder index normalizes URLs the way the app does,
-  including `www.`, `http`, and trailing slashes,
-  not only case and `.git`.
+  so `uq_project_repo_path` is a plain index
+  and catches `www.`, `http`, and trailing slashes too.
 - A `root_id` column,
-  if walking up the parents gets slow for access checks and search.
+  if walking up to the root gets slow.
 - Moves:
   matching a folder that disappeared to a new one by declared name,
-  and updating `path` in place,
   rather than leaving a row for a missing folder.
 - A `project_id` on `MachineWorkspace`,
-  which refers to projects by owner and name strings,
+  which refers to projects by owner and name,
   so a move or rename doesn't orphan a workspace.
 - A foreign key on `(superproject_id, owner_account_id, repo)`,
-  so the database enforces that a subproject has its parent's owner and
-  repo.
+  so the database enforces that a subproject has its superproject's owner
+  and repo.
 - Redirects from a neighbor's old URL once it becomes a subproject.
 
 ## Open questions
 
-- Whether `~` stays the character that joins names in an API address,
-  rather than `:` or another one names can't contain.
-- Whether a subproject its parent stops listing,
-  and which doesn't qualify as a neighbor,
-  should be deleted rather than kept under its parent and reported.
-- Whether a subproject can ever have grants of its own,
-  e.g., inviting someone to just `decisions`.
-  Not for now:
-  the repo has no access boundary at a folder.
-- `derived_from_project_id`, or `template_project_id` if it should only
-  ever mean templates.
+- Whether a subproject its superproject stops listing,
+  and which can't become a neighbor,
+  should be deleted rather than kept nested.
+- `derived_from_project_id`,
+  or `template_project_id` if it should only ever mean templates.

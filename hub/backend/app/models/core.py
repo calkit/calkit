@@ -926,8 +926,6 @@ class Project(ProjectBase, table=True):
     invitations: list["ProjectInvitation"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    # TODO: Figure out how to do self-referential relationships with parent
-    # and children projects
     questions: list["Question"] = Relationship(
         back_populates="project", cascade_delete=True
     )

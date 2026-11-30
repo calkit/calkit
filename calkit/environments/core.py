@@ -2436,13 +2436,13 @@ def runs_elsewhere(env: dict) -> bool:
 
 # The app each kind of environment is built and run with, which a stage
 # using one needs whether or not the project says so. Docker and MATLAB
-# aren't here, since Docker offers itself when it's needed.
+# aren't here, since Docker offers itself when it's needed, nor is renv, whose
+# app depends on the R version.
 KIND_APPS = {
     "conda": "conda",
     "julia": "julia",
     "nix": "nix",
     "pixi": "pixi",
-    "renv": "Rscript",
     "uv": "uv",
     "uv-venv": "uv",
 }
@@ -2464,7 +2464,12 @@ def get_implied_requirements(
     """
     from calkit.core import _normalize_requirement
     from calkit.environments.inline import get_stage_script_path
+    from calkit.environments.renv import get_required_app
     from calkit.install import NAME_ALIASES, PROVIDES
+
+    def get_app(env: dict) -> str | None:
+        kind = str(env.get("kind"))
+        return get_required_app(env) if kind == "renv" else KIND_APPS.get(kind)
 
     elsewhere = any(runs_elsewhere(env) for _, env in used)
     if elsewhere and stage.get("kind") in STAGE_KINDS_SENT_TO_OUTER_ENV:
@@ -2494,8 +2499,7 @@ def get_implied_requirements(
     return {
         env_name: app
         for env_name, env in built
-        if (app := KIND_APPS.get(str(env.get("kind"))))
-        and app not in declared_names
+        if (app := get_app(env)) and app not in declared_names
     }
 
 

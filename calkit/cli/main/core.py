@@ -6256,6 +6256,10 @@ def run_in_env(
             raise_error(str(e))
     elif env["kind"] == "renv":
         from calkit.cli.check import check_renv
+        from calkit.environments.renv import (
+            find_rscript,
+            get_wanted_r_version,
+        )
 
         env_path = env.get("path")
         if env_path is None:
@@ -6263,7 +6267,9 @@ def run_in_env(
         assert isinstance(env_path, str)
         if not no_check:
             with checking():
-                check_renv(env_path=env_path, verbose=verbose)
+                check_renv(
+                    env_path=env_path, verbose=verbose, r_version=env.get("r")
+                )
                 save_env_check_cache()
         # For renv, we need to run from the renv project directory so renv
         # properly initializes the library, but the script needs to run
@@ -6277,6 +6283,15 @@ def run_in_env(
         abs_wdir = os.path.abspath(wdir) if wdir else os.getcwd()
         env_vars = run_env_vars or os.environ.copy()
         env_vars["RENV_PROJECT"] = env_dir
+        # Run with the R the environment needs, including what it runs
+        rscript = find_rscript(env_dir, env.get("r"))
+        if rscript is None:
+            wanted = get_wanted_r_version(env_dir, env.get("r"))
+            raise_error(f"R {wanted or ''}".strip() + " not installed")
+        if rscript != shutil.which("Rscript"):
+            env_vars["PATH"] = os.pathsep.join(
+                [os.path.dirname(rscript), env_vars.get("PATH", "")]
+            )
         # Check if the first argument is an R script, rather than an option,
         # e.g., -e
         if (
@@ -6301,6 +6316,9 @@ def run_in_env(
                 f'setwd("{escaped_wdir}"); source("{escaped_script}")'
             )
             cmd = ["Rscript", "-e", wrapper_cmd] + cmd[2:]
+        # Windows looks programs up on this process's PATH, not the one given
+        if cmd and cmd[0] == "Rscript":
+            cmd[0] = rscript
         if verbose:
             typer.echo(f"Setting RENV_PROJECT={env_dir}")
         try:

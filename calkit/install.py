@@ -175,6 +175,20 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
             "path_add": "~/.local/bin",
         },
     },
+    # Installs the R version an environment needs, as juliaup does Julia's
+    "rig": {
+        "unix": {
+            "script": "curl -LsSf https://r-lib.github.io/rig/install.sh | sh",
+            "path_add": "~/.local/bin",
+        },
+        "windows": {
+            "script": (
+                "powershell -ExecutionPolicy ByPass -c "
+                '"irm https://r-lib.github.io/rig/install.ps1 | iex"'
+            ),
+            "path_add": "~\\.local\\bin",
+        },
+    },
     "rustup": _RUSTUP_INSTALLER,
     "juliaup": _JULIAUP_INSTALLER,
     # Determinate Systems' Nix installer ships flakes on by default and
@@ -452,6 +466,10 @@ NAME_ALIASES = {"nodejs": "node", "vscode": "code"}
 # Apps whose presence means another is present too, e.g., R ships Rscript,
 # so declaring the first covers an implied requirement on the second
 PROVIDES = {"R": ["Rscript"], "juliaup": ["julia"]}
+
+
+# What apps are for, shown when offering ones a project doesn't name
+PURPOSES = {"rig": "Installs the version of R a project needs"}
 
 
 # Apps that are known to be unsupported on a given platform, mapped to the
@@ -945,6 +963,8 @@ def prompt_and_install(
                 "Otherwise, Docker Engine can be installed in WSL, "
                 "which needs systemd enabled."
             )
+    if app in PURPOSES:
+        print(f"  {PURPOSES[app]}")
     # Shown before the question rather than after a refusal: agreeing to a
     # command you haven't been shown isn't agreeing to much, and this is
     # often the first thing Calkit asks anyone

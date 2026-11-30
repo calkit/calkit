@@ -163,6 +163,7 @@ runs:
         needs_pixi=false
         needs_julia=false
         needs_r=false
+        needs_rig=false
         needs_matlab=false
         needs_docker=false
         docker_cli_missing=false
@@ -203,6 +204,11 @@ runs:
           if [ "$r_missing" = true ]; then
             needs_r=true
           fi
+          # Calkit installs the version of R each environment was locked with
+          # through rig, as it does Julia's through juliaup
+          if ! command -v rig >/dev/null 2>&1; then
+            needs_rig=true
+          fi
         fi
         if has_kind "matlab"; then
           if [ "$matlab_missing" = true ]; then
@@ -241,6 +247,7 @@ runs:
         echo "needs_pixi=${needs_pixi}" >> "$GITHUB_OUTPUT"
         echo "needs_julia=${needs_julia}" >> "$GITHUB_OUTPUT"
         echo "needs_r=${needs_r}" >> "$GITHUB_OUTPUT"
+        echo "needs_rig=${needs_rig}" >> "$GITHUB_OUTPUT"
         echo "needs_matlab=${needs_matlab}" >> "$GITHUB_OUTPUT"
         echo "needs_docker=${needs_docker}" >> "$GITHUB_OUTPUT"
         echo "docker_cli_missing=${docker_cli_missing}" >> "$GITHUB_OUTPUT"
@@ -282,6 +289,18 @@ runs:
     - name: Setup R
       if: ${{ steps.detect.outputs.needs_r == 'true' }}
       uses: r-lib/actions/setup-r@v2
+
+    - name: Setup rig
+      if: ${{ steps.detect.outputs.needs_rig == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" = Windows ]; then
+          choco install rig -y
+        else
+          curl -LsSf https://r-lib.github.io/rig/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        fi
 
     - name: Setup MATLAB
       if: ${{ steps.detect.outputs.needs_matlab == 'true' }}

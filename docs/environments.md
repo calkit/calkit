@@ -1500,6 +1500,16 @@ Title: Auto-generated R environment
 Imports: tidyverse
 ```
 
+<!-- TODO: needs human review -->
+
+Calkit runs the environment with the version of R it was locked with,
+so it's the same on every machine.
+If that version, i.e., its minor version, isn't installed,
+Calkit offers to install it in your own folder,
+leaving any R you already have alone.
+To use another version, set `r`, e.g., `r: "4.5"`,
+and the lock file is updated to match.
+
 ## System environments
 
 A `system` environment runs things on the machine as it is, with nothing
@@ -1689,6 +1699,7 @@ Model class: `REnvironment`
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
 | with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
 | path        | str                      | yes      | Path to the project's DESCRIPTION file. The renv lock file is created next to it.                                                                                                       |
+| r           | str                      | no       | R version to use, e.g., '4.5'. Defaults to the one in the renv lock file.                                                                                                               |
 | prefix      | str                      | no       | Path at which to create the environment.                                                                                                                                                |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
 

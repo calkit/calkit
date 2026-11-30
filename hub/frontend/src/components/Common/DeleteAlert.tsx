@@ -200,6 +200,7 @@ const Delete = ({
               Are you sure? You will not be able to undo this action.
               {type === "Project" && (
                 <>
+                  <Text mt={2}>Its subprojects are deleted too.</Text>
                   <Checkbox
                     mt={4}
                     isChecked={deleteHubStorage}
@@ -213,9 +214,14 @@ const Delete = ({
                       {connectedStorage.map((r, i) => (
                         <React.Fragment key={r.id}>
                           {i > 0 && ", "}
-                          <Link href={getStorageUrl(r)} isExternal>
-                            {getStorageServiceName(r.kind)} {getStorageLabel(r)}
-                          </Link>
+                          {getStorageUrl(r) ? (
+                            <Link href={getStorageUrl(r)} isExternal>
+                              {getStorageServiceName(r.kind)}{" "}
+                              {getStorageLabel(r)}
+                            </Link>
+                          ) : (
+                            `${getStorageServiceName(r.kind)} ${getStorageLabel(r)}`
+                          )}
                         </React.Fragment>
                       ))}
                     </Text>

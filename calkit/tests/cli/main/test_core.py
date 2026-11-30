@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from pprint import pprint
+from typing import Any
 from unittest.mock import Mock, patch
 
 import click
@@ -321,7 +322,11 @@ def test_run_in_env(tmp_dir):
     assert "my-new-dir" in out.split("\n")
 
 
-def test_run_in_venv(tmp_dir):
+def test_run_in_venv(tmp_dir, monkeypatch):
+    # In a folder with a space, e.g., "My Drive", so absolute prefixes are
+    # quoted
+    os.makedirs("my project")
+    monkeypatch.chdir("my project")
     subprocess.check_call("calkit init", shell=True)
     # Test uv venv
     subprocess.check_call(
@@ -420,6 +425,49 @@ def test_run_in_venv(tmp_dir):
         .strip()
     )
     assert out == "2.0.0"
+    # From a folder inside the project, or given one with --wdir, each runs
+    # there in the project's environment
+    os.makedirs("sub")
+    for env_name, module in [
+        ("uv1", "polars"),
+        ("venv1", "polars"),
+        ("my-pixi", "pandas"),
+    ]:
+        for cwd, args in [("sub", []), (".", ["--wdir", "sub"])]:
+            out = (
+                subprocess.check_output(
+                    ["calkit", "xenv", "-n", env_name, *args, "--"]
+                    + [
+                        "python",
+                        "-c",
+                        f"import os, {module}; print(os.getcwd())",
+                    ],
+                    cwd=cwd,
+                )
+                .decode()
+                .strip()
+                .split("\n")[-1]
+            )
+            assert os.path.samefile(out, "sub"), (env_name, cwd)
+    # So a stage with a wdir runs in its environment
+    with open("sub/s.py", "w") as f:
+        f.write("import polars\nopen('out.txt', 'w').write('ran')\n")
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "s": {
+                "kind": "python-script",
+                "wdir": "sub",
+                "script_path": "s.py",
+                "environment": "venv1",
+                "outputs": [{"path": "out.txt", "storage": "git"}],
+            }
+        }
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "run"])
+    with open("sub/out.txt") as f:
+        assert f.read() == "ran"
 
 
 @pytest.mark.skipif(
@@ -4101,7 +4149,7 @@ def test_push_only_reports_to_a_connected_hub(monkeypatch, tmp_dir):
     monkeypatch.setattr(
         calkit.hub, "post", lambda path, **kw: posted.append(path)
     )
-    monkeypatch.setattr(calkit, "detect_project_name", lambda: "o/p")
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
     monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
 
     # A project that names no hub and stores nothing on one is not connected,
@@ -4148,7 +4196,7 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
     monkeypatch.setattr(
         calkit.hub, "post", lambda path, **kw: sent.append(kw["json"])
     )
-    monkeypatch.setattr(calkit, "detect_project_name", lambda: "o/p")
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
     monkeypatch.setattr(
         calkit, "load_calkit_info", lambda: {"hub": "https://calkit.io"}
     )
@@ -4160,6 +4208,151 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
     assert sent[-1]["targets"] == ["dvc"]
     cli_core._tell_hub_we_pushed(["dvc", "docker", "git"], [])
     assert sent[-1]["targets"] == ["dvc", "docker", "git"]
+
+
+def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
+    import requests
+    import typer
+
+    import calkit.cli.main.core as cli_core
+    import calkit.cli.update
+    import calkit.core
+
+    def http_error(status_code: int) -> requests.HTTPError:
+        response = requests.Response()
+        response.status_code = status_code
+        return requests.HTTPError(response=response)
+
+    lookups: list[Exception | dict | None] = []
+    connected: list[str] = []
+    answers: list[str] = []
+    logins: list[bool] = []
+
+    def get(path, **kw):
+        result = lookups.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result or {}
+
+    def fail_to_connect(hub):
+        raise typer.Exit(1)
+
+    def connect(hub):
+        connected.append(hub)
+
+    monkeypatch.setattr(calkit.hub, "get", get)
+    monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "http://hub")
+    monkeypatch.setattr(
+        calkit.hub, "is_interactive_login_allowed", lambda: True
+    )
+    monkeypatch.setattr(
+        calkit.hub, "run_device_flow", lambda: logins.append(True)
+    )
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
+    monkeypatch.setattr(
+        calkit.cli.update, "update_hub", lambda hub: connected.append(hub)
+    )
+    monkeypatch.setattr(typer, "prompt", lambda *a, **kw: answers.pop(0))
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
+    monkeypatch.setattr(
+        calkit.dvc,
+        "detect_calkit_remote_type",
+        lambda name, url: "ck" if url.startswith("ck://") else None,
+    )
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    # Naming no hub asks nothing of any hub
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: {})
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == []
+    # A subproject goes on the hub with its superproject, so nothing's
+    # created for it
+    repo_info = {"hub": "hub", "git_repo_url": "https://github.com/o/p"}
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: repo_info)
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p~sub")
+    lookups[:] = [{"data": []}]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == [] and lookups == []
+    # Unless the hub has it as a project of its own, which is then looked
+    # up like any other
+    lookups[:] = [
+        {"data": [{"owner_account_name": "o", "name": "sub", "path": None}]},
+        {"git_repo_url": "https://github.com/o/p"},
+    ]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == [] and lookups == []
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
+    # Already on the hub it names, there's nothing to do
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: {"hub": "hub"})
+    lookups[:] = [None]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == []
+    # Never on it, it's created without asking, even with no terminal
+    lookups[:] = [http_error(404)]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == ["hub"]
+    # Gone from the hub whose storage it uses, it was likely deleted, so
+    # it's only recreated when someone says to
+    connected.clear()
+    monkeypatch.setattr(
+        calkit.dvc, "get_remotes", lambda: {"calkit": "ck://o/p"}
+    )
+    lookups[:] = [http_error(404)]
+    assert not cli_core._ensure_on_declared_hub()
+    assert connected == []
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    lookups[:] = [http_error(404)]
+    answers[:] = ["n"]
+    assert not cli_core._ensure_on_declared_hub()
+    assert connected == []
+    lookups[:] = [http_error(404)]
+    answers[:] = ["y"]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == ["hub"]
+    # Logged out, logging in is offered, then the lookup tried again
+    connected.clear()
+    lookups[:] = [ValueError("No token found"), None]
+    answers[:] = [""]
+    assert cli_core._ensure_on_declared_hub()
+    assert logins == [True]
+    assert connected == []
+    # Without a terminal, it says how to log in instead
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    lookups[:] = [http_error(401)]
+    assert not cli_core._ensure_on_declared_hub()
+    assert logins == [True]
+    # A hub that can't be reached isn't taken to be missing the project
+    lookups[:] = [http_error(500)]
+    assert not cli_core._ensure_on_declared_hub()
+    assert connected == []
+    # The same repo, however its URL is written, is this project
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: repo_info)
+    for url in [
+        "ssh://git@github.com/O/P.git",
+        "https://token:x@github.com/o/p/",
+    ]:
+        lookups[:] = [{"git_repo_url": url}]
+        assert cli_core._ensure_on_declared_hub()
+    # The same name on another repo is another project, e.g., the one this
+    # was forked from, and stops the push
+    lookups[:] = [{"git_repo_url": "https://github.com/o/other"}]
+    with pytest.raises(typer.Exit):
+        cli_core._ensure_on_declared_hub()
+    # As does failing to create it, e.g., since the name is taken
+    monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
+    lookups[:] = [http_error(404)]
+    with pytest.raises(typer.Exit):
+        cli_core._ensure_on_declared_hub()
+    # A remote for a project whose name only starts the same isn't this
+    # one's storage, so it was never on the hub, and is created
+    monkeypatch.setattr(calkit.cli.update, "update_hub", connect)
+    monkeypatch.setattr(
+        calkit.dvc, "get_remotes", lambda: {"calkit": "ck://o/p-figs"}
+    )
+    lookups[:] = [http_error(404)]
+    connected.clear()
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == ["hub"]
 
 
 def test_save_offers_hub_before_committing(
@@ -4619,7 +4812,7 @@ def test_push_and_pull_data_in_folder_with_ignored_contents(
     assert any(p.is_file() for p in dvc_remote.rglob("*"))
     # It comes back on a pull
     os.remove("data/raw.bin")
-    calkit.overleaf.rmtree(".dvc/cache")
+    calkit.git.rmtree(".dvc/cache")
     subprocess.check_call(["calkit", "pull", "--no-git", "--no-check-auth"])
     with open("data/raw.bin") as f:
         assert f.read() == "raw data"
@@ -5147,6 +5340,148 @@ def test_run_offers_requirements_of_stages_that_would_run(
     assert "Missing env var 'CK_TEST_DOC'" in res.output
     with open("one.txt") as f:
         assert f.read().strip() == "docs"
+
+
+def test_run_offers_apps_environments_are_built_with(
+    tmp_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    import calkit.conda
+    import calkit.core
+    import calkit.install
+
+    subprocess.check_call(["calkit", "init"])
+    with open("requirements.txt", "w") as f:
+        f.write("")
+    ck_info: dict = {
+        "environments": {
+            "py": {"kind": "uv-venv", "path": "requirements.txt"},
+        },
+        "pipeline": {
+            "stages": {
+                "a": {
+                    "kind": "shell-command",
+                    "command": "echo a > a.txt",
+                    "environment": "py",
+                    "outputs": [{"path": "a.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # uv is missing until it's installed
+    installed: list[str] = []
+    check_dep_exists = calkit.core.check_dep_exists
+
+    def fake_check_dep_exists(name: str, *args: Any, **kwargs: Any) -> bool:
+        if name == "uv":
+            return "uv" in installed
+        return check_dep_exists(name, *args, **kwargs)
+
+    def fake_install(app: str, **kwargs: Any) -> bool:
+        installed.append(app)
+        return True
+
+    monkeypatch.setattr(calkit.core, "check_dep_exists", fake_check_dep_exists)
+    monkeypatch.setattr(calkit.install, "install", fake_install)
+    runner = CliRunner()
+    # Without a terminal nothing is asked, and the run fails, saying how to
+    # install it
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    res = runner.invoke(calkit_app, ["run"])
+    assert res.exit_code != 0
+    assert "App 'uv' is not installed" in res.output
+    assert "An installer is available" in res.output
+    assert (
+        "Stage 'a' is out of date and couldn't run: environment 'py' is "
+        "built with uv, which isn't installed"
+    ) in res.output
+    assert "Run this to install" not in res.output
+    # On a terminal it's offered, and declining still fails
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    res = runner.invoke(calkit_app, ["run"], input="n\n")
+    assert res.exit_code != 0
+    assert "Stage 'a' is out of date, but this machine" in res.output
+    assert res.output.count("Run this to install 'uv'?") == 1
+    assert "Stage 'a' can't run:" not in res.output
+    assert not installed
+    # Accepting installs it, and the stage runs
+    res = runner.invoke(calkit_app, ["run"], input="\n")
+    assert res.exit_code == 0, res.output
+    assert installed == ["uv"]
+    with open("a.txt") as f:
+        assert f.read().strip() == "a"
+    # One the project says needs it is still an expected skip, though
+    # another, which is up to date, needs it for its environment
+    installed.clear()
+    ck_info["pipeline"]["stages"]["x"] = {
+        "kind": "shell-command",
+        "command": "echo x > x.txt",
+        "environment": "_system",
+        "requirements": ["uv"],
+        "outputs": [{"path": "x.txt", "storage": "git"}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    res = runner.invoke(calkit_app, ["run"])
+    assert res.exit_code == 0, res.output
+    assert "couldn't run" not in res.output
+    assert not os.path.exists("x.txt")
+    # Declaring Mamba doesn't cover Conda, which the environment check
+    # needs, so a machine with Mamba but no Conda is offered Conda
+    bin_path = tmp_path / "bin"
+    bin_path.mkdir()
+    if platform.system() == "Windows":
+        (bin_path / "mamba.bat").write_text("@exit /b 1\n")
+    else:
+        (bin_path / "mamba").write_text("#!/bin/sh\nexit 1\n")
+        (bin_path / "mamba").chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(calkit.conda, "find_conda_exe", lambda: None)
+
+    def fake_check_conda_exists(name: str, *args: Any, **kwargs: Any) -> bool:
+        if name == "conda":
+            return "conda" in installed
+        return fake_check_dep_exists(name, *args, **kwargs)
+
+    monkeypatch.setattr(
+        calkit.core, "check_dep_exists", fake_check_conda_exists
+    )
+    with open("environment.yml", "w") as f:
+        f.write("name: ck-test-mamba\ndependencies: [python]\n")
+    ck_info = {
+        "requirements": ["mamba"],
+        "environments": {
+            "cpy": {"kind": "conda", "path": "environment.yml"},
+        },
+        "pipeline": {
+            "stages": {
+                "m": {
+                    "kind": "shell-command",
+                    "command": "echo m > m.txt",
+                    "environment": "cpy",
+                    "outputs": [{"path": "m.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = runner.invoke(calkit_app, ["run"])
+    assert res.exit_code != 0
+    assert "App 'conda' is not installed" in res.output
+    assert "built with conda, which isn't installed" in res.output
+    assert "Cannot find Conda executable" not in res.output
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    res = runner.invoke(calkit_app, ["run"], input="n\n")
+    assert res.exit_code != 0
+    assert res.output.count("Run this to install 'conda'?") == 1
+    assert "Run this to install 'mamba'?" not in res.output
+    assert "Cannot find Conda executable" not in res.output
+    assert not installed
 
 
 def test_run_reruns_when_an_env_var_input_changes(tmp_dir):

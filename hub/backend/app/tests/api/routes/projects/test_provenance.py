@@ -102,6 +102,11 @@ def test_get_project_provenance(client: TestClient) -> None:
         ],
         "pipeline": {
             "stages": {
+                "notes": {
+                    "kind": "markdown",
+                    "target_path": "paper/notes.md",
+                    "pdf": {"environment": "py"},
+                },
                 "analyze": {
                     "kind": "python-script",
                     "script_path": "scripts/analyze.py",
@@ -162,11 +167,18 @@ def test_get_project_provenance(client: TestClient) -> None:
     pipeline = PipelineAtRef(
         dvc_yaml={
             "stages": {
+                # What a Markdown stage generates for its PDF
+                "notes/pdf": {
+                    "cmd": "calkit latex from-markdown paper/notes.md",
+                    "deps": ["paper/notes.md"],
+                    "outs": ["paper/notes.pdf"],
+                },
                 # Reads a folder, relative to its wdir
                 "summarize": {
                     "cmd": "python summarize.py",
                     "wdir": "figs",
                     "deps": ["summarize.py", "../data/downloaded"],
+                    "outs": ["summary.png", "../tables/counts.csv"],
                 },
                 # Iterated, so what it reads is only concrete in dvc.lock
                 "sweep": {
@@ -375,3 +387,35 @@ def test_get_project_provenance(client: TestClient) -> None:
         "summarize"
     ]
     assert get("path=results/metrics.json")["input_to_stages"] == []
+    # What's made from it, with what each is, so data leads to its figures
+    assert get("path=data/downloaded/a.csv")["used_in"] == [
+        {
+            "path": "figs/summary.png",
+            "stage": "summarize",
+            "kind": "figure",
+            "title": "Summary",
+        },
+        {
+            "path": "tables/counts.csv",
+            "stage": "summarize",
+            "kind": "table",
+            "title": "Counts",
+        },
+    ]
+    # A document a stage builds from it, e.g., a PDF from Markdown, is one
+    assert get("path=paper/notes.md")["used_in"] == [
+        {
+            "path": "paper/notes.pdf",
+            "stage": "notes/pdf",
+            "kind": "document",
+            "title": None,
+        }
+    ]
+    assert get("path=data/raw.csv")["used_in"] == [
+        {
+            "path": "results/metrics.json",
+            "stage": "analyze",
+            "kind": None,
+            "title": None,
+        }
+    ]

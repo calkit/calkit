@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import stat
+import sys
 import warnings
 from os import PathLike
 from pathlib import Path
+from typing import Any, Callable
 
 import git
 from git.exc import InvalidGitRepositoryError
@@ -18,6 +22,21 @@ __all__ = ["InvalidGitRepositoryError", "get_repo"]
 CALKIT_ATTRIBUTES_COMMENT = (
     "# Added by Calkit: pipeline outputs must be committed unfiltered"
 )
+
+
+def rmtree(path: str) -> None:
+    """Remove a directory, including Git's and DVC's read-only files, which
+    Windows won't delete otherwise.
+    """
+
+    def make_writable(func: Callable, p: str, _: Any) -> None:
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=make_writable)
+    else:
+        shutil.rmtree(path, onerror=make_writable)
 
 
 def get_repo(path: str | None = None) -> git.Repo:
@@ -960,3 +979,49 @@ def resolve_ref(repo: git.Repo, ref: str) -> str | None:
         warnings.warn(f"Failed to fetch history: {e}")
         return None
     return parse()
+
+
+# A remote written scp-style, e.g., git@github.com:owner/repo.git
+_SCP_REMOTE_RE = re.compile(
+    r"^(?:[\w.-]+@)?(?P<host>[\w.-]+):(?!//)(?P<path>.+)$"
+)
+
+
+def get_web_file_url(
+    remote_url: str, commit_sha: str, path: str
+) -> str | None:
+    """A link to a file at a commit on the host a Git remote is on, for
+    GitHub and GitLab, which lay their links out differently, or None for
+    any other, e.g., a folder on this machine.
+
+    The host is the remote's own, so a self-hosted GitLab works too, and
+    credentials in the URL are dropped. ``path`` is relative to the repo.
+    """
+    from urllib.parse import quote, urlsplit
+
+    remote_url = remote_url.strip()
+    m = _SCP_REMOTE_RE.match(remote_url)
+    # Over HTTPS, unless the remote is plain HTTP, e.g., a host on a
+    # private network
+    scheme = "https"
+    if m is not None and "/" not in m.group("host"):
+        host, repo_path = m.group("host"), m.group("path")
+    else:
+        parts = urlsplit(remote_url)
+        if parts.scheme not in ("https", "http", "ssh", "git"):
+            return None
+        host, repo_path = parts.hostname or "", parts.path
+        if parts.scheme == "http":
+            scheme = "http"
+        # A web server's port, but not SSH's
+        if parts.scheme in ("https", "http") and host and parts.port:
+            host += f":{parts.port}"
+    repo_path = repo_path.strip("/").removesuffix(".git")
+    if not host or not repo_path or not commit_sha:
+        return None
+    file_path = quote(Path(path).as_posix().lstrip("/"))
+    if "github" in host.lower():
+        return f"{scheme}://{host}/{repo_path}/blob/{commit_sha}/{file_path}"
+    if "gitlab" in host.lower():
+        return f"{scheme}://{host}/{repo_path}/-/blob/{commit_sha}/{file_path}"
+    return None

@@ -408,7 +408,7 @@ def import_publication(
     overleaf_project_dir = calkit.overleaf.get_project_dir(overleaf_project_id)
     if os.path.isdir(overleaf_project_dir):
         warn("This Overleaf project has already been cloned; removing")
-        calkit.overleaf.rmtree(overleaf_project_dir)
+        calkit.git.rmtree(overleaf_project_dir)
     # Clone the Overleaf project
     typer.echo("Cloning Overleaf project")
     # Closed so Git's helper processes don't keep the folder open on Windows

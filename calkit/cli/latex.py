@@ -284,21 +284,7 @@ def from_markdown(
     import calkit.markdown
 
     def question_url(value: calkit.markdown.MarkdownValue) -> str | None:
-        # The question whose evidence cites this value, or failing that,
-        # the first to cite its file
-        if project_url is None:
-            return None
-        first = None
-        for n, q in enumerate(ck_info.get("questions") or [], start=1):
-            evidence = q.get("evidence") if isinstance(q, dict) else None
-            for ev in evidence or []:
-                if not isinstance(ev, dict) or ev.get("path") != value.path:
-                    continue
-                keys = [ev.get("key"), *(ev.get("values") or {}).values()]
-                if value.key in keys:
-                    return f"{project_url}/questions/{n}"
-                first = first or n
-        return f"{project_url}/questions/{first}" if first else None
+        return calkit.markdown.get_question_url(value, ck_info, project_url)
 
     def to_latex(tex_path: str) -> None:
         # Images are pointed at from where the LaTeX is, by a filter that
@@ -358,12 +344,7 @@ def from_markdown(
     md_dir = os.path.dirname(md_path) or "."
     ck_info = calkit.load_calkit_info()
     results = calkit.markdown.results_by_name(ck_info)
-    project_url = None
-    if ck_info.get("owner") and ck_info.get("name"):
-        hub = str(ck_info.get("hub") or "calkit.io").rstrip("/")
-        if "://" not in hub:
-            hub = "https://" + hub
-        project_url = f"{hub}/{ck_info['owner']}/{ck_info['name']}"
+    project_url = calkit.markdown.get_project_url(ck_info)
     # A local version's commit is the project's own, which isn't Calkit's,
     # and a development build's count of commits since the last release
     # changes with every commit, which would change the PDF on every rebuild
@@ -753,11 +734,11 @@ def build(
         bool,
         typer.Option(
             "--as-stage",
+            hidden=True,
             help=(
-                "Build as the pipeline's latex stage for the document does "
-                "(its environment, options, and working directory), or in "
-                "the project's only TeX Live environment if no stage builds "
-                "it. Other options are added to the stage's."
+                "Build in the project's only TeX Live environment if no "
+                "stage builds the document, for editors building every "
+                "document with one command."
             ),
         ),
     ] = False,
@@ -832,9 +813,11 @@ def build(
 ):
     """Build a PDF of a LaTeX document with latexmk.
 
-    If a Calkit environment is not specified, latexmk will be run in the
-    system environment if available. If not available, a TeX Live Docker
-    container will be used.
+    A document a pipeline stage builds is built as that stage does, i.e.,
+    in its environment, with its options, and from its working directory,
+    unless an environment, latexmkrc, or output or aux directory is given.
+    Otherwise, if no environment is given, latexmk runs with TeX installed
+    on this machine if available, or else in a TeX Live Docker container.
     """
     import time
 
@@ -860,50 +843,28 @@ def build(
             n += 1
         return "/".join([".."] * (len(s) - n) + list(target.parts[n:])) or "."
 
-    # An editor builds every document with the same command, so each one
-    # finds its stage here and builds with the stage's own arguments
-    if as_stage:
+    # A document a pipeline stage builds builds as that stage does, unless
+    # an option the stage sets is given
+    stage_options = [environment, latexmk_rc_path, output_dir, aux_dir]
+    if as_stage and any(v is not None for v in stage_options):
+        raise_error(
+            "--as-stage takes the environment and directories from the stage"
+        )
+    if all(v is None for v in stage_options):
         from typing import cast
 
         import click
 
-        from calkit.environments import texlive as env_texlive
         from calkit.models.pipeline import LatexStage
+        from calkit.pipeline import find_document_stages
 
-        if any(
-            v is not None
-            for v in [environment, latexmk_rc_path, output_dir, aux_dir]
-        ):
-            raise_error(
-                "--as-stage takes the environment and directories from "
-                "the stage"
-            )
         doc_path = os.path.realpath(tex_file)
-        project_dir = os.path.dirname(doc_path)
-        while not os.path.isfile(os.path.join(project_dir, "calkit.yaml")):
-            parent = os.path.dirname(project_dir)
-            if parent == project_dir:
-                raise_error(f"{tex_file} isn't in a Calkit project")
-            project_dir = parent
-        ck_info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
-        matches = []
-        for name, stage in (
-            (ck_info.get("pipeline") or {}).get("stages") or {}
-        ).items():
-            if not isinstance(stage, dict) or stage.get("kind") != "latex":
-                continue
-            try:
-                s = LatexStage.model_validate(stage | {"name": name})
-            except ValueError:
-                continue
-            stage_doc_path = os.path.join(
-                project_dir, s.wdir or "", s.target_path
-            )
-            if os.path.normcase(
-                os.path.realpath(stage_doc_path)
-            ) == os.path.normcase(doc_path):
-                matches.append(s)
-        if matches:
+        found_dir, ck_info, found = find_document_stages(
+            tex_file, kinds=["latex"]
+        )
+        matches = [s for _, s in found if isinstance(s, LatexStage)]
+        if found_dir is not None and matches:
+            project_dir = found_dir
             s = matches[0]
             if len(matches) > 1:
                 others = ", ".join(f"'{m.name}'" for m in matches[1:])
@@ -922,27 +883,40 @@ def build(
                     args.append(flag)
             for arg in latexmk_args:
                 args += ["--latexmk-arg", arg]
+            wdir = os.getcwd()
             os.chdir(os.path.join(project_dir, s.wdir or ""))
-            group = cast(click.Group, typer.main.get_command(latex_app))
-            command = group.commands["build"]
-            with command.make_context("build", args + [s.target_path]) as ctx:
-                command.invoke(ctx)
+            try:
+                group = cast(click.Group, typer.main.get_command(latex_app))
+                command = group.commands["build"]
+                with command.make_context(
+                    "build", args + [s.target_path]
+                ) as ctx:
+                    command.invoke(ctx)
+            finally:
+                os.chdir(wdir)
             return
-        # Otherwise the only TeX Live environment, or switch picking one
-        # here, unless they pick different ones
-        selected = {
-            name: env_texlive.get_selected_env(name, wdir=project_dir)
-            for name, env in (ck_info.get("environments") or {}).items()
-            if isinstance(env, dict)
-        }
-        names = [name for name, env in selected.items() if env is not None]
-        picked = {env[0] for env in selected.values() if env is not None}
-        if len(picked) == 1:
-            environment = next(
-                (name for name in names if name in picked), names[0]
-            )
-        tex_file = os.path.relpath(doc_path, project_dir)
-        os.chdir(project_dir)
+        # An editor builds every document with the same command, so one no
+        # stage builds gets the only TeX Live environment, or switch picking
+        # one here, unless they pick different ones
+        if as_stage:
+            from calkit.environments import texlive as env_texlive
+
+            if found_dir is None:
+                raise_error(f"{tex_file} isn't in a Calkit project")
+            project_dir = found_dir
+            selected = {
+                name: env_texlive.get_selected_env(name, wdir=project_dir)
+                for name, env in (ck_info.get("environments") or {}).items()
+                if isinstance(env, dict)
+            }
+            names = [n for n, env in selected.items() if env is not None]
+            picked = {env[0] for env in selected.values() if env is not None}
+            if len(picked) == 1:
+                environment = next(
+                    (name for name in names if name in picked), names[0]
+                )
+            tex_file = os.path.relpath(doc_path, project_dir)
+            os.chdir(project_dir)
     # latexmk records a failed run in its file database and then refuses
     # to try again, reporting "Nothing to do" and exiting non-zero with no
     # PDF. Running it again is the first thing anyone does after a
@@ -2799,17 +2773,27 @@ def to_docx(
                 block_of[q] = blk
         return block_of, rebuilt
 
-    ck_info = calkit.load_calkit_info()
+    # The stage that builds the PDF, which for a latex stage is implied by
+    # its target rather than listed as an output
+    project_dir, ck_info, found = calkit.pipeline.find_document_stages(
+        pdf_path, kinds=["latex"]
+    )
+    stage_name: str | None = None
+    if project_dir is not None and found:
+        stage_name, latex_stage = found[0]
+        if source is None and isinstance(latex_stage, LatexStage):
+            source = os.path.relpath(
+                os.path.join(
+                    project_dir,
+                    latex_stage.wdir or "",
+                    latex_stage.target_path,
+                )
+            )
+    else:
+        project_dir = None
+        ck_info = calkit.load_calkit_info()
+        stage_name = calkit.pipeline.get_stage_for_output(pdf_path, ck_info)
     stages = ck_info.get("pipeline", {}).get("stages", {})
-    stage_name = calkit.pipeline.get_stage_for_output(pdf_path, ck_info)
-    # A latex stage's PDF is implied by its target, not listed as an output
-    if stage_name is None:
-        for name, stage in stages.items():
-            if isinstance(stage, dict) and stage.get("kind") == "latex":
-                pdf = LatexStage.model_validate(stage).pdf_path
-                if pdf == Path(pdf_path).as_posix():
-                    stage_name = name
-                    break
     if source is None and stage_name is not None:
         source = stages[stage_name].get("target_path")
     if source is None:
@@ -2820,7 +2804,9 @@ def to_docx(
     if stage_name is not None:
         typer.echo(f"Running stage {stage_name} to make sure the PDF is fresh")
         subprocess.run(
-            [sys.executable, "-m", "calkit", "run", stage_name], check=True
+            [sys.executable, "-m", "calkit", "run", stage_name],
+            check=True,
+            cwd=project_dir,
         )
     if not os.path.isfile(pdf_path):
         raise_error(f"{pdf_path} does not exist")
@@ -4750,7 +4736,7 @@ def merge_docx(
     for path, content in files.items():
         new = "\n".join(content)
         if new != Path(path).read_text(encoding="utf-8"):
-            Path(path).write_text(new, encoding="utf-8")
+            calkit.write_text(path, new)
     rev = None
     try:
         rev = calkit.git.get_repo().head.commit.hexsha
@@ -4876,7 +4862,7 @@ def edit_comment(
         edit(tc)
         tc.id = tc.id or calkit.latex.new_comment_id()
         calkit.latex.write_comment(lines, tc)
-    Path(path).write_text("\n".join(lines), encoding="utf-8")
+    calkit.write_text(path, "\n".join(lines))
     return tc
 
 

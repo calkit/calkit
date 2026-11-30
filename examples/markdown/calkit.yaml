@@ -1,5 +1,6 @@
 owner: calkit
 name: example-markdown
+hub: https://calkit.io
 title: Runnable README Calkit example
 description: >-
   A Calkit example project whose entire pipeline and environment are

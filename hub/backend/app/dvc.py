@@ -22,6 +22,7 @@ from dvc.utils import relpath
 
 import calkit.dvc
 from app.core import ryaml
+from app.models.core import SUBPROJECT_SEP
 from app.storage import ProjectStorage, get_internal_storage
 
 logging.basicConfig(level=logging.INFO)
@@ -213,8 +214,9 @@ def make_md5_fpaths(
         )
     ]
     if storage.resource is None:
+        top_name = project_name.split(SUBPROJECT_SEP, 1)[0]
         fpaths.append(
-            f"{storage.data_prefix}/{owner_name}/{project_name}/{idx}/{rest}"
+            f"{storage.data_prefix}/{owner_name}/{top_name}/{idx}/{rest}"
         )
     return fpaths
 

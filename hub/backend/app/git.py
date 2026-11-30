@@ -239,7 +239,7 @@ def shared_read_clone_dir(project: Project) -> str:
     lays out every clone.
     """
     return os.path.join(
-        shared_reader_root(), project.owner_github_name, project.name
+        shared_reader_root(), project.owner_github_name, project.address
     )
 
 
@@ -343,7 +343,7 @@ def _shared_read_token(project: Project) -> tuple[bool, str | None]:
     gh_owner, gh_repo = (
         project.github_repo.split("/", 1)
         if project.github_repo
-        else (project.owner_github_name, project.name)
+        else (project.owner_github_name, project.address)
     )
     try:
         # Read-only: this token goes into the checkout everyone reads, so it
@@ -380,7 +380,7 @@ def get_repo(
     wrong write; breaking the promise is caught by ``refuse_if_shared``.
     """
     owner_name = project.owner_github_name
-    project_name = project.name
+    project_name = project.address
     shared_token: str | None = None
     # A private repo the App isn't installed on falls back to a per-user
     # checkout, still read-only.
@@ -850,7 +850,7 @@ def push_to_shared_read_clone(
     # the first read clones, and it clones what we just pushed.
     if not os.path.isfile(updated_fpath) or not os.path.isdir(repo_dir):
         return True
-    label = f"{project.owner_github_name}/{project.name}"
+    label = f"{project.owner_github_name}/{project.address}"
     try:
         with FileLock(os.path.join(base_dir, "updating.lock"), timeout=5):
             shared = git.Repo(repo_dir)
@@ -895,7 +895,7 @@ def seed_shared_read_clone(project: Project, repo: git.Repo) -> None:
     repo_dir = os.path.join(base_dir, "repo")
     updated_fpath = os.path.join(base_dir, "updated.txt")
     staging_dir = repo_dir + ".cloning"
-    label = f"{project.owner_github_name}/{project.name}"
+    label = f"{project.owner_github_name}/{project.address}"
     git_plain_url = project.git_repo_url or ""
     if git_plain_url and not git_plain_url.endswith(".git"):
         git_plain_url += ".git"
@@ -949,7 +949,10 @@ def seed_shared_read_clone(project: Project, repo: git.Repo) -> None:
 
 
 def push_and_expire(
-    project: Project, repo: git.Repo, branch: str | None = None
+    project: Project,
+    repo: git.Repo,
+    branch: str | None = None,
+    in_folder: bool = False,
 ) -> None:
     """Push to origin, and make the next read see what was pushed.
 
@@ -958,7 +961,22 @@ def push_and_expire(
     Pushing without this leaves reads serving the project as it was for up
     to ``REMOTE_HEAD_TTL``, so a stage saved through the app reads back as
     though it was never saved.
+
+    ``in_folder`` says the caller only wrote inside the project's folder,
+    so a project in a repo subfolder can be pushed too.
     """
+    if project.path and not in_folder:
+        # Writes aren't scoped to the project's folder yet, so whatever was
+        # just committed may have landed at the repo root. Drop it.
+        try:
+            repo.git.reset(["--hard", "@{u}"])
+        except GitCommandError as e:
+            logger.warning(f"Could not reset {repo.working_dir}: {e}")
+        raise HTTPException(
+            409,
+            "Editing a project in a repo subfolder isn't supported on the hub "
+            "yet; push changes from your machine",
+        )
     name = branch or repo.active_branch.name
     repo.git.push(["origin", name])
     try:
@@ -996,6 +1014,13 @@ def commit_to_branch(
     from gitdb import IStream
 
     refuse_if_shared(repo)
+    if project.path:
+        # Paths in *files* are taken from the repo root
+        raise HTTPException(
+            409,
+            "Editing a project in a repo subfolder isn't supported on the hub "
+            "yet; push changes from your machine",
+        )
     name, email = author
     with tempfile.TemporaryDirectory() as tmp:
         env = {
@@ -1103,9 +1128,40 @@ def _configure_committer(
     repo.git.config(["user.email", email])
 
 
-def get_zip_path_map_from_repo(repo: git.Repo) -> dict:
+def get_project_dir(repo: git.Repo, path: str | None = None) -> str:
+    """Return the folder of the project at *path* in the repo's checkout.
+
+    ``path`` is the project's ``path`` field: None for a project at the root
+    of its repo, otherwise the subfolder holding its calkit.yaml.
+
+    A folder reached through a symlink, or one that ends up outside the
+    checkout, is refused with a 404: the checkout's contents come from
+    whoever pushed to the repo, and a symlink could point anywhere on the
+    server, e.g., at another project's checkout.
+    """
+    root = str(repo.working_dir)
+    if not path:
+        return root
+    project_dir = os.path.join(root, path)
+    current = root
+    for part in path.replace("\\", "/").split("/"):
+        current = os.path.join(current, part)
+        if part in ("", ".", "..") or os.path.islink(current):
+            raise HTTPException(404, "Project folder not found in its repo")
+    real_root = os.path.realpath(root)
+    real_dir = os.path.realpath(project_dir)
+    if real_dir != real_root and not real_dir.startswith(real_root + os.sep):
+        raise HTTPException(404, "Project folder not found in its repo")
+    return project_dir
+
+
+def get_zip_path_map_from_repo(
+    repo: git.Repo, path: str | None = None
+) -> dict:
     """Return the dvc-zip workspace→zip path map from .calkit/zip/paths.json."""
-    paths_json = os.path.join(repo.working_dir, ".calkit", "zip", "paths.json")
+    paths_json = os.path.join(
+        get_project_dir(repo, path), ".calkit", "zip", "paths.json"
+    )
     if not os.path.isfile(paths_json):
         return {}
     try:
@@ -1115,8 +1171,11 @@ def get_zip_path_map_from_repo(repo: git.Repo) -> dict:
         return {}
 
 
-def get_ck_info_from_repo(repo: git.Repo, read_only: bool = False) -> dict:
-    """Load calkit.yaml from the repo's working tree.
+def get_ck_info_from_repo(
+    repo: git.Repo, read_only: bool = False, path: str | None = None
+) -> dict:
+    """Load calkit.yaml from the repo's working tree, or from the project
+    folder at *path* in it.
 
     Pass ``read_only=True`` when the result is only inspected, never written
     back: it swaps ruamel's round-trip parser for the C loader, which is far
@@ -1124,7 +1183,7 @@ def get_ck_info_from_repo(repo: git.Repo, read_only: bool = False) -> dict:
     """
     try:
         ck_info = calkit.load_calkit_info(
-            wdir=repo.working_dir,
+            wdir=get_project_dir(repo, path),
             read_only=read_only,
         )
     except (YAMLError, IndexError) as e:
@@ -1165,7 +1224,9 @@ def get_ck_info(
         ref=ref,
         read_only=read_only,
     )
-    return get_ck_info_from_repo(repo=repo, read_only=read_only)
+    return get_ck_info_from_repo(
+        repo=repo, read_only=read_only, path=project.path
+    )
 
 
 def get_dvc_pipeline(
@@ -1178,18 +1239,19 @@ def get_dvc_pipeline(
     repo = get_repo(
         project=project, user=user, session=session, ttl=ttl, ref=ref
     )
-    return get_dvc_pipeline_from_repo(repo)
+    return get_dvc_pipeline_from_repo(repo, path=project.path)
 
 
 def get_dvc_pipeline_from_repo(
-    repo: git.Repo, read_only: bool = False
+    repo: git.Repo, read_only: bool = False, path: str | None = None
 ) -> dict:
-    """Load dvc.yaml from the repo's working tree.
+    """Load dvc.yaml from the repo's working tree, or from the project
+    folder at *path* in it.
 
     ``read_only`` swaps ruamel's round-trip parser for the C loader; on a
     large dvc.yaml that is the difference between ~300ms and a few.
     """
-    fpath = os.path.join(repo.working_dir, "dvc.yaml")
+    fpath = os.path.join(get_project_dir(repo, path), "dvc.yaml")
     if not os.path.isfile(fpath):
         return {}
     with open(fpath) as f:
@@ -1289,7 +1351,7 @@ def get_overleaf_repo(
         _configure_committer(repo, user, session=session)
         return repo
 
-    owner_name, project_name = project.owner_github_name, project.name
+    owner_name, project_name = project.owner_github_name, project.address
     base_dir = (
         f"{settings.CLONE_ROOT}/{user.github_username}/{owner_name}/"
         f"{project_name}/overleaf/{overleaf_project_id}"
@@ -2359,10 +2421,24 @@ class GitTree(RepoTree):
     work around these calls still get to run that part concurrently.
     """
 
-    def __init__(self, repo: git.Repo, ref: str) -> None:
+    def __init__(
+        self, repo: git.Repo, ref: str, path: str | None = None
+    ) -> None:
         self._lock = odb_lock(repo)
         with self._lock:
-            self._git_tree = _resolve_commit(repo, ref).tree
+            tree = _resolve_commit(repo, ref).tree
+            if path:
+                try:
+                    tree = tree[path]
+                except KeyError:
+                    raise HTTPException(
+                        404, f"Project folder '{path}' not found at {ref}"
+                    )
+                if not isinstance(tree, git.Tree):
+                    raise HTTPException(
+                        400, f"Project path '{path}' isn't a folder"
+                    )
+            self._git_tree = tree
 
     def _get(self, path: str) -> git.Blob | git.Tree:
         # Caller must hold self._lock: resolving a path walks intermediate
@@ -2537,15 +2613,40 @@ def resolve_commit_sha(repo: git.Repo, ref: str | None) -> str | None:
         return None
 
 
-def get_repo_tree_for_ref(repo: git.Repo, ref: str | None) -> RepoTree:
-    """Return a ``RepoTree`` for *ref*.
+def iter_blobs(
+    repo: git.Repo, ref: str | None, path: str | None = None
+) -> Iterator[tuple[str, git.Blob]]:
+    """Yield each file at *ref* in the folder *path*, or the whole repo,
+    with its path relative to that folder.
+    """
+    commit = repo.commit(ref) if ref else repo.head.commit
+    tree: Any = commit.tree
+    prefix = ""
+    if path:
+        try:
+            tree = commit.tree[path]
+        except KeyError:
+            return
+        if tree.type != "tree":
+            return
+        prefix = path.rstrip("/") + "/"
+    for item in tree.traverse():
+        if item.type == "blob":
+            yield item.path[len(prefix) :], item
+
+
+def get_repo_tree_for_ref(
+    repo: git.Repo, ref: str | None, path: str | None = None
+) -> RepoTree:
+    """Return a ``RepoTree`` for *ref*, rooted at the project folder *path*
+    when the project is in a subfolder of its repo.
 
     ``None`` returns a ``WorkingTree`` over the live checkout.  Any other
     value returns a ``GitTree`` that reads straight from the object database
     with no filesystem extraction.
     """
     if ref is None:
-        return WorkingTree(str(repo.working_dir))
+        return WorkingTree(get_project_dir(repo, path))
     if not ref or ref.startswith("-") or any(c in ref for c in " \t\n\r\x00"):
         raise HTTPException(400, f"Invalid Git ref: {ref!r}")
-    return GitTree(repo, ref)
+    return GitTree(repo, ref, path=path)

@@ -1021,7 +1021,7 @@ def test_login_with_github_keeps_account_name_when_projects_exist(
         Project(
             name=f"proj-{uuid.uuid4().hex[:8]}",
             title="An existing project",
-            git_repo_url="https://github.com/someone/thing",
+            git_repo_url=f"https://github.com/someone/thing-{uuid.uuid4().hex[:8]}",
             owner_account_id=existing.account.id,
             owner_account=existing.account,
         )

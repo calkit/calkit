@@ -356,6 +356,17 @@ def user_created_project_storage(
     )
 
 
+def user_connected_s3(user: User, endpoint_host: str, replaced: bool) -> None:
+    """``endpoint_host`` is where the storage is, e.g., an OSN pod, or
+    ``aws`` for AWS itself.
+    """
+    track(
+        user,
+        "Connected S3",
+        add_event_info=dict(endpoint_host=endpoint_host, replaced=replaced),
+    )
+
+
 def user_changed_project_storage(
     user: User,
     owner_name: str,
@@ -616,7 +627,7 @@ def user_saved_figure_script(
         "Saved figure script",
         add_event_info=dict(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             env_created=env_created,
             n_inputs=n_inputs,
             n_packages=n_packages,

@@ -1,6 +1,10 @@
 import { ChakraProvider } from "@chakra-ui/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { RouterProvider, createRouter } from "@tanstack/react-router"
+import {
+  RouterProvider,
+  createBrowserHistory,
+  createRouter,
+} from "@tanstack/react-router"
 import mixpanel from "mixpanel-browser"
 import ReactDOM from "react-dom/client"
 
@@ -10,6 +14,7 @@ import NotFound from "./components/Common/NotFound"
 import { initAnalytics, sensitivePropertyBlacklist } from "./lib/analytics"
 import { forceRefreshAccessToken, getValidAccessToken } from "./lib/auth"
 import { reloadOnStaleChunk } from "./lib/staleChunks"
+import { toBrowserPath, toRoutePath } from "./lib/subprojects"
 import { routeTree } from "./routeTree.gen"
 import theme from "./theme"
 
@@ -65,8 +70,31 @@ const queryClient = new QueryClient({
   },
 })
 
+// A subproject's page is at /owner/parent/subprojects/name in the browser,
+// and at /owner/parent~name for the router, so every project page serves it
+const history = createBrowserHistory({
+  parseLocation: () => {
+    const { pathname, search, hash } = window.location
+    const href = toRoutePath(`${pathname}${search}${hash}`)
+    const [path, ...afterHash] = href.split("#")
+    const [routePath, ...query] = path.split("?")
+    return {
+      href,
+      pathname: routePath,
+      search: query.length ? `?${query.join("?")}` : "",
+      hash: afterHash.length ? `#${afterHash.join("#")}` : "",
+      state: window.history.state ?? {
+        __TSR_index: 0,
+        key: Math.random().toString(36).slice(2),
+      },
+    }
+  },
+  createHref: toBrowserPath,
+})
+
 const router = createRouter({
   routeTree,
+  history,
   defaultNotFoundComponent: () => <NotFound />,
 })
 declare module "@tanstack/react-router" {

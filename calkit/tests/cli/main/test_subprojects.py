@@ -1,6 +1,7 @@
 """Integration tests for subproject support."""
 
 import contextlib
+import json
 import os
 import subprocess
 from types import SimpleNamespace
@@ -253,6 +254,13 @@ def test_isolated_subproject(tmp_dir):
     wrapper = root_dvc["stages"]["sub2"]
     assert wrapper["cmd"] == "calkit dvc repro"
     assert wrapper["wdir"] == "sub2"
+    # It depends on the subproject's pipeline, a part of its calkit.yaml
+    # kept with this project's parts, not all of it
+    part = ".calkit/local/file-parts/sub2%2Fcalkit.yaml/pipeline.json"
+    assert f"../{part}" in wrapper["deps"]
+    assert "calkit.yaml" not in wrapper["deps"]
+    with open(part) as f:
+        assert set(json.load(f)["stages"]) == {"make-file", "derive"}
     # out.txt must appear in wrapper outs (as cache:false, persist:true)
     wrapper_out_paths = [
         list(o.keys())[0] if isinstance(o, dict) else o
@@ -281,6 +289,13 @@ def test_isolated_subproject(tmp_dir):
         check_environments=False, compile_to_dvc=False
     )
     assert not status.is_stale
+    # Nor does describing the subproject make it stale
+    with open("sub2/calkit.yaml") as f:
+        sub_info = calkit.ryaml.load(f)
+    sub_info["description"] = "Makes a file"
+    write_ck_info("sub2/calkit.yaml", sub_info)
+    status = calkit.pipeline.get_status(check_environments=False)
+    assert not status.is_stale, status.stale_stages
     # --- stale paths must be parent-relative ---
     # Removing sub2/out.txt makes sub2 stale again.
     os.remove("sub2/out.txt")

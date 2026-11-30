@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 import threading
 import time
@@ -680,3 +681,37 @@ def test_tokens_from_hub_link(monkeypatch, tmp_path):
     finally:
         server.close()
         shutil.rmtree(sock_dir, ignore_errors=True)
+
+
+def test_get_project_name(tmp_dir):
+    files = {
+        "calkit.yaml": "owner: o\nname: top\nsubprojects:\n  - path: paper\n",
+        "paper/calkit.yaml": "name: Paper\nsubprojects:\n  - path: ./figs/\n",
+        "paper/figs/calkit.yaml": "title: No name of its own\n",
+        "examples/demo/calkit.yaml": "owner: o\nname: demo\n",
+    }
+    for fpath, text in files.items():
+        os.makedirs(os.path.dirname(fpath) or ".", exist_ok=True)
+        with open(fpath, "w") as f:
+            f.write(text)
+    # A project nobody lists is on the hub by its own name, even in a
+    # folder of another project
+    assert hub.get_project_name() == "o/top"
+    assert hub.get_project_name("examples/demo") == "o/demo"
+    # Subprojects are named under their superprojects, by their own name,
+    # or their folder's without one
+    assert hub.get_project_name("paper") == "o/top~paper"
+    assert hub.get_project_name("paper/figs") == "o/top~paper~figs"
+    # A Git submodule is a repo of its own, so it's never nested, even when
+    # listed as a subproject
+    import git
+
+    git.Repo.init(".")
+    os.makedirs("code")
+    with open("code/calkit.yaml", "w") as f:
+        f.write("owner: o2\nname: code\n")
+    git.Repo.init("code")
+    with open("calkit.yaml", "a") as f:
+        f.write("  - path: code\n")
+    assert hub.get_project_name("code") == "o2/code"
+    assert hub.get_project_name("paper") == "o/top~paper"

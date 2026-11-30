@@ -1,5 +1,6 @@
 owner: calkit
 name: example-latex-word
+hub: https://calkit.io
 title: LaTeX and Word review example
 description: >-
   A LaTeX paper split across files, for trying the Word review round trip:

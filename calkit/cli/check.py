@@ -449,7 +449,6 @@ def _echo_retyped(findings: list[dict]) -> None:
 
 def _echo_line_endings(paths: list[str]) -> None:
     """Files the pipeline hashes whose line endings Git doesn't pin."""
-    import calkit.eol
 
     calkit.echo(
         f"Pipeline files with line endings that differ on Windows "
@@ -462,7 +461,7 @@ def _echo_line_endings(paths: list[str]) -> None:
         ".gitattributes says otherwise, and DVC hashes them as they are on "
         "disk, so these hash differently there than wherever dvc.lock was "
         "written, and the stages that use or write them read as out of "
-        f"date. To pin them to LF everywhere, {calkit.eol.FIX}."
+        f"date. To pin them to LF everywhere, {calkit.EOL_FIX}."
     )
 
 
@@ -662,6 +661,15 @@ def check_environment(
     dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
     ck_info = calkit.load_calkit_info()
     envs = ck_info.get("environments", {})
+    # A script that declares its own environment is named by its path
+    if env_name not in (envs or {}) and env_name.endswith(".py"):
+        from calkit.environments.inline import lock
+
+        if os.path.isfile(env_name):
+            try:
+                return lock(env_name, force=force, verbose=verbose)
+            except (ValueError, RuntimeError) as e:
+                raise_error(str(e))
     if not envs:
         raise_error("No environments defined in calkit.yaml")
     if isinstance(envs, list):
@@ -1070,11 +1078,34 @@ def check_environments(
 ) -> None:
     """Check that the project's environments are up to date.
 
-    Subprojects' environments are checked too, as 'calkit run' does.
+    Subprojects' environments are checked too, as 'calkit run' does, and so
+    are those that stages' scripts declare.
     """
+
+    def get_script_paths(info: dict) -> list[str]:
+        # Each item's, for an iterated stage that runs one script per item
+        from calkit.environments.inline import get_stage_script_path
+        from calkit.pipeline import get_stage_items
+
+        paths: list[str] = []
+        stages = (info.get("pipeline") or {}).get("stages") or {}
+        for name, stage in stages.items():
+            if not isinstance(stage, dict) or stage.get("frozen"):
+                continue
+            items = get_stage_items(name, stage, params=info.get("parameters"))
+            for item in items.values():
+                path = get_stage_script_path(item)
+                if path is not None and path not in paths:
+                    paths.append(path)
+        return paths
+
     ck_info = calkit.load_calkit_info()
     projects = list(calkit.iter_projects(ck_info=ck_info))
-    if not any(info.get("environments") for _, info in projects):
+    script_paths = {wdir: get_script_paths(info) for wdir, info in projects}
+    if not any(
+        info.get("environments") or script_paths[wdir]
+        for wdir, info in projects
+    ):
         typer.echo("No environments defined in calkit.yaml")
         return
     # Set any project-level environmental variables before checking
@@ -1085,11 +1116,14 @@ def check_environments(
         # A parent's variables apply to its subprojects even if it has no
         # environments of its own, as in 'calkit run'
         calkit.set_env_vars(ck_info=info, cli=True)
-        if not info.get("environments"):
+        if not info.get("environments") and not script_paths[wdir]:
             continue
         # check_environment reads the project it's in, so go there
         with calkit.in_project(wdir):
-            for env_name, env in info["environments"].items():
+            names = list(info.get("environments") or {})
+            names += [p for p in script_paths[wdir] if os.path.isfile(p)]
+            for env_name in names:
+                env = (info.get("environments") or {}).get(env_name) or {}
                 if env.get("kind") in calkit.environments.KINDS_NO_CHECK:
                     if verbose:
                         typer.echo(
@@ -1919,12 +1953,17 @@ def check_project_requirements(
 ) -> None:
     """Check that this machine meets the project's requirements.
 
-    That's the project's own, and those of every stage and environment, so
-    this says whether the whole project can run here. Subprojects' are
+    That's the project's own, and those of every stage and environment,
+    including the app each environment is built with, e.g., Conda, so this
+    says whether the whole project can run here. Subprojects' are
     checked too. On a terminal, what's missing is offered, as by
     'calkit run'. Those of an environment on another machine are checked
-    there, by 'calkit run'.
+    there, by 'calkit run'. Docker isn't checked for Docker and MATLAB
+    environments, since 'calkit run' offers to install or start it.
     """
+    import contextlib
+    import io
+
     import calkit.environments as envs_mod
     import calkit.markdown
 
@@ -1986,7 +2025,9 @@ def check_project_requirements(
                 "This machine doesn't meet these requirements:\n"
                 + "\n".join(f"  {p}" for p in problems)
             )
-        status = calkit.pipeline.get_status()
+        # What it says is missing is checked and said below
+        with contextlib.redirect_stderr(io.StringIO()):
+            status = calkit.pipeline.get_status()
         if status.errors or status.failed_environment_checks:
             raise_error(
                 "Failed to determine which stages are out of date: "
@@ -2015,6 +2056,15 @@ def check_project_requirements(
             # environments that's another machine
             env_names: list[str] = []
             remote_env_by_stage: dict[str, str | None] = {}
+            # The app each environment a stage uses here is built with, as
+            # 'calkit run' finds it, and those a stage uses at all
+            implied: dict[str, str] = {}
+            used_by_stages: set[str] = set()
+            try:
+                project_requirements = calkit.get_requirements(info)
+            except ValueError:
+                # Said when the project's are checked
+                project_requirements = []
             for name, stage in stages.items():
                 qualified = calkit.qualify_with_project(wdir, name)
                 if not isinstance(stage, dict) or (
@@ -2035,6 +2085,12 @@ def check_project_requirements(
                 ]
                 remote_env_by_stage[name] = (
                     remote_env_names[0] if remote_env_names else None
+                )
+                used_by_stages.update(used)
+                implied |= envs_mod.get_implied_requirements(
+                    stage,
+                    [(n, envs_mod.get_env(n, envs) or {}) for n in used],
+                    project_requirements,
                 )
             # Without --stale, those no stage uses too, except a switch's
             # options it doesn't pick here, which nothing needs
@@ -2061,9 +2117,19 @@ def check_project_requirements(
                             "environment "
                             f"'{calkit.qualify_with_project(wdir, env_name)}'",
                         )
+            # A script's own environment too
+            env_names += [n for n in implied if n not in env_names]
             for env_name in env_names:
                 env = envs_mod.get_env(env_name, envs) or {}
-                if not env.get("requirements"):
+                requirements = list(env.get("requirements") or [])
+                if env_name in implied:
+                    requirements.append(implied[env_name])
+                elif env_name not in used_by_stages:
+                    # One no stage uses is checked as if one used it here
+                    requirements += envs_mod.get_implied_requirements(
+                        {}, [(env_name, env)], project_requirements
+                    ).values()
+                if not requirements:
                     continue
                 where = (
                     "environment "
@@ -2075,7 +2141,7 @@ def check_project_requirements(
                         "machine; 'calkit run' checks it there"
                     )
                     continue
-                check(where, requirements=env["requirements"])
+                check(where, requirements=requirements)
             for name, elsewhere in remote_env_by_stage.items():
                 stage_reqs = stages[name].get("requirements")
                 if not stage_reqs:
@@ -2648,3 +2714,173 @@ def check_references(
         calkit.echo(format_check(check, verbose=verbose))
     if not check.ok:
         raise typer.Exit(1)
+
+
+@check_app.command(name="kit")
+def check_kit(
+    path: Annotated[str, typer.Argument(help="Path of a file with a calkit.")],
+    dest_dir: Annotated[
+        str | None,
+        typer.Argument(
+            help=(
+                "Directory to unpack it into, or where it was unpacked "
+                "before; defaults to a temporary one, removed if the file "
+                "is reproduced."
+            )
+        ),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes", "-y", help="Run without asking first what it runs."
+        ),
+    ] = False,
+) -> None:
+    """Unpack the kit embedded in a file, rerun its pipeline, and check
+    the file comes out the same.
+
+    Inputs left out of the kit are pulled from the original project's
+    storage first, which needs access to it. The pipeline is code, so look
+    at what it runs before running a kit from someone you don't trust.
+    """
+    import hashlib
+    import subprocess
+    import sys
+    import tempfile
+
+    import calkit
+    import calkit.kits
+    import calkit.pipeline
+    from calkit.core import is_tty
+
+    def fail(message: str) -> None:
+        # Keep what ran, to look at why
+        if is_temp:
+            typer.echo(f"Left in {dest_dir}")
+        raise_error(message)
+
+    def get_printable(text: object) -> str:
+        # What a kit says comes from whoever made it, so escapes, e.g., to
+        # overwrite a line, are shown rather than sent to the terminal
+        return "".join(
+            c if c.isprintable() else repr(c)[1:-1] for c in str(text)
+        )
+
+    try:
+        kit = calkit.kits.get_embedded_kit(path)
+    except ValueError as e:
+        raise_error(str(e))
+    is_temp = dest_dir is None
+    if dest_dir is None:
+        dest_dir = tempfile.mkdtemp(
+            prefix=calkit.kits.get_project_dir_name(path, kit) + "-"
+        )
+    # Only reuse a folder this kit was unpacked into, since a pipeline
+    # run in any other could be someone's own project
+    if calkit.kits.unpacked_in(kit, dest_dir):
+        typer.echo(f"Using kit unpacked in {dest_dir}")
+    else:
+        try:
+            kit = calkit.kits.unpack(path, dest_dir)
+        except ValueError as e:
+            raise_error(str(e))
+        typer.echo(f"Unpacked into {dest_dir}")
+    if not kit.artifact_unchanged:
+        warn(
+            f"{kit.manifest.artifact.path} was modified since kit was created"
+        )
+    # The pipeline is someone else's code, so say what it runs before pulling
+    # or running anything. Compile calkit.yaml into dvc.yaml as 'calkit run'
+    # does, and list what DVC will then run: every stage in every dvc.yaml,
+    # since compiling keeps stages it didn't make.
+    ck_info = (
+        calkit.load_calkit_info(wdir=dest_dir)
+        if os.path.isfile(os.path.join(dest_dir, "calkit.yaml"))
+        else {}
+    )
+    if (ck_info.get("pipeline") or {}).get("stages"):
+        try:
+            calkit.pipeline.to_dvc(
+                ck_info=ck_info,
+                wdir=dest_dir,
+                write=True,
+                manage_gitignore=False,
+            )
+        except Exception as e:
+            raise_error(f"Can't read kit's pipeline: {e}")
+    dvc_stages = {}
+    for root, dirs, files in os.walk(dest_dir):
+        dirs[:] = sorted(d for d in dirs if d not in (".git", ".dvc"))
+        if "dvc.yaml" not in files:
+            continue
+        with open(os.path.join(root, "dvc.yaml")) as f:
+            stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+        rel_dir = os.path.relpath(root, dest_dir).replace(os.sep, "/")
+        for name, stage in stages.items():
+            key = name if rel_dir == "." else f"{rel_dir}/dvc.yaml:{name}"
+            dvc_stages[key] = stage if isinstance(stage, dict) else {}
+    if not dvc_stages:
+        raise_error("Kit has no pipeline to run")
+    envs = ck_info.get("environments") or {}
+    if envs:
+        typer.echo(
+            "Environments: " + ", ".join(get_printable(e) for e in envs)
+        )
+    typer.echo("Stages to run:")
+    for name, stage in dvc_stages.items():
+        cmd = stage.get("cmd") or (stage.get("do") or {}).get("cmd")
+        typer.echo(f"  {get_printable(name)}: {get_printable(cmd)}")
+    missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+    if missing:
+        typer.echo(
+            f"Inputs to pull ({calkit.kits.get_n_files_text(len(missing))}): "
+            + ", ".join(get_printable(p) for p in missing)
+        )
+    if not yes and (
+        not is_tty() or not typer.confirm("Run them?", default=False)
+    ):
+        # Nothing ran, so there's nothing to look at
+        if is_temp:
+            calkit.git.rmtree(dest_dir)
+        if not is_tty():
+            raise_error("Rerun with --yes to run these")
+        raise typer.Exit(1)
+    # Rerunning needs every input that no stage makes
+    if missing:
+        typer.echo(
+            f"Pulling {calkit.kits.get_n_files_text(len(missing))} left out"
+        )
+        subprocess.run(
+            [sys.executable, "-m", "calkit", "pull", "--no-git"],
+            cwd=dest_dir,
+            check=False,
+        )
+        missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+        if missing:
+            fail(
+                "Missing inputs: "
+                + ", ".join(get_printable(p) for p in missing)
+                + "; pull them, or create kit with a larger --max-size"
+            )
+    typer.echo("Rerunning pipeline")
+    res = subprocess.run(
+        [sys.executable, "-m", "calkit", "run", "--force"], cwd=dest_dir
+    )
+    if res.returncode != 0:
+        fail("Pipeline failed")
+    artifact_path = os.path.join(dest_dir, kit.manifest.artifact.path)
+    with open(artifact_path, "rb") as artifact_file:
+        sha256 = hashlib.sha256(artifact_file.read()).hexdigest()
+    if sha256 != kit.manifest.artifact.sha256:
+        fail(
+            f"Reran, but {kit.manifest.artifact.path} differs from the "
+            "shared file"
+        )
+    if not kit.artifact_unchanged:
+        fail(
+            f"Reproduced {kit.manifest.artifact.path} as kit was created, "
+            f"but {path} was modified since"
+        )
+    typer.echo(f"Reproduced {kit.manifest.artifact.path}: identical")
+    if is_temp:
+        calkit.git.rmtree(dest_dir)

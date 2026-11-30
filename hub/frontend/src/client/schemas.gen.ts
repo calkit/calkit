@@ -7954,6 +7954,18 @@ export const ProjectOptionalExtendedSchema = {
       maxLength: 2048,
       title: "Git Repo Url",
     },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
     latest_git_rev: {
       anyOf: [
         {
@@ -8037,6 +8049,29 @@ export const ProjectOptionalExtendedSchema = {
       ],
       title: "Current User Access",
     },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
+    },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
+    },
     calkit_info_keys: {
       anyOf: [
         {
@@ -8061,6 +8096,42 @@ export const ProjectOptionalExtendedSchema = {
         },
       ],
       title: "Readme Content",
+    },
+    superproject: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject",
+    },
+    subprojects: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/SubprojectPublic",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subprojects",
+    },
+    repo_project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Repo Project",
     },
   },
   type: "object",
@@ -8191,6 +8262,18 @@ export const ProjectPostSchema = {
         },
       ],
       title: "Git Repo Url",
+    },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
     },
     latest_git_rev: {
       anyOf: [
@@ -8352,6 +8435,18 @@ export const ProjectPublicSchema = {
       maxLength: 2048,
       title: "Git Repo Url",
     },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
     latest_git_rev: {
       anyOf: [
         {
@@ -8435,6 +8530,29 @@ export const ProjectPublicSchema = {
       ],
       title: "Current User Access",
     },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
+    },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
+    },
   },
   type: "object",
   required: [
@@ -8504,6 +8622,22 @@ export const ProjectPushEventPostSchema = {
   title: "ProjectPushEventPost",
   description:
     "A push that happened somewhere else.\n\nWhat was pushed and where, recorded for reference: the hub works out the\ncurrent state from the repo itself, so none of this is trusted as input,\nbut it is what makes a log line worth reading.",
+} as const
+
+export const ProjectS3BucketPostSchema = {
+  properties: {
+    connection: {
+      type: "string",
+      title: "Connection",
+    },
+    url: {
+      type: "string",
+      title: "Url",
+    },
+  },
+  type: "object",
+  required: ["connection", "url"],
+  title: "ProjectS3BucketPost",
 } as const
 
 export const ProjectStatsSchema = {
@@ -8800,6 +8934,13 @@ export const ProvenanceSchema = {
       type: "array",
       title: "Input To Stages",
     },
+    used_in: {
+      items: {
+        $ref: "#/components/schemas/ProvenanceUse",
+      },
+      type: "array",
+      title: "Used In",
+    },
     stage_status: {
       anyOf: [
         {
@@ -8956,6 +9097,53 @@ export const ProvenanceStepSchema = {
   title: "ProvenanceStep",
   description:
     "A path on the way back from an artifact, and the stage producing it.",
+} as const
+
+export const ProvenanceUseSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    stage: {
+      type: "string",
+      title: "Stage",
+    },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "figure",
+            "publication",
+            "document",
+            "table",
+            "result",
+            "dataset",
+          ],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+  },
+  type: "object",
+  required: ["path", "stage"],
+  title: "ProvenanceUse",
+  description: "Something a stage makes from a path, e.g., a figure from data.",
 } as const
 
 export const PublicKeySchema = {
@@ -11871,6 +12059,135 @@ export const ResultSchema = {
   title: "Result",
 } as const
 
+export const S3ConnectionPostSchema = {
+  properties: {
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+    },
+    region: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Region",
+    },
+    access_key_id: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Access Key Id",
+    },
+    secret_access_key: {
+      type: "string",
+      maxLength: 1024,
+      minLength: 1,
+      title: "Secret Access Key",
+    },
+    name: {
+      type: "string",
+      pattern: "^[a-z0-9][a-z0-9-]{1,63}$",
+      title: "Name",
+    },
+  },
+  type: "object",
+  required: ["access_key_id", "secret_access_key", "name"],
+  title: "S3ConnectionPost",
+} as const
+
+export const S3ConnectionPublicSchema = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+    },
+    region: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Region",
+    },
+    access_key_id: {
+      type: "string",
+      title: "Access Key Id",
+    },
+  },
+  type: "object",
+  required: ["name", "endpoint_url", "region", "access_key_id"],
+  title: "S3ConnectionPublic",
+} as const
+
+export const S3ConnectionPutSchema = {
+  properties: {
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+    },
+    region: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Region",
+    },
+    access_key_id: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Access Key Id",
+    },
+    secret_access_key: {
+      type: "string",
+      maxLength: 1024,
+      minLength: 1,
+      title: "Secret Access Key",
+    },
+  },
+  type: "object",
+  required: ["access_key_id", "secret_access_key"],
+  title: "S3ConnectionPut",
+} as const
+
 export const ScriptDataSchema = {
   properties: {
     external: {
@@ -12558,6 +12875,11 @@ export const StorageResourcePublicSchema = {
       type: "boolean",
       title: "Dedicated",
     },
+    read_only: {
+      type: "boolean",
+      title: "Read Only",
+      default: false,
+    },
     created: {
       type: "string",
       format: "date-time",
@@ -12616,6 +12938,17 @@ export const StorageTransferStatusSchema = {
       ],
       title: "Provider",
     },
+    connection: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Connection",
+    },
   },
   type: "object",
   required: ["status"],
@@ -12636,6 +12969,54 @@ export const StorageUsageSchema = {
   type: "object",
   required: ["limit_gb", "used_gb"],
   title: "StorageUsage",
+} as const
+
+export const SubprojectPublicSchema = {
+  properties: {
+    path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    project: {
+      type: "string",
+      title: "Project",
+    },
+    nested: {
+      type: "boolean",
+      title: "Nested",
+    },
+  },
+  type: "object",
+  required: ["name", "title", "project", "nested"],
+  title: "SubprojectPublic",
+  description:
+    "A project's subproject, nested under it or a project of its own.",
 } as const
 
 export const SubscriptionPlanSchema = {

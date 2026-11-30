@@ -405,41 +405,63 @@ def update_github_actions(
     """Update a project's GitHub Actions to match this version of Calkit's
     recommendations.
 
-    An existing workflow that runs the Calkit action is updated in place,
+    Every existing workflow that uses a Calkit action is updated in place,
     pinning the action to this version of Calkit, so this is safe to rerun
     after upgrading.
+    A project without one that runs the pipeline gets one.
     """
     from calkit import resources as calkit_resources
 
-    # First look for an existing workflow that runs the Calkit action, so
-    # rerunning this updates a project's workflow instead of writing a
-    # second one beside it
-    fname_out = "run-calkit.yml"
-    txt_out = None
+    # Each workflow using a Calkit action is updated in place, rather than
+    # writing another beside it, but only the pipeline's gets new triggers
     out_dir = os.path.join(wdir or ".", ".github", "workflows")
+    found = calkit_resources.find_workflows(wdir)
+    run_fnames = [
+        fname for fname, txt in found if calkit_resources.uses_run_action(txt)
+    ]
+    workflows: list[tuple[str, str | None]] = list(found)
+    if not run_fnames:
+        fname = calkit_resources.RUN_WORKFLOW_FNAME
+        if os.path.lexists(os.path.join(out_dir, fname)):
+            raise_error(f"{fname} doesn't run the Calkit action")
+        workflows.append((fname, None))
+        run_fnames = [fname]
+    on_fname = calkit_resources.get_pipeline_workflow_fname(run_fnames)
+    if on is not None and on_fname is None:
+        raise_error(
+            calkit_resources.get_ambiguous_workflows_message(run_fnames)
+        )
     os.makedirs(out_dir, exist_ok=True)
-    existing = calkit_resources.find_run_workflows(wdir)
-    if existing:
-        fname_out, txt = existing[0]
-        # A workflow that's still the example gets replaced outright, picking
-        # up any other improvements to it, but one that's been customized
-        # only has its action ref updated
-        if not calkit_resources.is_default_github_actions_workflow(txt):
+    rel_paths = []
+    for fname, txt in workflows:
+        on_this = on if fname == on_fname else None
+        # A workflow that's still the example gets replaced outright,
+        # picking up any other improvements to it, but one that's been
+        # customized only has its action refs updated
+        if txt is None or calkit_resources.is_default_github_actions_workflow(
+            txt
+        ):
+            txt_out = calkit_resources.render_github_actions_workflow(
+                on=on_this
+            )
+        else:
             txt_out = calkit_resources.set_action_ref(txt)
-    if txt_out is None:
-        txt_out = calkit_resources.render_github_actions_workflow(on=on)
-    elif on is not None:
-        txt_out = calkit_resources.set_workflow_triggers(txt_out, on)
-    out_fpath = os.path.join(out_dir, fname_out)
-    typer.echo(f"Writing to {out_fpath}")
-    with open(out_fpath, "w", encoding="utf-8") as f:
-        f.write(txt_out)
+            if on_this is not None:
+                txt_out = calkit_resources.set_workflow_triggers(
+                    txt_out, on_this
+                )
+        out_fpath = os.path.join(out_dir, fname)
+        typer.echo(f"Writing to {out_fpath}")
+        with open(out_fpath, "w", encoding="utf-8") as f:
+            f.write(txt_out)
+        rel_paths.append(os.path.join(".github", "workflows", fname))
     if not no_commit:
-        rel_path = os.path.join(".github", "workflows", fname_out)
         repo = calkit.git.get_repo(wdir)
-        repo.git.add(rel_path)
-        if repo.git.diff(["--staged", "--", rel_path]):
-            repo.git.commit([rel_path, "-m", "Update GitHub Actions workflow"])
+        repo.git.add(rel_paths)
+        if repo.git.diff(["--staged", "--"] + rel_paths):
+            repo.git.commit(
+                rel_paths + ["-m", "Update GitHub Actions workflows"]
+            )
 
 
 @update_app.command(name="notebook")
@@ -2408,6 +2430,106 @@ def is_connected_to_hub() -> bool:
     )
 
 
+def get_repo_url_and_path(
+    ck_info: dict,
+) -> tuple[str | None, str | None]:
+    """Return the Git repo URL the hub knows this project by, and its
+    folder in that repo, None at the repo root.
+
+    The URL is whatever the project already pushes to, so the hub adopts
+    that repo instead of creating a second one for the same work. Raises
+    ``ValueError`` if that's ambiguous.
+    """
+    from pathlib import Path
+
+    try:
+        repo = calkit.git.get_repo()
+        top_dir = repo.working_tree_dir
+        remotes = list(repo.remotes)
+    except Exception:
+        top_dir = None
+        remotes = []
+    repo_path = (
+        Path(os.getcwd()).resolve().relative_to(Path(top_dir).resolve())
+        if top_dir is not None
+        else Path(".")
+    ).as_posix()
+    project_path = None if repo_path == "." else repo_path
+    git_repo_url = ck_info.get("git_repo_url")
+    if git_repo_url is None:
+        # A project with one remote pushes there, whatever it's called
+        remote = next((r for r in remotes if r.name == "origin"), None)
+        if remote is None and len(remotes) == 1:
+            remote = remotes[0]
+        if remote is None and remotes:
+            raise ValueError(
+                "This project has several Git remotes and none named "
+                "'origin'; set 'git_repo_url' in calkit.yaml to the one to "
+                "connect"
+            )
+        if remote is not None:
+            # The hub identifies repos by their https URL, without any
+            # credentials a remote carries
+            git_repo_url = calkit.normalize_git_url(remote.url)
+            git_repo_url = git_repo_url.removesuffix(".git")
+    return git_repo_url, project_path
+
+
+def hub_project_is_here(
+    info: dict, git_repo_url: str | None, project_path: str | None
+) -> bool:
+    """Whether a project on the hub is this one, i.e., the same repo and
+    folder, rather than another that has the same owner and name.
+    """
+
+    import re
+
+    def normalize(url: object) -> str:
+        # A local path on Windows, e.g., in tests, can come back from Git's
+        # config with its backslashes doubled, and URLs have none
+        url = re.sub(r"\\+", "/", str(url or ""))
+        url = calkit.normalize_git_url(url)
+        return url.lower().rstrip("/").removesuffix(".git")
+
+    return (
+        normalize(info.get("git_repo_url")) == normalize(git_repo_url)
+        and (info.get("path") or None) == project_path
+    )
+
+
+def find_hub_project(
+    git_repo_url: str | None, project_path: str | None
+) -> dict | None:
+    """Return the project the hub has for this repo and folder, or None if
+    it has none, or it couldn't be asked, e.g., offline.
+    """
+    import calkit.hub
+
+    if git_repo_url is None or not git_repo_url.startswith(
+        "https://github.com/"
+    ):
+        return None
+    try:
+        found = calkit.hub.get(
+            "/projects",
+            params=dict(
+                github_repo=git_repo_url.removeprefix("https://github.com/")
+            ),
+            max_retries=1,
+        )
+    except Exception:
+        return None
+    # A repo can hold a project in each of its folders
+    return next(
+        (
+            p
+            for p in found.get("data") or []
+            if (p.get("path") or None) == project_path
+        ),
+        None,
+    )
+
+
 @update_app.command(name="remote", help="Alias for 'hub'.")
 @update_app.command(name="hub")
 def update_hub(
@@ -2451,8 +2573,10 @@ def update_hub(
     A project that already has a Git remote keeps it: the hub adopts that
     repository rather than creating a second one for the same work. One
     with no remote is offered a new repository, since otherwise there is
-    nowhere to push code.
+    nowhere to push code, unless it's in a folder of a larger repo, which
+    has to get a remote of its own first.
     """
+    import posixpath
     import subprocess
 
     from git.exc import InvalidGitRepositoryError
@@ -2461,6 +2585,22 @@ def update_hub(
     from calkit.dvc import configure_remote, set_remote_auth
 
     ck_info = calkit.load_calkit_info()
+    # A subproject is on the hub as part of its superproject, unless it was
+    # made a project of its own there
+    try:
+        hub_name = calkit.hub.get_project_name()
+    except Exception:
+        hub_name = ""
+    if "~" in hub_name:
+        try:
+            on_hub = find_hub_project(*get_repo_url_and_path(ck_info))
+        except ValueError:
+            on_hub = None
+        if on_hub is None or "~" in str(on_hub.get("name", "~")):
+            raise_error(
+                "This is a subproject, so it's on the hub with its "
+                "superproject; connect that one instead"
+            )
     # Connecting a project that is already connected is nothing to do, so
     # running this a second time costs no requests and changes no files.
     # Naming a hub is how someone asks to move, which is a real change.
@@ -2475,30 +2615,16 @@ def update_hub(
     name = ck_info.get("name") or os.path.basename(
         os.path.abspath(os.getcwd())
     )
-    # Whatever the project already pushes to, so the hub adopts that
-    # repository instead of creating a second one for the same work
-    git_repo_url = ck_info.get("git_repo_url")
-    if git_repo_url is None:
-        try:
-            remotes = list(calkit.git.get_repo().remotes)
-        except Exception:
-            remotes = []
-        # A project with one remote pushes there, whatever it's called
-        remote = next((r for r in remotes if r.name == "origin"), None)
-        if remote is None and len(remotes) == 1:
-            remote = remotes[0]
-        if remote is None and remotes:
-            raise_error(
-                "This project has several Git remotes and none named "
-                "'origin'; set 'git_repo_url' in calkit.yaml to the one to "
-                "connect"
-            )
-        if remote is not None:
-            url = remote.url
-            # The hub identifies repos by their https URL
-            if url.startswith("git@github.com:"):
-                url = "https://github.com/" + url.split(":", 1)[1]
-            git_repo_url = url.removesuffix(".git")
+    try:
+        git_repo_url, project_path = get_repo_url_and_path(ck_info)
+    except ValueError as e:
+        raise_error(str(e))
+    # A new repo would hold only this folder, cut off from the rest
+    if git_repo_url is None and project_path is not None:
+        raise_error(
+            f"This project is in '{project_path}' of a Git repo with no "
+            "remote; add one to the repo and the hub will use it"
+        )
     # Only a repo the hub creates can hold commits of its own to join
     hub_makes_repo = git_repo_url is None
     if git_repo_url is None and not create_repo:
@@ -2560,17 +2686,7 @@ def update_hub(
     if git_repo_url is not None and git_repo_url.startswith(
         "https://github.com/"
     ):
-        github_repo = git_repo_url.removeprefix("https://github.com/")
-        try:
-            found = calkit.hub.get(
-                "/projects",
-                params=dict(github_repo=github_repo),
-                max_retries=1,
-            )
-            if found.get("data"):
-                project = found["data"][0]
-        except Exception:
-            pass
+        project = find_hub_project(git_repo_url, project_path)
     elif owner is not None:
         try:
             project = calkit.hub.get(
@@ -2578,6 +2694,15 @@ def update_hub(
             )
         except Exception:
             pass
+        # Found by name, the same name on another repo or folder is another
+        # project, whose storage this one's data must not go to
+        if project is not None and not hub_project_is_here(
+            project, git_repo_url, project_path
+        ):
+            raise_error(
+                f"'{owner}/{name}' on {hub_url} is another project; give "
+                "this one a different 'name' in calkit.yaml"
+            )
     # Creating it is the step that can already be done, so a project that
     # exists is not an error: the point is to end up connected
     resp = None
@@ -2596,14 +2721,28 @@ def update_hub(
                 # This project already has its own history to push, which
                 # a repo the hub scaffolded would reject
                 empty_repo=git_repo_url is None,
-            ),
+            )
+            | ({"path": project_path} if project_path is not None else {}),
         )
         typer.echo("Created project on the hub")
     except Exception as e:
-        if "already exists" in str(e).lower():
-            typer.echo("Project already exists on the hub")
-        else:
+        if "already used" in str(e).lower():
+            raise_error(
+                f"'{owner}/{name}' on {hub_url} is another project; give "
+                "this one a different 'name' in calkit.yaml"
+            )
+        if "already exists" not in str(e).lower():
             raise_error(f"Failed to create the project on the hub: {e}")
+        # Its folder of the repo already has a project, e.g., one a push
+        # added, which this connects to only if it's the same
+        if project is None:
+            project = find_hub_project(git_repo_url, project_path)
+            if project is None:
+                raise_error(
+                    f"{hub_url} already has a project for this folder of "
+                    "the repo, but it couldn't be found"
+                )
+        typer.echo("Project already exists on the hub")
     # A repository the hub made for us is no use until the project points
     # at it, and this is the only moment we know its URL
     if isinstance(resp, dict) and resp.get("git_repo_url"):
@@ -2652,6 +2791,8 @@ def update_hub(
         paths.append("README.md")
     if not no_commit:
         repo = calkit.git.get_repo()
+        # Git takes paths from the top of the repo, not this folder
+        paths = [posixpath.join(project_path or "", p) for p in paths]
         repo.git.add(paths)
         staged = calkit.git.get_staged_files()
         to_commit = [p for p in paths if p in staged]

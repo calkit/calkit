@@ -33,17 +33,19 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
 
-#: Where downloaded PDFs are kept, under the gitignored local directory
+import calkit.file_parts as file_parts
+
+# Where downloaded PDFs are kept, under the gitignored local directory
 PDF_CACHE_DIR = os.path.join(".calkit", "local", "references")
-#: Zotero desktop's local API, which mirrors its web API
+# Zotero desktop's local API, which mirrors its web API
 ZOTERO_LOCAL_URL = "http://localhost:23119/api"
-#: Seconds to wait for Zotero desktop, which answers at once or not at all
+# Seconds to wait for Zotero desktop, which answers at once or not at all
 ZOTERO_LOCAL_TIMEOUT_S = 2
-#: Where the Calkit Cloud records which collections are linked to Zotero,
-#: and each entry's Zotero item and attachment keys
+# Where the Calkit Cloud records which collections are linked to Zotero,
+# and each entry's Zotero item and attachment keys
 ZOTERO_SYNC_INFO_PATH = os.path.join(".calkit", "zotero", "sync.json")
 ZOTERO_ITEMS_PATH = os.path.join(".calkit", "zotero", "items.json")
-#: How much of a page to show on either side of a number found on it
+# How much of a page to show on either side of a number found on it
 QUOTE_CHARS = 70
 
 
@@ -787,10 +789,15 @@ def add_value(
     return collection
 
 
-#: Where Calkit writes the values quoted from references, from
-#: calkit.yaml, one file per citation key, so a document depends on the
-#: references it quotes rather than on all of calkit.yaml, or on every value
-VALUES_DIR = ".calkit/reference-values"
+# Where Calkit writes the values quoted from references, from
+# calkit.yaml, one part of it per citation key, so a document depends on
+# the references it quotes rather than on all of calkit.yaml, or on every
+# value; see calkit.file_parts
+VALUES_DIR = (
+    f"{file_parts.DIR}/{file_parts.CALKIT_YAML}/{file_parts.REFERENCE_VALUES}"
+)
+# Where they were written before they became parts of calkit.yaml
+LEGACY_VALUES_DIR = ".calkit/reference-values"
 
 
 def get_values_path(key: str) -> str:
@@ -798,9 +805,9 @@ def get_values_path(key: str) -> str:
     percent-encoded, so any key makes a safe and distinct file name.
     BibTeX keys don't differ only by case, so neither do these.
     """
-    import urllib.parse
-
-    return f"{VALUES_DIR}/{urllib.parse.quote(key, safe='')}.json"
+    return file_parts.get_path(
+        file_parts.CALKIT_YAML, file_parts.REFERENCE_VALUES, key
+    )
 
 
 def is_values_path(path: str) -> bool:
@@ -836,19 +843,17 @@ def write_values_file(ck_info: dict, wdir: str | None = None) -> bool:
     data = get_values_data(ck_info)
     wanted = set()
     for rel, values in data.items():
-        path = Path(wdir or ".") / rel
-        wanted.add(path.name)
-        text = json.dumps(values, indent=2, sort_keys=True, ensure_ascii=False)
-        text += "\n"
-        if not path.is_file() or path.read_text(encoding="utf-8") != text:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8", newline="\n")
-    if folder.is_dir():
-        for path in folder.glob("*.json"):
-            if path.name not in wanted:
+        wanted.add(Path(rel).name)
+        file_parts.write(rel, values, wdir=wdir)
+    # Including where they were written before, which was committed
+    for dpath in [folder, Path(wdir or ".") / LEGACY_VALUES_DIR]:
+        if not dpath.is_dir():
+            continue
+        for path in dpath.glob("*.json"):
+            if dpath != folder or path.name not in wanted:
                 path.unlink()
-        if not any(folder.iterdir()):
-            folder.rmdir()
+        if not any(dpath.iterdir()):
+            dpath.rmdir()
     return bool(data)
 
 

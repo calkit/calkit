@@ -170,8 +170,8 @@ stages:
       size: 5368
   latex-word-round-trip-docx-pdf:
     cmd: calkit xenv -n libreoffice --no-check -- sh -c "soffice 
-      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless --convert-to
-      pdf --outdir results/latex-word-round-trip 
+      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless 
+      --convert-to pdf --outdir results/latex-word-round-trip 
       results/latex-word-round-trip/review.docx"
     deps:
     - path: .calkit/env-locks/libreoffice
@@ -213,7 +213,7 @@ stages:
       md5: ad60cc07e5c53f0803252e215ff43141
       size: 75297
   budget-2027:
-    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25 
+    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
       --supported=60 --indirect-rate=0
     deps:
     - path: docs/one-pager/2027-budget.csv
@@ -419,3 +419,59 @@ stages:
       hash: md5
       md5: 2f722c0ae38164d5e1605cc95e49114b
       size: 258238
+  one-pager/pdf:
+    cmd: calkit latex from-markdown docs/one-pager/main.md -o 
+      docs/one-pager/main.pdf -e tex --no-check --template 
+      docs/one-pager/template.tex --filter docs/one-pager/one-pager.lua 
+      --pandoc-arg=--shift-heading-level-by=-1
+    deps:
+    - path: .calkit/env-locks/tex
+      hash: md5
+      md5: b2d28555a90965646645402d6964aa46.dir
+      size: 2832
+      nfiles: 2
+    - path: .calkit/local/file-parts/calkit.yaml/hub.json
+      hash: md5
+      md5: 33424427f4b5d03f505be5d5fd31ab58
+      size: 20
+    - path: .calkit/local/file-parts/calkit.yaml/name.json
+      hash: md5
+      md5: 15d55694ea7c741189bcf6160fc12433
+      size: 9
+    - path: .calkit/local/file-parts/calkit.yaml/owner.json
+      hash: md5
+      md5: 15d55694ea7c741189bcf6160fc12433
+      size: 9
+    - path: docs/img/2027-budget.png
+      hash: md5
+      md5: 82bcb90f669de1dab0f793ed24682a25
+      size: 45258
+    - path: docs/img/pipeline.png
+      hash: md5
+      md5: 0c09798b4e2fd432f0ca5f0edefb5b38
+      size: 50359
+    - path: docs/one-pager/main.md
+      hash: md5
+      md5: 77a781ae508e675764f4e79bb519a275
+      size: 4743
+    - path: docs/one-pager/one-pager.lua
+      hash: md5
+      md5: 1102b36541da50fb365f4eb12351f882
+      size: 3327
+    - path: docs/one-pager/template.tex
+      hash: md5
+      md5: 5d31f5987fcef529f4b4b6348abc7ab8
+      size: 4553
+    - path: results/2027-budget.json
+      hash: md5
+      md5: 35eeb271dbd0ac856631b17035062793
+      size: 2007
+    - path: results/traction.json
+      hash: md5
+      md5: aa4b9b999a0197420645639e4617c39b
+      size: 539
+    outs:
+    - path: docs/one-pager/main.pdf
+      hash: md5
+      md5: 2a7dd13601c8d7e05a4871aae4e83343
+      size: 176491

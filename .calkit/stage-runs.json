@@ -164,6 +164,24 @@
       "memory_gb": 64.0
     }
   },
+  "one-pager/pdf": {
+    "start_time": "2026-11-30T14:38:53.072000",
+    "end_time": "2026-11-30T14:38:56.826000",
+    "git_rev": "bfe13858340c3687b40cf03ef3e85b8c4c95cf49",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:dd74c7bc31da7617461ad6086b24f1750c8eb2256b2d65630cf9897ac05eb15e",
+    "calkit_version": "0.53.2.dev99+gbfe138583",
+    "calkit_git_rev": "bfe13858340c3687b40cf03ef3e85b8c4c95cf49",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
   "research-flow": {
     "start_time": "2026-11-28T04:07:27.040000",
     "end_time": "2026-11-28T04:12:11.674000",

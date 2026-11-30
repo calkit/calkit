@@ -4,6 +4,8 @@ name: Run pipeline
 # size, so a pull request that makes one stale gets it rerun and committed
 # back, e.g., the one pinning a newly published image. The stages that
 # collect data once a day are skipped, since update-data.yml runs them.
+# The example projects, which are neighbors of this one rather than part of
+# it, are then run too, so what they show on the hub is up to date.
 on:
   pull_request:
   workflow_dispatch:
@@ -79,3 +81,75 @@ jobs:
           run_args: >-
             --skip find-calkit-projects --skip find-calkit-papers
             --skip traction
+
+  # Whether anything that can make an example stale changed
+  changes:
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+      && github.head_ref != 'data-update'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      examples: ${{ steps.filter.outputs.examples }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            examples:
+              - "examples/**"
+              - "calkit/**"
+              - "actions/run/**"
+              - ".github/workflows/run-pipeline.yml"
+
+  # The examples in this repo, not those in submodules, which have workflows
+  # of their own, nor multi-hpc, whose stages need a cluster
+  examples:
+    name: ${{ matrix.example }}
+    # After the pipeline, and one at a time, since each pushes to the branch
+    needs: [run, changes]
+    if: >-
+      !cancelled()
+      && (
+        github.event_name == 'workflow_dispatch'
+        || needs.changes.outputs.examples == 'true'
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        example:
+          - latex-word
+          - markdown
+          - markdown-python
+          - myst
+          - quarto
+          - subprojects
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The branch as it is now, with what the jobs before this pushed,
+          # and all of history, as above
+          ref: ${{ github.head_ref || github.ref_name }}
+          fetch-depth: 0
+      - name: Configure Git credentials
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email \
+            '41898282+github-actions[bot]@users.noreply.github.com'
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install Calkit from this branch
+        run: |
+          uv tool install --editable .
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run Calkit
+        uses: ./actions/run
+        with:
+          working_directory: examples/${{ matrix.example }}
+          login_ghcr: "false"

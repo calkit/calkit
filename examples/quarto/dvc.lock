@@ -50,8 +50,8 @@ stages:
     outs:
     - path: analysis.html
       hash: md5
-      md5: be325f9ebe6501b87146e7ef661dd764
-      size: 4103098
+      md5: f636d4446dfd8d504dcde9044e0ca5d7
+      size: 4103353
     - path: figures/peaks.svg
       hash: md5
       md5: 75507941e5eb876589ec9df1f1786fb0
@@ -69,8 +69,8 @@ stages:
     deps:
     - path: analysis.html
       hash: md5
-      md5: be325f9ebe6501b87146e7ef661dd764
-      size: 4103098
+      md5: f636d4446dfd8d504dcde9044e0ca5d7
+      size: 4103353
     - path: analysis.ipynb
       hash: md5
       md5: e1191231e25dbbd1d63d8f402f109fea
@@ -106,7 +106,7 @@ stages:
     outs:
     - path: report.html
       hash: md5
-      md5: 7ffb393887832656a3c0f587f1477bfc
+      md5: 2c2a1e308234b84a4c0c30cd1e4b372e
       size: 4274063
   energy:
     cmd: calkit xenv -n quarto --no-check -- python scripts/energy.py

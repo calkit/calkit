@@ -10,8 +10,8 @@ stages:
       nfiles: 2
     - path: paper/figures
       hash: md5
-      md5: 91b2ffbfd60097650380e5f4a70d903a.dir
-      size: 10835
+      md5: c3d1a4d381263f742a10323e6dc4abe6.dir
+      size: 10829
       nfiles: 2
     - path: paper/main.tex
       hash: md5
@@ -28,8 +28,8 @@ stages:
     outs:
     - path: paper/main.pdf
       hash: md5
-      md5: e48a512f0045a03e7e6205f213528b4e
-      size: 173961
+      md5: c3752dd6b52dc44609537e42305f5c9a
+      size: 173842
   plot-wake:
     cmd: calkit xenv -n py --no-check -- python scripts/plot-wake.py
     deps:
@@ -45,19 +45,19 @@ stages:
     outs:
     - path: figures/wake-deficit.pdf
       hash: md5
-      md5: 7438113f235a5958f0be20182249cd78
-      size: 10817
+      md5: 938e2df5371ae9809964d153e20b5def
+      size: 10811
   figs-to-paper:
     cmd: calkit map-paths --dir-to-dir-replace "figures->paper/figures"
     deps:
     - path: figures
       hash: md5
-      md5: 91b2ffbfd60097650380e5f4a70d903a.dir
-      size: 10835
+      md5: c3d1a4d381263f742a10323e6dc4abe6.dir
+      size: 10829
       nfiles: 2
     outs:
     - path: paper/figures
       hash: md5
-      md5: 91b2ffbfd60097650380e5f4a70d903a.dir
-      size: 10835
+      md5: c3d1a4d381263f742a10323e6dc4abe6.dir
+      size: 10829
       nfiles: 2

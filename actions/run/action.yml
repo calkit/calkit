@@ -22,6 +22,12 @@ inputs:
     description: Whether or not to cache DVC data.
     required: false
     default: "true"
+  working_directory:
+    description: >-
+      Folder of the project to run, e.g., one of several in a repo. Defaults to
+      the top of the repo.
+    required: false
+    default: "."
   run_args:
     description: Arguments passed to calkit run command.
     required: false
@@ -77,6 +83,7 @@ runs:
     - name: Detect setup requirements
       id: detect
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
       run: |
         set -euo pipefail
 
@@ -331,17 +338,34 @@ runs:
       run: |
         echo "::notice::Detected kind 'docker' in calkit.yaml, but Docker CLI is not available on this runner. Install Docker on the runner to use docker environments."
 
+    # Each project in a repo has a cache of its own
+    - name: Name DVC cache
+      id: cache-names
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working_directory }}
+      run: |
+        dir="${WORKING_DIRECTORY#./}"
+        dir="${dir%/}"
+        if [ -z "$dir" ] || [ "$dir" = . ]; then
+          echo "path=.dvc/cache" >> "$GITHUB_OUTPUT"
+          echo "prefix=" >> "$GITHUB_OUTPUT"
+        else
+          echo "path=$dir/.dvc/cache" >> "$GITHUB_OUTPUT"
+          echo "prefix=$dir-" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Restore DVC cache for current branch
       if: ${{ inputs.cache_dvc == 'true' }}
       id: cache-dvc-restore
       uses: actions/cache/restore@v5
       with:
-        path: .dvc/cache
+        path: ${{ steps.cache-names.outputs.path }}
         key: >-
-          ${{ runner.os }}-dvc-cache-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
+          ${{ runner.os }}-dvc-cache-${{ steps.cache-names.outputs.prefix }}${{ github.head_ref || github.ref_name }}-${{ github.sha }}
         restore-keys: |
-          ${{ runner.os }}-dvc-cache-${{ github.head_ref || github.ref_name }}-
-          ${{ runner.os }}-dvc-cache-${{ github.event.repository.default_branch }}-
+          ${{ runner.os }}-dvc-cache-${{ steps.cache-names.outputs.prefix }}${{ github.head_ref || github.ref_name }}-
+          ${{ runner.os }}-dvc-cache-${{ steps.cache-names.outputs.prefix }}${{ github.event.repository.default_branch }}-
 
     # A stage can need the hub itself, e.g., 'calkit latex diff' fetching a
     # revision's DVC-tracked figures, so a token is obtained whether or not
@@ -391,6 +415,7 @@ runs:
       if: ${{ inputs.save == 'true' || inputs.pull_dvc == 'true' ||
         inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
@@ -398,6 +423,7 @@ runs:
     - run: calkit dvc pull
       if: ${{ inputs.pull_dvc == 'true' }}
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
       continue-on-error: true
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
@@ -405,6 +431,7 @@ runs:
 
     - run: calkit run ${{ inputs.run_args }}
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
@@ -412,6 +439,17 @@ runs:
     - run: calkit save -am "Run pipeline"
       if: ${{ inputs.save == 'true' }}
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      env:
+        CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
+        CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
+
+    # Saving pushes only with a commit, but outputs that came out just as
+    # recorded can still be missing from storage, e.g., if never pushed
+    - run: calkit push --no-git --no-docker
+      if: ${{ inputs.save == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
@@ -421,6 +459,6 @@ runs:
       id: cache-dvc-save
       uses: actions/cache/save@v5
       with:
-        path: .dvc/cache
+        path: ${{ steps.cache-names.outputs.path }}
         key: >-
-          ${{ runner.os }}-dvc-cache-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
+          ${{ runner.os }}-dvc-cache-${{ steps.cache-names.outputs.prefix }}${{ github.head_ref || github.ref_name }}-${{ github.sha }}

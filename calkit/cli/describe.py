@@ -147,6 +147,283 @@ def describe_subprojects(
         _echo_description(desc, indent="    ")
 
 
+FIGURE_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".pdf", ".eps", ".gif"}
+DOCUMENT_EXTS = {".md", ".tex", ".docx", ".html", ".qmd", ".pptx"}
+
+
+def get_final_outputs(ck_info: dict, wdir: str = ".") -> list[dict]:
+    """What a project makes for the world: its publications and
+    presentations, then the pipeline outputs no other stage uses.
+    """
+    import posixpath
+
+    import calkit.dvc
+
+    def get_path(item: object) -> str | None:
+        if isinstance(item, dict) and "path" not in item:
+            # As in dvc.yaml, where a path with options is the only key
+            item = next(iter(item), None)
+        path = item.get("path") if isinstance(item, dict) else item
+        return path if isinstance(path, str) else None
+
+    # The compiled pipeline has what's generated, e.g., a LaTeX stage's PDF
+    makers: dict[str, str] = {}
+    used: set[str] = set()
+    stages = calkit.dvc.read_pipeline(wdir).get("stages") or {}
+    for name, stage in stages.items():
+        stage = stage.get("do") or stage
+        for key in ("deps", "outs"):
+            for item in stage.get(key) or []:
+                path = get_path(item)
+                if path is None:
+                    continue
+                path = posixpath.normpath(
+                    posixpath.join(stage.get("wdir") or "", path)
+                )
+                if key == "outs":
+                    makers[path] = name
+                else:
+                    used.add(path)
+    outputs: dict[str, dict] = {}
+    for kind in ("publication", "presentation"):
+        for item in ck_info.get(f"{kind}s") or []:
+            path = get_path(item) if isinstance(item, dict) else None
+            if path is not None:
+                outputs[path] = {
+                    "path": path,
+                    "kind": kind,
+                    "title": item.get("title"),
+                    "stage": makers.get(path) or item.get("stage"),
+                }
+    for path, name in makers.items():
+        # Including through a folder it's in, or one that it is
+        is_used = any(
+            path == u or path.startswith(u + "/") or u.startswith(path + "/")
+            for u in used
+        )
+        if is_used or path in outputs or path.startswith(".calkit/"):
+            continue
+        ext = os.path.splitext(path)[1].lower()
+        output_kind = (
+            "figure"
+            if ext in FIGURE_EXTS
+            else "document"
+            if ext in DOCUMENT_EXTS
+            else None
+        )
+        outputs[path] = {
+            "path": path,
+            "kind": output_kind,
+            "title": None,
+            "stage": name,
+        }
+    return list(outputs.values())
+
+
+def get_project_description(wdir: str = ".") -> dict:
+    """What a project asks, what it answers and how current that is, and
+    what its pipeline makes, in one pass over the pipeline's status.
+    """
+    from calkit.pipeline import (
+        frozen_tainted_stage_names,
+        get_downstream_stage_names,
+        get_status,
+    )
+    from calkit.questions import check_questions, render_question
+
+    ck_info = calkit.load_calkit_info(wdir=wdir)
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    # Ask DVC once, for both the stale stages and the questions' check
+    out_of_date: dict[str, dict] = {}
+    stale: set[str] = set()
+    frozen: set[str] = set()
+    if stages:
+        try:
+            status = get_status(
+                ck_info=ck_info,
+                wdir=wdir,
+                check_environments=False,
+                clean_notebooks=False,
+                compile_to_dvc=False,
+            )
+            for name, s in status.stale_stages.items():
+                out_of_date[name] = {
+                    "modified_inputs": s.modified_inputs,
+                    "modified_command": s.modified_command,
+                    "stale_outputs": s.stale_outputs,
+                }
+            stale = get_downstream_stage_names(
+                {n.split("@")[0] for n in out_of_date}, wdir=wdir
+            )
+            frozen = frozen_tainted_stage_names(ck_info=ck_info, wdir=wdir)
+        except Exception:
+            pass
+    checked = check_questions(
+        ck_info=ck_info,
+        wdir=wdir,
+        stale_stages=stale,
+        frozen_stages=frozen,
+        check_history=False,
+    )
+    raw_questions = ck_info.get("questions") or []
+    questions = []
+    for q in checked.questions:
+        if q.project is not None:
+            continue
+        raw = raw_questions[q.index - 1]
+        rendered = render_question(raw, ck_info=ck_info, wdir=wdir)
+        answer = rendered.get("answer") if isinstance(rendered, dict) else None
+        questions.append(
+            {
+                "index": q.index,
+                "question": q.question,
+                "status": q.status,
+                "answer": answer,
+                "verification": q.verification_status,
+                "validation": q.validation_status,
+                "evidence": [
+                    {
+                        "path": e.path,
+                        "key": e.key,
+                        "stage": e.stage,
+                        "status": e.status,
+                    }
+                    for e in q.evidence
+                ],
+            }
+        )
+    outputs: dict[str, list[dict]] = {"figures": [], "documents": []}
+    for name, stage in stages.items():
+        if not isinstance(stage, dict):
+            continue
+        for out in stage.get("outputs") or []:
+            path = out.get("path") if isinstance(out, dict) else out
+            if not isinstance(path, str):
+                continue
+            ext = os.path.splitext(path)[1].lower()
+            kind = (
+                "figures"
+                if ext in FIGURE_EXTS
+                else "documents"
+                if ext in DOCUMENT_EXTS
+                else None
+            )
+            if kind:
+                outputs[kind].append({"path": path, "stage": name})
+    return {
+        "name": ck_info.get("name"),
+        "title": ck_info.get("title"),
+        "description": ck_info.get("description"),
+        "n_questions": len(questions),
+        "questions": questions,
+        "final_outputs": get_final_outputs(ck_info, wdir=wdir),
+        "n_stages": len(stages),
+        "out_of_date": out_of_date,
+        "downstream_of_out_of_date": sorted(stale - set(out_of_date)),
+        "environments": {
+            name: env.get("kind")
+            for name, env in (ck_info.get("environments") or {}).items()
+            if isinstance(env, dict)
+        },
+        **outputs,
+    }
+
+
+def format_project_description(desc: dict) -> str:
+    """A project description as a screen of text."""
+    lines = []
+    title = desc["title"] or desc["name"]
+    if title:
+        lines.append(f"# {title}")
+    if desc["description"]:
+        lines += [desc["description"]]
+    if lines:
+        lines.append("")
+    questions = desc["questions"]
+    lines.append(f"Questions ({len(questions)}):")
+    for q in questions:
+        signed = [
+            k
+            for k in ["verification", "validation"]
+            if q[k] not in (None, "none")
+        ]
+        tags = [q["status"]] + [f"{k} {q[k]}" for k in signed]
+        lines.append(f"{q['index']}. [{', '.join(tags)}] {q['question']}")
+        if q["answer"]:
+            lines.append(f"   {q['answer'].strip()}")
+        backing = []
+        for e in q["evidence"]:
+            item = e["path"] + (f":{e['key']}" if e["key"] else "")
+            if e["stage"]:
+                item += f" ({e['stage']})"
+            if e["status"] not in ("ok", "skipped"):
+                item += f" [{e['status']}]"
+            backing.append(item)
+        if backing:
+            lines.append(f"   Evidence: {'; '.join(backing)}")
+    lines += ["", f"Pipeline: {desc['n_stages']} stages"]
+    if desc["out_of_date"]:
+        lines.append("Out of date:")
+        for name, s in desc["out_of_date"].items():
+            why = []
+            if s["modified_inputs"]:
+                why.append("modified " + ", ".join(s["modified_inputs"]))
+            if s["modified_command"]:
+                why.append("command changed")
+            if not why and s["stale_outputs"]:
+                why.append("outputs " + ", ".join(s["stale_outputs"]))
+            lines.append(f"- {name}: {'; '.join(why) or 'out of date'}")
+        if desc["downstream_of_out_of_date"]:
+            lines.append(
+                "Downstream of those, so also out of date: "
+                + ", ".join(desc["downstream_of_out_of_date"])
+            )
+    if desc["final_outputs"]:
+        lines.append(f"Final outputs ({len(desc['final_outputs'])}):")
+        for o in desc["final_outputs"]:
+            about = [o[k] for k in ["kind", "stage"] if o[k]]
+            item = f"- {o['path']}"
+            if about:
+                item += f" ({', '.join(about)})"
+            lines.append(item + (f": {o['title']}" if o["title"] else ""))
+    for kind in ["figures", "documents"]:
+        if desc[kind]:
+            items = [f"{o['path']} ({o['stage']})" for o in desc[kind]]
+            lines.append(f"{kind.capitalize()}: {', '.join(items)}")
+    if desc["environments"]:
+        envs = [f"{n} ({k})" for n, k in desc["environments"].items()]
+        lines.append(f"Environments: {', '.join(envs)}")
+    lines += [
+        "",
+        "More: 'calkit show question <n>' for one question in full,"
+        " 'calkit status' for the pipeline.",
+    ]
+    return "\n".join(lines)
+
+
+@describe_app.command(name="project")
+def describe_project(
+    wdir: Annotated[
+        str, typer.Option("--wdir", help="Project working directory.")
+    ] = ".",
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+) -> None:
+    """Describe the project: its questions and answers with what backs them
+    and whether that's current, what's out of date and why, its final
+    outputs, i.e., publications, presentations, and outputs no other stage
+    uses, and its figures and documents.
+
+    The quickest way into a project, before reading its code.
+    """
+    desc = get_project_description(wdir=wdir)
+    if json_output:
+        echo_json(desc)
+        return
+    typer.echo(format_project_description(desc))
+
+
 @describe_app.command(name="storage")
 def describe_storage(
     json_output: Annotated[

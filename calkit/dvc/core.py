@@ -836,6 +836,20 @@ def ensure_writable_site_cache() -> None:
     os.environ["DVC_SITE_CACHE_DIR"] = os.path.join(cache_home, "dvc", "site")
 
 
+@contextlib.contextmanager
+def hide_progress_bars() -> Iterator[None]:
+    """Hide DVC's progress bars, e.g., since each would be printed above a
+    spinner."""
+    # They're shown only if this is at or below their level
+    progress_logger = logging.getLogger("dvc.progress")
+    previous = progress_logger.level
+    progress_logger.setLevel(logging.CRITICAL + 1)
+    try:
+        yield
+    finally:
+        progress_logger.setLevel(previous)
+
+
 def get_dvc_repo(wdir: str | None = None) -> dvc.repo.Repo:
     """Return a DVC repo with ``ck://`` scheme support registered."""
     register_ck_scheme()

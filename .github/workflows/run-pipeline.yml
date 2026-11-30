@@ -24,6 +24,8 @@ jobs:
     name: run
     # A fork's branch can't be pushed to with this repo's token, and
     # Dependabot's runs get a read-only one and no OIDC token to log in with.
+    # A run the bot's own push starts can't log in as it either, and the run
+    # that pushed has already run everything.
     # update-data.yml's pull request already ran what its data feeds, and its
     # bot actor has no Calkit account to log in as.
     if: >-
@@ -31,6 +33,7 @@ jobs:
       || (
         github.event.pull_request.head.repo.full_name == github.repository
         && github.actor != 'dependabot[bot]'
+        && github.actor != 'github-actions[bot]'
         && github.head_ref != 'data-update'
       )
     runs-on: ubuntu-latest
@@ -88,6 +91,7 @@ jobs:
       github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && github.actor != 'dependabot[bot]'
+      && github.actor != 'github-actions[bot]'
       && github.head_ref != 'data-update'
     runs-on: ubuntu-latest
     permissions:

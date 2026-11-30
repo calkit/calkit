@@ -4105,16 +4105,23 @@ def run(
         """Skip the stages that can't run here, of these or all of them."""
         expanded = calkit.markdown.expand_ck_info(ck_info).ck_info
         try:
-            gated, errors = calkit.pipeline.get_gated_stages(
-                expanded,
-                stage_names=stage_names,
-                system_info=system_info,
-                interactive=False if spinner else None,
-                manual=can_ask,
-                requirements_by_stage=unmet_requirements,
-                blocked_by=blocked_by,
-                checked=gate_checked,
-            )
+            # What's missing is said once it's known whether anything that
+            # would run needs it, rather than through the spinner
+            with (
+                calkit.progress.discard_output()
+                if spinner
+                else (contextlib.nullcontext())
+            ):
+                gated, errors = calkit.pipeline.get_gated_stages(
+                    expanded,
+                    stage_names=stage_names,
+                    system_info=system_info,
+                    interactive=False if spinner else None,
+                    manual=can_ask,
+                    requirements_by_stage=unmet_requirements,
+                    blocked_by=blocked_by,
+                    checked=gate_checked,
+                )
             # A machine that couldn't be reached may only need asking about,
             # e.g., for its host
             if errors and spinner and can_ask:
@@ -4376,7 +4383,12 @@ def run(
             force_terminal=mintty or None,
             legacy_windows=False if mintty else None,
         ).status("Getting ready to run")
-    with spinner or contextlib.nullcontext():
+    with (
+        spinner or contextlib.nullcontext(),
+        calkit.dvc.hide_progress_bars()
+        if spinner
+        else contextlib.nullcontext(),
+    ):
         step("Getting system information", "💻")
         # Only the stages this run can reach are checked, so nothing else
         # is probed. Running downstream stages or other pipelines reaches

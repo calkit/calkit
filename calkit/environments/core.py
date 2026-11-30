@@ -2448,6 +2448,23 @@ KIND_APPS = {
 }
 
 
+def describe_missing_app(env_name: str, app: str, env: dict) -> str:
+    """Why an environment can't be built without an app it needs."""
+    from calkit.environments.renv import get_wanted_r_version
+
+    if app == "rig":
+        # What's missing is R; rig only installs it
+        wanted = get_wanted_r_version(
+            os.path.dirname(str(env.get("path") or "")) or ".", env.get("r")
+        )
+        return (
+            f"environment '{env_name}' needs R {wanted}, which isn't installed"
+        )
+    return (
+        f"environment '{env_name}' is built with {app}, which isn't installed"
+    )
+
+
 def get_implied_requirements(
     stage: dict, used: list[tuple[str, dict]], project_requirements: list
 ) -> dict[str, str]:

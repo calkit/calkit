@@ -468,8 +468,10 @@ NAME_ALIASES = {"nodejs": "node", "vscode": "code"}
 PROVIDES = {"R": ["Rscript"], "juliaup": ["julia"]}
 
 
-# What apps are for, shown when offering ones a project doesn't name
-PURPOSES = {"rig": "Installs the version of R a project needs"}
+# What to say is missing, for apps that only install what a project needs
+MISSING_MESSAGES = {
+    "rig": "The version of R this project needs is not installed.",
+}
 
 
 # Apps that are known to be unsupported on a given platform, mapped to the
@@ -963,8 +965,6 @@ def prompt_and_install(
                 "Otherwise, Docker Engine can be installed in WSL, "
                 "which needs systemd enabled."
             )
-    if app in PURPOSES:
-        print(f"  {PURPOSES[app]}")
     # Shown before the question rather than after a refusal: agreeing to a
     # command you haven't been shown isn't agreeing to much, and this is
     # often the first thing Calkit asks anyone

@@ -2229,7 +2229,11 @@ def check_requirements(
                 if "binary" in registered:
                     override["binary"] = registered["binary"]
         if override is not None or registered is not None:
-            print(f"App '{declared_name}' is not installed.")
+            print(
+                _install.MISSING_MESSAGES.get(
+                    req_name, f"App '{declared_name}' is not installed."
+                )
+            )
             if description and interactive:
                 print(f"  {description}")
             if _install.prompt_and_install(

@@ -487,6 +487,7 @@ Apps currently in the registry:
 | `conda`, `mamba`              | [Miniforge](https://conda-forge.org/miniforge/) in batch mode, into `~/miniforge3`                                        |
 | `git`                         | Homebrew on macOS, `winget` on Windows                                                                                    |
 | `gh`                          | Homebrew on macOS, `pixi global install gh` on Linux, `winget` on Windows                                                 |
+| `bk`                          | Buildkite's tap on macOS, the release binary into `~/.local/bin` on Linux, `winget` on Windows                            |
 | `make`                        | `winget` on Windows; comes with the developer tools elsewhere                                                             |
 | `docker`                      | Homebrew cask on macOS, `get.docker.com` on Linux, `winget` on Windows, enabling Virtual Machine Platform first if needed |
 | `colima`                      | Homebrew on macOS, with the Docker CLI unless one is already installed                                                    |

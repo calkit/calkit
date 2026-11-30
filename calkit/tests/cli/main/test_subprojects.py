@@ -714,13 +714,15 @@ def test_neighbors_and_subprojects_data(tmp_dir, tmp_path):
     subprocess.check_call(["calkit", "-C", "neighbor", "run"])
     push = ["push", "--no-git", "--no-check-auth"]
     subprocess.check_call(["calkit", *push])
-    pushed = [p.read_text() for p in root_remote.rglob("*") if p.is_file()]
-    assert "sub\n" in pushed
-    assert "hi\n" not in pushed
+    pushed = [
+        p.read_text().strip() for p in root_remote.rglob("*") if p.is_file()
+    ]
+    assert "sub" in pushed
+    assert "hi" not in pushed
     assert not neighbor_remote.exists()
     subprocess.check_call(["calkit", "-C", "neighbor", "dvc", "push"])
     assert any(
-        p.read_text() == "hi\n"
+        p.read_text().strip() == "hi"
         for p in neighbor_remote.rglob("*")
         if p.is_file()
     )
@@ -820,8 +822,11 @@ def test_save_and_push_data_in_folder_of_repo(tmp_dir, tmp_path_factory):
     # A subproject that can't be pushed doesn't hold up this project's push,
     # nor does it get args meant for this one
     write_ck_info("calkit.yaml", {"subprojects": [{"path": "a"}]})
+    # A folder can't be made below a file
+    (remotes / "file").touch()
     subprocess.check_call(
-        ["dvc", "remote", "modify", "r", "url", "/proc/no/such"], cwd="a"
+        ["dvc", "remote", "modify", "r", "url", str(remotes / "file" / "a")],
+        cwd="a",
     )
     subprocess.check_call(
         ["dvc", "remote", "add", "-q", "-d", "top", str(remotes / "top")]

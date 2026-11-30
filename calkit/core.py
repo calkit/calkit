@@ -1041,8 +1041,10 @@ def find_project_dir(wdir: str | None = None) -> str:
     except Exception:
         return start_dir
     project_dir = start_dir
-    while project_dir != top_dir and not os.path.isfile(
-        os.path.join(project_dir, "calkit.yaml")
+    while (
+        os.path.normcase(project_dir) != os.path.normcase(top_dir)
+        and project_dir != os.path.dirname(project_dir)
+        and not os.path.isfile(os.path.join(project_dir, "calkit.yaml"))
     ):
         project_dir = os.path.dirname(project_dir)
     return project_dir

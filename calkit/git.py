@@ -290,10 +290,12 @@ def get_paths_in_dir(
     top_dir = os.path.realpath(str(repo.working_tree_dir))
     dir_path = os.path.realpath(dir_path)
     cwd = os.path.realpath(".")
+    prefix = os.path.normcase(os.path.join(dir_path, ""))
     in_dir = []
     for path in paths:
-        full_path = os.path.join(top_dir, path)
-        if dir_path == top_dir or full_path.startswith(dir_path + os.sep):
+        # Git lists them with forward slashes on every OS
+        full_path = os.path.normpath(os.path.join(top_dir, path))
+        if os.path.normcase(full_path).startswith(prefix):
             in_dir.append(os.path.relpath(full_path, cwd).replace(os.sep, "/"))
     return in_dir
 

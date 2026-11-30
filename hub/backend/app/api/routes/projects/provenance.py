@@ -97,7 +97,7 @@ def get_project_provenance(
         repo,
         ref,
         project.owner_account_name,
-        project.name,
+        project.address,
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),

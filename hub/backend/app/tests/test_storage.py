@@ -72,6 +72,7 @@ def test_dedicated_storage() -> None:
     project = SimpleNamespace(
         path=None,
         id="project-id",
+        address="My-Project",
         name="My-Project",
         owner_account_name="someone",
         is_public=True,
@@ -160,8 +161,12 @@ def test_copy_resource_to_internal() -> None:
     )
 
     projects = [
-        SimpleNamespace(owner_account_name="someone", name="one"),
-        SimpleNamespace(owner_account_name="someone", name="two"),
+        SimpleNamespace(
+            owner_account_name="someone", address="one", name="one"
+        ),
+        SimpleNamespace(
+            owner_account_name="someone", address="two", name="two"
+        ),
     ]
     shared = storage.ProjectStorage(
         backend="hf",
@@ -513,7 +518,10 @@ def test_box_storage(db: Session) -> None:
 
         def make_project(name: str) -> SimpleNamespace:
             return SimpleNamespace(
-                owner_account_name=owner, name=name, id=uuid.uuid4()
+                owner_account_name=owner,
+                address=name,
+                name=name,
+                id=uuid.uuid4(),
             )
 
         # Another project with its name, e.g., after it's deleted, can't
@@ -659,7 +667,10 @@ def test_s3_storage(db: Session) -> None:
     assert target.fs.cat_file(marker) == str(project.id).encode()
     # Another project with its name, e.g., after it's deleted, can't have it
     renamed = SimpleNamespace(
-        owner_account_name=owner, name=project.name, id=uuid.uuid4()
+        owner_account_name=owner,
+        address=project.name,
+        name=project.name,
+        id=uuid.uuid4(),
     )
     with pytest.raises(storage.FolderTakenError):
         storage.claim_project_folder(target, renamed)  # type: ignore[arg-type]

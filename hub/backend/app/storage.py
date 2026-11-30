@@ -583,22 +583,9 @@ def get_storage_project(session: "Session", project: "Project") -> "Project":
     """Return the project whose storage holds *project*'s DVC objects, i.e.,
     a subproject's top superproject, unless it has storage of its own.
     """
-    from sqlmodel import select
-
-    from app.models import Project
-
     if project.dvc_storage is not None or project.storage_history:
         return project
-    top_name = project.name.split(SUBPROJECT_SEP, 1)[0]
-    if top_name == project.name:
-        return project
-    top = session.exec(
-        select(Project).where(
-            Project.owner_account_id == project.owner_account_id,
-            Project.name == top_name,
-        )
-    ).first()
-    return top or project
+    return project.root
 
 
 def get_project_storage_locations(
@@ -668,7 +655,7 @@ def find_project_object(
         storage_locations = get_project_storage_locations(session, project)
     owner_name = project.owner_account_name
     for storage in storage_locations:
-        fpath = storage.make_project_path(owner_name, project.name, path)
+        fpath = storage.make_project_path(owner_name, project.address, path)
         if storage.fs.exists(fpath):
             return storage, fpath
     return None
@@ -718,7 +705,7 @@ def delete_project_objects(project: "Project") -> None:
     """
     owner_name = project.owner_account_name
     target = get_internal_storage()
-    base = target.make_project_path(owner_name, project.name)
+    base = target.make_project_path(owner_name, project.address)
     if target.fs.exists(base):
         target.fs.rm(base, recursive=True)
     invalidate_storage_usage_cache(owner_name)
@@ -817,11 +804,13 @@ def get_resource_gb_to_copy(
     needed: dict[str, float] = {}
     for project in get_resource_projects(session, resource):
         owner_name = project.owner_account_name
-        copied = get_project_object_sizes(internal, owner_name, project.name)
+        copied = get_project_object_sizes(
+            internal, owner_name, project.address
+        )
         size = sum(
             size
             for path, size in get_project_object_sizes(
-                source, owner_name, project.name
+                source, owner_name, project.address
             ).items()
             if copied.get(path) != size
         )
@@ -842,7 +831,7 @@ def copy_resource_to_internal(
     n_copied = 0
     for project in get_resource_projects(session, resource):
         owner_name = project.owner_account_name
-        project_name = project.name
+        project_name = project.address
         source = get_resource_storage(session, resource)
         copied = get_project_object_sizes(internal, owner_name, project_name)
         for path, size in get_project_object_sizes(
@@ -995,7 +984,9 @@ def claim_project_folder(
     storage can't be written to.
     """
     fs = storage.fs
-    path = storage.make_project_path(project.owner_account_name, project.name)
+    path = storage.make_project_path(
+        project.owner_account_name, project.address
+    )
     marker = f"{path}/{PROJECT_FILE}"
     project_id = str(project.id)
     names = None
@@ -1023,7 +1014,9 @@ def folder_is_writable(storage: ProjectStorage, project: "Project") -> bool:
     Claiming the folder isn't enough to tell, since it writes nothing once
     the folder is marked as the project's.
     """
-    path = storage.make_project_path(project.owner_account_name, project.name)
+    path = storage.make_project_path(
+        project.owner_account_name, project.address
+    )
     probe = f"{path}/.calkit-write-check"
     try:
         storage.fs.pipe_file(probe, b"")
@@ -1050,7 +1043,9 @@ def get_box_access(
     """
     import requests
 
-    path = storage.make_project_path(project.owner_account_name, project.name)
+    path = storage.make_project_path(
+        project.owner_account_name, project.address
+    )
     if operation == "upload":
         claim_project_folder(storage, project, adopt=True)
     folder_id = storage.fs.get_folder_id(path)

@@ -8061,6 +8061,17 @@ export const ProjectOptionalExtendedSchema = {
       ],
       title: "Superproject Id",
     },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
+    },
     calkit_info_keys: {
       anyOf: [
         {
@@ -8530,6 +8541,17 @@ export const ProjectPublicSchema = {
         },
       ],
       title: "Superproject Id",
+    },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
     },
   },
   type: "object",

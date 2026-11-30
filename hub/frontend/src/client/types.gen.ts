@@ -4741,6 +4741,10 @@ export type ProjectOptionalExtended = {
    */
   superproject_id?: string | null
   /**
+   * Subproject Name
+   */
+  subproject_name?: string | null
+  /**
    * Calkit Info Keys
    */
   calkit_info_keys?: Array<string> | null
@@ -4934,6 +4938,10 @@ export type ProjectPublic = {
    * Superproject Id
    */
   superproject_id?: string | null
+  /**
+   * Subproject Name
+   */
+  subproject_name?: string | null
 }
 
 /**

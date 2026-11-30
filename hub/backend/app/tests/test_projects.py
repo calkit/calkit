@@ -6,6 +6,7 @@ from pathlib import Path
 
 import git
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 import app.dvc
@@ -120,7 +121,8 @@ def test_subprojects_are_told_apart_from_repo_neighbors(db: Session) -> None:
     db.add_all([root, paper, figs, example])
     db.commit()
     # Listed relative to the superproject's own folder, and only listed ones
-    # are linked: the example shares the repo but isn't part of the root
+    # are nested, keeping their rows: the example shares the repo but isn't
+    # part of the root
     app.projects.link_subprojects(
         session=db, project=root, ck_info={"subprojects": [{"path": "paper"}]}
     )
@@ -133,15 +135,41 @@ def test_subprojects_are_told_apart_from_repo_neighbors(db: Session) -> None:
     assert paper.superproject_id == root.id
     assert figs.superproject_id == paper.id
     assert example.superproject_id is None
-    # Dropping one from calkit.yaml unlinks it
-    app.projects.link_subprojects(session=db, project=root, ck_info={})
-    db.refresh(paper)
-    assert paper.superproject_id is None
+    assert (paper.name, paper.subproject_name) == (None, "paper")
+    assert (figs.address, example.address) == ("root~paper~figs", "example")
+    assert figs.root.id == root.id
+    # Found by address, which the owner's top-level names can't shadow
+    for address, expected in [
+        ("root~paper~figs", figs),
+        ("ROOT~Paper", paper),
+        ("paper", None),
+        ("root~figs", None),
+    ]:
+        found = app.projects.find_project(db, account.name, address)
+        assert (found.id if found else None) == (
+            expected.id if expected else None
+        )
+    # A name a sibling uses isn't nested again
+    other = Project(
+        id=uuid.uuid4(),
+        name="figs",
+        title="figs",
+        git_repo_url=url,
+        path="paper/other",
+        owner_account_id=account.id,
+        owner_account=account,
+    )
+    db.add(other)
+    db.commit()
+    assert app.projects.link_subprojects(
+        session=db, project=paper, ck_info={"subprojects": ["other"]}
+    ) == ["paper/other: 'figs' is already a subproject of 'root~paper'"]
     assert {p.id for p in app.projects.get_repo_projects(db, url)} == {
         root.id,
         paper.id,
         figs.id,
         example.id,
+        other.id,
     }
     for project in [figs, paper, root, example]:
         db.delete(project)
@@ -210,8 +238,7 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
             "  - long\n"
         ),
         "paper/figs/calkit.yaml": "title: Figures\n",
-        # Too long for a name once joined to its superprojects'
-        "paper/long/calkit.yaml": f"name: {'l' * 250}\n",
+        "paper/long/calkit.yaml": "name: Not a name!\n",
         # Read whatever characters its folder's name has
         "exämple/calkit.yaml": f"name: umlaut-{suffix}\nhub: {this_hub}\n",
         "kept/calkit.yaml": f"name: kept-{suffix}\ntitle: Kept\n",
@@ -249,8 +276,8 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     result = app.projects.sync_repo_projects(
         session=db, project=root, repo=repo
     )
-    # The neighbor is added as a project, and the subprojects nested, named
-    # after their superprojects, the second after the first
+    # The neighbor is added as a project, and the subprojects nested, each
+    # going by its superprojects' names and its own
     paper_name = f"root-{suffix}~paper-{suffix}"
     assert result.added == [
         f"demo-{suffix}",
@@ -258,11 +285,10 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
         paper_name,
         f"{paper_name}~figs",
     ]
-    assert len(result.skipped) == 3
+    assert len(result.skipped) == 2
     assert "taken" in result.skipped[0] and "already used" in result.skipped[0]
-    assert "paper/long" in result.skipped[1] and "255" in result.skipped[1]
-    assert f"other{suffix}/lib-{suffix}" in result.skipped[2]
-    assert "can't write" in result.skipped[2]
+    assert "paper/long" in result.skipped[1]
+    assert "isn't a valid name" in result.skipped[1]
     assert result.lead_name is None
     db.expire_all()
     by_path = {p.path: p for p in app.projects.get_repo_projects(db, url)}
@@ -277,14 +303,15 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     # A repo is public or private as a whole, so they all follow the root
     assert all(p.is_public for p in by_path.values())
     paper = by_path["paper"]
-    assert (paper.name, paper.title, paper.superproject_id) == (
+    assert (paper.name, paper.subproject_name, paper.address) == (
+        None,
+        f"paper-{suffix}",
         paper_name,
-        "The paper",
-        root.id,
     )
+    assert (paper.title, paper.superproject_id) == ("The paper", root.id)
     assert paper.owner_account_id == account.id and paper.is_public
     figs = by_path["paper/figs"]
-    assert (figs.name, figs.title, figs.superproject_id) == (
+    assert (figs.address, figs.title, figs.superproject_id) == (
         f"{paper_name}~figs",
         "Figures",
         paper.id,
@@ -301,7 +328,6 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     } == {
         root.name,
         elsewhere.name,
-        kept.name,
         code.name,
         f"demo-{suffix}",
         f"umlaut-{suffix}",
@@ -314,13 +340,24 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     # Without a title of its own, a project is titled by its name
     assert demo.title == f"demo-{suffix}"
     assert demo.superproject_id is None
-    # The listed project of its own is kept and linked, and so is the
-    # submodule's repo's project
-    assert by_path["kept"].superproject_id == root.id
+    # The listed project of its own is nested, keeping its row and its name
+    kept = by_path["kept"]
+    assert (kept.superproject_id, kept.name, kept.address) == (
+        root.id,
+        None,
+        f"root-{suffix}~kept-{suffix}",
+    )
+    # A submodule is its own repo, so it isn't nested, and it's shown as a
+    # subproject only if the owner can write to its project
     db.refresh(code)
-    assert code.superproject_id == root.id
     db.refresh(lib)
-    assert lib.superproject_id is None
+    assert code.superproject_id is None and lib.superproject_id is None
+    assert app.projects.get_submodule_subprojects(
+        db,
+        root,
+        app.projects.get_ck_info_from_repo(repo, read_only=True),
+        app.projects.get_submodule_urls(repo, repo.head.commit.hexsha),
+    ) == [("code", code)]
     # Only the lead adds projects, and a name is reported, not applied
     (tmp_path / "repo" / "later").mkdir()
     (tmp_path / "repo" / "later" / "calkit.yaml").write_text(
@@ -332,6 +369,12 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     (tmp_path / "repo" / "calkit.yaml").write_text(
         f"name: root-{suffix}\ntitle: New title\nsubprojects:\n"
         "  - path: paper\n"
+    )
+    (tmp_path / "repo" / "kept" / "calkit.yaml").write_text(
+        f"name: kept-{suffix}\ntitle: Kept\nhub: {this_hub}\n"
+    )
+    (tmp_path / "repo" / "paper" / "calkit.yaml").write_text(
+        f"name: paper-{suffix}\ntitle: The paper\n"
     )
     repo.git.add(["-A"])
     repo.git.commit(["-m", "Add another"])
@@ -348,19 +391,31 @@ def test_sync_repo_projects(tmp_path: Path, db: Session) -> None:
     result = app.projects.sync_repo_projects(
         session=db, project=root, repo=repo
     )
-    assert result.added == [f"later-{suffix}"]
-    # Dropped from the list, projects of their own are unlinked, and nested
-    # ones stay, since their names are their superprojects'
+    # Dropped from the list, one whose folder would be added as a project
+    # becomes one, and the others stay nested rather than lose their data
+    assert result.added == [f"later-{suffix}", f"kept-{suffix}"]
+    assert any(
+        r.startswith("paper/figs: no longer listed") for r in result.skipped
+    )
     db.expire_all()
-    assert db.get(Project, kept.id).superproject_id is None
-    assert db.get(Project, code.id).superproject_id is None
+    kept = db.get(Project, kept.id)
+    assert (kept.superproject_id, kept.name, kept.subproject_name) == (
+        None,
+        f"kept-{suffix}",
+        None,
+    )
+    assert db.get(Project, figs.id).superproject_id == paper.id
     assert db.get(Project, paper.id).superproject_id == root.id
-    for project in sorted(
-        app.projects.get_repo_projects(db, url),
-        key=lambda p: -(p.path or "").count("/"),
-    ) + [elsewhere, db.get(Project, code.id), db.get(Project, lib.id)]:
+    # Deleting a project deletes its subprojects
+    for project in [
+        p
+        for p in app.projects.get_repo_projects(db, url)
+        if p.superproject_id is None
+    ] + [elsewhere, db.get(Project, code.id), db.get(Project, lib.id)]:
         db.delete(project)
         db.commit()
+    db.expire_all()
+    assert app.projects.get_repo_projects(db, url) == []
     db.delete(account)
     db.delete(stranger)
     db.commit()
@@ -398,7 +453,7 @@ def test_subprojects_follow_their_superproject(db: Session) -> None:
     db.add(parent)
     db.commit()
     nested = Project(
-        name="paper~figs",
+        subproject_name="figs",
         title="Figures",
         git_repo_url=url,
         path="figs",
@@ -444,19 +499,13 @@ def test_subprojects_follow_their_superproject(db: Session) -> None:
     # Its DVC objects are in its superproject's storage
     assert app.storage.get_storage_project(db, nested).id == parent.id
     assert app.storage.get_storage_project(db, neighbor).id == neighbor.id
-    # Linking from a scan of calkit.yaml without the repo's submodules
-    # only adds links, so one made from those isn't dropped
+    # The database refuses a nested row with a name of its own, which would
+    # be found by owner and name as if it were top-level
     neighbor.superproject_id = parent.id
     db.add(neighbor)
-    db.commit()
-    app.projects.link_subprojects(
-        db, parent, {"subprojects": []}, link_only=True
-    )
-    db.refresh(neighbor)
-    assert neighbor.superproject_id == parent.id
-    app.projects.link_subprojects(db, parent, {"subprojects": []})
-    db.refresh(neighbor)
-    assert neighbor.superproject_id is None
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
     for project in [nested, neighbor, parent]:
         db.delete(project)
         db.commit()

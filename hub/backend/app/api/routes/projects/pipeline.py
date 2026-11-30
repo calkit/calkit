@@ -684,7 +684,7 @@ def post_project_stage_from_script_or_notebook(
                 repo_dir=wdir,
                 target=get_project_storage(session, project),
                 owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 skip=cached,
             )
         except Exception as e:
@@ -876,7 +876,7 @@ def post_project_pipeline_stage(
         put_project_objects(
             get_project_storage(session, project),
             project.owner_account_name,
-            project.name,
+            project.address,
             objects,
         )
     # What someone made is theirs, unless something already says otherwise

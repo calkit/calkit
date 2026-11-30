@@ -836,28 +836,69 @@ class ProjectBase(SQLModel):
     status_message: str | None = Field(default=None, max_length=2048)
 
 
-# Joins a subproject's name to its superproject's to make its name on the
-# hub, e.g., 'paper~figs'. Not allowed in a project's own name, so it can't
-# collide with one, and left as is in URLs, so the routes that take a
-# project's name address a subproject unchanged.
+# Joins the names along a subproject's chain in its address, e.g.,
+# 'paper~figs', which the API takes wherever it takes a project's name. Not
+# allowed in a name, so an address can't be read two ways. Never stored.
 SUBPROJECT_SEP = "~"
 
 
 class Project(ProjectBase, table=True):
+    # A top-level project has a name unique to its owner, and a subproject a
+    # name unique within its superproject, so a lookup by owner and name
+    # can't match a subproject (see docs/dev/hub/subprojects.md)
+    __table_args__ = (
+        sqlalchemy.CheckConstraint(
+            "(superproject_id IS NULL AND name IS NOT NULL"
+            " AND subproject_name IS NULL)"
+            " OR (superproject_id IS NOT NULL AND name IS NULL"
+            " AND subproject_name IS NOT NULL AND path IS NOT NULL)",
+            name="ck_project_name_or_subproject_name",
+        ),
+        sqlalchemy.Index(
+            "uq_project_owner_name",
+            "owner_account_id",
+            sqlalchemy.text("lower(name)"),
+            unique=True,
+        ),
+        sqlalchemy.Index(
+            "uq_project_subproject_name",
+            "superproject_id",
+            sqlalchemy.text("lower(subproject_name)"),
+            unique=True,
+        ),
+        sqlalchemy.Index(
+            "uq_project_repo_path",
+            sqlalchemy.text(
+                r"regexp_replace(lower(git_repo_url), '\.git$', '')"
+            ),
+            sqlalchemy.text("coalesce(path, '')"),
+            unique=True,
+        ),
+    )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    # None for a subproject, which has a subproject_name instead
+    name: str | None = Field(  # type: ignore[assignment]
+        default=None, min_length=3, max_length=255
+    )
+    subproject_name: str | None = Field(
+        default=None, min_length=3, max_length=255
+    )
     owner_account_id: uuid.UUID = Field(foreign_key="account.id")
     # When this project's Overleaf links were last read out of its
     # calkit.yaml. Set even when nothing was found, so a project without
     # any links isn't re-read on every lookup.
     overleaf_scanned: datetime | None = Field(default=None)
-    parent_project_id: uuid.UUID | None = Field(
-        foreign_key="project.id", default=None
-    )
-    # The project whose calkit.yaml lists this one under 'subprojects'. Set
-    # from that file, never from this project's path: a project in a
-    # subfolder of the same repo can just as well be an unrelated neighbor.
-    superproject_id: uuid.UUID | None = Field(
+    # The project this one was made from, e.g., a template, which it doesn't
+    # stay part of
+    derived_from_project_id: uuid.UUID | None = Field(
         foreign_key="project.id", default=None, ondelete="SET NULL"
+    )
+    # The project whose calkit.yaml lists this folder of its repo under
+    # 'subprojects'. Set from that file, never from this project's path: a
+    # project in a subfolder of the same repo can just as well be an
+    # unrelated neighbor. A submodule isn't linked here; it's its own repo.
+    superproject_id: uuid.UUID | None = Field(
+        foreign_key="project.id", default=None, ondelete="CASCADE"
     )
     # Where DVC objects go; null means the hub's own object storage
     dvc_storage_id: uuid.UUID | None = Field(
@@ -865,6 +906,12 @@ class Project(ProjectBase, table=True):
     )
     # Relationships
     owner_account: Account = Relationship(back_populates="owned_projects")
+    superproject: Union["Project", None] = Relationship(
+        sa_relationship_kwargs={
+            "remote_side": "Project.id",
+            "foreign_keys": "[Project.superproject_id]",
+        }
+    )
     # Storage dedicated to a project points back at it, so the key is named
     dvc_storage: Union["StorageResource", None] = Relationship(
         sa_relationship_kwargs={"foreign_keys": "[Project.dvc_storage_id]"}
@@ -916,6 +963,28 @@ class Project(ProjectBase, table=True):
     @property
     def owner_account_name(self) -> str:
         return self.owner_account.name
+
+    @property
+    def address(self) -> str:
+        """The name the API takes for this project, its own for a top-level
+        one and its chain's joined, e.g., 'paper~figs', for a subproject.
+        """
+        if self.superproject_id is None:
+            assert self.name is not None
+            return self.name
+        assert self.superproject is not None
+        assert self.subproject_name is not None
+        return (
+            self.superproject.address + SUBPROJECT_SEP + self.subproject_name
+        )
+
+    @property
+    def root(self) -> "Project":
+        """The top-level project this one is nested in, or itself."""
+        project = self
+        while project.superproject is not None:
+            project = project.superproject
+        return project
 
     @computed_field
     @property
@@ -974,6 +1043,21 @@ class ProjectPublic(ProjectBase):
         None
     )
     superproject_id: uuid.UUID | None = None
+    subproject_name: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def use_address_as_name(cls, data: Any) -> Any:
+        # A subproject has no name of its own, so it goes by its address.
+        # Only these fields, since a subclass's may be named like a
+        # relationship, e.g., 'superproject', and are filled in separately.
+        if isinstance(data, Project):
+            return {
+                field: getattr(data, field)
+                for field in ProjectPublic.model_fields
+                if hasattr(data, field)
+            } | {"name": data.address}
+        return data
 
 
 class ProjectsPublic(SQLModel):

@@ -479,7 +479,9 @@ def test_hash_share_token_is_sha256_and_not_identity() -> None:
 
 
 def _share_email_fixtures():
-    project = SimpleNamespace(owner_account_name="test-owner", name="proj")
+    project = SimpleNamespace(
+        owner_account_name="test-owner", address="proj", name="proj"
+    )
     release = SimpleNamespace(name="v1.0")
     token = SimpleNamespace(
         email="reviewer@example.com", permission="comment", note=None
@@ -564,6 +566,7 @@ def test_post_project_release_blocks_non_reproducible(
         path=None,
         id=uuid.uuid4(),
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
     )
 

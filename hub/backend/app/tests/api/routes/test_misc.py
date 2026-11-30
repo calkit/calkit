@@ -279,7 +279,7 @@ def test_get_hub_stats(
         created=now - timedelta(days=200),
         updated=now - timedelta(days=200),
     )
-    add_project(user.account.id, parent_project_id=worked_on.id)
+    add_project(user.account.id, derived_from_project_id=worked_on.id)
     add_project(other.account.id)
     add_project(superuser.account.id)
     # Machines count when linked, by their users, and by when they last
@@ -780,7 +780,7 @@ def test_global_search_finds_subprojects(
     db.commit()
     subs = [
         Project(
-            name=f"{parent.name}~analysis",
+            subproject_name="analysis",
             title=f"Wake analysis {suffix}",
             git_repo_url=parent.git_repo_url,
             path="analysis",

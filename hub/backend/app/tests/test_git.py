@@ -429,6 +429,7 @@ class _StubProject:
     def __init__(self, name: str) -> None:
         self.owner_github_name = "ck-test-owner"
         self.name = name
+        self.address = name
         self.git_repo_url = "https://github.com/ck-test-owner/" + name
         self.github_repo = "ck-test-owner/" + name
         self.is_public = True
@@ -1675,6 +1676,7 @@ def test_expire_shared_read_clone_records_a_known_head(tmp_path) -> None:
     project = SimpleNamespace(
         path=None,
         owner_github_name="o",
+        address="p",
         name="p",
         git_repo_url="https://github.com/o/p",
     )

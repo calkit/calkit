@@ -371,6 +371,7 @@ def test_get_project_figures_paginates(client: TestClient) -> None:
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -455,6 +456,7 @@ def test_get_project_figures_search_content_and_single(
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -559,6 +561,7 @@ def test_get_project_figures_autodetects_deeply_nested(
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -655,6 +658,7 @@ def test_get_project_figures_autodetects_dvc_stored(
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -740,6 +744,7 @@ def test_get_project_figures_dvc_no_duplicates_with_git(
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -814,6 +819,7 @@ def test_get_project_figures_autodetects_dvc_pointer_files(
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -905,6 +911,7 @@ def test_get_project_figures_dvc_pointer_no_duplicates_with_dvc_lock(
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -1094,6 +1101,7 @@ def _get_declared_at_ref(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -1401,6 +1409,7 @@ def test_get_project_results_autodetects_and_reads_ref(
         path=None,
         id="00000000-0000-0000-0000-000000000002",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
     )
     # Object-like files under a results-style directory, or named results.*
@@ -3912,6 +3921,7 @@ def test_get_project_notebooks_finds_marimo_notebook(
             return_value=SimpleNamespace(
                 path=None,
                 owner_account_name="test-owner",
+                address="test-project",
                 name="test-project",
                 is_public=True,
                 file_locks=[],
@@ -3969,6 +3979,7 @@ def test_get_project_notebooks_respects_ref(
                 return_value=SimpleNamespace(
                     path=None,
                     owner_account_name="test-owner",
+                    address="test-project",
                     name="test-project",
                     is_public=True,
                     file_locks=[],
@@ -4000,6 +4011,7 @@ def test_get_project_tables_declares_detects_and_resolves(
         path=None,
         id="00000000-0000-0000-0000-000000000003",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -4847,6 +4859,7 @@ def test_tables_listing_skips_evidence_at_another_ref() -> None:
             project=SimpleNamespace(
                 path=None,
                 owner_account_name="someone",
+                address="proj",
                 name="proj",
                 file_locks=[],
             ),
@@ -4974,6 +4987,7 @@ def test_figures_listing_skips_map_paths_copies(tmp_path) -> None:
             project=SimpleNamespace(
                 path=None,
                 owner_account_name="o",
+                address="p",
                 name="p",
                 owner_github_name="o",
                 git_repo_url="https://github.com/o/p",
@@ -5040,6 +5054,7 @@ def test_figures_listing_includes_images_with_origins(tmp_path) -> None:
             project=SimpleNamespace(
                 path=None,
                 owner_account_name="o",
+                address="p",
                 name="p",
                 owner_github_name="o",
                 git_repo_url="https://github.com/o/p",
@@ -5079,7 +5094,11 @@ def test_tables_listing_skips_map_paths_copies(tmp_path) -> None:
     ):
         tables = _build_tables(
             project=SimpleNamespace(
-                path=None, owner_account_name="o", name="p", file_locks=[]
+                path=None,
+                owner_account_name="o",
+                address="p",
+                name="p",
+                file_locks=[],
             ),
             repo=repo,
             ref=None,
@@ -5555,7 +5574,7 @@ def test_post_project_in_repo_subfolder(
         resp = post(name, path)
         assert resp.status_code == 409, resp.text
     # And a name is in a project's URL, so its owner can use it only once
-    resp = post("paper", "elsewhere")
+    resp = post("demo", "elsewhere")
     assert resp.status_code == 409, resp.text
     assert "already used" in resp.json()["detail"]
     # A folder has to be in the repo, and a project in a subfolder can't be
@@ -5569,32 +5588,33 @@ def test_post_project_in_repo_subfolder(
         resp = post(name, path, git_repo_exists=exists)
         assert resp.status_code == 400, resp.text
         assert detail in resp.json()["detail"]
-    # The paper was added before the root that lists it, and is linked once
-    # another folder's project reads the root's calkit.yaml; the example is a
-    # neighbor in the same repo, not a part
+    # The paper was added before the root that lists it, and is nested once
+    # another folder's project reads the root's calkit.yaml, which frees its
+    # name; the example is a neighbor in the same repo, not a part
     db.expire_all()
     projects = {
-        p.name: p
+        p.address: p
         for p in db.exec(
             select(Project).where(
                 Project.git_repo_url == f"https://github.com/{gh_name}/repo"
             )
         ).all()
     }
-    assert set(projects) == {"root", "paper", "demo"}
-    assert projects["paper"].superproject_id == projects["root"].id
+    assert set(projects) == {"root", "root~paper", "demo"}
+    assert projects["root~paper"].superproject_id == projects["root"].id
     assert projects["demo"].superproject_id is None
     # Added after its superproject, a subproject is linked right away
     ck_files["paper/figs/"] = "name: figs\n"
     ck_files["paper/"] = "name: paper\nsubprojects:\n  - path: figs\n"
     resp = post("figs", "paper/figs")
     assert resp.status_code == 200, resp.text
-    assert resp.json()["superproject_id"] == str(projects["paper"].id)
+    assert resp.json()["superproject_id"] == str(projects["root~paper"].id)
+    assert resp.json()["name"] == "root~paper~figs"
     # A subproject nested in the root is named after it, which the routes
     # address it by, and is listed on the root's page with the root's own
     # subprojects of their own, but not among the owner's projects
     nested = Project(
-        name="root~notes",
+        subproject_name="notes",
         title="Notes",
         description="Lab notes",
         git_repo_url=f"https://github.com/{gh_name}/repo",
@@ -5629,7 +5649,7 @@ def test_post_project_in_repo_subfolder(
         for s in root["subprojects"]
     ] == [
         ("notes", "Notes", f"{gh_name}/root~notes", True, "notes"),
-        ("paper", "The paper", f"{gh_name}/paper", False, "paper"),
+        ("paper", "The paper", f"{gh_name}/root~paper", True, "paper"),
     ]
     notes = get_extended("root~notes")
     assert (notes["superproject"], notes["repo_project"]) == (
@@ -5638,7 +5658,7 @@ def test_post_project_in_repo_subfolder(
     )
     # A project in a folder names the repo's root project, and a subproject
     # its superproject too; a neighbor names only the root
-    paper = get_extended("paper")
+    paper = get_extended("root~paper")
     assert (paper["superproject"], paper["repo_project"]) == (
         f"{gh_name}/root",
         f"{gh_name}/root",
@@ -6062,7 +6082,7 @@ def test_get_project_environments_stays_inside_repo(
         "climb": {"kind": "uv", "path": "../secret.txt"},
     }
     fake_project = SimpleNamespace(
-        path=None, owner_account_name="o", name="p", file_locks=[]
+        path=None, owner_account_name="o", address="p", name="p", file_locks=[]
     )
     fake_repo = SimpleNamespace(working_dir=str(repo_dir))
     with (
@@ -6705,7 +6725,7 @@ def test_project_storage_follows_project(
     # Its subprojects, nested under it, go with it, while a project that
     # only shares its repo stays
     figs = Project(
-        name=f"{project.name}~figs",
+        subproject_name="figs",
         title="Figures",
         git_repo_url=project.git_repo_url,
         path="figs",
@@ -6715,7 +6735,7 @@ def test_project_storage_follows_project(
     db.add(figs)
     db.commit()
     panel = Project(
-        name=f"{project.name}~figs~panel",
+        subproject_name="panel",
         title="Panel",
         git_repo_url=project.git_repo_url,
         path="figs/panel",

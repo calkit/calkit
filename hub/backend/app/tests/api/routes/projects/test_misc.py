@@ -52,6 +52,7 @@ def test_post_project_misc(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         id=uuid.uuid4(),
         owner_github_name="o",
@@ -302,6 +303,7 @@ def test_post_project_import_update(
         return SimpleNamespace(
             path=None,
             owner_account_name="o",
+            address=name,
             name=name,
             id=uuid.uuid4(),
             owner_github_name="o",

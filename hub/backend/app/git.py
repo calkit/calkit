@@ -239,7 +239,7 @@ def shared_read_clone_dir(project: Project) -> str:
     lays out every clone.
     """
     return os.path.join(
-        shared_reader_root(), project.owner_github_name, project.name
+        shared_reader_root(), project.owner_github_name, project.address
     )
 
 
@@ -343,7 +343,7 @@ def _shared_read_token(project: Project) -> tuple[bool, str | None]:
     gh_owner, gh_repo = (
         project.github_repo.split("/", 1)
         if project.github_repo
-        else (project.owner_github_name, project.name)
+        else (project.owner_github_name, project.address)
     )
     try:
         # Read-only: this token goes into the checkout everyone reads, so it
@@ -380,7 +380,7 @@ def get_repo(
     wrong write; breaking the promise is caught by ``refuse_if_shared``.
     """
     owner_name = project.owner_github_name
-    project_name = project.name
+    project_name = project.address
     shared_token: str | None = None
     # A private repo the App isn't installed on falls back to a per-user
     # checkout, still read-only.
@@ -850,7 +850,7 @@ def push_to_shared_read_clone(
     # the first read clones, and it clones what we just pushed.
     if not os.path.isfile(updated_fpath) or not os.path.isdir(repo_dir):
         return True
-    label = f"{project.owner_github_name}/{project.name}"
+    label = f"{project.owner_github_name}/{project.address}"
     try:
         with FileLock(os.path.join(base_dir, "updating.lock"), timeout=5):
             shared = git.Repo(repo_dir)
@@ -895,7 +895,7 @@ def seed_shared_read_clone(project: Project, repo: git.Repo) -> None:
     repo_dir = os.path.join(base_dir, "repo")
     updated_fpath = os.path.join(base_dir, "updated.txt")
     staging_dir = repo_dir + ".cloning"
-    label = f"{project.owner_github_name}/{project.name}"
+    label = f"{project.owner_github_name}/{project.address}"
     git_plain_url = project.git_repo_url or ""
     if git_plain_url and not git_plain_url.endswith(".git"):
         git_plain_url += ".git"
@@ -1351,7 +1351,7 @@ def get_overleaf_repo(
         _configure_committer(repo, user, session=session)
         return repo
 
-    owner_name, project_name = project.owner_github_name, project.name
+    owner_name, project_name = project.owner_github_name, project.address
     base_dir = (
         f"{settings.CLONE_ROOT}/{user.github_username}/{owner_name}/"
         f"{project_name}/overleaf/{overleaf_project_id}"

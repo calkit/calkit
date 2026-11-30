@@ -19,6 +19,7 @@ def _call(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -324,6 +325,7 @@ def test_post_project_stage_from_script_or_notebook(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -646,6 +648,7 @@ def test_post_project_pipeline_stage(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",

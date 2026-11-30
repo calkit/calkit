@@ -44,6 +44,7 @@ def _post(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",

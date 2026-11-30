@@ -1883,7 +1883,7 @@ def put_user_onboarding_flag(
         app.projects.get_project(
             session=session,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=current_user,
             min_access_level="read",
         )

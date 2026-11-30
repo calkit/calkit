@@ -388,7 +388,7 @@ def get_hub_stats(
     ).one()
     # Projects
     project_filter = [
-        col(Project.parent_project_id).is_(None),
+        col(Project.derived_from_project_id).is_(None),
         app.projects.top_level_clause(),
         col(Project.owner_account_id).not_in(excluded_account_ids),
     ]
@@ -557,7 +557,7 @@ async def post_github_event(request: Request) -> Message:
         ).all()
         # Read the names while the session is still open: the owner's name
         # comes off a relationship, and the objects are detached after this.
-        slugs = [(p.owner_account_name, p.name) for p in projects]
+        slugs = [(p.owner_account_name, p.address) for p in projects]
         # Warming is queued; this makes the push visible to the next read
         # without waiting for it. "refs/heads/main" -> "main".
         branch = str(payload.get("ref") or "").removeprefix("refs/heads/")
@@ -728,29 +728,24 @@ def global_search(
             ),
         )
 
-    # A subproject can be read by whoever can read its superproject, up to
-    # two levels up
-    parent = aliased(Project)
-    grandparent = aliased(Project)
-    proj_where = or_(
-        get_readable_clause(Project),
-        Project.superproject_id.in_(  # type: ignore
-            select(parent.id).where(
-                or_(
-                    get_readable_clause(parent),
-                    parent.superproject_id.in_(  # type: ignore
-                        select(grandparent.id).where(
-                            get_readable_clause(grandparent)
-                        )
-                    ),
-                )
-            )
-        ),
+    # A subproject can be read by whoever can read the top-level project
+    # it's nested in, at any depth
+    readable = (
+        select(col(Project.id).label("id"))
+        .where(col(Project.superproject_id).is_(None))
+        .where(get_readable_clause(Project))
+        .cte("readable", recursive=True)
     )
+    child = aliased(Project)
+    readable = readable.union_all(
+        select(child.id).where(child.superproject_id == readable.c.id)
+    )
+    proj_where = col(Project.id).in_(select(readable.c.id))
     proj_where = and_(
         proj_where,
         or_(
             Project.name.ilike(pattern),  # type: ignore
+            Project.subproject_name.ilike(pattern),  # type: ignore
             Project.title.ilike(pattern),  # type: ignore
             Project.description.ilike(pattern),  # type: ignore
         ),
@@ -766,7 +761,7 @@ def global_search(
         results.append(
             SearchResultItem(
                 kind="project",
-                name=p.name,
+                name=p.address,
                 title=p.title,
                 description=p.description,
                 owner_name=p.owner_account_name,
@@ -817,7 +812,7 @@ def global_search(
                 title=d.title,
                 description=d.description,
                 owner_name=d.project.owner_account_name,
-                project_name=d.project.name,
+                project_name=d.project.address,
             )
         )
     return SearchResults(results=results)

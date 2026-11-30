@@ -497,7 +497,7 @@ def _sync_closed_issues(
         return comments
     doc = _open_document(
         doc.project.owner_account.name,
-        doc.project.name,
+        doc.project.address,
         doc.path,
         comments.branch,
         session,

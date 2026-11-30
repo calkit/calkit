@@ -182,7 +182,7 @@ def _get_member_access(
         p = app.projects.get_project(
             session=session,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=current_user,
             min_access_level=None,
         )
@@ -213,13 +213,13 @@ def _send_share_email(
         return False
     app_base = settings.frontend_host.rstrip("/")
     link = (
-        f"{app_base}/{project.owner_account_name}/{project.name}"
+        f"{app_base}/{project.owner_account_name}/{project.address}"
         f"/releases/{quote(release.name, safe='')}?token={raw_token}"
     )
     inviter = inviter_user.full_name or inviter_user.email
     email_data = messaging.generate_release_share_email(
         email_to=token.email,
-        project_name=project.name,
+        project_name=project.address,
         release_name=release.name,
         link=link,
         inviter=inviter,
@@ -275,11 +275,7 @@ def _authorize_release(
     # authorization comes from a valid share token rather than membership, so we
     # can't go through get_project (which 403s a logged-in non-member of a
     # private project).
-    project = session.exec(
-        select(Project)
-        .where(Project.owner_account.has(name=owner_name.lower()))  # type: ignore[attr-defined]
-        .where(sqlalchemy.func.lower(Project.name) == project_name.lower())
-    ).first()
+    project = app.projects.find_project(session, owner_name, project_name)
     if project is None:
         raise HTTPException(404, "Project not found")
     release = session.exec(
@@ -325,7 +321,7 @@ def _build_release_view(
         created=release.created,
         owner_account_name=project.owner_account_name,
         owner_account_display_name=project.owner_account_display_name,
-        project_name=project.name,
+        project_name=project.address,
         project_title=project.title,
         permission=cast(Literal["view", "comment", "manage"], permission),
         viewer_email=share_token.email if share_token is not None else None,
@@ -380,7 +376,7 @@ def _store_internal_release_copy(
     if dvc_out is None and not tree.is_file(path):
         return None
     stored_filename = _build_stored_release_filename(
-        project.name, path, release_in.name
+        project.address, path, release_in.name
     )
     release_dir = f".calkit/releases/{release_in.name}"
     stored_rel = f"{release_dir}/{stored_filename}"
@@ -632,7 +628,7 @@ def post_project_release(
             git_rev,
             release_in.path,
             project.owner_account_name,
-            project.name,
+            project.address,
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),
@@ -1328,7 +1324,7 @@ def get_release_staleness(
         git_rev,
         path,
         project.owner_account_name,
-        project.name,
+        project.address,
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),
@@ -1461,7 +1457,7 @@ def create_release_github_release(
         return ReleaseGithubResult(url=existing_url, created=False)
     app_base = settings.frontend_host.rstrip("/")
     link = (
-        f"{app_base}/{project.owner_account_name}/{project.name}"
+        f"{app_base}/{project.owner_account_name}/{project.address}"
         f"/releases/{quote(release.name, safe='')}"
     )
     body_parts = []
@@ -1993,7 +1989,7 @@ def _mirror_release_comment_to_github(
     # A top-level comment: open a new issue for the thread.
     app_base = settings.frontend_host.rstrip("/")
     link = (
-        f"{app_base}/{project.owner_account_name}/{project.name}"
+        f"{app_base}/{project.owner_account_name}/{project.address}"
         f"/releases/{quote(release.name, safe='')}"
     )
     title = f"Feedback on release {release.name}"

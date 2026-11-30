@@ -23,7 +23,7 @@ from sqlmodel import Session, col, select
 from app import cache
 from app.core import logger
 from app.db import engine
-from app.models import Account, Project, User, UserOrgMembership
+from app.models import Project, User, UserOrgMembership
 
 
 def warm_project(
@@ -35,16 +35,13 @@ def warm_project(
     that fails costs a slow page, not a failed request, and the queue should
     not retry forever over a project that is simply broken.
     """
+    import app.projects
+
     started = time.perf_counter()
     done: list[str] = []
     failed: list[str] = []
     with Session(engine) as session:
-        project = session.exec(
-            select(Project)
-            .join(Account, Account.id == Project.owner_account_id)  # type: ignore[arg-type]
-            .where(Account.name == owner_name.lower())
-            .where(Project.name == project_name.lower())
-        ).first()
+        project = app.projects.find_project(session, owner_name, project_name)
         if project is None:
             logger.warning(f"Nothing to warm: {owner_name}/{project_name}")
             return {"project": f"{owner_name}/{project_name}", "found": False}
@@ -164,7 +161,7 @@ def _steps() -> list[
     ) -> None:
         routes.get_project_pipeline(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -176,7 +173,7 @@ def _steps() -> list[
         # Query object rather than its value, and a Query object is truthy.
         routes.get_project_figures(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -192,7 +189,7 @@ def _steps() -> list[
     ) -> None:
         routes.get_project_references(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -203,7 +200,7 @@ def _steps() -> list[
     ) -> None:
         routes.get_project_questions(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -271,7 +268,7 @@ def _steps() -> list[
     ) -> None:
         routes.get_project_datasets(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,
@@ -282,7 +279,7 @@ def _steps() -> list[
     ) -> None:
         routes.get_project_publications(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=user,
             session=session,
             ref=None,

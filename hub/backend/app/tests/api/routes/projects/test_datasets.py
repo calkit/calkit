@@ -39,6 +39,7 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -164,6 +165,7 @@ def test_get_project_dataset_hdf5(client: TestClient, tmp_path) -> None:
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -252,6 +254,7 @@ def test_imported_dataset_reads_from_source_project(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -333,6 +336,7 @@ def test_post_project_dataset_fetches_imports(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         id=uuid.uuid4(),
         owner_github_name="o",

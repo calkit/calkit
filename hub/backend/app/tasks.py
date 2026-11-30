@@ -193,7 +193,7 @@ def enqueue_startup_warms(limit: int) -> int:
                 .limit(limit)
             ).all()
             for project in projects:
-                if enqueue_warm(project.owner_account_name, project.name):
+                if enqueue_warm(project.owner_account_name, project.address):
                     queued += 1
     except Exception as e:
         # Starting up matters more than starting up warm.

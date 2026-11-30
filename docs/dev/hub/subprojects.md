@@ -13,8 +13,9 @@ and what's left for later.
 
 - PR: #2247
 - Code: `Project` in `hub/backend/app/models/core.py`,
-  `sync_repo_projects` and `link_subprojects` in
-  `hub/backend/app/projects.py`, and `hub/frontend/src/lib/subprojects.ts`
+  `find_project`, `sync_repo_projects`, `link_subprojects`, and
+  `get_submodule_subprojects` in `hub/backend/app/projects.py`,
+  the migration `3b7c1e9d4a20`, and `hub/frontend/src/lib/subprojects.ts`
 
 ## Terms
 
@@ -127,10 +128,14 @@ A nested row has no `name`,
 so anything that refers to a project by a string,
 e.g., a page URL, an API path, a warm job, a cache key, or a log line,
 uses its address instead.
-`get_project_address(project)` walks up the parents to build it,
-and `get_root(project)` returns the top-level ancestor,
+`Project.address` walks up the parents to build it,
+and `Project.root` returns the top-level ancestor,
 for code that means the repo's project,
-e.g., storage, the GitHub repo, and the repo's warm.
+e.g., storage.
+For a top-level project, the address is its name,
+so code that reads it behaves as it did before subprojects.
+The API's `ProjectPublic.name` is the address,
+so the frontend and the CLI see the same names as before.
 
 Pages nest:
 `/calkit/calkit/subprojects/decisions`,
@@ -142,9 +147,12 @@ so its routes keep the form `/projects/{owner}/{project}/...`.
 For a subproject, that segment joins the names along the chain with a
 character a name can't contain,
 e.g., `/projects/calkit/calkit~decisions/figures`.
-`get_project` splits it and walks down:
+`find_project` splits it and walks down:
 the top-level row by `(owner, lower(name))`,
 then each child by `(superproject_id, lower(subproject_name))`.
+`get_project` uses it,
+and so do the lookups that don't check access,
+e.g., the warm job and release share links.
 The joined form is only an address;
 it's never stored.
 The alternative,
@@ -153,8 +161,7 @@ can't be matched by one route pattern at any depth,
 so it would mean rewriting URLs before routing,
 which is the joined form again,
 only hidden.
-Which character joins them is open;
-see [open questions](#open-questions).
+It's `~`, which the routes and the frontend already used.
 
 ## Access
 
@@ -186,13 +193,17 @@ so two warms of one push can't both add one.
   so its id and data survive.
   Its old page URL stops working.
 - A subproject its parent stops listing becomes a neighbor if its folder
-  qualifies as one and its name is free;
-  see [open questions](#open-questions) for when it doesn't.
+  qualifies as one and its name is free.
+  Otherwise it stays nested and is reported,
+  rather than deleted with its comments and pipeline runs.
 - What isn't done,
   e.g., a name already used,
-  is shown on the lead project's page until a push no longer hits it.
-  `calkit push` also warns before pushing when two `calkit.yaml` files in
-  the repo declare the same `name` for the same `hub`.
+  is logged.
+  It should also be shown on the lead project's page until a push no
+  longer hits it,
+  and `calkit push` should warn before pushing when two `calkit.yaml` files
+  in the repo declare the same `name` for the same `hub`;
+  neither is built yet.
 
 ## Submodules
 
@@ -276,14 +287,11 @@ The PR's migration, which hasn't shipped, is rewritten to:
 
 ## Open questions
 
-- Which character joins names in an API address:
-  `~`, `:`, or another one names can't contain.
-- What happens to a subproject its parent stops listing when it doesn't
-  qualify as a neighbor,
-  e.g., its `calkit.yaml` doesn't set `hub`,
-  or its name is taken:
-  delete the row, which loses its comments and pipeline runs,
-  or keep it under its parent and report it.
+- Whether `~` stays the character that joins names in an API address,
+  rather than `:` or another one names can't contain.
+- Whether a subproject its parent stops listing,
+  and which doesn't qualify as a neighbor,
+  should be deleted rather than kept under its parent and reported.
 - Whether a subproject can ever have grants of its own,
   e.g., inviting someone to just `decisions`.
   Not for now:

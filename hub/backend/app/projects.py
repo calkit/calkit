@@ -19,7 +19,7 @@ import sqlalchemy
 import yaml
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, and_, or_, select
+from sqlmodel import Session, and_, col, or_, select
 
 import app.users
 from app.config import settings
@@ -207,6 +207,33 @@ def _resolve_github_collaborator_access(
     project.current_user_access = permissions
 
 
+def find_project(
+    session: Session, owner_name: str, address: str
+) -> Project | None:
+    """Return the project at *address* of the account *owner_name*, without
+    checking anyone's access.
+
+    A subproject's address joins the names down its chain, e.g.,
+    'paper~figs', so the top-level project is found by its name and each
+    subproject by its name within the one before.
+    """
+    top_name, *sub_names = address.lower().split(SUBPROJECT_SEP)
+    project = session.exec(
+        select(Project)
+        .where(Project.owner_account.has(name=owner_name.lower()))
+        .where(sqlalchemy.func.lower(Project.name) == top_name)
+    ).first()
+    for sub_name in sub_names:
+        if project is None:
+            return None
+        project = session.exec(
+            select(Project)
+            .where(Project.superproject_id == project.id)
+            .where(sqlalchemy.func.lower(Project.subproject_name) == sub_name)
+        ).first()
+    return project
+
+
 def get_project(
     session: Session,
     owner_name: str,
@@ -223,34 +250,23 @@ def get_project(
     logger.info(
         f"Fetching project {owner_name}/{project_name} for {user_name}"
     )
-    query = (
-        select(Project)
-        .where(Project.owner_account.has(name=owner_name.lower()))
-        .where(sqlalchemy.func.lower(Project.name) == project_name.lower())
-    )
-    project = session.exec(query).first()
+    project = find_project(session, owner_name, project_name)
     if project is None and if_not_exists == "error":
         logger.info(f"Project {owner_name}/{project_name} does not exist")
         raise HTTPException(404)
-    # A subproject is opened, and changed, as part of its superproject, so
-    # whoever has access to that has the same access to it
-    if (
-        project is not None
-        and project.superproject_id is not None
-        and SUBPROJECT_SEP in project.name
-    ):
-        superproject = session.get(Project, project.superproject_id)
-        if superproject is not None:
-            parent = get_project(
-                session=session,
-                owner_name=superproject.owner_account_name,
-                project_name=superproject.name,
-                current_user=current_user,
-                min_access_level=min_access_level,
-            )
-            if parent.current_user_access is not None:
-                project.current_user_access = parent.current_user_access
-            return project
+    # A subproject is a folder of its top-level project's repo, so whoever
+    # has access to that has the same access to it
+    if project is not None and project.superproject_id is not None:
+        top = get_project(
+            session=session,
+            owner_name=owner_name,
+            project_name=project.root.address,
+            current_user=current_user,
+            min_access_level=min_access_level,
+        )
+        if top.current_user_access is not None:
+            project.current_user_access = top.current_user_access
+        return project
     if (
         min_access_level is not None
         and current_user is None
@@ -371,7 +387,7 @@ def find_out_object(
         storage_locations = get_storage_locations_for_project(project)
     return find_md5_object(
         owner_name=project.owner_account_name,
-        project_name=project.name,
+        project_name=project.address,
         md5=md5,
         storage_locations=storage_locations,
     )
@@ -545,12 +561,12 @@ def read_app_file(
         if tree.is_symlink(full_path) and not tree.is_safe_symlink(full_path):
             logger.warning(
                 f"Unsafe symlink detected in {project.owner_account_name}/"
-                f"{project.name} at {full_path}"
+                f"{project.address} at {full_path}"
             )
             return None
         return tree.read_bytes(full_path)
     owner_name = project.owner_account_name
-    project_name = project.name
+    project_name = project.address
     storage_locations = get_storage_locations_for_project(project)
     # dvc.lock outs are expanded per file and cached on the bytes of
     # dvc.lock, so the whole app resolves out of one cached mapping. Only a
@@ -652,21 +668,11 @@ def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
     )
 
 
-def get_subproject_name(superproject_name: str, name: str) -> str:
-    """Return the hub's name for the subproject *name* of the project named
-    *superproject_name*, which is unique to its owner as long as *name* is
-    unique within the superproject.
-    """
-    return f"{superproject_name}{SUBPROJECT_SEP}{name}"
-
-
 def top_level_clause() -> Any:
     """Return a SQL predicate for projects that aren't nested in another,
     i.e., the ones listed as an owner's projects.
     """
-    return sqlalchemy.not_(
-        sqlalchemy.func.strpos(Project.name, SUBPROJECT_SEP) > 0
-    )
+    return col(Project.superproject_id).is_(None)
 
 
 def get_subproject_entries(
@@ -699,105 +705,155 @@ def get_subproject_entries(
     return entries
 
 
-def link_subprojects(
+def get_submodule_urls(repo: git.Repo, sha: str) -> dict[str, str]:
+    """Return the URL of each Git submodule of *repo* at *sha*, by its
+    folder from the top of the repo.
+    """
+    try:
+        config = repo.git.config(
+            "--blob",
+            f"{sha}:.gitmodules",
+            "--get-regexp",
+            r"^submodule\..*\.(path|url)$",
+        )
+    except git.GitCommandError:
+        return {}
+    submodules: dict[str, dict[str, str]] = {}
+    for line in config.splitlines():
+        key, _, value = line.partition(" ")
+        section, _, field = key.rpartition(".")
+        submodules.setdefault(section, {})[field] = value.strip()
+    return {
+        posixpath.normpath(sub["path"]): sub["url"]
+        for sub in submodules.values()
+        if sub.get("path") and sub.get("url")
+    }
+
+
+def owner_can_write(
+    session: Session, project: Project, other: Project
+) -> bool:
+    """Return whether *project*'s owner can write to *other*, which it has
+    to for *other* to be shown as part of *project*, so nobody can claim
+    someone else's project as a part of theirs.
+    """
+    if other.owner_account_id == project.owner_account_id:
+        return True
+    owner_user_id = project.owner_account.user_id
+    if owner_user_id is None:
+        return False
+    access = session.exec(
+        select(UserProjectAccess)
+        .where(UserProjectAccess.project_id == other.id)
+        .where(UserProjectAccess.user_id == owner_user_id)
+    ).first()
+    if access is None:
+        return False
+    return access.role_name in ("write", "admin", "owner") or (
+        access.role_id is None and access.github_access in ("write", "admin")
+    )
+
+
+def get_submodule_subprojects(
     session: Session,
     project: Project,
-    ck_info: dict,
-    submodule_urls: dict[str, str] | None = None,
-    link_only: bool = False,
-) -> list[str]:
-    """Point the projects *ck_info* lists under ``subprojects`` at
-    *project* as their superproject, and, unless *link_only*, unlink any
-    it no longer lists.
+    ck_info: dict[str, Any],
+    submodule_urls: dict[str, str],
+) -> list[tuple[str, Project]]:
+    """Return each subproject *ck_info* lists that's a Git submodule, with
+    its folder, as the project at the root of its repo, if that's on the hub
+    and *project*'s owner can write to it.
 
-    A subproject in a folder of the same repo is linked if it has a hub
-    project of its own, e.g., one made before subprojects were kept off
-    the hub. One that's a Git submodule, whose URL *submodule_urls* gives
-    by folder, is linked to the hub project at the root of that repo, but
-    only if *project*'s owner owns it or can write to it, so nobody can
-    claim someone else's project as a part of theirs. Sharing a repo isn't
-    enough: a project in a subfolder that its neighbor doesn't list stays
-    unlinked. Returns why each listed project wasn't linked.
+    A submodule is its own repo, so it's looked up when it's shown rather
+    than linked, which lets more than one project list it.
     """
     from app.github import parse_github_repo
 
-    def get_repo_key(url: str) -> str:
-        return parse_github_repo(url) or url.lower().removesuffix(".git")
-
-    def owner_can_write(other: Project) -> bool:
-        if other.owner_account_id == project.owner_account_id:
-            return True
-        owner_user_id = project.owner_account.user_id
-        if owner_user_id is None:
-            return False
-        access = session.exec(
-            select(UserProjectAccess)
-            .where(UserProjectAccess.project_id == other.id)
-            .where(UserProjectAccess.user_id == owner_user_id)
-        ).first()
-        if access is None:
-            return False
-        return access.role_name in ("write", "admin", "owner") or (
-            access.role_id is None
-            and access.github_access in ("write", "admin")
-        )
-
-    urls = submodule_urls or {}
-    entries = get_subproject_entries(project.path, ck_info)
-    listed_paths = {full for full, _ in entries if full not in urls}
-    listed_repos = {
-        get_repo_key(urls[full]) for full, _ in entries if full in urls
-    }
-    candidates = {
-        p.id: p for p in get_repo_projects(session, project.git_repo_url)
-    }
-    for other in session.exec(
-        select(Project).where(Project.superproject_id == project.id)
-    ).all():
-        candidates[other.id] = other
-    for full, _ in entries:
-        if full in urls:
-            key = parse_github_repo(urls[full])
-            lookup_url = f"https://github.com/{key}" if key else urls[full]
-            for other in get_repo_projects(session, lookup_url):
-                candidates[other.id] = other
-    project_repo = get_repo_key(project.git_repo_url)
-    changed = False
-    not_linked: list[str] = []
-    for other in candidates.values():
-        if other.id == project.id:
+    found: list[tuple[str, Project]] = []
+    for full, _ in get_subproject_entries(project.path, ck_info):
+        url = submodule_urls.get(full)
+        if url is None:
             continue
-        other_repo = get_repo_key(other.git_repo_url)
-        in_submodule = other.path is None and other_repo in listed_repos
-        listed = (
-            other_repo == project_repo and other.path in listed_paths
-        ) or in_submodule
-        if listed and in_submodule and not owner_can_write(other):
-            if other.superproject_id != project.id:
-                not_linked.append(
-                    f"{other.owner_account_name}/{other.name}: listed by "
-                    f"{project.name} as a submodule, but its owner can't "
-                    "write to it"
+        key = parse_github_repo(url)
+        other = next(
+            (
+                p
+                for p in get_repo_projects(
+                    session, f"https://github.com/{key}" if key else url
                 )
-                continue
-            listed = False
-        if listed and other.superproject_id != project.id:
-            other.superproject_id = project.id
-        elif (
-            not listed
-            and not link_only
-            and other.superproject_id == project.id
-            and SUBPROJECT_SEP not in other.name
+                if p.path is None
+            ),
+            None,
+        )
+        if (
+            other is None
+            or other.id == project.id
+            or not owner_can_write(session, project, other)
         ):
-            # A nested one stays, since its name is its superproject's
-            other.superproject_id = None
-        else:
             continue
+        found.append((full, other))
+    return found
+
+
+def link_subprojects(
+    session: Session,
+    project: Project,
+    ck_info: dict[str, Any],
+    submodule_urls: dict[str, str] | None = None,
+) -> list[str]:
+    """Nest under *project* each project on a folder of its repo that
+    *ck_info* lists under ``subprojects`` and isn't nested in it yet, e.g.,
+    one added as a project of its own before it was listed.
+
+    The row stays, so its id and data do, and its name becomes its name
+    within *project*, which no other subproject of *project* may use. One
+    nested in a project deeper in the repo, which lists it too, stays there.
+    Submodules, in *submodule_urls* by folder, aren't nested, since they're
+    their own repos. Returns why each listed project wasn't nested.
+    """
+    urls = submodule_urls or {}
+    listed = {
+        full
+        for full, _ in get_subproject_entries(project.path, ck_info)
+        if full not in urls
+    }
+    depth = len(project.path or "")
+    not_nested: list[str] = []
+    changed = False
+    for other in get_repo_projects(session, project.git_repo_url):
+        if (
+            other.id == project.id
+            or other.path not in listed
+            or other.superproject_id == project.id
+        ):
+            continue
+        current = other.superproject
+        if current is not None and len(current.path or "") > depth:
+            continue
+        own_name = other.subproject_name or other.name
+        assert own_name is not None
+        taken = session.exec(
+            select(Project)
+            .where(Project.superproject_id == project.id)
+            .where(
+                sqlalchemy.func.lower(Project.subproject_name)
+                == own_name.lower()
+            )
+        ).first()
+        if taken is not None:
+            not_nested.append(
+                f"{other.path}: '{own_name}' is already a subproject of "
+                f"'{project.address}'"
+            )
+            continue
+        other.superproject_id = project.id
+        other.subproject_name = own_name
+        other.name = None
         session.add(other)
         changed = True
     if changed:
         session.commit()
-    return not_linked
+    return not_nested
 
 
 def _commit_new_project(
@@ -848,14 +904,34 @@ def sync_repo_projects(
     both add one. It adds one for each folder whose calkit.yaml has a
     ``name`` and sets ``hub`` to this hub, owned and shown like the lead,
     unless another project lists the folder as a subproject. Each folder a
-    project on the hub lists is added nested under it instead, named after
-    it (see ``get_subproject_name``), unless the folder is a project of its
-    own already, which is linked to it. A name its owner already uses is
-    skipped. What isn't done is logged and returned.
+    project on the hub lists is added nested under it instead, with a name
+    of its own within it, or nested there if it's a project of its own
+    already. One no longer listed becomes a project of its own if its
+    folder would be added as one. A name already used is skipped. What
+    isn't done is logged and returned.
     """
     import calkit.config
     import calkit.hub
 
+    def get_hub_name(ck_info: dict) -> str | None:
+        # The name a folder's calkit.yaml gives it, if it says it's on this
+        # hub, so a copied example or a test fixture isn't put on the hub
+        name = ck_info.get("name")
+        hub = ck_info.get("hub")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        if not isinstance(hub, str) or not hub.strip():
+            return None
+        hub_api = calkit.hub.get_api_url(
+            calkit.config.normalize_hub_url(hub.strip())
+        )
+        return name.strip().lower() if hub_api == this_hub else None
+
+    # A hub is known by its API URL, so, e.g., 'localhost' is this hub
+    # whatever port its web app is on, as the CLI takes it
+    this_hub = calkit.hub.get_api_url(
+        calkit.config.normalize_hub_url(settings.frontend_host)
+    )
     sha = repo.head.commit.hexsha
     tree = get_repo_tree_for_ref(repo, sha)
     ck_infos: dict[str | None, dict] = {}
@@ -871,28 +947,8 @@ def sync_repo_projects(
             continue
         if isinstance(ck_info, dict):
             ck_infos[posixpath.dirname(fpath) or None] = ck_info
-    # Submodules' URLs by folder, so a subproject that's one can be linked
-    # to its own repo's project
-    submodule_urls: dict[str, str] = {}
-    try:
-        config = repo.git.config(
-            "--blob",
-            f"{sha}:.gitmodules",
-            "--get-regexp",
-            r"^submodule\..*\.(path|url)$",
-        )
-    except git.GitCommandError:
-        config = ""
-    submodules: dict[str, dict[str, str]] = {}
-    for line in config.splitlines():
-        key, _, value = line.partition(" ")
-        section, _, field = key.rpartition(".")
-        submodules.setdefault(section, {})[field] = value.strip()
-    for submodule in submodules.values():
-        if submodule.get("path") and submodule.get("url"):
-            submodule_urls[posixpath.normpath(submodule["path"])] = submodule[
-                "url"
-            ]
+    # Submodules' folders, which are their own repos, so not nested
+    submodule_urls = get_submodule_urls(repo, sha)
     # A folder another project lists as a subproject is part of it, so it
     # isn't added as a project of its own
     subproject_folders = {
@@ -906,7 +962,8 @@ def sync_repo_projects(
     for other in repo_projects:
         ck_info = ck_infos.get(other.path) or {}
         name = ck_info.get("name")
-        own_name = other.name.rpartition(SUBPROJECT_SEP)[2]
+        own_name = other.subproject_name or other.name
+        assert own_name is not None
         if isinstance(name, str) and name.strip().lower() != own_name:
             skipped.append(
                 f"{other.path or 'the repo root'}: calkit.yaml names "
@@ -948,11 +1005,6 @@ def sync_repo_projects(
     )
     added: list[str] = []
     if lead.id == project.id:
-        # A hub is known by its API URL, so, e.g., 'localhost' is this
-        # hub whatever port its web app is on, as the CLI takes it
-        this_hub = calkit.hub.get_api_url(
-            calkit.config.normalize_hub_url(settings.frontend_host)
-        )
         occupied = {p.path for p in repo_projects}
         for folder, ck_info in sorted(
             ck_infos.items(), key=lambda item: item[0] or ""
@@ -961,27 +1013,16 @@ def sync_repo_projects(
                 continue
             if folder in subproject_folders:
                 continue
-            name = ck_info.get("name")
-            hub = ck_info.get("hub")
-            if not isinstance(name, str) or not name.strip():
+            name = get_hub_name(ck_info)
+            if name is None:
                 continue
-            # Only a folder that says it's on this hub, so a copied example
-            # or a test fixture isn't put on the hub by accident
-            if not isinstance(hub, str) or not hub.strip():
-                continue
-            hub_api = calkit.hub.get_api_url(
-                calkit.config.normalize_hub_url(hub.strip())
-            )
-            if hub_api != this_hub:
-                continue
-            name = name.strip().lower()
             if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", name):
                 skipped.append(f"{folder}: '{name}' isn't a valid name")
                 continue
             existing = session.exec(
                 select(Project).where(
                     Project.owner_account_id == project.owner_account_id,
-                    Project.name == name,
+                    sqlalchemy.func.lower(Project.name) == name,
                 )
             ).first()
             if existing is not None:
@@ -1045,21 +1086,16 @@ def sync_repo_projects(
                 if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", own_name):
                     skipped.append(f"{full}: '{own_name}' isn't a valid name")
                     continue
-                name = get_subproject_name(other.name, own_name)
-                if len(name) > 255:
-                    skipped.append(
-                        f"{full}: '{name}' is longer than 255 characters"
-                    )
-                    continue
                 if session.exec(
                     select(Project).where(
-                        Project.owner_account_id == other.owner_account_id,
-                        Project.name == name,
+                        Project.superproject_id == other.id,
+                        sqlalchemy.func.lower(Project.subproject_name)
+                        == own_name,
                     )
                 ).first():
                     skipped.append(
                         f"{full}: '{own_name}' is already a subproject of "
-                        f"'{other.name}'"
+                        f"'{other.address}'"
                     )
                     continue
                 title = ck_info.get("title")
@@ -1070,7 +1106,7 @@ def sync_repo_projects(
                     title = own_name
                 description = ck_info.get("description")
                 subproject = Project(
-                    name=name,
+                    subproject_name=own_name,
                     title=title.strip(),
                     description=(
                         description.strip()[:2048] or None
@@ -1088,18 +1124,63 @@ def sync_repo_projects(
                     continue
                 repo_projects.append(subproject)
                 queue.append(subproject)
-                added.append(name)
+                added.append(subproject.address)
     for other in repo_projects:
         if other.path in ck_infos:
             skipped += link_subprojects(
                 session, other, ck_infos[other.path], submodule_urls
             )
+    # A subproject its superproject no longer lists becomes a project of its
+    # own if its folder would be added as one, and otherwise stays nested,
+    # rather than losing its data
+    if lead.id == project.id:
+        for other in repo_projects:
+            parent = other.superproject
+            if parent is None or parent.path not in ck_infos:
+                continue
+            listed = {
+                full
+                for full, _ in get_subproject_entries(
+                    parent.path, ck_infos[parent.path]
+                )
+            }
+            if other.path in listed:
+                continue
+            address = other.address
+            name = get_hub_name(ck_infos.get(other.path) or {})
+            if name is None or not re.fullmatch(
+                r"[a-z0-9][a-z0-9._-]{2,254}", name
+            ):
+                skipped.append(
+                    f"{other.path}: no longer listed by '{parent.address}', "
+                    "but its calkit.yaml doesn't put it on this hub, so it "
+                    "stays a subproject"
+                )
+                continue
+            if session.exec(
+                select(Project).where(
+                    Project.owner_account_id == other.owner_account_id,
+                    sqlalchemy.func.lower(Project.name) == name,
+                )
+            ).first():
+                skipped.append(
+                    f"{other.path}: no longer listed by '{parent.address}', "
+                    f"but '{name}' is already used, so it stays a subproject"
+                )
+                continue
+            other.superproject_id = None
+            other.subproject_name = None
+            other.name = name
+            session.add(other)
+            session.commit()
+            added.append(name)
+            logger.info(f"{address} is now its own project, {name}")
     for reason in skipped[n_skipped:]:
         logger.warning(f"Not applied for {project.github_repo}: {reason}")
     return RepoSync(
         added=added,
         skipped=skipped,
-        lead_name=None if lead.id == project.id else lead.name,
+        lead_name=None if lead.id == project.id else lead.address,
         lead_owner=(
             None if lead.id == project.id else lead.owner_account_name
         ),
@@ -1139,9 +1220,7 @@ def scan_superprojects(
             continue
         ck_info = _yaml_load(resp.text)
         if isinstance(ck_info, dict):
-            # Without the repo's submodules, so a link made from them isn't
-            # taken for one the project no longer lists
-            link_subprojects(session, other, ck_info, link_only=True)
+            link_subprojects(session, other, ck_info)
 
 
 def readable_project_clause(current_user: User) -> Any:
@@ -1422,7 +1501,7 @@ def get_ck_info_and_dvc_outs_from_tree(
     get_contents_from_tree to avoid redundant I/O.
     """
     owner_name = project.owner_account_name
-    project_name = project.name
+    project_name = project.address
     # Read raw bytes first so we can key a cross-request cache on their
     # content hash. For the common case of repeated reads against the same
     # tree, this short-circuits the 8k-line dvc.lock YAML parse (~200ms) and
@@ -1573,7 +1652,7 @@ def get_contents_from_tree(
     worker thread must pass them.
     """
     owner_name = project.owner_account_name
-    project_name = project.name
+    project_name = project.address
     # Prevent path traversal attacks
     if path is not None:
         if os.path.isabs(path):

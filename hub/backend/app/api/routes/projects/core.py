@@ -411,7 +411,7 @@ def get_projects(
                 project = app.projects.get_project(
                     session=session,
                     owner_name=project.owner_account_name,
-                    project_name=project.name,
+                    project_name=project.address,
                     current_user=current_user,
                     min_access_level=min_access_level,
                 )
@@ -647,7 +647,7 @@ def post_project_upload(
     ck_info = calkit.load_calkit_info(wdir=str(repo.working_dir))
     ck_info |= {
         "owner": project.owner_account_name,
-        "name": project.name,
+        "name": project.address,
         "title": project.title,
         "description": project.description,
         "hub": settings.frontend_host,
@@ -680,9 +680,9 @@ def post_project_upload(
         repo_dir=str(repo.working_dir),
         target=get_project_storage(session, project),
         owner_name=project.owner_account_name,
-        project_name=project.name,
+        project_name=project.address,
     )
-    logger.info(f"Uploaded {n_objects} DVC objects for {project.name}")
+    logger.info(f"Uploaded {n_objects} DVC objects for {project.address}")
     repo.git.add(["-A"])
     if repo.git.diff("--staged"):
         repo.git.commit(["-m", "Import existing project files"])
@@ -690,7 +690,7 @@ def post_project_upload(
     mixpanel.user_uploaded_project(
         user=current_user,
         owner_name=project.owner_account_name,
-        project_name=project.name,
+        project_name=project.address,
         n_bytes=len(zip_bytes),
         n_dvc_objects=n_objects,
     )
@@ -724,7 +724,7 @@ def get_featured_projects(
         )
     )
     by_slug = {
-        f"{project.owner_account_name}/{project.name}": project
+        f"{project.owner_account_name}/{project.address}": project
         for project in session.exec(query).all()
     }
     # Sorting in Python keeps the configured order, which a SQL ORDER BY
@@ -1129,7 +1129,7 @@ def post_project(
         if template_project is not None:
             # Only a template hosted here can be a parent: the column is a
             # foreign key into this hub's projects.
-            add_info["parent_project_id"] = template_project.id
+            add_info["derived_from_project_id"] = template_project.id
         project = Project.model_validate(project_in, update=add_info)
         logger.info("Adding project to database")
         session.add(project)
@@ -1187,7 +1187,7 @@ def post_project(
             # the working example, and the new project reproduces the answer
             ck_info |= {
                 "owner": owner_name,
-                "name": project.name,
+                "name": project.address,
                 "title": project.title,
                 "description": project.description,
                 # The hub this project belongs to; makes bare ck:// paths
@@ -1570,18 +1570,16 @@ def get_project(
                 app.projects.get_project(
                     session=session,
                     owner_name=other.owner_account_name,
-                    project_name=other.name,
+                    project_name=other.address,
                     current_user=current_user,
                     min_access_level="read",
                 )
             except HTTPException:
                 return None
-            return f"{other.owner_account_name}/{other.name}"
+            return f"{other.owner_account_name}/{other.address}"
 
-        if project.superproject_id is not None:
-            resp.superproject = get_readable_name(
-                session.get(Project, project.superproject_id)
-            )
+        if project.superproject is not None:
+            resp.superproject = get_readable_name(project.superproject)
         if project.path is not None:
             resp.repo_project = get_readable_name(
                 next(
@@ -1595,27 +1593,41 @@ def get_project(
                     None,
                 )
             )
-        # Nested ones first, then ones that are projects of their own
+        # Nested ones first, then submodules, which are projects of their own
         subprojects: list[SubprojectPublic] = []
         for other in session.exec(
             select(Project).where(Project.superproject_id == project.id)
         ).all():
             name = get_readable_name(other)
-            if name is None:
+            if name is None or other.subproject_name is None:
                 continue
-            sep = SUBPROJECT_SEP
             subprojects.append(
                 SubprojectPublic(
-                    path=(
-                        other.path
-                        if other.git_repo_url == project.git_repo_url
-                        else None
-                    ),
-                    name=other.name.rpartition(sep)[2],
+                    path=other.path,
+                    name=other.subproject_name,
                     title=other.title,
                     description=other.description,
                     project=name,
-                    nested=sep in other.name,
+                    nested=True,
+                )
+            )
+        sha = repo.commit(ref).hexsha if ref else repo.head.commit.hexsha
+        for _, other in app.projects.get_submodule_subprojects(
+            session,
+            project,
+            ck_info,
+            app.projects.get_submodule_urls(repo, sha),
+        ):
+            name = get_readable_name(other)
+            if name is None:
+                continue
+            subprojects.append(
+                SubprojectPublic(
+                    name=other.address,
+                    title=other.title,
+                    description=other.description,
+                    project=name,
+                    nested=False,
                 )
             )
         resp.subprojects = sorted(
@@ -1697,7 +1709,7 @@ def patch_project(
             None,
         )
         where = (
-            f"on {root.owner_account_name}/{root.name}"
+            f"on {root.owner_account_name}/{root.address}"
             if root is not None
             else "on its repo"
         )
@@ -1736,7 +1748,7 @@ def patch_project(
                 push_and_expire(project, repo, in_folder=True)
             except GitCommandError as e:
                 logger.info(
-                    f"Push of {project.name}'s calkit.yaml refused: {e}"
+                    f"Push of {project.address}'s calkit.yaml refused: {e}"
                 )
                 try:
                     repo.git.reset(["--hard", "@{u}"])
@@ -1839,12 +1851,12 @@ def delete_project(
         min_access_level="owner",
     )
     # A subproject's objects are its superproject's, so they stay
-    if delete_hub_storage and SUBPROJECT_SEP not in project.name:
+    if delete_hub_storage and project.superproject_id is None:
         _delete_project_objects(project)
     mixpanel.user_deleted_project(
         current_user,
         project.owner_account_name,
-        project.name,
+        project.address,
         delete_hub_storage=delete_hub_storage,
         n_external_storage=len(project.storage_history),
     )
@@ -1866,9 +1878,8 @@ def _delete_with_subprojects(session: Session, project: Project) -> None:
         for child in session.exec(
             select(Project).where(Project.superproject_id == parent.id)
         ).all():
-            if SUBPROJECT_SEP in child.name:
-                nested.append(child)
-                queue.append(child)
+            nested.append(child)
+            queue.append(child)
     for child in reversed(nested):
         session.delete(child)
     session.delete(project)
@@ -1901,12 +1912,12 @@ def delete_project_by_id(
     if project.owner != current_user:
         raise HTTPException(403)
     # A subproject's objects are its superproject's, so they stay
-    if delete_hub_storage and SUBPROJECT_SEP not in project.name:
+    if delete_hub_storage and project.superproject_id is None:
         _delete_project_objects(project)
     mixpanel.user_deleted_project(
         current_user,
         project.owner_account_name,
-        project.name,
+        project.address,
         delete_hub_storage=delete_hub_storage,
         n_external_storage=len(project.storage_history),
     )
@@ -2395,7 +2406,7 @@ def get_project_dvc_outputs(
         if md5 and not is_dir:
             found = find_md5_object(
                 owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 md5=md5,
                 storage_locations=storage_locations,
             )
@@ -3249,7 +3260,7 @@ def _build_questions_public(
                 dvc_lock=dvc_lock,
                 tree=tree,
                 owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 storage_locations=app.projects.get_storage_locations_for_project(
                     project
                 ),
@@ -3910,7 +3921,7 @@ def _resolve_figures(
     # which also needs the project's storage locations. Those go first,
     # since refreshing a token for one commits, which expires the rest.
     storage_locations = app.projects.get_storage_locations_for_project(project)
-    _ = project.name
+    _ = project.address
     _ = project.owner_account_name
     _ = len(project.file_locks)
     # Build comment count map from DB, restricted to the figures we're
@@ -3941,7 +3952,7 @@ def _resolve_figures(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=storage_locations,
             cache_token=sha,
         )
@@ -4373,7 +4384,7 @@ def _build_tables(
     # Resolved here, since the Session isn't safe to use from the pool below,
     # storage locations first, since refreshing a token for one commits
     storage_locations = app.projects.get_storage_locations_for_project(project)
-    _ = project.name
+    _ = project.address
     _ = project.owner_account_name
     _ = len(project.file_locks)
     # Staleness is best-effort: never let it block the listing.
@@ -4387,7 +4398,7 @@ def _build_tables(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=storage_locations,
             cache_token=resolve_commit_sha(repo, ref),
         )
@@ -4525,7 +4536,7 @@ def get_project_results(
         repo,
         ref,
         project.owner_account_name,
-        project.name,
+        project.address,
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),
@@ -6102,7 +6113,7 @@ def post_project_dataset(
             repo_dir=str(repo.working_dir),
             target=get_project_storage(session, project),
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
         )
     if req.imported_from is not None:
         source = req.imported_from.kind()
@@ -6113,7 +6124,7 @@ def post_project_dataset(
     mixpanel.user_added_dataset(
         user=current_user,
         owner_name=project.owner_account_name,
-        project_name=project.name,
+        project_name=project.address,
         source=source,
     )
     # TODO: Put datasets into database
@@ -6347,7 +6358,7 @@ def get_project_publications(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),
@@ -6913,7 +6924,7 @@ def post_project_latex_components(
         is_outside=is_outside,
         link_base=(
             f"{settings.frontend_host.rstrip('/')}/"
-            f"{project.owner_account_name}/{project.name}"
+            f"{project.owner_account_name}/{project.address}"
         ),
     )
     return LatexComponents(
@@ -8249,7 +8260,7 @@ def get_project_overleaf_sync_status(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),
@@ -8358,7 +8369,7 @@ def _indexed_overleaf_links(
         try:
             project = app.projects.get_project(
                 owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 session=session,
                 current_user=current_user,
                 min_access_level="read",
@@ -8370,7 +8381,7 @@ def _indexed_overleaf_links(
                 overleaf_project_id=link.overleaf_project_id,
                 path=link.path,
                 project_owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 project_title=project.title,
                 current_user_access=project.current_user_access,
                 github_repo_url=(
@@ -8447,7 +8458,7 @@ def get_user_overleaf_sync(
         to_scan.sort(
             key=lambda project: (
                 project.owner_account_name.lower() != hint_owner.lower()
-                or project.name.lower() != hint_name.lower()
+                or project.address.lower() != hint_name.lower()
             )
         )
     scanned = 0
@@ -8551,7 +8562,7 @@ def post_project_push_event(
         min_access_level="write",
     )
     logger.info(
-        f"{project.owner_account_name}/{project.name} reported a push",
+        f"{project.owner_account_name}/{project.address} reported a push",
         extra={
             "event_kind": "push",
             "event_git_rev": req.git_rev,
@@ -8568,7 +8579,7 @@ def post_project_push_event(
     expire_shared_read_clone(project, req.branch)
     moved_data = bool(set(req.targets or []) - {"git"})
     queued = app.tasks.enqueue_warm(
-        project.owner_account_name, project.name, force=moved_data
+        project.owner_account_name, project.address, force=moved_data
     )
     return Message(message="Queued" if queued else "Not queued")
 
@@ -8708,7 +8719,7 @@ def get_project_pipeline(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),
@@ -9421,7 +9432,7 @@ def post_project_invitation(
         inviter = current_user.full_name or current_user.email
         email_data = messaging.generate_project_invitation_email(
             email_to=req.email,
-            project_name=project.name,
+            project_name=project.address,
             link=url,
             inviter=inviter,
             role=req.role,
@@ -9525,7 +9536,7 @@ def post_project_invitation_redemption(
     if project.owner_account.user_id == current_user.id:
         return ProjectInvitationRedeemed(
             owner_name=project.owner_account.name,
-            project_name=project.name,
+            project_name=project.address,
             role_name="owner",
         )
     # Invite links never confer more than collaborator (write) access, even if
@@ -9557,7 +9568,7 @@ def post_project_invitation_redemption(
     session.commit()
     return ProjectInvitationRedeemed(
         owner_name=project.owner_account.name,
-        project_name=project.name,
+        project_name=project.address,
         role_name=invitation.role_name,
     )
 
@@ -11783,7 +11794,7 @@ def get_project_repro_check(
     key = (
         cache.make_key(
             "repro-check",
-            f"{project.owner_account_name}/{project.name}".lower(),
+            f"{project.owner_account_name}/{project.address}".lower(),
             commit_sha,
         )
         if commit_sha
@@ -12180,7 +12191,7 @@ def get_project_showcase(
             dvc_lock=showcase_dvc_lock,
             tree=showcase_tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),

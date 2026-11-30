@@ -116,6 +116,7 @@ def test_post_project_overleaf_publication_replace_existing(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         id=uuid.uuid4(),
         owner_github_name="o",
@@ -314,6 +315,7 @@ def test_get_project_publication_components(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         id=uuid.uuid4(),
         owner_github_name="o",
@@ -455,6 +457,7 @@ def test_post_project_overleaf_publication_creates_tex_env(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         id=uuid.uuid4(),
         owner_github_name="o",
@@ -546,6 +549,7 @@ def test_get_project_publications_latex_diffs(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         id=uuid.uuid4(),
         owner_github_name="o",
@@ -607,6 +611,7 @@ def test_post_project_latex_components(
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         id=uuid.uuid4(),
         owner_github_name="o",

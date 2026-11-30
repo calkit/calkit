@@ -127,7 +127,7 @@ def get_references(
             .order_by(Project.updated.desc())  # type: ignore[union-attr]
             .limit(max_projects)
         ).all()
-        project_specs = [f"{p.owner_account_name}/{p.name}" for p in owned]
+        project_specs = [f"{p.owner_account_name}/{p.address}" for p in owned]
     else:
         for project_spec in projects:
             if project_spec.count("/") != 1:
@@ -209,7 +209,7 @@ def get_references(
                 resp.append(
                     ReferenceSearchMatch(
                         project_owner_name=project.owner_account_name,
-                        project_name=project.name,
+                        project_name=project.address,
                         project_title=project.title,
                         path=bib_path,
                         key=entry.get("ID", ""),

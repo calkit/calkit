@@ -104,6 +104,9 @@ import {
   FigureSourceCodeLensProvider,
   openFiguresCarousel,
 } from "./figures/view";
+import { getTypedNumbers } from "./connections/core";
+import type { ConnectionGraph } from "./connections/core";
+import { openConnectionsView } from "./connections/view";
 
 const COMMAND_SELECT_ENV = "calkit-vscode.selectCalkitEnvironment";
 const COMMAND_CREATE_ENV = "calkit-vscode.createCalkitEnvironment";
@@ -120,6 +123,7 @@ const COMMAND_ADD_LATEX_STAGE = "calkit-vscode.addLatexStage";
 const COMMAND_RUN_MARKDOWN_STAGE = "calkit-vscode.runMarkdownStage";
 const COMMAND_RUN_PIPELINE = "calkit-vscode.runPipeline";
 const COMMAND_SHOW_DAG = "calkit-vscode.showPipelineDag";
+const COMMAND_SHOW_CONNECTIONS = "calkit-vscode.showConnections";
 const COMMAND_NEW_STAGE = "calkit-vscode.newStage";
 const COMMAND_EDIT_STAGE = "calkit-vscode.editStage";
 const COMMAND_DEFINE_PROVENANCE = "calkit-vscode.defineProvenance";
@@ -1496,6 +1500,72 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       showDagPanel(context, workspaceRoot);
+    }),
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(COMMAND_SHOW_CONNECTIONS, () => {
+      const workspaceRoot = getWorkspaceRoot();
+      if (!workspaceRoot) {
+        return;
+      }
+      const openAt = async (relPath: string, line?: number): Promise<void> => {
+        const uri = vscode.Uri.file(path.join(workspaceRoot, relPath));
+        await vscode.commands.executeCommand(
+          "vscode.open",
+          uri,
+          line === undefined
+            ? undefined
+            : { selection: new vscode.Range(line - 1, 0, line - 1, 0) },
+        );
+      };
+      openConnectionsView(
+        context,
+        getNonce(),
+        async () => {
+          const { stdout } = await execFileAsync(
+            "calkit",
+            ["describe", "connections", "--json"],
+            {
+              cwd: workspaceRoot,
+              timeout: 60_000,
+              maxBuffer: 32 * 1024 * 1024,
+            },
+          );
+          return JSON.parse(stdout) as ConnectionGraph;
+        },
+        async (node, graph) => {
+          // Numbers to look over are listed, each opening where it's typed
+          if (node.kind === "typed-numbers") {
+            const picked = await vscode.window.showQuickPick(
+              getTypedNumbers(graph, node.id).map((n) => ({
+                label: n.label,
+                description: `${n.path}:${n.line}`,
+                detail: n.context,
+                node: n,
+              })),
+              { placeHolder: "Typed numbers", matchOnDetail: true },
+            );
+            if (picked?.node.path) {
+              await openAt(picked.node.path, picked.node.line);
+            }
+            return;
+          }
+          if (!node.path) {
+            return;
+          }
+          // A typed number opens where it's typed, and anything else with
+          // no origin gets one defined
+          if (node.missing && node.line === undefined) {
+            await vscode.commands.executeCommand(
+              COMMAND_DEFINE_PROVENANCE,
+              vscode.Uri.file(path.join(workspaceRoot, node.path)),
+            );
+            return;
+          }
+          await openAt(node.path, node.line);
+        },
+      );
     }),
   );
 

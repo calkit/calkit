@@ -2852,6 +2852,7 @@ Describe things.
 | [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                       |
 | [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                            |
 | [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                             |
+| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                  |
 | [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.      |
 
 <a id="subcommand-describe-desc-system"></a>
@@ -2970,6 +2971,26 @@ Options:
 | ---------------- | ------- | -------- | ------- | --------------------------------------------------------- |
 | `--output`, `-o` | str     | no       |         | Path at which to write the schema instead of printing it. |
 | `--kit`          | boolean | no       | False   | Print the schema for kit manifests instead.               |
+
+<a id="subcommand-describe-desc-connections"></a>
+
+#### `calkit describe|desc connections`
+
+Describe components and connections between them.
+
+Lists scripts, notebooks, and documents in pipeline, what each makes and uses, and what's shown with no origin defined.
+
+Usage:
+
+```text
+calkit describe|desc connections [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
 
 <a id="subcommand-describe-desc-file"></a>
 

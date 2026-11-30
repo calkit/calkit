@@ -336,6 +336,66 @@ def echo_source_changes(
         echo_commits(changes.pipeline_commits)
 
 
+@describe_app.command(name="connections")
+def describe_connections(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe components and connections between them.
+
+    Lists scripts, notebooks, and documents in pipeline, what each makes
+    and uses, and what's shown with no origin defined.
+    """
+    import calkit.connections
+
+    graph = calkit.connections.get_project_graph()
+    if as_json:
+        echo_json(graph)
+        return
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    made_from: dict[str, list[str]] = {}
+    for edge in graph["edges"]:
+        made_from.setdefault(edge["target"], []).append(edge["source"])
+
+    def describe(node: dict) -> str:
+        text = f"{node['kind']} {node['label']}"
+        if node.get("parent") in nodes and node["role"] == "output":
+            text += f" from {nodes[node['parent']]['label']}"
+        elif node.get("origin"):
+            text += f" ({node['origin']})"
+        return text
+
+    for node in graph["nodes"]:
+        if node["role"] != "component":
+            continue
+        system = f" ({node['system']})" if node.get("system") else ""
+        typer.echo(f"{node['kind']} {node['label']}{system}")
+        for src in made_from.get(node["id"], []):
+            typer.echo(f"  uses {describe(nodes[src])}")
+        for part in graph["nodes"]:
+            if part.get("parent") != node["id"]:
+                continue
+            if part["role"] == "output":
+                typer.echo(f"  makes {part['kind']} {part['label']}")
+            elif part.get("missing"):
+                typer.echo(
+                    typer.style(
+                        f"  shows {describe(part)}: missing origin", fg="red"
+                    )
+                )
+            elif part["kind"] != "typed-number":
+                srcs = ", ".join(
+                    describe(nodes[s]) for s in made_from.get(part["id"], [])
+                )
+                typer.echo(f"  shows {describe(part)} <- {srcs}")
+    for node in graph["nodes"]:
+        if node["role"] == "source" and node.get("missing"):
+            typer.echo(
+                typer.style(f"{describe(node)}: missing origin", fg="red")
+            )
+
+
 @describe_app.command(name="file")
 def describe_file(
     path: Annotated[str, typer.Argument(help="Path of a file.")],

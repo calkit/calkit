@@ -1,0 +1,415 @@
+"""A project's components and the connections between them: the scripts,
+notebooks, and documents in its pipeline, what each makes and shows, and
+what's shown with no recorded origin.
+"""
+
+from __future__ import annotations
+
+import os
+import posixpath
+from typing import Any
+
+DOCUMENT_STAGE_KINDS = (
+    "latex",
+    "quarto",
+    "myst",
+    "markdown",
+    "markdown-pdf",
+    "word-to-pdf",
+)
+# The app a stage's source is edited in, for stage kinds that have one
+STAGE_KIND_SYSTEMS = {
+    "pptx-export": "powerpoint",
+    "google-slides-export": "google-slides",
+    "inkscape-export": "inkscape",
+    "gimp-export": "gimp",
+    "word-to-pdf": "word",
+}
+# calkit.yaml's lists whose entries say what kind of thing a path is
+ARTIFACT_LIST_KINDS = {
+    "figures": "figure",
+    "tables": "table",
+    "datasets": "dataset",
+    "publications": "publication",
+    "presentations": "presentation",
+}
+
+
+def get_component_kind(stage_kind: str) -> str:
+    """What kind of component a pipeline stage of some kind is."""
+    if stage_kind in DOCUMENT_STAGE_KINDS:
+        return "document"
+    if "notebook" in stage_kind:
+        return "notebook"
+    if stage_kind.endswith("-script"):
+        return "script"
+    if stage_kind.endswith("-export"):
+        return "export"
+    if stage_kind == "manual-step":
+        return "manual-step"
+    return "command"
+
+
+def get_graph(
+    ck_info: dict,
+    stage_paths: dict[str, tuple[list[str], list[str]]],
+    shown: dict[str, list[dict]],
+    gap_paths: set[str],
+    typed_numbers: dict[str, list[dict]] | None = None,
+) -> dict[str, list[dict]]:
+    """A project's components, their parts, and the connections between
+    them, as ``nodes`` and ``edges``.
+
+    Each node has a ``role``:
+
+    - ``component``: a pipeline stage, named for what someone edits, e.g.,
+      a script, notebook, or document, with the ``system`` it's edited in
+      when that's outside the project, e.g., ``overleaf``.
+    - ``output``: something its ``parent`` component makes.
+    - ``input``: something its ``parent`` document shows, e.g., a figure
+      or value, which is ``missing`` when nothing records its origin.
+    - ``source``: something no component makes, i.e., imported, created by
+      a person, or ``missing`` an origin.
+
+    An edge runs from what's made to the component, or the part of a
+    document, that uses it. Copies made by ``map-paths`` stages are
+    followed back to the original, so they add no nodes.
+
+    ``stage_paths`` are each compiled stage's inputs and outputs, as
+    ``calkit.provenance.get_stage_inputs_and_outputs`` returns them.
+    ``shown`` is what each document stage's source shows, each with a
+    ``path``, ``kind``, and for a value, ``key``. ``gap_paths`` are the
+    paths with no origin, and ``typed_numbers`` what
+    ``calkit.reproducibility.find_literals_in_project`` found.
+    """
+    from calkit.detect import DATASET_EXTENSIONS
+    from calkit.latex import _GRAPHICS_EXTS
+    from calkit.pipeline import get_map_paths_source
+    from calkit.provenance import (
+        SOURCE_FIELDS,
+        can_be_created_by_person,
+        describe_source,
+        import_is_checkable,
+    )
+
+    def under(path: str, parent: str) -> bool:
+        return path == parent or path.startswith(parent.rstrip("/") + "/")
+
+    def get_path_kind(path: str) -> str:
+        for list_name, kind in ARTIFACT_LIST_KINDS.items():
+            if any(
+                e["path"] == path for e in entries if e["list"] == list_name
+            ):
+                return kind
+        ext = posixpath.splitext(path)[1].lower()
+        if ext in _GRAPHICS_EXTS or ext == ".svg":
+            return "figure"
+        if ext in DATASET_EXTENSIONS or ext == ".tsv":
+            return "dataset"
+        return "file"
+
+    def get_producer(path: str) -> tuple[str, str] | None:
+        for name, (_, outs) in io.items():
+            for out in outs:
+                if under(path, out):
+                    return name, out
+        return None
+
+    def add_node(id: str, **fields: Any) -> str:
+        if id not in nodes:
+            nodes[id] = {"id": id} | {
+                k: v for k, v in fields.items() if v is not None
+            }
+        # Being cited says more about what something is than its name
+        elif nodes[id].get("kind") == "file" and fields.get("kind"):
+            nodes[id]["kind"] = fields["kind"]
+        return id
+
+    def add_edge(source: str, target: str) -> None:
+        edges[(source, target)] = {"source": source, "target": target}
+
+    def resolve(
+        path: str,
+        kind: str | None = None,
+        key: str | None = None,
+        gaps: bool = True,
+    ) -> str | None:
+        # The node a path, or a value in it, comes from, added if needed,
+        # which with gaps includes one for a path with no origin
+        for _ in range(20):
+            produced = get_producer(path)
+            if produced is None:
+                break
+            stage_name, out = produced
+            if stage_name in component_ids:
+                if out != path:
+                    replaced_folders.add(out)
+                return add_node(
+                    path + (f"#{key}" if key else ""),
+                    role="output",
+                    kind=kind or get_path_kind(path),
+                    label=key or posixpath.basename(path),
+                    path=path,
+                    key=key,
+                    parent=component_ids[stage_name],
+                )
+            src = get_map_paths_source(ck_stages.get(stage_name) or {}, path)
+            if src is None:
+                return None
+            path = src
+        covering = [e for e in entries if under(path, e["path"])]
+        imported = next(
+            (
+                e["imported_from"]
+                for e in covering
+                if e.get("imported_from") is not None
+            ),
+            None,
+        )
+        created = any(
+            e.get("created_by") is not None and can_be_created_by_person(path)
+            for e in covering
+        )
+        if imported is None and not created:
+            if not gaps or path not in gap_paths:
+                return None
+        origin = None
+        if imported is not None:
+            origin = "imported"
+        elif created:
+            origin = "created"
+        return add_node(
+            path + (f"#{key}" if key else ""),
+            role="source",
+            kind=kind or get_path_kind(path),
+            label=key or posixpath.basename(path),
+            path=path,
+            key=key,
+            origin=origin,
+            origin_description=describe_source(imported)
+            if isinstance(imported, dict)
+            else None,
+            missing=(
+                origin is None
+                or (imported is not None and not import_is_checkable(imported))
+            )
+            or None,
+        )
+
+    ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    if not isinstance(ck_stages, dict):
+        ck_stages = {}
+    entries = [
+        entry | {"list": list_name}
+        for list_name, items in ck_info.items()
+        if isinstance(items, list)
+        for entry in items
+        if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+    ]
+    overleaf_sync = ck_info.get("overleaf_sync") or {}
+    # Each stage's inputs and outputs, with a matrix stage's runs together
+    io: dict[str, tuple[list[str], list[str]]] = {}
+    for name, (deps, outs) in stage_paths.items():
+        base_deps, base_outs = io.setdefault(name.split("@")[0], ([], []))
+        base_deps += [d for d in deps if d not in base_deps]
+        base_outs += [o for o in outs if o not in base_outs]
+    nodes: dict[str, dict] = {}
+    edges: dict[tuple[str, str], dict] = {}
+    # Folder outputs shown as the files in them that are used
+    replaced_folders: set[str] = set()
+    # Components, i.e., every stage but the ones that only copy
+    component_ids: dict[str, str] = {}
+    for name, stage in ck_stages.items():
+        if not isinstance(stage, dict) or stage.get("kind") == "map-paths":
+            continue
+        stage_kind = str(stage.get("kind") or "")
+        wdir = stage.get("wdir") or ""
+        source_path = next(
+            (
+                posixpath.normpath(posixpath.join(wdir, stage[f]))
+                for f in SOURCE_FIELDS
+                if isinstance(stage.get(f), str)
+            ),
+            None,
+        )
+        kind = get_component_kind(stage_kind)
+        _, outs = io.get(name, ([], []))
+        # A document is named for what it's published or presented as
+        if kind in ("document", "export"):
+            for out in outs:
+                if get_path_kind(out) in ("publication", "presentation"):
+                    kind = get_path_kind(out)
+        system, url = STAGE_KIND_SYSTEMS.get(stage_kind), None
+        for folder, sync in overleaf_sync.items():
+            if source_path is not None and under(
+                source_path, posixpath.normpath(folder)
+            ):
+                system = "overleaf"
+                url = sync.get("url") if isinstance(sync, dict) else None
+        if isinstance(stage.get("presentation_url"), str):
+            url = stage["presentation_url"]
+        component_ids[name] = add_node(
+            f"stage:{name}",
+            role="component",
+            kind=kind,
+            label=posixpath.basename(source_path) if source_path else name,
+            path=source_path,
+            stage=name,
+            system=system,
+            url=url,
+        )
+    # What each component makes
+    for name, id in component_ids.items():
+        for out in io.get(name, ([], []))[1]:
+            if not out.startswith(".calkit/"):
+                resolve(out)
+    # What each uses
+    for name, id in component_ids.items():
+        deps = [
+            dep
+            for dep in io.get(name, ([], []))[0]
+            if not dep.startswith(".calkit/")
+            and dep != "calkit.yaml"
+            and dep != nodes[id].get("path")
+        ]
+        if name not in shown:
+            for dep in deps:
+                if (src := resolve(dep)) is not None:
+                    add_edge(src, id)
+            continue
+        # A document's parts, then anything else it's built from
+        parts = list(shown[name])
+        for dep in deps:
+            if (
+                not any(
+                    under(part["path"], dep) or under(dep, part["path"])
+                    for part in parts
+                )
+                and get_path_kind(dep) != "file"
+            ):
+                parts.append({"path": dep, "kind": get_path_kind(dep)})
+        for part in parts:
+            path, key = part["path"], part.get("key")
+            # A part with no origin is itself what's missing one
+            src = resolve(path, kind=part.get("kind"), key=key, gaps=False)
+            if src is None and path not in gap_paths:
+                # Written by the authors, e.g., a section's source
+                continue
+            part_id = add_node(
+                f"{id}:{path}" + (f"#{key}" if key else ""),
+                role="input",
+                kind=part.get("kind") or get_path_kind(path),
+                label=key or posixpath.basename(path),
+                path=path,
+                key=key,
+                parent=id,
+                missing=src is None or None,
+            )
+            if src is not None:
+                add_edge(src, part_id)
+    # Numbers typed into a document, which belong to the first one made
+    # from that file's folder
+    for finding_kind, findings in (typed_numbers or {}).items():
+        for finding in findings:
+            folder = posixpath.dirname(finding["file"])
+            parent = next(
+                (
+                    id
+                    for name, id in component_ids.items()
+                    if name in shown
+                    and under(
+                        folder, posixpath.dirname(nodes[id].get("path") or "")
+                    )
+                ),
+                None,
+            )
+            if parent is None:
+                continue
+            # A value the project computes is a missing connection; any
+            # other number is only something to look over
+            retyped = finding_kind == "retyped"
+            add_node(
+                f"{parent}:{finding['file']}:{finding['line']}"
+                f":{finding['column']}",
+                role="input",
+                kind="value" if retyped else "typed-number",
+                label=finding["value"],
+                path=finding["file"],
+                line=finding["line"],
+                context=finding.get("context"),
+                parent=parent,
+                missing=retyped or None,
+                suggested_source=finding.get("source"),
+            )
+    for folder in replaced_folders:
+        if not any(folder in edge for edge in edges):
+            nodes.pop(folder, None)
+    return {"nodes": list(nodes.values()), "edges": list(edges.values())}
+
+
+def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
+    """:func:`get_graph` for a project on disk, as its pipeline was last
+    compiled.
+    """
+    import calkit
+    import calkit.latex
+    import calkit.provenance
+    import calkit.reproducibility
+
+    def read_yaml(name: str) -> dict:
+        fpath = os.path.join(wdir, name)
+        if not os.path.isfile(fpath):
+            return {}
+        with open(fpath) as f:
+            return calkit.ryaml.load(f) or {}
+
+    ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    dvc_yaml, dvc_lock = read_yaml("dvc.yaml"), read_yaml("dvc.lock")
+    stage_paths = calkit.provenance.get_stage_inputs_and_outputs(
+        dvc_yaml, dvc_lock
+    )
+    ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    # What each LaTeX document shows; other kinds only have their inputs
+    shown: dict[str, list[dict]] = {}
+    for name, stage in ck_stages.items():
+        if not isinstance(stage, dict) or (
+            stage.get("kind") not in DOCUMENT_STAGE_KINDS
+        ):
+            continue
+        shown[name] = []
+        target = stage.get("target_path")
+        if stage.get("kind") != "latex" or not isinstance(target, str):
+            continue
+        document = posixpath.join(stage.get("wdir") or "", target)
+        _, components = calkit.latex.read_ck_usage(
+            os.path.join(wdir, document)
+        )
+        cited = set()
+        for c in components:
+            rel, _ = calkit.latex.component_path(
+                c, lambda p: os.path.isfile(os.path.join(wdir, p))
+            )
+            cited.add(rel or c.path)
+            shown[name].append(
+                {"path": rel or c.path, "kind": c.kind, "key": c.key}
+            )
+        shown[name] += [
+            {"path": path}
+            for path in calkit.latex.detect_inputs(document, wdir=wdir)
+            if path not in cited
+        ]
+    paths = [part["path"] for parts in shown.values() for part in parts]
+    for deps, outs in stage_paths.values():
+        paths += deps + outs
+    gaps = calkit.provenance.find_project_provenance_gaps(
+        list(dict.fromkeys(paths)), wdir=wdir, ck_info=ck_info
+    )
+    return get_graph(
+        ck_info=ck_info,
+        stage_paths=stage_paths,
+        shown=shown,
+        gap_paths={gap.path for gap in gaps},
+        typed_numbers=calkit.reproducibility.find_literals_in_project(
+            wdir, ck_info, dvc_yaml.get("stages") or {}
+        ),
+    )

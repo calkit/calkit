@@ -342,6 +342,12 @@
         "icon": "$(type-hierarchy)"
       },
       {
+        "command": "calkit-vscode.showConnections",
+        "title": "Show Connections",
+        "category": "Calkit",
+        "icon": "$(plug)"
+      },
+      {
         "command": "calkit-vscode.newStage",
         "title": "New Stage",
         "category": "Calkit",
@@ -624,6 +630,11 @@
         },
         {
           "command": "calkit-vscode.showPipelineDag",
+          "when": "view == calkit-sidebar && viewItem == section-pipeline",
+          "group": "inline"
+        },
+        {
+          "command": "calkit-vscode.showConnections",
           "when": "view == calkit-sidebar && viewItem == section-pipeline",
           "group": "inline"
         },
@@ -925,6 +936,9 @@
         },
         {
           "command": "calkit-vscode.showPipelineDag"
+        },
+        {
+          "command": "calkit-vscode.showConnections"
         },
         {
           "command": "calkit-vscode.newStage"

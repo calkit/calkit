@@ -986,7 +986,8 @@ def test_commit_leaves_other_projects(tmp_dir):
             f.write(text)
 
     def calkit_in(path: str, *args: str) -> None:
-        subprocess.check_call(["calkit", "-C", path, *args])
+        # Not with -C, since patterns in args are expanded on Windows
+        subprocess.check_call(["calkit", *args], cwd=path)
 
     git("init", "-q")
     for path in ["p1", "p2", "p[12]"]:

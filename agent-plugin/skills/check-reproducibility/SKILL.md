@@ -59,7 +59,7 @@ Judgment, done here:
 3. **Every `retyped_values` finding is worth fixing.** Each is a number
    the pipeline already computes, typed into the document: right today and
    wrong the next time that stage runs. The finding names the results file
-   and key, so the fix is mechanical: `\ckvalue{<file>}{<key>}`.
+   and key, so the fix is mechanical: `\ckval{<file>}{<key>}`.
 
 4. **`unattributed_numbers` is a list to read, not a list to fix.** Most
    numbers in a paper are not results. A quantity quoted from a reference
@@ -119,7 +119,7 @@ Judgment, done here:
    ```latex
    \usepackage{calkit}
    ...
-   The drag coefficient is \ckvalue[.2f]{results/drag.json}{DragCoefficient}.
+   The drag coefficient is \ckval[.2f]{results/drag.json}{DragCoefficient}.
    ```
 
    The document's LaTeX stage depends on what it includes this way, so no
@@ -136,7 +136,7 @@ Judgment, done here:
    If a pipeline notebook computes the number, e.g., a cell prints it,
    save the variable as a cell output instead of changing the notebook:
    `calkit nb add-output <notebook> value --cell-id <id> --variable-name <name>`.
-   Then cite it as `\ckvalue{<notebook>}{<name>}`.
+   Then cite it as `\ckval{<notebook>}{<name>}`.
    Use the cell that printed it, not the last one,
    since the value is saved right after that cell runs.
    See the conventions skill's section on notebook cells.
@@ -146,9 +146,9 @@ Judgment, done here:
    The check also reads Markdown publications, and the documents Quarto
    and Markdown stages render, including a notebook's Markdown cells,
    reported by cell number. A Quarto document reads a value with
-   `{{< ckvalue results/drag.json DragCoefficient .2f >}}`, and a Markdown
+   `{{< ckval results/drag.json DragCoefficient .2f >}}`, and a Markdown
    stage's document with
-   `<!-- ckvalue results/drag.json DragCoefficient .2f --><!-- /ckvalue -->`,
+   `<!-- ckval results/drag.json DragCoefficient .2f --><!-- /ckval -->`,
    which it fills in when it renders. A number that a Quarto notebook's own
    code computes can be an inline expression instead, e.g.,
    `` `{python} f"{drag:.2f}"` ``, since the code runs when it renders.

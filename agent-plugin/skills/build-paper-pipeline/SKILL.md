@@ -38,7 +38,7 @@ a number nobody can check, and it goes stale the moment a stage reruns. The
 number reaches the page through the pipeline: a stage computes it and
 writes it to a results file, and the manuscript, which loads the `calkit`
 LaTeX package, reads it from that file with
-`\ckvalue[.2f]{results/speedup.json}{mean_speedup}`. The same applies to
+`\ckval[.2f]{results/speedup.json}{mean_speedup}`. The same applies to
 figures (`\ckfigure{...}`) and tables (`\cktable{...}`) over pipeline
 outputs, and to the answers in `calkit.yaml` (`{name}` placeholders over
 `value` evidence).
@@ -82,14 +82,14 @@ building a pipeline from scratch.
 
 4. **Inject, don't copy.** Load the package with `\usepackage{calkit}` if
    the document doesn't already, and replace the TODO with the sentence the
-   user wrote, now with `\ckvalue[format]{results/<file>.json}{<key>}` where
+   user wrote, now with `\ckval[format]{results/<file>.json}{<key>}` where
    the hole was:
 
    ```latex
    \usepackage{calkit}
    ...
    Our method is faster than the baseline by
-   \ckvalue[.2f]{results/speedup.json}{mean_speedup}$\times$.
+   \ckval[.2f]{results/speedup.json}{mean_speedup}$\times$.
    \ckfigure[width=0.7\linewidth]{figures/speedup-distribution.png}
    \cktable{tables/speedup-by-case.tex}
    ```
@@ -99,11 +99,11 @@ building a pipeline from scratch.
    `json-to-latex` or `map-paths` stage to add, and nothing to list in its
    `inputs`. Pick the format for how the paper should read, e.g., `.2f`
    for two decimal places or `.3g` for three significant figures; keys
-   reach into nested values with dots, e.g., `fit.slope`. `\ckvalue` can't
+   reach into nested values with dots, e.g., `fit.slope`. `\ckval` can't
    go inside siunitx commands, so write a unit after it, e.g.,
-   `\ckvalue[.1f]{results/flow.json}{speed}~\unit{\metre\per\second}`.
+   `\ckval[.1f]{results/flow.json}{speed}~\unit{\metre\per\second}`.
    If the document already uses commands a `json-to-latex` stage
-   generates, they keep working; use `\ckvalue` for new values, and ask
+   generates, they keep working; use `\ckval` for new values, and ask
    before converting the old ones.
 
    If no LaTeX stage builds the document yet, add one in a `texlive`

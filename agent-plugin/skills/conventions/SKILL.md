@@ -140,15 +140,15 @@ path in the project with the `calkit` package:
 ```latex
 \usepackage{calkit}
 ...
-The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
+The error falls to \ckval[.2f]{results/metrics.json}{rmse}.
 \ckfigure[width=0.7\linewidth]{figures/plot.png}
 \cktable{tables/summary.tex}
 ```
 
 <!-- TODO: needs human review -->
 
-`\ckval` is a shorter alias for `\ckvalue`, and `ckval` works the same way
-in Quarto shortcodes, MyST roles, and Markdown markers.
+`\ckvalue` is the longer spelling of `\ckval`, which works the same way in
+Quarto shortcodes, MyST roles, and Markdown markers.
 
 The stage depends on everything included this way, so don't add
 `json-to-latex` or `map-paths` stages, or list those files in `inputs`.
@@ -173,7 +173,7 @@ calkit nb outputs analysis.ipynb --json
 ```
 
 Cite a value with the notebook's path, e.g.,
-`\ckvalue[.3f]{analysis.ipynb}{k_25}`, or `{rates.25C}` for a key in a
+`\ckval[.3f]{analysis.ipynb}{k_25}`, or `{rates.25C}` for a key in a
 dict.
 Cite figures and tables by their paths.
 Each output is saved right after its cell runs,

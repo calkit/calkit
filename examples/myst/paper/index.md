@@ -11,9 +11,9 @@ exports:
 
 # Exponential decay
 
-The measurements decay at a rate of {ckvalue}`results/fit.json rate .3f`
-per unit time, a half-life of {ckvalue}`results/fit.json half_life .2f`,
-fitted to {ckvalue}`results/fit.json n_points` points
+The measurements decay at a rate of {ckval}`results/fit.json rate .3f`
+per unit time, a half-life of {ckval}`results/fit.json half_life .2f`,
+fitted to {ckval}`results/fit.json n_points` points
 (see [](#fig-fit) and [](#tbl-decay)).
 
 :::{ckfigure} figures/fit.svg

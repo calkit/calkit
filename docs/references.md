@@ -183,8 +183,8 @@ reference as usual, wherever the citation belongs:
 | Markdown stage | `<!-- ckrefval liu2025 noise-sigma .2f --><!-- /ckrefval -->` |
 
 The format is optional, and works as it does for
-[`\ckvalue`](latex.md#formatting-values).
-Values computed by the pipeline use `ckvalue`, and values quoted from a
+[`\ckval`](latex.md#formatting-values).
+Values computed by the pipeline use `ckval`, and values quoted from a
 reference use `ckrefval`, so a reader can tell which a number is.
 When the pipeline compiles, Calkit writes each reference's recorded
 values to a file of its own in

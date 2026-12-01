@@ -153,19 +153,19 @@ the project by their path, with the commands the `calkit` package:
 ```latex
 \usepackage{calkit}
 ...
-The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
+The error falls to \ckval[.2f]{results/metrics.json}{rmse}.
 \ckfigure[width=0.7\textwidth]{figures/plot.png}
 \cktable{tables/summary.tex}
 ```
 
-- `\ckvalue[format]{path}{key}` prints a value from a JSON, YAML, or TOML
+- `\ckval[format]{path}{key}` prints a value from a JSON, YAML, or TOML
   file.
   Keys are separated by dots to reach into nested values, e.g., `fit.slope`.
   <!-- TODO: needs human review -->
-  `\ckval` is a shorter alias, e.g., `\ckval{results/metrics.json}{rmse}`.
+  `\ckvalue` is the longer spelling, and works the same way.
   <!-- TODO: needs human review -->
   For a value saved from a notebook cell, use the notebook's path,
-  e.g., `\ckvalue[.3f]{fit-rates.ipynb}{k_25}`.
+  e.g., `\ckval[.3f]{fit-rates.ipynb}{k_25}`.
   See [saving values from cells](notebooks.md#saving-values-figures-and-tables-from-cells)
   for more info.
 - `\ckfigure[options]{path}` includes a figure, with the same options as
@@ -247,10 +247,10 @@ A value that isn't a number, e.g., a name, prints as it is.
 Since `%` starts a comment in LaTeX, a percentage is easiest written to the
 results file by the pipeline.
 
-`\ckvalue` can't go inside siunitx's own commands or an `S` column, since
+`\ckval` can't go inside siunitx's own commands or an `S` column, since
 those read their argument as a number.
 For a value with units, write the unit after it, e.g.,
-`\ckvalue[.2f]{results/metrics.json}{speed}~\unit{\metre\per\second}`.
+`\ckval[.2f]{results/metrics.json}{speed}~\unit{\metre\per\second}`.
 
 ## Build dates
 

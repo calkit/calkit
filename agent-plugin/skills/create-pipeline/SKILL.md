@@ -133,7 +133,7 @@ pipeline:
 <!-- TODO: needs human review -->
 
 The paper includes `figures/fig1.png` with `\ckfigure{figures/fig1.png}`
-and numbers with `\ckvalue`, from the `calkit` LaTeX package (see the
+and numbers with `\ckval`, from the `calkit` LaTeX package (see the
 `conventions` skill), so the stage depends on them without listing them.
 
 Rules:

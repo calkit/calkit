@@ -16,9 +16,9 @@ This page covers what they share, and where they differ.
 <!-- TODO: needs human review -->
 
 LaTeX, Quarto, and Markdown documents cite values from results files by
-their path in the project with the same `ckvalue` vocabulary:
-`\ckvalue` in [LaTeX](../latex.md#including-project-components),
-the `ckvalue` shortcode in [Quarto](../quarto.md#values-from-the-pipeline),
+their path in the project with the same `ckval` vocabulary:
+`\ckval` in [LaTeX](../latex.md#including-project-components),
+the `ckval` shortcode in [Quarto](../quarto.md#values-from-the-pipeline),
 and value markers in [Markdown](../pipeline/markdown.md#values),
 with `ckrefval` for values quoted from references.
 LaTeX also includes figures, tables, and other LaTeX by path with

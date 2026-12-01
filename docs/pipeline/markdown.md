@@ -251,15 +251,15 @@ and the prose refers to values in it by key, between a pair of markers
 that are invisible when rendered:
 
 ```md
-The RMS is <!-- ckvalue results.json rms .4f -->0.2933<!-- /ckvalue -->
-over <!-- ckvalue results.json n -->401<!-- /ckvalue --> samples.
+The RMS is <!-- ckval results.json rms .4f -->0.2933<!-- /ckval -->
+over <!-- ckval results.json n -->401<!-- /ckval --> samples.
 ```
 
 <!-- TODO: needs human review -->
 
-`ckval` is a shorter alias,
+`ckvalue` is the longer spelling of `ckval`,
 and a marker closes with either name,
-e.g., `<!-- ckval results.json n -->401<!-- /ckval -->`.
+e.g., `<!-- ckval results.json n -->401<!-- /ckvalue -->`.
 
 A marker reads like a call: a results file, a key, and optionally a
 format.
@@ -268,8 +268,9 @@ name instead, e.g.,
 `<!-- ckrefval liu2025 noise-sigma .2f -->0.10<!-- /ckrefval -->`; see
 [quoting values from references](../references.md#quoting-values-from-references).
 
-<!-- TODO: needs human review --> The spelling matches [`\ckvalue`](../latex.md) in LaTeX, so the
+<!-- TODO: needs human review -->
 
+The spelling matches LaTeX's [`\ckval`](../latex.md), so the
 two sides of a project look the same.
 After every run, the text between each pair is rewritten from the results
 file, so the file says what was actually computed.
@@ -293,9 +294,9 @@ above, or given by name, or positional ones first and then named. These
 are the same value:
 
 ```md
-<!-- ckvalue metrics rms .4f -->0.2933<!-- /ckvalue -->
-<!-- ckvalue metrics rms format=.4f -->0.2933<!-- /ckvalue -->
-<!-- ckvalue name=metrics key=rms format=.4f -->0.2933<!-- /ckvalue -->
+<!-- ckval metrics rms .4f -->0.2933<!-- /ckval -->
+<!-- ckval metrics rms format=.4f -->0.2933<!-- /ckval -->
+<!-- ckval name=metrics key=rms format=.4f -->0.2933<!-- /ckval -->
 ```
 
 The first argument is `path` or `name`, which fill the same slot. Giving
@@ -321,7 +322,7 @@ results:
 ```
 
 ```md
-The RMS is <!-- ckvalue metrics rms .4f -->0.2933<!-- /ckvalue -->.
+The RMS is <!-- ckval metrics rms .4f -->0.2933<!-- /ckval -->.
 ```
 
 The name is shorter than the path, so repeating it on every marker costs
@@ -335,43 +336,45 @@ the number.
 
 <!-- TODO: needs human review -->
 
-A `calkit values` block sets the results file for the markers inside it,
+A `ckvals` block sets the results file for the markers inside it,
 so each needs only its key:
 
 ```md
-<!-- calkit values path=results.json -->
+<!-- ckvals path=results.json -->
 
-The RMS is <!-- ckvalue rms .4f -->0.2933<!-- /ckvalue -->
-over <!-- ckvalue key=n -->401<!-- /ckvalue --> samples.
+The RMS is <!-- ckval rms .4f -->0.2933<!-- /ckval -->
+over <!-- ckval key=n -->401<!-- /ckval --> samples.
 
-<!-- /calkit values -->
+<!-- /ckvals -->
 ```
 
 Inside a block, a marker naming no source takes the block's, with its
 key given by name or as its only positional argument.
 One that names its own source keeps it.
-A block has to be ended with `/calkit values`, so where it stops is
+A block has to be ended with `/ckvals`, so where it stops is
 written down rather than guessed.
+`calkit values` and `/calkit values` still work.
 
-### The longer form
+### Every argument named
 
 <!-- TODO: needs human review -->
 
-Markers can also be written with every argument named, with `format=` as a
-whole replacement field rather than a bare spec:
+Arguments can all be named, with `format=` as a whole replacement field
+rather than a bare spec:
 
 ```md
-The RMS is <!-- calkit value key=rms path=results.json format="{:.4f}" -->0.2933<!-- /calkit value -->
+The RMS is <!-- ckval key=rms path=results.json format="{:.4f}" -->0.2933<!-- /ckval -->
 ```
 
-In a `calkit values` block, `path=` can be left out.
+In a `ckvals` block, `path=` can be left out.
+The older `calkit value` spelling of the marker still reads.
 
 ### Formats in brackets
 
 <!-- TODO: needs human review -->
 
-A marker written with its format in brackets, as LaTeX's `\ckvalue[.4f]`
-takes one, e.g., `<!-- ckvalue[.4f] metrics rms -->`, has the format moved
+A marker written with its format in brackets, as LaTeX's `\ckval[.4f]`
+takes one, e.g., `<!-- ckval[.4f] metrics rms -->`, has the format moved
 after the key whenever its value is updated.
 
 ## Running

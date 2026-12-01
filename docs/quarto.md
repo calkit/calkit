@@ -57,20 +57,20 @@ so the stage depends on them too.
 ## Values from the pipeline
 
 A document can show values from a results file written by another stage
-with the `ckvalue` shortcode,
+with the `ckval` shortcode,
 which reads like its [Markdown](pipeline/markdown.md#values) and
 [LaTeX](latex.md#including-project-components) counterparts:
 a results file, or the name of a declared result, a key, and optionally a
 Python format spec, positionally or by name.
 
 ```markdown
-The RMS is {{< ckvalue results/metrics.json rms .3f >}}
-over {{< ckvalue results/metrics.json key=fit.n >}} samples.
+The RMS is {{< ckval results/metrics.json rms .3f >}}
+over {{< ckval results/metrics.json key=fit.n >}} samples.
 ```
 
 <!-- TODO: needs human review -->
 
-`ckval` is a shorter alias, e.g., `{{< ckval results/metrics.json rms >}}`.
+`ckvalue` is the longer spelling, and works the same way.
 
 Paths are relative to the project.
 Results files can be JSON, YAML, or TOML,
@@ -90,7 +90,7 @@ records for the reference.
 See [quoting values from references](references.md#quoting-values-from-references).
 
 To show a value saved from a notebook cell, use the notebook's path
-instead of a results file, e.g., `{{< ckvalue fit.ipynb k_25 .3f >}}`.
+instead of a results file, e.g., `{{< ckval fit.ipynb k_25 .3f >}}`.
 See [saving values from cells](notebooks.md#saving-values-figures-and-tables-from-cells)
 for more info.
 
@@ -167,7 +167,7 @@ Each run's fit.
 <!-- TODO: needs human review -->
 
 A notebook a Quarto stage renders can use them in its Markdown cells too.
-Paths are relative to the project, as for `ckvalue`.
+Paths are relative to the project, as for `ckval`.
 `ckfigure` shows an image as a numbered figure,
 with Quarto's figure options and classes, e.g., `width`, `fig-pos`, or
 `.lightbox`.
@@ -210,7 +210,7 @@ when it's out of date;
 selecting it, with a mouse or the keyboard, opens the same view in a
 popover, except in a heading, a link, or the document's title, where it's
 only text.
-This changes how values shown with `ckvalue` and `ckrefval` look in HTML
+This changes how values shown with `ckval` and `ckrefval` look in HTML
 in documents that already use them.
 
 <!-- TODO: needs human review -->
@@ -241,7 +241,7 @@ In other formats, e.g., PDF, nothing is shown while it's up to date,
 and otherwise one line saying what's wrong;
 a value shows only the value.
 `provenance=false` turns it off for one component or value,
-e.g., `{{< ckvalue results/fit.json slope .2f provenance=false >}}`,
+e.g., `{{< ckval results/fit.json slope .2f provenance=false >}}`,
 which is still an input to the stage,
 and `show_provenance: false` in `calkit.yaml` turns it off for the whole
 project.

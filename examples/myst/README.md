@@ -13,7 +13,7 @@ from the stages before it, with where each came from:
 4. `paper/index.md` shows the plot with the `ckfigure` directive,
    the first measurements with `cktable`,
    and the fitted rate, half-life, and number of points with the
-   `ckvalue` role.
+   `ckval` role.
 
 Python, MyST, and Typst all come from the Pixi environment in
 `pixi.toml`.

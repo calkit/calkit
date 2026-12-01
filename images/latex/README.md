@@ -3,11 +3,11 @@
 Based on
 [carteakey/tinytex-docker](https://github.com/carteakey/tinytex-docker),
 the purpose of this image is to provide most of the packages scientific
-articles need without the <!-- ckvalue images/latex/sizes.json texlive_full.unpacked_gb .1f -->6.4<!-- /ckvalue --> GB
-of `texlive/texlive:latest-full`, a <!-- ckvalue images/latex/sizes.json texlive_full.download_gb .1f -->2.8<!-- /ckvalue --> GB
+articles need without the <!-- ckval images/latex/sizes.json texlive_full.unpacked_gb .1f -->6.4<!-- /ckval --> GB
+of `texlive/texlive:latest-full`, a <!-- ckval images/latex/sizes.json texlive_full.download_gb .1f -->2.8<!-- /ckval --> GB
 download.
-Instead, this one is <!-- ckvalue images/latex/sizes.json calkit.unpacked_mb .0f -->900<!-- /ckvalue --> MB
-unpacked and <!-- ckvalue images/latex/sizes.json calkit.download_mb .0f -->430<!-- /ckvalue --> MB
+Instead, this one is <!-- ckval images/latex/sizes.json calkit.unpacked_mb .0f -->900<!-- /ckval --> MB
+unpacked and <!-- ckval images/latex/sizes.json calkit.download_mb .0f -->430<!-- /ckval --> MB
 to download, which speeds up downloads.
 These are measured for amd64, as described [below](#measuring-its-size).
 When run through `calkit latex build`,

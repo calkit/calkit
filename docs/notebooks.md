@@ -188,9 +188,9 @@ There are three kinds of outputs:
 - **Value:** A number, string, or list or dict of them, up to 100 kB,
   e.g., a fitted constant.
   You can cite it in a LaTeX document with
-  `\ckvalue{notebook.ipynb}{name}`,
-  in Quarto with `{{< ckvalue notebook.ipynb name >}}`,
-  or in Markdown with `<!-- ckvalue notebook.ipynb name -->`.
+  `\ckval{notebook.ipynb}{name}`,
+  in Quarto with `{{< ckval notebook.ipynb name >}}`,
+  or in Markdown with `<!-- ckval notebook.ipynb name -->`.
   To get a single item out of a dict or pandas Series, use a dot,
   e.g., `rates.25C`, or for a list, its index, e.g., `ks.0`.
 - **Figure:** A figure the cell displays, or a Matplotlib figure in a
@@ -271,7 +271,7 @@ On Overleaf, if the browser extension is connected to Calkit on your
 machine, it can find numbers in the paper that a notebook printed.
 Click **Use this** in the Calkit card to save the variable as an output,
 then **Run and sync**.
-After that, the card can replace the typed number with a `\ckvalue`.
+After that, the card can replace the typed number with a `\ckval`.
 
 You can still write results files from the notebook, e.g., with
 `json.dump`, if you'd like it to work without Calkit.

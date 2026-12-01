@@ -111,20 +111,20 @@ block.
 
 <!-- TODO: needs human review -->
 
-Values are shown with the `ckvalue` and `ckrefval` roles,
+Values are shown with the `ckval` and `ckrefval` roles,
 whose content reads as Quarto's shortcodes' arguments do,
 e.g., a results file or a declared result's name, a key, and a format,
 or a notebook and the variable a cell saved:
 
 ```markdown
-The slope is {ckvalue}`results/fit.json fit.slope .3f`,
-and k is {ckvalue}`fit.ipynb k_25 .3f`,
+The slope is {ckval}`results/fit.json fit.slope .3f`,
+and k is {ckval}`fit.ipynb k_25 .3f`,
 as in {ckrefval}`liu2025 noise-sigma`.
 ```
 
 <!-- TODO: needs human review -->
 
-`ckval` is a shorter alias, e.g., ``{ckval}`results/fit.json fit.slope` ``.
+`ckvalue` is the longer spelling, and works the same way.
 
 <!-- TODO: needs human review -->
 

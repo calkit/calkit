@@ -94,7 +94,7 @@ output that makes it:
 ```latex
 \usepackage{calkit}
 ...
-The mean drag coefficient was \ckvalue{results/drag.json}{mean_cd}.
+The mean drag coefficient was \ckval{results/drag.json}{mean_cd}.
 \ckfigure[width=0.6\linewidth]{figures/drag.png}
 \cktable{results/summary.tex}
 ```
@@ -171,7 +171,7 @@ Then, in the Overleaf tab:
 2. Reload the page, since the extension remembers what it last looked up.
 3. Recompile, and check that no "Origin not defined" marks remain in the
    editor or on the PDF.
-4. Hover a `\ckvalue` or `\ckfigure` to confirm it traces back to its stage
+4. Hover a `\ckval` or `\ckfigure` to confirm it traces back to its stage
    and data.
 
 Tell the person what you connected, what you asked them about, and anything

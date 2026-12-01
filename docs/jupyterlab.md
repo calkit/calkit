@@ -112,4 +112,4 @@ The cell then gets a label like `Calkit: k_25 = 0.03091`
 or `Calkit: figures/fit.pdf from fig`.
 Click it to copy how to cite it in LaTeX
 (or Quarto or Markdown, if the project has those documents),
-e.g., `\ckvalue{fit-rates.ipynb}{k_25}`, edit it, or stop saving it.
+e.g., `\ckval{fit-rates.ipynb}{k_25}`, edit it, or stop saving it.

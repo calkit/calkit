@@ -9,14 +9,14 @@ that produced them, for fast iteration and full transparency.**
 
 ## By the numbers
 
-- **<!-- ckvalue results/traction.json hub_project_owners -->38<!-- /ckvalue -->**
+- **<!-- ckval results/traction.json hub_project_owners -->38<!-- /ckval -->**
   researchers and groups with projects on [calkit.io](https://calkit.io)
-- **<!-- ckvalue results/traction.json papers_shipped -->5<!-- /ckvalue -->**
+- **<!-- ckval results/traction.json papers_shipped -->5<!-- /ckval -->**
   reproducible publications shipped
-- **<!-- ckvalue results/traction.json releases_per_week_last_90_days -->9.0<!-- /ckvalue -->**
+- **<!-- ckval results/traction.json releases_per_week_last_90_days -->9.0<!-- /ckval -->**
   releases per week
 
-as of <!-- ckvalue results/traction.json date -->2026-11-30<!-- /ckvalue -->
+as of <!-- ckval results/traction.json date -->2026-11-30<!-- /ckval -->
 
 ## The problem
 
@@ -64,19 +64,19 @@ it becomes much easier to review work done by AI agents or humans.
 
 ---[Rebecca (Becca) McCabe](https://scholar.google.com/citations?user=r3eP1gIAAAAJ&hl=en), PhD, Cornell (2026)
 
-## The ask: \$<!-- ckvalue results/2027-budget.json total_rounded_thousands .0f -->100<!-- /ckvalue -->k to bring Calkit to researchers
+## The ask: \$<!-- ckval results/2027-budget.json total_rounded_thousands .0f -->100<!-- /ckval -->k to bring Calkit to researchers
 
 So far we've seen the most interest from researchers
 who like Overleaf's ease of use but want to connect it to their analyses
 to eliminate error-prone and tedious manual uploads.
 In 2027 we'll take Calkit on tour, starting at Caltech and several
 universities in Boston.
-In <!-- ckvalue results/2027-budget.json workshops -->8<!-- /ckvalue --> workshops,
-roughly <!-- ckvalue results/2027-budget.json researchers_trained -->200<!-- /ckvalue -->
+In <!-- ckval results/2027-budget.json workshops -->8<!-- /ckval --> workshops,
+roughly <!-- ckval results/2027-budget.json researchers_trained -->200<!-- /ckval -->
 researchers will connect their analyses to Overleaf with our new
 [browser extension](https://chromewebstore.google.com/detail/calkit/idhdomgapfolnpffanajdckdaojencal),
 and we expect to provide follow-up support
-for about <!-- ckvalue results/2027-budget.json projects_supported -->60<!-- /ckvalue -->
+for about <!-- ckval results/2027-budget.json projects_supported -->60<!-- /ckval -->
 of them.
 What we learn will be published openly and will drive Calkit's development.
 

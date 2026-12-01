@@ -17,9 +17,9 @@ each in its own language and environment:
    It shows the fit with Quarto's inline `{python}` expressions,
    and, in its Markdown cells, the simulation's first steps with
    `cktable`, the simulated damping ratio and the energy lost each cycle
-   with `ckvalue`, and the energy's plot with `ckfigure`.
+   with `ckval`, and the energy's plot with `ckfigure`.
 4. `report.qmd` plots the simulation in R,
-   shows values from both results files with the `ckvalue` shortcode,
+   shows values from both results files with the `ckval` shortcode,
    embeds the notebook's figure with Quarto's `embed` shortcode,
    and shows the peaks' plot and table with `ckfigure` and `cktable`
    divs, which makes those files inputs to its stage automatically.
@@ -47,7 +47,7 @@ a graph of the stages it's made from, starting from the Julia
 simulation,
 and each stage's environment, script, last run, and inputs,
 with links to them on GitHub.
-Each value shown with `ckvalue` is underlined;
+Each value shown with `ckval` is underlined;
 selecting it shows the same for the value.
 Edit `scripts/simulate.jl` and render only the report with
 `calkit run -s -f report`, without running the rest of the

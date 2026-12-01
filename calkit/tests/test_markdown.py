@@ -1656,6 +1656,31 @@ def test_value_blocks_and_brackets(tmp_path, monkeypatch, command):
         with pytest.raises(MarkdownParseError, match=match) as e:
             extract_values(bad, "x.md")
         assert e.value.line == line
+    # A block can be set with its shorter alias, and closes with either name
+    alias_block = (
+        "<!-- ckvals path=r.json -->\n"
+        f"<!-- {command} c -->3<!-- /{command} -->\n"
+        "<!-- /ckvals -->\n"
+    )
+    assert [(v.key, v.path) for v in extract_values(alias_block, "x.md")] == [
+        ("c", "r.json")
+    ]
+    assert [
+        (v.key, v.path)
+        for v in extract_values(
+            "<!-- ckvals path=r.json -->\n"
+            f"<!-- {command} c -->3<!-- /{command} -->\n"
+            "<!-- /calkit values -->\n",
+            "x.md",
+        )
+    ] == [("c", "r.json")]
+    for bad, match in [
+        ("<!-- ckvals path=r.json -->\n", "'ckvals' is not ended"),
+        ("<!-- /ckvals -->\n", "'/ckvals' ends no"),
+        ("<!-- ckvals path=r.json format=x -->\n", "'ckvals' takes only"),
+    ]:
+        with pytest.raises(MarkdownParseError, match=match):
+            extract_values(bad, "x.md")
     # A bracketed format, as LaTeX's \\ckvalue takes one, can't be read
     # as written, which is said with what to write instead...
     bracketed = (

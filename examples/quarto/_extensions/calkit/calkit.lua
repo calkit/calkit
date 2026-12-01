@@ -886,8 +886,9 @@ local function format_value(value, fmt)
   return ok and text or nil
 end
 
-return {
-  ["ckvalue"] = function(args, kwargs)
+-- A value's shortcode, named as it's written, so a warning says which
+local function value_shortcode(shortcode_name)
+  return function(args, kwargs)
     if project_dir == nil then
       project_dir = find_project_dir()
     end
@@ -910,7 +911,7 @@ return {
     local data = load_data(path)
     if data == nil then
       quarto.log.warning(
-        "Results file " .. path .. " for ckvalue " .. key
+        "Results file " .. path .. " for " .. shortcode_name .. " " .. key
           .. " doesn't exist; run the pipeline to make it"
       )
       return pandoc.Str("??")
@@ -919,12 +920,17 @@ return {
     local text = value ~= nil and format_value(value, fmt) or nil
     if text == nil then
       quarto.log.warning(
-        "Can't show ckvalue " .. source .. " " .. key .. " " .. fmt
+        "Can't show " .. shortcode_name .. " " .. source .. " " .. key
+          .. " " .. fmt
       )
       return pandoc.Str("??")
     end
     return with_provenance(text, path .. ":" .. key, path, kwargs)
-  end,
+  end
+end
+
+local shortcodes = {
+  ["ckvalue"] = value_shortcode("ckvalue"),
   -- A value quoted from a reference: its citation key, its name, and
   -- optionally a format, from the file Calkit writes them all to
   ["ckrefval"] = function(args, kwargs)
@@ -973,3 +979,6 @@ return {
     )
   end,
 }
+-- A shorter alias for ckvalue, as VALUE_COMMANDS in calkit/results.py lists
+shortcodes["ckval"] = value_shortcode("ckval")
+return shortcodes

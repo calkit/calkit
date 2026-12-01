@@ -19,6 +19,7 @@ from pathlib import Path
 
 import calkit.docx
 import calkit.latex
+from calkit.results import VALUE_COMMANDS
 
 OUT = Path("results/latex-word-round-trip")
 
@@ -137,7 +138,11 @@ with tempfile.TemporaryDirectory() as tmp:
         "inline_equations": {
             # A value the document shows is typeset as math, too
             "source": sum(len(b.inline_math) for b in blks)
-            + sum(ln.text.count("\\ckvalue") for ln in lines),
+            + sum(
+                ln.text.count("\\" + command)
+                for ln in lines
+                for command in VALUE_COMMANDS
+            ),
             "docx": len(in_paragraphs),
         },
         "comment_threads": {

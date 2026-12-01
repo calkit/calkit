@@ -792,7 +792,7 @@ instead.
 
 It renders with `calkit quarto render`, which checks Quarto comes from
 the stage's environment, or is a declared requirement, and resolves the
-values the document shows with the `ckvalue` shortcode first. A notebook
+values the document shows with the `ckval` shortcode first. A notebook
 rendered with `--execute` is depended on with its outputs stripped,
 like a notebook stage's, since rendering writes them back into it.
 Otherwise Quarto shows the outputs saved in it, so they're depended on
@@ -1170,7 +1170,7 @@ doesn't have to write it itself.
 
 | Parameter       | Type                                | Required | Default | Description                                                                                                                                                                                                                                                                      |
 | --------------- | ----------------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`          | Literal['value', 'figure', 'table'] | yes      |         | What it is: a value, cited by the notebook's path, e.g., \ckvalue{analysis.ipynb}{name}, or a figure or table, saved to 'output_path'.                                                                                                                                           |
+| `kind`          | Literal['value', 'figure', 'table'] | yes      |         | What it is: a value, cited by the notebook's path, e.g., \ckval{analysis.ipynb}{name}, or a figure or table, saved to 'output_path'.                                                                                                                                             |
 | `cell_id`       | str \| None                         | no       | null    | ID of the cell it's saved after, which Jupyter and VS Code keep on the cell as it moves. A value with none is saved after the last cell.                                                                                                                                         |
 | `variable_name` | str \| None                         | no       | null    | Name of the variable it's saved from: a value's name, e.g., a number or a dict of them, a figure, e.g., a Matplotlib figure, or a table, e.g., a DataFrame. A figure without one is the image the cell shows, and a table the result it shows, e.g., df.head() on its last line. |
 | `output_path`   | str \| None                         | no       | null    | Where a figure or table is saved, in the format its extension says: a figure as PDF, PNG, SVG, or JPEG, and a table as LaTeX (.tex), CSV, Markdown, or JSON.                                                                                                                     |

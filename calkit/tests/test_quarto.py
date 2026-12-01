@@ -66,6 +66,8 @@ def test_values(tmp_path, monkeypatch, command):
         "3.2 m/s",
         "150.0%",
     ]
+    # Its alias is its own shortcode, so a warning names the one written
+    assert 'value_shortcode("ckval")' in calkit.quarto.SHORTCODE_LUA
     # A notebook stands for the values its cells save
     fit_values = calkit.quarto.extract_values(
         f"{{{{< {command} nbs/fit.ipynb k_25 .3f >}}}}", "doc.qmd"

@@ -2555,8 +2555,17 @@ _VALUE_RE = re.compile(
     r"(?P<text>.*?)"
     r"<!--\s*/calkit value\s*-->"
 )
-_VALUES_RE = re.compile(r"<!--\s*calkit values\b(?P<attrs>.*?)-->")
-_VALUES_END_RE = re.compile(r"<!--\s*/calkit values\s*-->")
+# A values block's names, as a value's are VALUE_COMMANDS in
+# calkit/results.py, so a block can be set with ckvals rather than
+# calkit values
+_VALUES_BLOCK_COMMANDS = ("calkit values", "ckvals")
+_VALUES_BLOCK_PATTERN = "(?:" + "|".join(_VALUES_BLOCK_COMMANDS) + ")"
+_VALUES_RE = re.compile(
+    rf"<!--\s*(?P<block_cmd>{_VALUES_BLOCK_PATTERN})\b(?P<attrs>.*?)-->"
+)
+_VALUES_END_RE = re.compile(
+    rf"<!--\s*/(?P<end_cmd>{_VALUES_BLOCK_PATTERN})\s*-->"
+)
 # The compact form, spelled to match calkit.sty's \ckvalue[opt]{source}{key}
 # so a project's LaTeX and Markdown read the same way. The source is a results
 # file path or a declared result's name, given on every marker: with a short
@@ -2882,7 +2891,7 @@ def _ckvalue_args(
             raise MarkdownParseError(
                 f"'{command}' names no results file; give one positionally or "
                 "as 'path=results.json' or 'name=metrics', or put it in a "
-                "'calkit values path=...' block",
+                "'ckvals path=...' block",
                 path=path,
                 line=line,
             )
@@ -2965,25 +2974,26 @@ def extract_values(
 ) -> list[MarkdownValue]:
     """Find the value markers in Markdown text, in document order.
 
-    Two forms are accepted. The compact ``ckvalue`` marker names its
-    source on the marker itself, as a results file path or as the name of
-    a result the project declares, mirroring how ``\\ckvalue`` reads in
-    LaTeX. The longer ``calkit value`` marker takes ``key=`` and
-    ``path=``.
+    Two forms are accepted. The compact ``ckvalue`` marker, or its shorter
+    alias ``ckval``, names its source on the marker itself, as a results
+    file path or as the name of a result the project declares, mirroring
+    how ``\\ckvalue`` reads in LaTeX. The longer ``calkit value`` marker
+    takes ``key=`` and ``path=``.
 
-    A ``calkit values path=...`` block, ended by ``/calkit values``, sets
-    the file for the markers inside it that name none: a long marker
-    without ``path=``, or a compact one giving only its key, by name or as
-    its one positional argument. A block that isn't ended is an error, since
-    where it stops would otherwise have to be guessed.
+    A ``calkit values path=...`` block, or ``ckvals path=...``, ended by
+    ``/calkit values`` or ``/ckvals``, sets the file for the markers inside
+    it that name none: a long marker without ``path=``, or a compact one
+    giving only its key, by name or as its one positional argument. A block
+    that isn't ended is an error, since where it stops would otherwise have
+    to be guessed.
 
     Markers inside fenced code are examples, not values, and are left
     alone.
     """
     path = Path(markdown_path).as_posix()
     values: list[MarkdownValue] = []
-    # Each open block's file, and the line it starts on
-    blocks: list[tuple[str, int]] = []
+    # Each open block's file, the line it starts on, and how it's named
+    blocks: list[tuple[str, int, str]] = []
     fence: str | None = None
     for i, line in enumerate(text.splitlines()):
         fm = _FENCE_RE.match(line)
@@ -3005,17 +3015,24 @@ def extract_values(
                 attrs = _value_attrs(m.group("battrs"), path, i + 1)
                 if set(attrs) != {"path"}:
                     raise MarkdownParseError(
-                        "'calkit values' takes only a 'path', e.g. "
-                        "'calkit values path=results.json'",
+                        f"'{m.group('block_cmd')}' takes only a 'path', e.g. "
+                        f"'{m.group('block_cmd')} path=results.json'",
                         path=path,
                         line=i + 1,
                     )
-                blocks.append((Path(str(attrs["path"])).as_posix(), i + 1))
+                blocks.append(
+                    (
+                        Path(str(attrs["path"])).as_posix(),
+                        i + 1,
+                        m.group("block_cmd"),
+                    )
+                )
                 continue
             if m.group("bend") is not None:
                 if not blocks:
                     raise MarkdownParseError(
-                        "'/calkit values' ends no 'calkit values' block",
+                        f"'/{m.group('end_cmd')}' ends no "
+                        f"'{m.group('end_cmd')}' block",
                         path=path,
                         line=i + 1,
                     )
@@ -3074,8 +3091,7 @@ def extract_values(
             key = attrs.pop("key", None)
             if key is None:
                 raise MarkdownParseError(
-                    "A value marker must name a key, e.g. "
-                    "'calkit value key=rms'",
+                    "A value marker must name a key, e.g. 'ckval key=rms'",
                     path=path,
                     line=i + 1,
                 )
@@ -3083,8 +3099,7 @@ def extract_values(
             if results_path is None:
                 raise MarkdownParseError(
                     f"Value '{key}' names no results file; set 'path=' on "
-                    "the marker or put it in a 'calkit values path=...' "
-                    "block",
+                    "the marker or put it in a 'ckvals path=...' block",
                     path=path,
                     line=i + 1,
                 )
@@ -3107,8 +3122,8 @@ def extract_values(
             )
     if blocks:
         raise MarkdownParseError(
-            "'calkit values' is not ended; add '<!-- /calkit values -->' "
-            "after the last value it's for",
+            f"'{blocks[-1][2]}' is not ended; add "
+            f"'<!-- /{blocks[-1][2]} -->' after the last value it's for",
             path=path,
             line=blocks[-1][1],
         )
@@ -3133,7 +3148,7 @@ def format_value(value: Any, fmt: str | None = None) -> str:
 
 
 # A compact marker with calkit.sty's bracketed option, e.g.,
-# ``ckvalue[.4f] metrics rms``, which reads naturally coming from LaTeX
+# ``ckval[.4f] metrics rms``, which reads naturally coming from LaTeX
 _BRACKET_CKVALUE_RE = re.compile(
     rf"<!--(?P<lead>\s*)(?P<bcmd>{VALUE_COMMAND_PATTERN}|ckrefval)"
     r"\[(?P<bformat>[^\]]*)\]"
@@ -3145,7 +3160,7 @@ def heal_markers(text: str) -> tuple[str, int]:
     """Give compact markers written with a bracketed format, as LaTeX's
     ``\\ckvalue`` takes one, the format as an argument instead.
 
-    ``ckvalue[.4f] metrics rms`` becomes ``ckvalue metrics rms .4f``, or
+    ``ckval[.4f] metrics rms`` becomes ``ckval metrics rms .4f``, or
     ``format=.4f`` after named arguments. Markers in code are examples and
     are left alone. Returns the new text and how many were rewritten.
     """

@@ -1,9 +1,9 @@
 // Written by Calkit; changes are overwritten by 'calkit myst build'.
 // Shows a file from the project with {ckfigure}, {cktable} for a CSV or
-// TSV file, or {ckinclude} for anything else, and values with {ckvalue}
-// and {ckrefval}, with where each came from collapsed under it, or for a
-// value, behind a mark linking to it. Calkit works out the values and
-// what that says before building, and writes it to
+// TSV file, or {ckinclude} for anything else, and values with {ckvalue},
+// its alias {ckval}, and {ckrefval}, with where each came from collapsed
+// under it, or for a value, behind a mark linking to it. Calkit works out
+// the values and what that says before building, and writes it to
 // .calkit/local/provenance; this only turns it into MyST's AST.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -510,6 +510,12 @@ export default {
     }),
     makeComponent("ckinclude", "include", {}),
   ],
-  roles: [makeValueRole("ckvalue"), makeValueRole("ckrefval")],
+  roles: [
+    makeValueRole("ckvalue"),
+    // A shorter alias for ckvalue, as VALUE_COMMANDS in calkit/results.py
+    // lists
+    makeValueRole("ckval"),
+    makeValueRole("ckrefval"),
+  ],
   transforms: [valueViews],
 };

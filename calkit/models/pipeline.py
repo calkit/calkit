@@ -611,7 +611,8 @@ class Stage(Model):
     slurm: StageSchedulerOptions | None = Field(
         default=None,
         deprecated=True,
-        description="Deprecated name for 'scheduler'; set 'scheduler' instead.",
+        description="Deprecated name for 'scheduler'; set 'scheduler' "
+        "instead.",
     )
 
     @field_validator("iterate_over")
@@ -1958,7 +1959,7 @@ class QuartoStage(Stage):
 
     It renders with ``calkit quarto render``, which checks Quarto comes from
     the stage's environment, or is a declared requirement, and resolves the
-    values the document shows with the ``ckvalue`` shortcode first. A notebook
+    values the document shows with the ``ckval`` shortcode first. A notebook
     rendered with ``--execute`` is depended on with its outputs stripped,
     like a notebook stage's, since rendering writes them back into it.
     Otherwise Quarto shows the outputs saved in it, so they're depended on
@@ -2198,7 +2199,8 @@ class MystStage(Stage):
     )
     args: list[str] = Field(
         default=[],
-        description="Extra arguments passed to 'myst build', e.g., ['--site'].",
+        description="Extra arguments passed to 'myst build', e.g., "
+        "['--site'].",
     )
     output_storage: Literal["git", "dvc"] | None = Field(
         default="dvc",
@@ -3034,7 +3036,7 @@ class NotebookCellOutput(Model):
 
     kind: Literal["value", "figure", "table"] = Field(
         description="What it is: a value, cited by the notebook's path, "
-        "e.g., \\ckvalue{analysis.ipynb}{name}, or a figure or table, "
+        "e.g., \\ckval{analysis.ipynb}{name}, or a figure or table, "
         "saved to 'output_path'."
     )
     cell_id: str | None = Field(
@@ -3247,7 +3249,8 @@ class JupyterNotebookStage(Stage):
     )
     language: Literal["python", "matlab", "julia"] | None = Field(
         default=None,
-        description="The notebook's language. Detected automatically if unset.",
+        description="The notebook's language. Detected automatically if "
+        "unset.",
     )
     cell_outputs: list[NotebookCellOutput] = Field(
         default=[],
@@ -3468,7 +3471,8 @@ class ManualStepStage(Stage):
     kind: Literal["manual-step"] = "manual-step"
     message: str = Field(
         description=(
-            "What to do, e.g., 'In Photoshop, export figures/wake-diagram.png'."
+            "What to do, e.g., 'In Photoshop, export "
+            "figures/wake-diagram.png'."
         )
     )
     open: ManualStepOpen | None = Field(

@@ -104,7 +104,12 @@ import {
   FigureSourceCodeLensProvider,
   openFiguresCarousel,
 } from "./figures/view";
-import { getTypedNumbers } from "./connections/core";
+import {
+  getDataPaths,
+  getFigureScript,
+  getSlug,
+  getTypedNumbers,
+} from "./connections/core";
 import type { ConnectionGraph } from "./connections/core";
 import { openConnectionsView } from "./connections/view";
 
@@ -1565,6 +1570,163 @@ export function activate(context: vscode.ExtensionContext): void {
           }
           await openAt(node.path, node.line);
         },
+        async (graph) => {
+          const kind = await vscode.window.showQuickPick(
+            [
+              {
+                id: "figure",
+                label: "$(graph-line) Figure",
+                description: "New script that plots data",
+              },
+              {
+                id: "stage",
+                label: "$(code) Stage",
+                description: "Script, notebook, or command",
+              },
+              { id: "environment", label: "$(package) Environment" },
+              {
+                id: "overleaf",
+                label: "$(cloud-download) Overleaf project",
+                description: "Import and keep in sync",
+              },
+            ],
+            { placeHolder: "Add to project" },
+          );
+          if (kind?.id === "stage") {
+            await vscode.commands.executeCommand(COMMAND_NEW_STAGE);
+          } else if (kind?.id === "environment") {
+            await vscode.commands.executeCommand(COMMAND_CREATE_ENV);
+          } else if (kind?.id === "overleaf") {
+            await vscode.commands.executeCommand(
+              "calkit-vscode.importOverleaf",
+            );
+          }
+          if (kind?.id !== "figure") {
+            return;
+          }
+          // A figure is a script in an environment, started from the data
+          // it plots, as the hub's figure editor makes one
+          const title = await vscode.window.showInputBox({
+            title: "New figure",
+            prompt: "What the figure shows",
+            ignoreFocusOut: true,
+          });
+          if (!title?.trim()) {
+            return;
+          }
+          const slug = getSlug(title);
+          const stageName = `plot-${slug}`;
+          const figurePath = `figures/${slug}.png`;
+          const scriptPath = `scripts/plot_${slug.replace(/-/g, "_")}.py`;
+          const scriptFsPath = path.join(workspaceRoot, scriptPath);
+          if (
+            fs.existsSync(scriptFsPath) ||
+            graph.nodes.some((n) => n.stage === stageName)
+          ) {
+            void vscode.window.showErrorMessage(
+              `${scriptPath} or stage ${stageName} already exists`,
+            );
+            return;
+          }
+          const dataPaths = getDataPaths(graph);
+          const inputs =
+            dataPaths.length === 0
+              ? []
+              : await vscode.window.showQuickPick(dataPaths, {
+                  title: "New figure",
+                  placeHolder: "Select data to plot",
+                  canPickMany: true,
+                  ignoreFocusOut: true,
+                });
+          if (inputs === undefined) {
+            return;
+          }
+          const NEW_ENV = "New uv environment with matplotlib and pandas";
+          const pythonEnvs = Object.entries(
+            currentCalkitConfig?.environments ?? {},
+          )
+            .filter(([, env]) =>
+              ["uv", "uv-venv", "venv", "conda", "pixi"].includes(
+                String(env?.kind),
+              ),
+            )
+            .map(([name]) => name);
+          const envPick =
+            pythonEnvs.length === 0
+              ? NEW_ENV
+              : await vscode.window.showQuickPick([...pythonEnvs, NEW_ENV], {
+                  title: "New figure",
+                  placeHolder: "Select environment to run script in",
+                  ignoreFocusOut: true,
+                });
+          if (envPick === undefined) {
+            return;
+          }
+          const run = (args: string[]) =>
+            execFileAsync("calkit", args, {
+              cwd: workspaceRoot,
+              timeout: 120_000,
+            });
+          try {
+            await vscode.window.withProgress(
+              {
+                location: vscode.ProgressLocation.Notification,
+                title: `Adding figure ${figurePath}`,
+              },
+              async () => {
+                let envName = envPick;
+                if (envPick === NEW_ENV) {
+                  const taken = Object.keys(
+                    currentCalkitConfig?.environments ?? {},
+                  );
+                  envName = taken.includes("py") ? `py-${slug}` : "py";
+                  await run([
+                    "new",
+                    "uv-venv",
+                    "--name",
+                    envName,
+                    "--path",
+                    `.calkit/envs/${envName}/requirements.txt`,
+                    "--no-check",
+                    "--no-commit",
+                    "matplotlib",
+                    "pandas",
+                  ]);
+                }
+                fs.mkdirSync(path.dirname(scriptFsPath), { recursive: true });
+                fs.writeFileSync(
+                  scriptFsPath,
+                  getFigureScript(inputs, figurePath),
+                );
+                await run([
+                  "new",
+                  "python-script-stage",
+                  "--name",
+                  stageName,
+                  "--script-path",
+                  scriptPath,
+                  "--environment",
+                  envName,
+                  ...inputs.flatMap((input) => ["--input", input]),
+                  "--output",
+                  figurePath,
+                  "--no-check",
+                  "--no-commit",
+                ]);
+              },
+            );
+          } catch (error) {
+            void vscode.window.showErrorMessage(
+              `Couldn't add figure: ${
+                (error as { stderr?: string }).stderr?.trim() ||
+                (error instanceof Error ? error.message : String(error))
+              }`,
+            );
+            return;
+          }
+          await openAt(scriptPath);
+        },
+        workspaceRoot,
       );
     }),
   );

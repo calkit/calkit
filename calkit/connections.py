@@ -89,7 +89,8 @@ def get_graph(
     - ``input``: something its ``parent`` document shows, e.g., a figure
       or value, which is ``missing`` when nothing records its origin.
     - ``source``: something no component makes, i.e., imported, created by
-      a person, or ``missing`` an origin.
+      a person, or ``missing`` an origin. One imported from somewhere only
+      described, e.g., "a colleague's laptop", is ``unchecked``.
 
     An edge runs from what's made to the component, or the part of a
     document, that uses it. Copies made by ``map-paths`` stages are
@@ -208,12 +209,18 @@ def get_graph(
             path=path,
             key=key,
             origin=origin,
-            origin_description=describe_source(imported)
+            origin_description=(
+                imported.get("description") or describe_source(imported)
+            )
             if isinstance(imported, dict)
+            else imported
+            if isinstance(imported, str)
             else None,
-            missing=(
-                origin is None
-                or (imported is not None and not import_is_checkable(imported))
+            missing=origin is None or None,
+            # Said to be imported, but only described, so nobody else can
+            # check it
+            unchecked=(
+                imported is not None and not import_is_checkable(imported)
             )
             or None,
         )

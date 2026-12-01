@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BOX_WIDTH,
+  getDataPaths,
+  getFigureScript,
   getLayout,
   getMissingNodes,
+  getSlug,
   getTypedNumbers,
 } from "../connections/core";
 import type { ConnectionGraph } from "../connections/core";
@@ -202,4 +205,71 @@ test("getLayout puts components in columns, with rows and wires", () => {
   );
   const empty = getLayout({ nodes: [], edges: [] });
   assert.deepEqual([empty.boxes, empty.frames, empty.width], [[], [], 0]);
+});
+
+test("getFigureScript starts a figure from the data selected for it", () => {
+  assert.equal(
+    getSlug("Decay rate vs. temperature!"),
+    "decay-rate-vs-temperature",
+  );
+  assert.equal(getSlug("  "), "figure");
+  // Data is what's named or declared as it, once per path, not values in it
+  assert.deepEqual(
+    getDataPaths({
+      nodes: [
+        ...graph.nodes,
+        {
+          id: "results/fit.json",
+          role: "output",
+          kind: "file",
+          label: "fit.json",
+          path: "results/fit.json",
+        },
+        {
+          id: "results/fit.json#rate",
+          role: "output",
+          kind: "value",
+          label: "rate",
+          path: "results/fit.json",
+          key: "rate",
+        },
+        {
+          id: "data/raw.csv",
+          role: "source",
+          kind: "dataset",
+          label: "raw.csv",
+          path: "data/raw.csv",
+        },
+      ],
+      edges: [],
+    }),
+    ["results/fit.json", "data/raw.csv"],
+  );
+  // Each table is loaded, anything else named, and the plot saved
+  assert.equal(
+    getFigureScript(
+      ["data/raw.csv", "data/runs", "data/more.h5"],
+      "figures/decay.png",
+    ),
+    [
+      "import matplotlib.pyplot as plt",
+      "import pandas as pd",
+      "",
+      'df = pd.read_csv("data/raw.csv")',
+      "# Input: data/runs",
+      'df2 = pd.read_hdf("data/more.h5")',
+      "",
+      "fig, ax = plt.subplots(figsize=(5, 3.5))",
+      "# Select the columns to plot; df.columns lists them",
+      "df.plot(ax=ax)",
+      "fig.tight_layout()",
+      'fig.savefig("figures/decay.png", dpi=150)',
+      "",
+    ].join("\n"),
+  );
+  assert.ok(
+    getFigureScript([], "figures/a.png").includes(
+      "# Load the data and plot it here",
+    ),
+  );
 });

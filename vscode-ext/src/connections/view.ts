@@ -21,6 +21,7 @@ type ViewMessage = {
     | "expandAll"
     | "collapseAll"
     | "refresh"
+    | "add"
     | "select"
     | "openSystem";
   id?: string;
@@ -33,6 +34,8 @@ export function openConnectionsView(
   nonce: string,
   loadGraph: () => Promise<ConnectionGraph>,
   onSelect: (node: ConnectionNode, graph: ConnectionGraph) => void,
+  onAdd: (graph: ConnectionGraph) => Promise<void>,
+  workspaceRoot: string,
 ): vscode.WebviewPanel {
   const panel = vscode.window.createWebviewPanel(
     "calkit.connections",
@@ -60,12 +63,35 @@ export function openConnectionsView(
       });
     }
   };
+  // Whatever changes the project's components or pipeline shows here
+  // without asking, e.g., an origin defined from this view
+  const watcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(
+      workspaceRoot,
+      "{calkit.yaml,dvc.yaml,dvc.lock}",
+    ),
+  );
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const reload = (): void => {
+    clearTimeout(pending);
+    pending = setTimeout(() => void load(), 500);
+  };
+  watcher.onDidChange(reload);
+  watcher.onDidCreate(reload);
+  watcher.onDidDelete(reload);
+  panel.onDidDispose(() => {
+    clearTimeout(pending);
+    watcher.dispose();
+  });
   panel.webview.html = buildConnectionsHtml(nonce);
   panel.webview.onDidReceiveMessage(
     (msg: ViewMessage) => {
       const components = graph.nodes.filter((n) => n.role === "component");
       if (msg?.type === "refresh") {
         void load();
+      } else if (msg?.type === "add") {
+        // Whatever was added shows once it's there
+        void onAdd(graph).then(load);
       } else if (msg?.type === "expandAll") {
         collapsed.clear();
         postLayout();
@@ -117,7 +143,9 @@ export function buildConnectionsHtml(nonce: string): string {
   #status { flex: 1; color: var(--muted); }
   #status.missing { color: var(--missing); cursor: pointer; }
   button { background: var(--vscode-button-secondaryBackground, #eaeef2); color: var(--vscode-button-secondaryForeground, #24292f); border: none; padding: 3px 8px; cursor: pointer; border-radius: 2px; font: inherit; }
-  button:hover { background: var(--vscode-button-secondaryHoverBackground, #d0d7de); }
+  button.primary { background: var(--vscode-button-background, #1f883d); color: var(--vscode-button-foreground, #fff); }
+  button.primary:hover { background: var(--vscode-button-hoverBackground, #1a7f37); }
+  button:not(.primary):hover { background: var(--vscode-button-secondaryHoverBackground, #d0d7de); }
   #viewport { flex: 1; overflow: hidden; cursor: grab; user-select: none; }
   #viewport.dragging { cursor: grabbing; }
   #message { padding: 24px; color: var(--muted); }
@@ -128,6 +156,8 @@ export function buildConnectionsHtml(nonce: string): string {
   .box > rect { fill: var(--box); stroke: var(--border); rx: 6; }
   .box.source > rect { rx: 15; }
   .box.missing > rect { stroke: var(--missing); stroke-dasharray: 5 3; }
+  .box.unchecked > rect { stroke: var(--pending); stroke-dasharray: 5 3; }
+  .box.unchecked .kind { fill: var(--pending); }
   .box .label { font-weight: 600; cursor: pointer; }
   .box.source .label, .row .label { font-weight: normal; }
   .box .label:hover, .row:hover .label { text-decoration: underline; }
@@ -159,8 +189,9 @@ export function buildConnectionsHtml(nonce: string): string {
   .frame.copy .title { fill: var(--accent); }
   .frame.storage rect { fill: var(--box); }
   .frame.storage:hover rect { stroke: var(--accent); }
-  .frame .title.link { cursor: pointer; }
-  .frame .title.link:hover { text-decoration: underline; }
+  .frame .link { cursor: pointer; }
+  .frame .link:hover { text-decoration: underline; }
+  .frame .kind.link { fill: var(--vscode-textLink-foreground, #0969da); }
   .row.lit .label { fill: var(--accent); }
   #tooltip { position: fixed; z-index: 2; max-width: 420px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 4px; background: var(--vscode-editorHoverWidget-background, #fff); color: var(--vscode-editorHoverWidget-foreground, #333); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); pointer-events: none; line-height: 1.5; }
   #tooltip .strong { font-weight: 600; }
@@ -179,6 +210,7 @@ export function buildConnectionsHtml(nonce: string): string {
 <body>
 <div id="toolbar">
   <span id="status">Loading</span>
+  <button id="add" class="primary">+ Add</button>
   <button id="expand-all">Expand all</button>
   <button id="collapse-all">Collapse all</button>
   <button id="fit">Fit</button>
@@ -324,7 +356,7 @@ export function buildConnectionsHtml(nonce: string): string {
       g.dataset.id = frame.id;
       el("rect", { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, g);
       if (frame.role === "project") {
-        el("text", { x: frame.x + 14, y: frame.y + FRAME_TITLE / 2 + 2 }, g, "Project");
+        el("text", { x: frame.x + 14, y: frame.y + FRAME_TITLE / 2 + 2 }, g, "Local Calkit project");
         return;
       }
       const title = el("text", { x: frame.x + 10, y: frame.y + ENV_TITLE / 2 + 1 }, g, fit(frame.label, 22));
@@ -359,7 +391,9 @@ export function buildConnectionsHtml(nonce: string): string {
       if (frame.url) { title.addEventListener("click", function () { post("openSystem", frame.id); }); }
       tip(frame.role === "storage" ? g : title, describe(frame));
       if (frame.role !== "storage") { return; }
-      el("text", { class: "kind", x: frame.x + 14, y: frame.y + 32 }, g, frame.holds || "");
+      // Named for the project there, which opens it, or else what it holds
+      const sub = el("text", { class: "kind" + (frame.url && frame.label ? " link" : ""), x: frame.x + 14, y: frame.y + 32 }, g, fit(frame.label || frame.holds || "", 36));
+      if (frame.url && frame.label) { sub.addEventListener("click", function () { post("openSystem", frame.id); }); }
       // Light up what's kept there
       g.addEventListener("mouseenter", function () { keep(frame, true); });
       g.addEventListener("mouseleave", function () { keep(frame, false); });
@@ -371,12 +405,15 @@ export function buildConnectionsHtml(nonce: string): string {
       const name = inFrame ? SYSTEMS[box.frame.split(":")[0]] || box.frame : "";
       const pick = function (id) { return function () { inFrame ? post("openSystem", box.frame) : post("select", id); }; };
       const verb = function (row) { return inFrame ? "Open in " + name + ": " : row && row.missing ? "Define origin of " : "Open "; };
-      const g = el("g", { class: "box " + box.role + (isSource && box.nMissing ? " missing" : "") }, canvas);
+      const g = el("g", { class: "box " + box.role + (isSource && box.nMissing ? " missing" : "") + (box.unchecked ? " unchecked" : "") }, canvas);
       g.dataset.id = box.id;
       el("rect", { x: box.x, y: box.y, width: box.width, height: box.height }, g);
       const headerY = box.y + (isSource ? SOURCE : HEADER) / 2;
       const system = box.system ? SYSTEMS[box.system] || box.system : "";
-      const tag = isSource ? (box.nMissing ? "missing origin" : box.origin || "") : system;
+      const tag = isSource ? (box.nMissing ? "missing origin" : box.unchecked ? "unchecked" : box.origin || "") : system;
+      if (isSource && box.originDescription) {
+        tip(g, [{ text: "Imported from " + box.originDescription, strong: true }].concat(box.unchecked ? [{ text: "Can't be checked without URL, DOI, or project path" }] : []));
+      }
       icon(box.kind, box.x + (isSource ? 10 : 22), headerY - 8, g, pick(box.id), verb() + box.kind.replace("-", " ") + " " + box.label);
       const label = el("text", { class: "label", x: box.x + (isSource ? 32 : 44), y: headerY }, g, fit(box.label, tag ? (isSource ? 15 : 17) : 24));
       el("title", {}, label, box.label);
@@ -421,6 +458,7 @@ export function buildConnectionsHtml(nonce: string): string {
   document.getElementById("expand-all").addEventListener("click", function () { post("expandAll"); });
   document.getElementById("collapse-all").addEventListener("click", function () { post("collapseAll"); });
   document.getElementById("refresh").addEventListener("click", function () { post("refresh"); });
+  document.getElementById("add").addEventListener("click", function () { post("add"); });
   document.getElementById("fit").addEventListener("click", fitView);
   // Step through what's missing an origin
   status.addEventListener("click", function () {

@@ -18,6 +18,8 @@ export type ConnectionNode = {
   origin?: string;
   origin_description?: string;
   missing?: boolean;
+  // Imported from somewhere only described, so nobody else can check it
+  unchecked?: boolean;
   line?: number;
   context?: string;
   suggested_source?: string;
@@ -98,6 +100,8 @@ export type Box = {
   system?: string;
   url?: string;
   origin?: string;
+  originDescription?: string;
+  unchecked?: boolean;
   // What a collapsed box says about its parts
   summary: string;
   nMissing: number;
@@ -188,6 +192,72 @@ export function getTypedNumbers(
   return graph.nodes.filter(
     (node) => node.parent === componentId && node.kind === "typed-number",
   );
+}
+
+// A name for files and stages from what someone typed, e.g., a title
+export function getSlug(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "figure"
+  );
+}
+
+// The paths of data in the project a new figure could plot: datasets, and
+// files of a kind that holds data, whether made by a stage or not
+export function getDataPaths(graph: ConnectionGraph): string[] {
+  const paths = graph.nodes
+    .filter(
+      (node) =>
+        (node.role === "output" || node.role === "source") &&
+        node.path !== undefined &&
+        node.key === undefined &&
+        (node.kind === "dataset" ||
+          /\.(csv|tsv|h5|hdf5|parquet|json|nc)$/i.test(node.path)),
+    )
+    .map((node) => node.path as string);
+  return [...new Set(paths)];
+}
+
+// A script to start a figure from, as the hub's figure editor writes one:
+// it loads each input pandas can read, names the others, and saves the plot
+export function getFigureScript(
+  inputPaths: string[],
+  figurePath: string,
+): string {
+  const isCsv = (p: string) => /\.(csv|tsv)$/i.test(p);
+  const isHdf = (p: string) => /\.(h5|hdf5)$/i.test(p);
+  const frames = inputPaths.filter((p) => isCsv(p) || isHdf(p));
+  const lines = ["import matplotlib.pyplot as plt", "import pandas as pd", ""];
+  for (const p of inputPaths) {
+    const i = frames.indexOf(p);
+    if (i < 0) {
+      lines.push(`# Input: ${p}`);
+      continue;
+    }
+    const sep = /\.tsv$/i.test(p) ? ', sep="\\t"' : "";
+    lines.push(
+      `${i === 0 ? "df" : `df${i + 1}`} = pd.${
+        isHdf(p) ? "read_hdf" : "read_csv"
+      }(${JSON.stringify(p)}${isHdf(p) ? "" : sep})`,
+    );
+  }
+  lines.push("", "fig, ax = plt.subplots(figsize=(5, 3.5))");
+  if (frames.length > 0 && frames[0] === inputPaths[0]) {
+    lines.push(
+      "# Select the columns to plot; df.columns lists them",
+      "df.plot(ax=ax)",
+    );
+  } else {
+    lines.push("# Load the data and plot it here");
+  }
+  lines.push(
+    "fig.tight_layout()",
+    `fig.savefig(${JSON.stringify(figurePath)}, dpi=150)`,
+    "",
+  );
+  return lines.join("\n");
 }
 
 // Lay components out in columns, left to right from what's made first to
@@ -302,6 +372,8 @@ export function getLayout(
       system: node.system,
       url: node.url,
       origin: node.origin,
+      originDescription: node.origin_description,
+      unchecked: node.unchecked,
       summary,
       nMissing,
       rows: [],

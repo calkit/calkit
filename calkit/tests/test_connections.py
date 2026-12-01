@@ -47,7 +47,11 @@ def test_get_graph():
             {
                 "path": "paper/photo.png",
                 "imported_from": {"url": "https://example.com/photo.png"},
-            }
+            },
+            {
+                "path": "paper/logo.jpg",
+                "imported_from": {"description": "overleaf.com"},
+            },
         ],
         "overleaf_sync": {"paper": {"url": "https://overleaf.com/project/1"}},
         "environments": {
@@ -79,6 +83,7 @@ def test_get_graph():
                 {"path": "results/fit.json", "kind": "value", "key": "rate"},
                 {"path": "paper/figures/decay.png"},
                 {"path": "paper/photo.png"},
+                {"path": "paper/logo.jpg"},
                 {"path": "paper/setup.png"},
                 {"path": "paper/intro.tex"},
             ]
@@ -213,6 +218,14 @@ def test_get_graph():
     # where it's shown, with nothing connected to it
     assert nodes["paper/photo.png"]["origin"] == "imported"
     assert ("paper/photo.png", "stage:paper:paper/photo.png") in edges
+    assert "unchecked" not in nodes["paper/photo.png"]
+    # One imported from somewhere only described has an origin, but one
+    # nobody can check
+    logo = nodes["paper/logo.jpg"]
+    assert (logo["origin"], logo["unchecked"]) == ("imported", True)
+    assert logo["origin_description"] == "overleaf.com"
+    assert "missing" not in logo
+    assert "missing" not in nodes["stage:paper:paper/logo.jpg"]
     setup = nodes["stage:paper:paper/setup.png"]
     assert setup["missing"] is True
     assert "paper/setup.png" not in nodes

@@ -4693,6 +4693,10 @@ export type ProjectOptionalExtended = {
    */
   git_repo_url: string
   /**
+   * Path
+   */
+  path?: string | null
+  /**
    * Latest Git Rev
    */
   latest_git_rev?: string | null
@@ -4733,6 +4737,14 @@ export type ProjectOptionalExtended = {
    */
   current_user_access?: "read" | "write" | "admin" | "owner" | null
   /**
+   * Superproject Id
+   */
+  superproject_id?: string | null
+  /**
+   * Subproject Name
+   */
+  subproject_name?: string | null
+  /**
    * Calkit Info Keys
    */
   calkit_info_keys?: Array<string> | null
@@ -4740,6 +4752,18 @@ export type ProjectOptionalExtended = {
    * Readme Content
    */
   readme_content?: string | null
+  /**
+   * Superproject
+   */
+  superproject?: string | null
+  /**
+   * Subprojects
+   */
+  subprojects?: Array<SubprojectPublic> | null
+  /**
+   * Repo Project
+   */
+  repo_project?: string | null
 }
 
 /**
@@ -4792,6 +4816,10 @@ export type ProjectPost = {
    * Git Repo Url
    */
   git_repo_url?: string | null
+  /**
+   * Path
+   */
+  path?: string | null
   /**
    * Latest Git Rev
    */
@@ -4863,6 +4891,10 @@ export type ProjectPublic = {
    */
   git_repo_url: string
   /**
+   * Path
+   */
+  path?: string | null
+  /**
    * Latest Git Rev
    */
   latest_git_rev?: string | null
@@ -4902,6 +4934,14 @@ export type ProjectPublic = {
    * Current User Access
    */
   current_user_access?: "read" | "write" | "admin" | "owner" | null
+  /**
+   * Superproject Id
+   */
+  superproject_id?: string | null
+  /**
+   * Subproject Name
+   */
+  subproject_name?: string | null
 }
 
 /**
@@ -5112,6 +5152,10 @@ export type Provenance = {
    * Input To Stages
    */
   input_to_stages?: Array<string>
+  /**
+   * Used In
+   */
+  used_in?: Array<ProvenanceUse>
   stage_status?: StageStatus | null
   /**
    * Stale Reason
@@ -5185,6 +5229,37 @@ export type ProvenanceStep = {
    * Stage
    */
   stage?: string | null
+}
+
+/**
+ * ProvenanceUse
+ *
+ * Something a stage makes from a path, e.g., a figure from data.
+ */
+export type ProvenanceUse = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Stage
+   */
+  stage: string
+  /**
+   * Kind
+   */
+  kind?:
+    | "figure"
+    | "publication"
+    | "document"
+    | "table"
+    | "result"
+    | "dataset"
+    | null
+  /**
+   * Title
+   */
+  title?: string | null
 }
 
 /**
@@ -7339,6 +7414,38 @@ export type StorageUsage = {
    * Used Gb
    */
   used_gb: number
+}
+
+/**
+ * SubprojectPublic
+ *
+ * A project's subproject, nested under it or a project of its own.
+ */
+export type SubprojectPublic = {
+  /**
+   * Path
+   */
+  path?: string | null
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Project
+   */
+  project: string
+  /**
+   * Nested
+   */
+  nested: boolean
 }
 
 /**
@@ -16240,6 +16347,18 @@ export type GetProjectDatasetCsvData = {
      * Col Limit
      */
     col_limit?: number
+    /**
+     * Sort Col
+     */
+    sort_col?: number | null
+    /**
+     * Descending
+     */
+    descending?: boolean
+    /**
+     * Q
+     */
+    q?: string | null
   }
   url: "/projects/{owner_name}/{project_name}/dataset-csv/{path}"
 }

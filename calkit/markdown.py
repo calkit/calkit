@@ -1495,22 +1495,18 @@ def expand_ck_info(
             pdf = md_stage.pdf
             with open(read_path, encoding="utf-8") as f:
                 text = f.read()
-            # What it shows, and calkit.yaml for the questions its values
-            # link to, and for the values it quotes from references, so not
-            # the file Calkit writes those to, which isn't there without any
+            # What it shows, but not the file of values quoted from
+            # references, which isn't there without any: those, and the
+            # questions its values link to, are in its part of calkit.yaml
             from calkit.references.values import is_values_path
 
-            inputs = (
-                list(md_cfg.get("inputs") or [])
-                + [
-                    p
-                    for p in pdf_inputs(
-                        text, md_path, results=results_by_name(ck_info)
-                    )
-                    if not is_values_path(p)
-                ]
-                + ["calkit.yaml"]
-            )
+            inputs = list(md_cfg.get("inputs") or []) + [
+                p
+                for p in pdf_inputs(
+                    text, md_path, results=results_by_name(ck_info)
+                )
+                if not is_values_path(p)
+            ]
             sub = {
                 "kind": "markdown-pdf",
                 "environment": pdf.environment,
@@ -2641,6 +2637,138 @@ def _value_attrs(attrs_text: str, path: str | None, line: int) -> dict:
         return parse_attrs(attrs_text)
     except ValueError as e:
         raise MarkdownParseError(str(e), path=path, line=line)
+
+
+def get_project_url(ck_info: dict) -> str | None:
+    """The project's page on its hub, if ``calkit.yaml`` says whose it is."""
+    if not (ck_info.get("owner") and ck_info.get("name")):
+        return None
+    hub = str(ck_info.get("hub") or "calkit.io").rstrip("/")
+    if "://" not in hub:
+        hub = "https://" + hub
+    return f"{hub}/{ck_info['owner']}/{ck_info['name']}"
+
+
+def get_question_url(
+    value: MarkdownValue, ck_info: dict, project_url: str | None
+) -> str | None:
+    """The page of the question whose evidence cites a value, or failing
+    that, the first to cite its file."""
+    if project_url is None:
+        return None
+    first = None
+    for n, q in enumerate(ck_info.get("questions") or [], start=1):
+        evidence = q.get("evidence") if isinstance(q, dict) else None
+        for ev in evidence or []:
+            if not isinstance(ev, dict) or ev.get("path") != value.path:
+                continue
+            keys = [ev.get("key"), *(ev.get("values") or {}).values()]
+            if value.key in keys:
+                return f"{project_url}/questions/{n}"
+            first = first or n
+    return f"{project_url}/questions/{first}" if first else None
+
+
+# What each Markdown file shows, by its path, with its size and time and
+# the results it was read against, so compiling the pipeline, which happens
+# on every 'calkit status', doesn't read a file that hasn't changed
+SHOWN_VALUES_FPATH = os.path.join(".calkit", "local", "markdown-values.json")
+
+
+def get_shown_values(
+    fpath: str,
+    markdown_path: str,
+    ck_info: dict,
+    project_dir: str | None = None,
+) -> list[tuple[str, str | None]]:
+    """Return each value the Markdown file at *fpath* shows, as the file
+    it's from and, for one quoted from a reference, its citation key.
+
+    Read again only when the file's size or time changes, or the results
+    its compact markers name do.
+    """
+    import json
+
+    cache_fpath = os.path.join(project_dir or ".", SHOWN_VALUES_FPATH)
+    results = results_by_name(ck_info)
+    try:
+        stat = os.stat(fpath)
+        signature = [stat.st_size, stat.st_mtime_ns, results]
+    except OSError:
+        return []
+    try:
+        with open(cache_fpath, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    entry = cache.get(markdown_path) if isinstance(cache, dict) else None
+    if isinstance(entry, dict) and entry.get("signature") == signature:
+        return [(v[0], v[1]) for v in entry.get("values") or []]
+    try:
+        with open(fpath, encoding="utf-8") as f:
+            text = f.read()
+        text, _ = heal_markers(text)
+        found = extract_values(text, markdown_path, results=results)
+    except Exception:
+        # The build says what's wrong
+        found = []
+    values = [(v.path, v.ref[0] if v.ref is not None else None) for v in found]
+    if not isinstance(cache, dict):
+        cache = {}
+    cache[markdown_path] = {"signature": signature, "values": values}
+    try:
+        os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
+        with open(cache_fpath, "w", encoding="utf-8") as f:
+            json.dump(cache, f, sort_keys=True)
+    except OSError:
+        pass
+    return values
+
+
+def get_pdf_file_parts(
+    fpath: str,
+    markdown_path: str,
+    ck_info: dict,
+    project_dir: str | None = None,
+    uses_template: bool = False,
+) -> list[str]:
+    """The parts of ``calkit.yaml`` building the Markdown file at *fpath*
+    into a PDF reads: the questions citing the files its values show, which
+    they link to, the values it quotes from references, and whose project it
+    is, for its URL, when a value links to a question or a template, which
+    gets the URL, is used."""
+    import calkit.file_parts as file_parts
+    from calkit.references.values import get_values_by_key, get_values_path
+
+    values = get_shown_values(fpath, markdown_path, ck_info, project_dir)
+    source = file_parts.CALKIT_YAML
+    parts: list[str] = []
+    links_to_questions = False
+    shown = {path for path, _ in values}
+    for n, q in enumerate(ck_info.get("questions") or [], start=1):
+        evidence = q.get("evidence") if isinstance(q, dict) else None
+        if any(
+            isinstance(ev, dict) and ev.get("path") in shown
+            for ev in evidence or []
+        ):
+            item = file_parts.get_question_item(n, q)
+            parts.append(file_parts.get_path(source, "questions", item))
+            links_to_questions = True
+    # Only references with values have a part, and adding one adds it here
+    quoted = get_values_by_key(ck_info)
+    for _, key in values:
+        if key is not None and key in quoted:
+            path = get_values_path(key)
+            if path not in parts:
+                parts.append(path)
+    # Pandoc's own template doesn't use the URL, so without a link to a
+    # question it's in the PDF only through a template
+    if links_to_questions or uses_template:
+        parts = [
+            file_parts.get_path(source, key)
+            for key in ("owner", "name", "hub")
+        ] + parts
+    return parts
 
 
 def results_by_name(ck_info: dict) -> dict[str, str]:

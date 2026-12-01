@@ -559,7 +559,7 @@ function ProjectFigures() {
                 align="center"
                 justify="center"
               >
-                <Spinner size="lg" thickness="3px" color="ui.main" />
+                <Spinner size="md" thickness="3px" color="ui.main" />
               </Flex>
             )}
           </Box>

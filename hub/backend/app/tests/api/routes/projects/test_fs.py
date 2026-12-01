@@ -13,13 +13,16 @@ FS_OPS_URL = f"/projects/{OWNER}/{PROJECT}/fs/ops"
 
 
 def _fake_project() -> SimpleNamespace:
-    return SimpleNamespace(
+    project = SimpleNamespace(
+        address=PROJECT,
         name=PROJECT,
         owner_account_name=OWNER,
         dvc_storage=None,
         dvc_storage_id=None,
         storage_history=[],
     )
+    project.root = project
+    return project
 
 
 def test_lowercases_owner_and_project_name(client: TestClient):

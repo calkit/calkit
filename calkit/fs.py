@@ -476,6 +476,10 @@ class CalkitFileSystem(AbstractFileSystem):
                 return data
             if file_obj is None:
                 return None
+            # requests sends an empty file chunked no matter its
+            # Content-Length, which the server then waits on
+            if file_size == 0:
+                return b""
             file_obj.seek(0)
             # Explicit Content-Length avoids chunked transfer-encoding, which
             # presigned URL signatures typically reject.

@@ -94,8 +94,14 @@ This guide will help you get started.
   - Type hints required for all functions
   - NumPy-style docstrings
   - A subclass lives in the module of the class it extends, unless that
-    class is written to be subclassed, e.g., `calkit.models.base.Model`,
-    or comes from another package
+  class is written to be subclassed, e.g., `calkit.models.base.Model`,
+  or comes from another package
+  <!-- TODO: needs human review -->
+  - Keep hierarchies shallow, e.g., CLI commands, modules, and doc pages,
+    unless a level helps people understand or find things:
+    `calkit myst`, not `calkit doc myst`, is where someone looks first.
+    The docs nav can group pages without moving their files.
+    [`docs/dev/cli.md`](docs/dev/cli.md) has the CLI's reasons.
 - Commit your changes
   (use the imperative mood and capitalize the first letter,
   but don't use punctuation):

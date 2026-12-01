@@ -15,7 +15,7 @@ import type {
   StaleStageDetail,
 } from "./types";
 import { getNotebookHtmlPath, getStageNotebookPath } from "./notebooks";
-import { pipelineLatexDiffs } from "./latex/core";
+import { pipelineLatexDiffs, getUnlistedLatexDocuments } from "./latex/core";
 import {
   classifyStaleStage,
   dvcStageOutputPaths,
@@ -186,6 +186,10 @@ export class CalkitSidebarProvider
   private readonly datasetsSectionItem = this.makeSection(
     "Datasets",
     "datasets",
+  );
+  private readonly documentsSectionItem = this.makeSection(
+    "Documents",
+    "documents",
   );
   private readonly publicationsSectionItem = this.makeSection(
     "Publications",
@@ -525,6 +529,7 @@ export class CalkitSidebarProvider
           this.notebooksSectionItem,
           this.figuresSectionItem,
           this.datasetsSectionItem,
+          this.documentsSectionItem,
           this.publicationsSectionItem,
           this.overleafSectionItem,
           this.presentationsSectionItem,
@@ -557,6 +562,8 @@ export class CalkitSidebarProvider
         return this.getArtifactItems("figures");
       case "section-datasets":
         return this.getArtifactItems("datasets");
+      case "section-documents":
+        return this.getDocumentItems();
       case "section-publications":
         return this.getArtifactItems("publications");
       case "section-presentations":
@@ -1205,6 +1212,42 @@ export class CalkitSidebarProvider
       }
     }
     return allPaths;
+  }
+
+  // LaTeX documents the pipeline builds that aren't listed as a publication
+  // or presentation yet, each opening its source
+  private getDocumentItems(): SidebarItem[] {
+    const listed = [
+      ...(this.calkitConfig?.publications ?? []),
+      ...(this.calkitConfig?.presentations ?? []),
+    ].map((entry) => entry.path);
+    const documents = getUnlistedLatexDocuments(
+      this.calkitConfig?.pipeline?.stages ?? {},
+      listed,
+    ).filter((d) => this.matchesFilter(d.source, path.basename(d.source)));
+    if (documents.length === 0) {
+      return this.emptyOrNone("No other documents found");
+    }
+    return documents.map((d) => {
+      const item = new SidebarItem(
+        path.basename(d.source),
+        vscode.TreeItemCollapsibleState.None,
+        "document",
+        d.source,
+      );
+      item.description = d.source;
+      item.iconPath = new vscode.ThemeIcon("file-text");
+      item.tooltip = `${d.source}, not listed as publication or presentation`;
+      item.contextValue = "document";
+      if (this.workspaceRoot) {
+        item.command = {
+          command: "vscode.open",
+          title: "Open",
+          arguments: [vscode.Uri.file(path.join(this.workspaceRoot, d.source))],
+        };
+      }
+      return item;
+    });
   }
 
   private getArtifactItems(kind: ArtifactCollection): SidebarItem[] {

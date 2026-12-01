@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from calkit.markdown import (
@@ -558,9 +560,61 @@ def test_markdown_pdf(tmp_path, monkeypatch):
         "docs/img/p.png",
         "docs/doc/plots/p.png",
         "docs/img/q.png",
-        "calkit.yaml",
     ]
-    compiled = Pipeline.model_validate({"stages": stages}).stages["doc/pdf"]
+    pipeline = Pipeline.model_validate({"stages": stages})
+    compiled = pipeline.stages["doc/pdf"]
+    # Rather than all of calkit.yaml, it depends on the parts it reads:
+    # whose project it is, for links to it, and the questions citing what
+    # its values show, which they link to, so editing, e.g., the
+    # description doesn't make it stale, but a question citing a value does
+    info = {
+        "owner": "o",
+        "name": "p",
+        "description": "A project",
+        "questions": [
+            "Unrelated?",
+            {
+                "name": "speed",
+                "question": "Faster?",
+                "evidence": [{"path": "results/r.json", "key": "gain"}],
+            },
+        ],
+    }
+    parts = ".calkit/local/file-parts/calkit.yaml"
+    assert pipeline.set_file_parts(info, project_dir=str(tmp_path)) == [
+        f"{parts}/owner.json",
+        f"{parts}/name.json",
+        f"{parts}/hub.json",
+        f"{parts}/questions/speed.json",
+    ]
+    assert f"{parts}/questions/speed.json" in compiled.dvc_deps
+    assert "calkit.yaml" not in compiled.dvc_deps
+    # Whose project it is only matters for a link to it, from a value to a
+    # question citing it or through a template, since pandoc's own doesn't
+    # use it
+    from calkit.markdown import get_pdf_file_parts
+
+    no_links = {"owner": "o", "name": "p", "questions": ["Unrelated?"]}
+    md_path = str(tmp_path / "docs/doc/main.md")
+    assert get_pdf_file_parts(md_path, "docs/doc/main.md", no_links) == []
+    assert get_pdf_file_parts(
+        md_path, "docs/doc/main.md", no_links, uses_template=True
+    ) == [f"{parts}/owner.json", f"{parts}/name.json", f"{parts}/hub.json"]
+    # An unchanged file isn't read again when the pipeline is compiled: one
+    # edited without changing its size or time keeps what was found
+    md = tmp_path / "docs/doc/main.md"
+    stat = md.stat()
+    md.write_text(text.replace("results/r.json", "results/x.json"))
+    os.utime(md, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert f"{parts}/questions/speed.json" in compiled.get_file_parts(
+        info, project_dir=str(tmp_path)
+    )
+    # While one whose time changed is
+    os.utime(md, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+    assert f"{parts}/questions/speed.json" not in compiled.get_file_parts(
+        info, project_dir=str(tmp_path)
+    )
+    md.write_text(text)
     assert compiled.dvc_cmd.startswith(
         "calkit latex from-markdown docs/doc/main.md -o docs/doc/main.pdf"
         " -e tex --no-check --template docs/doc/template.tex"

@@ -234,7 +234,8 @@ def setup_remote_auth():
     from calkit.dvc import get_remotes, set_remote_auth
 
     try:
-        remotes = get_remotes()
+        # Those a superproject has are set up there
+        remotes = get_remotes(include_implied=False)
     except Exception:
         raise_error("Cannot list DVC remotes; check DVC config for errors")
     for name, url in remotes.items():

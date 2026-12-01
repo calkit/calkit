@@ -257,8 +257,9 @@ over <!-- ckvalue results.json n -->401<!-- /ckvalue --> samples.
 
 <!-- TODO: needs human review -->
 
-`ckval` is a shorter alias, closed with `/ckval`, e.g.,
-`<!-- ckval results.json n -->401<!-- /ckval -->`.
+`ckval` is a shorter alias,
+and a marker closes with either name,
+e.g., `<!-- ckval results.json n -->401<!-- /ckval -->`.
 
 A marker reads like a call: a results file, a key, and optionally a
 format.

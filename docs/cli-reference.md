@@ -50,7 +50,7 @@
 | [`update`](#command-group-update)                | Update objects.                                                                                              |
 | [`check`](#command-group-check)                  | Check things.                                                                                                |
 | [`fix`](#command-group-fix)                      | Fix things.                                                                                                  |
-| [`doc\|document`](#command-group-doc-document)   | Work with documents.                                                                                         |
+| [`latex\|tex`](#command-group-latex-tex)         | Work with LaTeX.                                                                                             |
 | [`overleaf\|ol`](#command-group-overleaf-ol)     | Interact with Overleaf.                                                                                      |
 | [`hub\|cloud`](#command-group-hub-cloud)         | Interact with a Calkit hub.                                                                                  |
 | [`scheduler\|sch`](#command-group-scheduler-sch) | Work with a job scheduler (SLURM or PBS).                                                                    |
@@ -426,7 +426,7 @@ Options:
 | ------------------ | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--name`, `-n`     | str       | no       |         | Environment name in which to run. Only necessary if there are multiple in this project and path is not provided.                                                                                                                    |
 | `--env-path`, `-p` | str       | no       |         | Path of spec of environment in which to run. Will be added to the project if it doesn't exist.                                                                                                                                      |
-| `--wdir`           | str       | no       |         | Working directory. By default will run current working directory.                                                                                                                                                                   |
+| `--wdir`           | str       | no       |         | Directory to run the command in (default: current). The environment is always the nearest calkit.yaml's.                                                                                                                            |
 | `--no-check`       | boolean   | no       | False   | Don't check the environment is valid before running in it.                                                                                                                                                                          |
 | `--relaxed`        | boolean   | no       | False   | Check the environment in a relaxed way, if applicable.                                                                                                                                                                              |
 | `--setup`          | list[str] | no       |         | Shell command to run before the command, in the same shell (repeat for multiple). A pipeline stage gets these from its own 'setup' and its environment's 'default_setup', already combined when the pipeline is compiled.           |
@@ -892,6 +892,7 @@ Create a new Calkit object.
 | [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                             |
 | [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                       |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                               |
+| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                  |
 | [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                        |
 | [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX or Markdown document, printing its ID. |
 | [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                               |
@@ -918,6 +919,7 @@ Create a new Calkit object.
 | [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                         |
 | [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                             |
 | [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one. |
+| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                         |
 
 <a id="subcommand-new-create-project"></a>
 
@@ -1070,6 +1072,35 @@ Options:
 | Option     | Type    | Required | Default | Description |
 | ---------- | ------- | -------- | ------- | ----------- |
 | `--commit` | boolean | no       | False   |             |
+
+<a id="subcommand-new-create-subproject"></a>
+
+#### `calkit new|create subproject`
+
+Create a subproject in a folder of this project.
+
+A subproject's pipeline runs and is checked with this project's, and it shares this project's Git repo and DVC storage. A folder that already holds a project is made a subproject, keeping its calkit.yaml.
+
+Usage:
+
+```text
+calkit new|create subproject [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                 |
+| -------- | ---- | -------- | ------- | ------------------------------------------- |
+| `path`   | str  | yes      |         | Folder for the subproject, in this project. |
+
+Options:
+
+| Option                | Type    | Required | Default | Description                                             |
+| --------------------- | ------- | -------- | ------- | ------------------------------------------------------- |
+| `--name`, `-n`        | str     | no       |         | Name, unique in this project; defaults to the folder's. |
+| `--title`, `-t`       | str     | no       |         | Title; defaults to the folder's name.                   |
+| `--description`, `-d` | str     | no       |         | Description.                                            |
+| `--no-commit`         | boolean | no       | False   | Do not commit the changes.                              |
 
 <a id="subcommand-new-create-ref-value"></a>
 
@@ -1835,6 +1866,7 @@ Options:
 | `--description`, `--desc` | str       | no       |         | A description of the release. Will be auto-generated if not provided.                                                                                                                                 |
 | `--date`                  | str       | no       |         | Release date. Will default to today.                                                                                                                                                                  |
 | `--pipeline`              | boolean   | no       | False   | Include everything needed to reproduce the released path, i.e., the pipeline, its lock file, and the stages, inputs, and environments the path depends on. Stages unrelated to the path are left out. |
+| `--kit`                   | boolean   | no       | False   | Embed a kit in the released file (what makes it, so it can be unpacked into a project); see 'calkit new kit'.                                                                                         |
 | `--no-docker-images`      | boolean   | no       | False   | Do not archive the project's Docker images in the release.                                                                                                                                            |
 | `--dry-run`               | boolean   | no       | False   | Only print actions that would be taken but don't take them.                                                                                                                                           |
 | `--no-commit`             | boolean   | no       | False   | Do not commit changes to Git repo.                                                                                                                                                                    |
@@ -1872,6 +1904,39 @@ Options:
 | -------- | ---- | -------- | ------- | ---------------------------------------------------------------------------- |
 | `--path` | str  | no       |         | Where to put it; defaults to beside this one, named after it and the branch. |
 | `--from` | str  | no       |         | What to start a new branch from, e.g., another branch.                       |
+
+<a id="subcommand-new-create-kit"></a>
+
+#### `calkit new|create kit`
+
+Write a copy of a figure or document with a kit embedded.
+
+The kit holds what makes the file (stages, scripts, environments, and data that fits) so anyone with the copy can see what made it with 'calkit describe', open it as a project with 'calkit open kit', or rerun it with 'calkit check kit'. Works with PNG, PDF, SVG, and HTML files.
+
+It's recorded as a Git tag at the commit it came from, which is pushed, so 'calkit list kits' shows what's been shared and the commit stays available.
+
+Usage:
+
+```text
+calkit new|create kit [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                            |
+| -------- | ---- | -------- | ------- | -------------------------------------- |
+| `path`   | str  | yes      |         | Path of a figure or document to share. |
+
+Options:
+
+| Option                 | Type    | Required | Default | Description                                                                                                                                |
+| ---------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o`       | str     | no       |         | Where to write the copy; defaults to NAME.calkit.EXT here.                                                                                 |
+| `--max-size`           | str     | no       |         | Largest the kit may grow, e.g., 500KB or 20MB; data that doesn't fit is left out. Defaults to the file's size or 1MB, whichever is bigger. |
+| `--no-data`            | boolean | no       | False   | Leave out all data, so the kit holds only the recipe.                                                                                      |
+| `--force`, `-f`        | boolean | no       | False   | Create it even if the pipeline is out of date or there are uncommitted changes, which leave it unrecorded.                                 |
+| `--no-record`          | boolean | no       | False   | Don't record it as a Git tag, or push that tag.                                                                                            |
+| `--to-clipboard`, `-c` | boolean | no       | False   | Copy it to the clipboard, to paste into a chat or email.                                                                                   |
 
 <a id="command-group-delete-rm"></a>
 
@@ -2182,6 +2247,7 @@ List Calkit objects.
 | [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                              |
 | [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                  |
 | [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                          |
+| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                   |
 | [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                  |
 | [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                        |
 | [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                 |
@@ -2190,6 +2256,7 @@ List Calkit objects.
 | [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                           |
 | [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                      |
 | [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                               |
+| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                         |
 
 <a id="subcommand-list-ls-notebooks-nb"></a>
 
@@ -2469,6 +2536,27 @@ Options:
 | `--kind`, `-k` | str     | no       |         | Only show templates of one kind. |
 | `--json`       | boolean | no       | False   | Output result as JSON.           |
 
+<a id="subcommand-list-ls-installed"></a>
+
+#### `calkit list|ls installed`
+
+List apps installed on this machine that Calkit can install.
+
+What's reported is whether the app is on this machine, not whether Calkit put it there, since an app installed another way satisfies a requirement just the same. `installed_by_calkit` says which ones Calkit installed, so this doubles as a record of what it changed here. The resolved path is reported rather than a yes, because which copy is found is usually the thing worth seeing, e.g., a system Julia ahead of the one a project's environment loads.
+
+Usage:
+
+```text
+calkit list|ls installed [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description                         |
+| -------- | ------- | -------- | ------- | ----------------------------------- |
+| `--all`  | boolean | no       | False   | Include apps that aren't installed. |
+| `--json` | boolean | no       | False   | Output result as JSON.              |
+
 <a id="subcommand-list-ls-installers"></a>
 
 #### `calkit list|ls installers`
@@ -2621,6 +2709,26 @@ Options:
 | -------- | ------- | -------- | ------- | ---------------------- |
 | `--json` | boolean | no       | False   | Output result as JSON. |
 
+<a id="subcommand-list-ls-kits"></a>
+
+#### `calkit list|ls kits`
+
+List the kits created from this project, newest first.
+
+Read from the tags 'calkit new kit' records, so fetch tags first, e.g., with 'git fetch --tags', to see those others created.
+
+Usage:
+
+```text
+calkit list|ls kits [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
 <a id="command-group-show"></a>
 
 ### `calkit show`
@@ -2766,6 +2874,8 @@ Describe things.
 | [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                       |
 | [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                            |
 | [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                             |
+| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                  |
+| [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.      |
 
 <a id="subcommand-describe-desc-system"></a>
 
@@ -2879,9 +2989,56 @@ calkit describe|desc schema [OPTIONS]
 
 Options:
 
-| Option           | Type | Required | Default | Description                                               |
-| ---------------- | ---- | -------- | ------- | --------------------------------------------------------- |
-| `--output`, `-o` | str  | no       |         | Path at which to write the schema instead of printing it. |
+| Option           | Type    | Required | Default | Description                                               |
+| ---------------- | ------- | -------- | ------- | --------------------------------------------------------- |
+| `--output`, `-o` | str     | no       |         | Path at which to write the schema instead of printing it. |
+| `--kit`          | boolean | no       | False   | Print the schema for kit manifests instead.               |
+
+<a id="subcommand-describe-desc-connections"></a>
+
+#### `calkit describe|desc connections`
+
+Describe components and connections between them.
+
+Lists scripts, notebooks, and documents in pipeline, what each makes and uses, and what's shown with no origin defined.
+
+Usage:
+
+```text
+calkit describe|desc connections [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-file"></a>
+
+#### `calkit describe|desc file`
+
+Describe a file, what made it, and whether it's reproducible.
+
+Says what kind of artifact it is, which stage makes it, whether that's up to date, and which inputs have no recorded origin. Reads the kit embedded in it, if it has one, so this works for a file shared from another project; otherwise, describes it as part of this project.
+
+Usage:
+
+```text
+calkit describe|desc file [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description     |
+| -------- | ---- | -------- | ------- | --------------- |
+| `path`   | str  | yes      |         | Path of a file. |
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
 
 <a id="command-group-import"></a>
 
@@ -3093,8 +3250,6 @@ Options:
 
 Convert a Word document to PDF.
 
-Also available as `calkit doc build`.
-
 Usage:
 
 ```text
@@ -3148,6 +3303,7 @@ Open things.
 | Command                               | Description                                                  |
 | ------------------------------------- | ------------------------------------------------------------ |
 | [`project`](#subcommand-open-project) | Open a project on this machine in its editor, from anywhere. |
+| [`kit`](#subcommand-open-kit)         | Open the project in a file's calkit.                         |
 
 <a id="subcommand-open-project"></a>
 
@@ -3178,6 +3334,37 @@ Options:
 | `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default, e.g., 'jupyterlab', or a command that takes the folder.                              |
 | `--checkout`   | str     | no       |         | Checkout to open, e.g., one of its Git worktrees, rather than finding one.                                                          |
 | `--hub`        | str     | no       |         | Hub to clone it from if it isn't here, e.g., https://calkit.example.edu, or localhost for a development hub. Defaults to calkit.io. |
+
+<a id="subcommand-open-kit"></a>
+
+#### `calkit open kit`
+
+Open the project in a file's calkit.
+
+Unpacks the kit into a project in the folder given, unless that's been done already, and opens it in the default editor. A kit has no Git history, so with '--clone', opens the project it came from instead, finding it on this machine or cloning it from its hub or Git remote, and says what's changed there since, e.g., whether the file has been remade. With '--hub', opens that project on the hub at the commit the kit came from.
+
+Usage:
+
+```text
+calkit open kit [OPTIONS] PATH [DEST-DIR]
+```
+
+Arguments:
+
+| Argument   | Type | Required | Default | Description                                                                                                |
+| ---------- | ---- | -------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `path`     | str  | yes      |         | Path of a file with a calkit.                                                                              |
+| `dest_dir` | str  | no       |         | Directory to unpack it into, or where it was unpacked before; needed unless opening with --clone or --hub. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                                                                                         |
+| --------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--hub`         | boolean | no       | False   | Open its project on the hub, at the commit it came from.                                                                                            |
+| `--clone`       | boolean | no       | False   | Open the project it came from, with its history, instead: the copy on this machine, or one cloned into ~/calkit, saying what's changed there since. |
+| `--yes`, `-y`   | boolean | no       | False   | With --clone, clone it without asking if it isn't here.                                                                                             |
+| `--unpack-only` | boolean | no       | False   | Unpack it without opening an editor, e.g., for scripts.                                                                                             |
+| `--with`, `-w`  | str     | no       |         | Editor to open it with instead of the default.                                                                                                      |
 
 <a id="command-group-browser-link"></a>
 
@@ -3230,8 +3417,14 @@ Check whether the browser extension can reach Calkit on this machine.
 Usage:
 
 ```text
-calkit browser-link status
+calkit browser-link status [OPTIONS]
 ```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
 
 <a id="command-group-export"></a>
 
@@ -3299,8 +3492,6 @@ Options:
 #### `calkit export pptx`
 
 Export slides from a PowerPoint file to PDF or PNG.
-
-`calkit doc build` exports a whole deck to a PDF with this.
 
 Usage:
 
@@ -3443,7 +3634,7 @@ Options:
 
 Update a project's GitHub Actions to match this version of Calkit's recommendations.
 
-An existing workflow that runs the Calkit action is updated in place, pinning the action to this version of Calkit, so this is safe to rerun after upgrading.
+Every existing workflow that uses a Calkit action is updated in place, pinning the action to this version of Calkit, so this is safe to rerun after upgrading. A project without one that runs the pipeline gets one.
 
 Usage:
 
@@ -3890,7 +4081,7 @@ Connect this project to a Calkit hub.
 
 Creates the project on the hub if it isn't there, then points DVC at the hub's storage so data and outputs have somewhere to go. This is what 'calkit new project --hub' does at creation time, for a project that was created without it.
 
-A project that already has a Git remote keeps it: the hub adopts that repository rather than creating a second one for the same work. One with no remote is offered a new repository, since otherwise there is nowhere to push code.
+A project that already has a Git remote keeps it: the hub adopts that repository rather than creating a second one for the same work. One with no remote is offered a new repository, since otherwise there is nowhere to push code, unless it's in a folder of a larger repo, which has to get a remote of its own first.
 
 Usage:
 
@@ -3968,6 +4159,7 @@ Check things.
 | [`call`](#subcommand-check-call)                            | Check that a command succeeds and run an alternate if not.                                                   |
 | [`questions`](#subcommand-check-questions)                  | Check that answered questions are backed by current evidence.                                                |
 | [`references\|refs`](#subcommand-check-references-refs)     | Check that the references a document cites are real.                                                         |
+| [`kit`](#subcommand-check-kit)                              | Unpack the kit embedded in a file, rerun its pipeline, and check the file comes out the same.                |
 
 <a id="subcommand-check-repro"></a>
 
@@ -4101,9 +4293,10 @@ Arguments:
 
 Options:
 
-| Option      | Type    | Required | Default | Description           |
-| ----------- | ------- | -------- | ------- | --------------------- |
-| `--verbose` | boolean | no       | False   | Print verbose output. |
+| Option        | Type    | Required | Default | Description                             |
+| ------------- | ------- | -------- | ------- | --------------------------------------- |
+| `--verbose`   | boolean | no       | False   | Print verbose output.                   |
+| `--r-version` | str     | no       |         | R version; defaults to the lock file's. |
 
 <a id="subcommand-check-docker-env"></a>
 
@@ -4403,6 +4596,33 @@ Options:
 | `--refresh`       | boolean | no       | False   | Ignore cached answers and ask the services again.                                                                                            |
 | `--responses`     | str     | no       |         | Reuse the services' responses from this file instead of the local cache, and record there the ones this check used, so it can be reproduced. |
 
+<a id="subcommand-check-kit"></a>
+
+#### `calkit check kit`
+
+Unpack the kit embedded in a file, rerun its pipeline, and check the file comes out the same.
+
+Inputs left out of the kit are pulled from the original project's storage first, which needs access to it. The pipeline is code, so look at what it runs before running a kit from someone you don't trust.
+
+Usage:
+
+```text
+calkit check kit [OPTIONS] PATH [DEST-DIR]
+```
+
+Arguments:
+
+| Argument   | Type | Required | Default | Description                                                                                                                   |
+| ---------- | ---- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `path`     | str  | yes      |         | Path of a file with a calkit.                                                                                                 |
+| `dest_dir` | str  | no       |         | Directory to unpack it into, or where it was unpacked before; defaults to a temporary one, removed if the file is reproduced. |
+
+Options:
+
+| Option        | Type    | Required | Default | Description                            |
+| ------------- | ------- | -------- | ------- | -------------------------------------- |
+| `--yes`, `-y` | boolean | no       | False   | Run without asking first what it runs. |
+
 <a id="command-group-fix"></a>
 
 ### `calkit fix`
@@ -4468,136 +4688,27 @@ Usage:
 calkit fix line-endings
 ```
 
-<a id="command-group-doc-document"></a>
+<a id="command-group-latex-tex"></a>
 
-### `calkit doc|document`
-
-Work with documents.
-
-| Command                                             | Description                                          |
-| --------------------------------------------------- | ---------------------------------------------------- |
-| [`build`](#subcommand-doc-document-build)           | Build a document with its tool.                      |
-| [`diff`](#subcommand-doc-document-diff)             | Build a PDF showing what changed in a document.      |
-| [`to-docx`](#subcommand-doc-document-to-docx)       | Export a Word copy of a document for review.         |
-| [`merge-docx`](#subcommand-doc-document-merge-docx) | Merge a reviewed Word document back into its source. |
-| [`latex\|tex`](#subcommand-doc-document-latex-tex)  | Work with LaTeX.                                     |
-| [`quarto`](#subcommand-doc-document-quarto)         | Work with Quarto.                                    |
-
-<a id="subcommand-doc-document-build"></a>
-
-#### `calkit doc|document build`
-
-Build a document with its tool.
-
-A .tex file is built with `calkit doc latex build`, a Quarto document or notebook with `calkit doc quarto render`, a Word document with `calkit office word-to-pdf`, and a PowerPoint deck to a PDF beside it with `calkit export pptx`.
-
-A document a pipeline stage builds is built as that stage does, i.e., in its environment and with its options, unless options for those are given, and a Quarto project folder builds each document a stage renders in it.
-
-Options after the path are the tool's command's, e.g., `-e` in `calkit doc build paper.tex -e tex`, and `calkit doc build paper.tex --help` lists them.
-
-Usage:
-
-```text
-calkit doc|document build PATH [TOOL-ARGS...]
-```
-
-Arguments:
-
-| Argument    | Type      | Required | Default | Description                                                                                                                   |
-| ----------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `path`      | str       | yes      |         | Document path.                                                                                                                |
-| `tool_args` | list[str] | no       |         | Options and arguments for the tool's command, e.g., `calkit doc latex build`, which `calkit doc <command> PATH --help` lists. |
-
-<a id="subcommand-doc-document-diff"></a>
-
-#### `calkit doc|document diff`
-
-Build a PDF showing what changed in a document.
-
-A .tex file is compared with `calkit doc latex diff`, and options after the path are its own.
-
-Usage:
-
-```text
-calkit doc|document diff PATH [TOOL-ARGS...]
-```
-
-Arguments:
-
-| Argument    | Type      | Required | Default | Description                                                                                                                   |
-| ----------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `path`      | str       | yes      |         | Document path.                                                                                                                |
-| `tool_args` | list[str] | no       |         | Options and arguments for the tool's command, e.g., `calkit doc latex build`, which `calkit doc <command> PATH --help` lists. |
-
-<a id="subcommand-doc-document-to-docx"></a>
-
-#### `calkit doc|document to-docx`
-
-Export a Word copy of a document for review.
-
-A .tex file is exported from the PDF it builds, which its pipeline stage, if any, makes sure is current, with `calkit doc latex to-docx`, and options after the path are its own. A PDF built from LaTeX can be given instead.
-
-Usage:
-
-```text
-calkit doc|document to-docx PATH [TOOL-ARGS...]
-```
-
-Arguments:
-
-| Argument    | Type      | Required | Default | Description                                                                                                                   |
-| ----------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `path`      | str       | yes      |         | Document path.                                                                                                                |
-| `tool_args` | list[str] | no       |         | Options and arguments for the tool's command, e.g., `calkit doc latex build`, which `calkit doc <command> PATH --help` lists. |
-
-<a id="subcommand-doc-document-merge-docx"></a>
-
-#### `calkit doc|document merge-docx`
-
-Merge a reviewed Word document back into its source.
-
-The source is the one it was exported from with `calkit doc to-docx`. A .tex source is merged with `calkit doc latex merge-docx`, and options after the path are its own.
-
-Usage:
-
-```text
-calkit doc|document merge-docx PATH [TOOL-ARGS...]
-```
-
-Arguments:
-
-| Argument    | Type      | Required | Default | Description                                                                                                                   |
-| ----------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `path`      | str       | yes      |         | Reviewed .docx to merge.                                                                                                      |
-| `tool_args` | list[str] | no       |         | Options and arguments for the tool's command, e.g., `calkit doc latex build`, which `calkit doc <command> PATH --help` lists. |
-
-<a id="subcommand-doc-document-latex-tex"></a>
-
-#### `calkit doc|document latex|tex`
+### `calkit latex|tex`
 
 Work with LaTeX.
 
-Usage:
+| Command                                                  | Description                                                            |
+| -------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [`from-json`](#subcommand-latex-tex-from-json)           | Convert a JSON file to LaTeX.                                          |
+| [`from-questions`](#subcommand-latex-tex-from-questions) | Write the project's questions and answers as a LaTeX command.          |
+| [`from-markdown`](#subcommand-latex-tex-from-markdown)   | Build a Markdown file into a PDF with pandoc and LaTeX.                |
+| [`map-components`](#subcommand-latex-tex-map-components) | Map in components a LaTeX document includes with `\ck*` commands.      |
+| [`warm-cache`](#subcommand-latex-tex-warm-cache)         | Download TeX Live's base packages and build its formats ahead of time. |
+| [`build`](#subcommand-latex-tex-build)                   | Build a PDF of a LaTeX document with latexmk.                          |
+| [`diff`](#subcommand-latex-tex-diff)                     | Build a PDF showing what changed in a LaTeX document.                  |
+| [`to-docx`](#subcommand-latex-tex-to-docx)               | Export a Word copy of a LaTeX document for review.                     |
+| [`merge-docx`](#subcommand-latex-tex-merge-docx)         | Merge a reviewed Word document back into the LaTeX source.             |
 
-```text
-calkit doc|document latex|tex COMMAND [ARGS]...
-```
+<a id="subcommand-latex-tex-from-json"></a>
 
-| Command                                                               | Description                                                            |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| [`from-json`](#subcommand-doc-document-latex-tex-from-json)           | Convert a JSON file to LaTeX.                                          |
-| [`from-questions`](#subcommand-doc-document-latex-tex-from-questions) | Write the project's questions and answers as a LaTeX command.          |
-| [`from-markdown`](#subcommand-doc-document-latex-tex-from-markdown)   | Build a Markdown file into a PDF with pandoc and LaTeX.                |
-| [`map-components`](#subcommand-doc-document-latex-tex-map-components) | Map in components a LaTeX document includes with `\ck*` commands.      |
-| [`warm-cache`](#subcommand-doc-document-latex-tex-warm-cache)         | Download TeX Live's base packages and build its formats ahead of time. |
-| [`build`](#subcommand-doc-document-latex-tex-build)                   | Build a PDF of a LaTeX document with latexmk.                          |
-| [`diff`](#subcommand-doc-document-latex-tex-diff)                     | Build a PDF showing what changed in a LaTeX document.                  |
-| [`to-docx`](#subcommand-doc-document-latex-tex-to-docx)               | Export a Word copy of a LaTeX document for review.                     |
-| [`merge-docx`](#subcommand-doc-document-latex-tex-merge-docx)         | Merge a reviewed Word document back into the LaTeX source.             |
-
-<a id="subcommand-doc-document-latex-tex-from-json"></a>
-
-##### `calkit doc|document latex|tex from-json`
+#### `calkit latex|tex from-json`
 
 Convert a JSON file to LaTeX.
 
@@ -4606,7 +4717,7 @@ This is useful for referencing calculated values in LaTeX documents.
 Usage:
 
 ```text
-calkit doc|document latex|tex from-json [OPTIONS] INPUT-FPATHS...
+calkit latex|tex from-json [OPTIONS] INPUT-FPATHS...
 ```
 
 Arguments:
@@ -4626,9 +4737,9 @@ Options:
 | `--format-base64` | list[str] | no       |         | Like --format, with FORMAT base64-encoded, for one a shell would change, e.g., with '$'. Repeatable.                            |
 | `--format-json`   | str       | no       |         | Additional JSON input to use for formatting. Can be used to add extra keys with simple expressions, etc.                        |
 
-<a id="subcommand-doc-document-latex-tex-from-questions"></a>
+<a id="subcommand-latex-tex-from-questions"></a>
 
-##### `calkit doc|document latex|tex from-questions`
+#### `calkit latex|tex from-questions`
 
 Write the project's questions and answers as a LaTeX command.
 
@@ -4637,7 +4748,7 @@ Each question's text, hypothesis, answer, and notes are rendered from their evid
 Usage:
 
 ```text
-calkit doc|document latex|tex from-questions [OPTIONS]
+calkit latex|tex from-questions [OPTIONS]
 ```
 
 Options:
@@ -4647,9 +4758,9 @@ Options:
 | `--output`, `-o` | list[str] | yes      |           | Output LaTeX file path(s).           |
 | `--command`      | str       | no       | questions | Command name to use in LaTeX output. |
 
-<a id="subcommand-doc-document-latex-tex-from-markdown"></a>
+<a id="subcommand-latex-tex-from-markdown"></a>
 
-##### `calkit doc|document latex|tex from-markdown`
+#### `calkit latex|tex from-markdown`
 
 Build a Markdown file into a PDF with pandoc and LaTeX.
 
@@ -4658,7 +4769,7 @@ Value markers are filled from their results files, which keeps the Markdown itse
 Usage:
 
 ```text
-calkit doc|document latex|tex from-markdown [OPTIONS] MD-PATH
+calkit latex|tex from-markdown [OPTIONS] MD-PATH
 ```
 
 Arguments:
@@ -4679,16 +4790,16 @@ Options:
 | `--no-check`          | boolean   | no       | False   | Don't check the environment first.                                                                 |
 | `--verbose`, `-v`     | boolean   | no       | False   | Print commands.                                                                                    |
 
-<a id="subcommand-doc-document-latex-tex-map-components"></a>
+<a id="subcommand-latex-tex-map-components"></a>
 
-##### `calkit doc|document latex|tex map-components`
+#### `calkit latex|tex map-components`
 
 Map in components a LaTeX document includes with `\ck*` commands.
 
 Usage:
 
 ```text
-calkit doc|document latex|tex map-components TEX-FILE
+calkit latex|tex map-components TEX-FILE
 ```
 
 Arguments:
@@ -4697,9 +4808,9 @@ Arguments:
 | ---------- | ---- | -------- | ------- | -------------------------------------- |
 | `tex_file` | str  | yes      |         | The .tex file whose components to map. |
 
-<a id="subcommand-doc-document-latex-tex-warm-cache"></a>
+<a id="subcommand-latex-tex-warm-cache"></a>
 
-##### `calkit doc|document latex|tex warm-cache`
+#### `calkit latex|tex warm-cache`
 
 Download TeX Live's base packages and build its formats ahead of time.
 
@@ -4708,7 +4819,7 @@ For a machine or image without a project yet, e.g., a dev container, so a TeX Li
 Usage:
 
 ```text
-calkit doc|document latex|tex warm-cache [OPTIONS]
+calkit latex|tex warm-cache [OPTIONS]
 ```
 
 Options:
@@ -4718,20 +4829,18 @@ Options:
 | `--release`       | int     | no       |         | TeX Live release, e.g., 2025; defaults to Calkit's. |
 | `--verbose`, `-v` | boolean | no       | False   | Print verbose output.                               |
 
-<a id="subcommand-doc-document-latex-tex-build"></a>
+<a id="subcommand-latex-tex-build"></a>
 
-##### `calkit doc|document latex|tex build`
+#### `calkit latex|tex build`
 
 Build a PDF of a LaTeX document with latexmk.
 
 A document a pipeline stage builds is built as that stage does, i.e., in its environment, with its options, and from its working directory, unless an environment, latexmkrc, or output or aux directory is given. Otherwise, if no environment is given, latexmk runs with TeX installed on this machine if available, or else in a TeX Live Docker container.
 
-Also available as `calkit doc build`.
-
 Usage:
 
 ```text
-calkit doc|document latex|tex build [OPTIONS] TEX-FILE
+calkit latex|tex build [OPTIONS] TEX-FILE
 ```
 
 Arguments:
@@ -4754,9 +4863,9 @@ Options:
 | `--force`, `-f`      | boolean   | no       | False   | Force latexmk to recompile all files, even if they are up to date.                               |
 | `--verbose`, `-v`    | boolean   | no       | False   | Print verbose output.                                                                            |
 
-<a id="subcommand-doc-document-latex-tex-diff"></a>
+<a id="subcommand-latex-tex-diff"></a>
 
-##### `calkit doc|document latex|tex diff`
+#### `calkit latex|tex diff`
 
 Build a PDF showing what changed in a LaTeX document.
 
@@ -4768,12 +4877,10 @@ With the default `--to`, the newer side is the working tree, so the marked-up do
 
 A revision's DVC-tracked inputs, e.g., figures and tables a pipeline generates, are fetched as they were at that revision, so each side of the comparison shows its own.
 
-Also available as `calkit doc diff`.
-
 Usage:
 
 ```text
-calkit doc|document latex|tex diff [OPTIONS] TEX-FILE
+calkit latex|tex diff [OPTIONS] TEX-FILE
 ```
 
 Arguments:
@@ -4803,20 +4910,18 @@ Options:
 | `--no-check`         | boolean   | no       | False   | Don't check the environment is valid before running.                                                                                                                                                                  |
 | `--verbose`, `-v`    | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                                 |
 
-<a id="subcommand-doc-document-latex-tex-to-docx"></a>
+<a id="subcommand-latex-tex-to-docx"></a>
 
-##### `calkit doc|document latex|tex to-docx`
+#### `calkit latex|tex to-docx`
 
 Export a Word copy of a LaTeX document for review.
 
 Uses Word's own PDF import where Word is installed, so the copy looks like the PDF, else TeX4ht and LibreOffice. Then records inside the file which source line each paragraph came from and the text as sent, so `merge-docx` can bring edits and comments back.
 
-Also available as `calkit doc to-docx`, which takes the .tex file.
-
 Usage:
 
 ```text
-calkit doc|document latex|tex to-docx [OPTIONS] PDF-PATH
+calkit latex|tex to-docx [OPTIONS] PDF-PATH
 ```
 
 Arguments:
@@ -4836,20 +4941,18 @@ Options:
 | `--engine`       | str     | no       |         | What makes the Word copy: 'word', which imports the compiled PDF so the copy looks like it, 'libreoffice', which converts the source with TeX4ht's make4ht and then LibreOffice, or 'pandoc', experimental, which converts the source with Pandoc, with numbers and citations from the build. Defaults to Word where it's installed. |
 | `--log`, `-l`    | boolean | no       | False   | Also keep the export record in the project, under .calkit/latex/docx-exports, rather than only on this machine.                                                                                                                                                                                                                      |
 
-<a id="subcommand-doc-document-latex-tex-merge-docx"></a>
+<a id="subcommand-latex-tex-merge-docx"></a>
 
-##### `calkit doc|document latex|tex merge-docx`
+#### `calkit latex|tex merge-docx`
 
 Merge a reviewed Word document back into the LaTeX source.
 
 Accepted changes are applied. Tracked changes not yet accepted or rejected, and edits that no longer fit the source, are left alone with a warning: deal with them in Word and merge again. Comments become comment blocks above the paragraph; threads resolved in Word are marked resolved.
 
-Also available as `calkit doc merge-docx`.
-
 Usage:
 
 ```text
-calkit doc|document latex|tex merge-docx [OPTIONS] DOCX-PATH
+calkit latex|tex merge-docx [OPTIONS] DOCX-PATH
 ```
 
 Arguments:
@@ -4864,54 +4967,6 @@ Options:
 | --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------- |
 | `--no-comments` | boolean | no       | False   | Don't write comments to the .tex.                                                                             |
 | `--log`, `-l`   | boolean | no       | False   | Also keep the merge record in the project, under .calkit/latex/docx-merges, rather than only on this machine. |
-
-<a id="subcommand-doc-document-quarto"></a>
-
-#### `calkit doc|document quarto`
-
-Work with Quarto.
-
-Usage:
-
-```text
-calkit doc|document quarto COMMAND [ARGS]...
-```
-
-| Command                                            | Description                                 |
-| -------------------------------------------------- | ------------------------------------------- |
-| [`render`](#subcommand-doc-document-quarto-render) | Render a Quarto document in an environment. |
-
-<a id="subcommand-doc-document-quarto-render"></a>
-
-##### `calkit doc|document quarto render`
-
-Render a Quarto document in an environment.
-
-Quarto has to come from the environment, so every machine renders with the same version, unless the project lists 'quarto' as a requirement or the environment is `_system`, i.e., this machine. If no environment or format is given and a pipeline `quarto` stage renders the document, its environment, format, arguments, and working directory are used. The values the document shows with the 'ckvalue' shortcode, or its alias 'ckval', are checked first, and the Quarto extension that reads them from their results files is written.
-
-Also available as `calkit doc build`.
-
-Usage:
-
-```text
-calkit doc|document quarto render [OPTIONS] TARGET-PATH [QUARTO-ARGS...]
-```
-
-Arguments:
-
-| Argument      | Type      | Required | Default | Description                                                            |
-| ------------- | --------- | -------- | ------- | ---------------------------------------------------------------------- |
-| `target_path` | str       | yes      |         | Path to the Quarto document to render.                                 |
-| `quarto_args` | list[str] | no       |         | Extra arguments for 'quarto render', after '--', e.g., '-- --execute'. |
-
-Options:
-
-| Option                   | Type    | Required | Default | Description                                                                                                                                                                   |
-| ------------------------ | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--environment`, `-e`    | str     | no       |         | Environment to render in, which should provide Quarto, or `_system` for Quarto installed on this machine. Defaults to the environment of the document's quarto stage, if any. |
-| `--allow-machine-quarto` | boolean | no       | False   | Allow Quarto installed on this machine rather than in the environment, e.g., for a stage listing it as a requirement.                                                         |
-| `--to`                   | str     | no       |         | Output format, passed to 'quarto render'.                                                                                                                                     |
-| `--no-check`             | boolean | no       | False   | Don't check the environment is valid before rendering.                                                                                                                        |
 
 <a id="command-group-overleaf-ol"></a>
 
@@ -4934,6 +4989,8 @@ Interact with Overleaf.
 #### `calkit overleaf|ol login`
 
 Sign in with a browser session to sync without Overleaf Premium.
+
+Without --session, Overleaf opens in the browser, and the Calkit browser extension connects the session there.
 
 Usage:
 
@@ -4986,25 +5043,27 @@ Options:
 
 Link a folder in the project to an Overleaf project, pushing its files there.
 
-Like 'import --push-only', for a document that starts in the project.
+Like 'import --push-only', for a document that starts in the project. With --new, the Overleaf project is created first.
 
 Usage:
 
 ```text
-calkit overleaf|ol link [OPTIONS] FOLDER PROJECT-URL
+calkit overleaf|ol link [OPTIONS] FOLDER [PROJECT-URL]
 ```
 
 Arguments:
 
-| Argument      | Type | Required | Default | Description                                                                    |
-| ------------- | ---- | -------- | ------- | ------------------------------------------------------------------------------ |
-| `folder`      | str  | yes      |         | Folder in the project, e.g., 'paper'.                                          |
-| `project_url` | str  | yes      |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. |
+| Argument      | Type | Required | Default | Description                                                                                     |
+| ------------- | ---- | -------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `folder`      | str  | yes      |         | Folder in the project, e.g., 'paper'.                                                           |
+| `project_url` | str  | no       |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. Omit with --new. |
 
 Options:
 
 | Option              | Type      | Required | Default | Description                                                    |
 | ------------------- | --------- | -------- | ------- | -------------------------------------------------------------- |
+| `--new`             | boolean   | no       | False   | Create Overleaf project to link.                               |
+| `--name`, `-n`      | str       | no       |         | Name for new Overleaf project (default: title or folder).      |
 | `--title`, `-t`     | str       | no       |         | Title, if the publication isn't in calkit.yaml yet.            |
 | `--target`, `-T`    | str       | no       |         | Target TeX file in the folder.                                 |
 | `--push-path`, `-p` | list[str] | no       |         | Paths in the folder to only push to Overleaf, e.g., 'figures'. |

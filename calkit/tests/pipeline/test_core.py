@@ -173,6 +173,7 @@ def test_to_dvc():
                     "script_path": "something/my-cool-script.py",
                     "outputs": [
                         "my-output.out",
+                        {"path": "my-output.csv", "storage": "git"},
                     ],
                 },
                 "process-data": {
@@ -182,6 +183,8 @@ def test_to_dvc():
                     "inputs": [
                         {"from_stage_outputs": "get-data"},
                         "something.else.txt",
+                        # Also named directly, so it's already a dep
+                        "my-output.csv",
                     ],
                 },
             }
@@ -189,8 +192,10 @@ def test_to_dvc():
     }
     dvc_stages = calkit.pipeline.to_dvc(ck_info=ck_info, write=False)
     print(dvc_stages)
-    assert "my-output.out" in dvc_stages["process-data"]["deps"]
-    assert "something.else.txt" in dvc_stages["process-data"]["deps"]
+    deps = dvc_stages["process-data"]["deps"]
+    assert "my-output.out" in deps
+    assert "something.else.txt" in deps
+    assert deps.count("my-output.csv") == 1
     # Test a complex pipeline with iterations and parameters
     ck_info = {
         "environments": envs,
@@ -289,10 +294,12 @@ def test_to_dvc_calkit_commands_exist(
     monkeypatch.chdir(tmp_path)
     subprocess.check_call(["git", "init", "-q"])
     os.makedirs("paper")
+    os.makedirs("site")
     nb = {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
     for path, text in {
         "paper/main.tex": "\\documentclass{article}\n",
         "doc.qmd": "---\ntitle: x\n---\n",
+        "site/myst.yml": "version: 1\n",
         "nb.ipynb": json.dumps(nb),
         "app.py": "import marimo\n",
         "notes.md": "# Notes\n",
@@ -323,6 +330,7 @@ def test_to_dvc_calkit_commands_exist(
             "environment": "py",
             "target_path": "doc.qmd",
         },
+        "myst": {"kind": "myst", "environment": "py", "target_path": "site"},
         "map": {
             "kind": "map-paths",
             "paths": [{"kind": "file-to-file", "src": "a.txt", "dest": "b"}],
@@ -3522,6 +3530,13 @@ def test_get_status_ignored_files_in_inputs(tmp_dir):
     subprocess.check_call(
         [sys.executable, "-m", "dvc", "add", "mixed_dir/big.bin"]
     )
+    # What Calkit copies a document's components into, ignored but written
+    # on every machine, so nothing to warn about
+    os.makedirs("paper/_calkit")
+    with open("paper/_calkit/fig.png", "w") as f:
+        f.write("png")
+    with open("paper/_calkit/.gitignore", "w") as f:
+        f.write("*\n")
     subprocess.check_call(["git", "add", "-A"])
     subprocess.check_call(["git", "commit", "-m", "Add data"])
     ck_info = {
@@ -3548,6 +3563,13 @@ def test_get_status_ignored_files_in_inputs(tmp_dir):
                     "inputs": ["tracked_dir", "mixed_dir"],
                     "outputs": ["out3.txt"],
                 },
+                "process-components": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "echo ok > out4.txt",
+                    "inputs": ["paper/_calkit"],
+                    "outputs": ["out4.txt"],
+                },
             }
         },
     }
@@ -3561,12 +3583,16 @@ def test_get_status_ignored_files_in_inputs(tmp_dir):
         "process-data",
         "process-clean",
         "process-tracked",
+        "process-components",
     }
     stale = status.stale_stages["process-data"]
     assert "data" in stale.modified_inputs
     assert stale.ignored_files_in_inputs == {"data": ["data/ignored.txt"]}
     assert not status.stale_stages["process-clean"].ignored_files_in_inputs
     assert not status.stale_stages["process-tracked"].ignored_files_in_inputs
+    assert not status.stale_stages[
+        "process-components"
+    ].ignored_files_in_inputs
     assert status.ignored_files_in_inputs == {}
     # Once run, the pipeline is up to date, but the ignored file is still in
     # the hash, so a fresh checkout would see process-data as stale

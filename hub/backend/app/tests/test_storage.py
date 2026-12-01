@@ -3,6 +3,7 @@
 import dataclasses
 import io
 import json
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -69,7 +70,9 @@ def test_dedicated_storage() -> None:
     )
 
     project = SimpleNamespace(
+        path=None,
         id="project-id",
+        address="My-Project",
         name="My-Project",
         owner_account_name="someone",
         is_public=True,
@@ -113,6 +116,15 @@ def test_dedicated_storage() -> None:
     assert internal.make_project_path("someone", "My-Project") == (
         "/internal/data/someone/my-project"
     )
+    # A subproject's objects are its top superproject's, since it shares
+    # that project's DVC storage
+    assert internal.make_project_path("someone", "Paper~figs~panel") == (
+        "/internal/data/someone/paper"
+    )
+    # Where its DVC remote puts them too, so the hub's pages find them
+    assert storage.make_data_fpath("someone", "Paper~figs", "ab", "cd") == (
+        storage.make_data_fpath("someone", "paper", "ab", "cd")
+    )
     # Dedicated buckets follow their project's visibility
     session = SimpleNamespace(
         exec=lambda _: SimpleNamespace(all=lambda: [dedicated.resource])
@@ -153,8 +165,12 @@ def test_copy_resource_to_internal() -> None:
     )
 
     projects = [
-        SimpleNamespace(owner_account_name="someone", name="one"),
-        SimpleNamespace(owner_account_name="someone", name="two"),
+        SimpleNamespace(
+            owner_account_name="someone", address="one", name="one"
+        ),
+        SimpleNamespace(
+            owner_account_name="someone", address="two", name="two"
+        ),
     ]
     shared = storage.ProjectStorage(
         backend="hf",
@@ -225,7 +241,6 @@ def test_copy_resource_to_internal() -> None:
 
 
 def test_transfer_storage_and_disconnect(db: Session) -> None:
-    import uuid
     from datetime import timedelta
 
     from app import users
@@ -244,7 +259,7 @@ def test_transfer_storage_and_disconnect(db: Session) -> None:
     project = Project(
         name=f"hf-{uuid.uuid4().hex[:8]}",
         title="HF project",
-        git_repo_url="https://github.com/someone/hf",
+        git_repo_url=f"https://github.com/someone/hf-{uuid.uuid4().hex[:8]}",
         owner_account_id=user.account.id,
         owner_account=user.account,
     )
@@ -353,7 +368,7 @@ def test_unreachable_storage() -> None:
         id="resource-id", name=None, bucket="someone/proj", project_id="p"
     )
     project = SimpleNamespace(
-        id="p", dvc_storage=resource, dvc_storage_id="resource-id"
+        path=None, id="p", dvc_storage=resource, dvc_storage_id="resource-id"
     )
     project.storage_history = []
     session = SimpleNamespace(
@@ -379,7 +394,6 @@ def test_unreachable_storage() -> None:
 
 def test_box_storage(db: Session) -> None:
     import time
-    import uuid
     from datetime import timedelta
 
     from app import users
@@ -407,7 +421,7 @@ def test_box_storage(db: Session) -> None:
     project = Project(
         name=f"box-{uuid.uuid4().hex[:8]}",
         title="Box project",
-        git_repo_url="https://github.com/someone/box",
+        git_repo_url=f"https://github.com/someone/box-{uuid.uuid4().hex[:8]}",
         owner_account_id=user.account.id,
         owner_account=user.account,
     )
@@ -508,7 +522,10 @@ def test_box_storage(db: Session) -> None:
 
         def make_project(name: str) -> SimpleNamespace:
             return SimpleNamespace(
-                owner_account_name=owner, name=name, id=uuid.uuid4()
+                owner_account_name=owner,
+                address=name,
+                name=name,
+                id=uuid.uuid4(),
             )
 
         # Another project with its name, e.g., after it's deleted, can't
@@ -559,7 +576,6 @@ def test_box_storage(db: Session) -> None:
 
 def test_s3_storage(db: Session) -> None:
     import socket
-    import uuid
 
     import requests
 
@@ -599,7 +615,7 @@ def test_s3_storage(db: Session) -> None:
     project = Project(
         name=f"s3-{uuid.uuid4().hex[:8]}",
         title="S3 project",
-        git_repo_url="https://github.com/someone/s3",
+        git_repo_url=f"https://github.com/someone/s3-{uuid.uuid4().hex[:8]}",
         owner_account_id=user.account.id,
         owner_account=user.account,
     )
@@ -655,7 +671,10 @@ def test_s3_storage(db: Session) -> None:
     assert target.fs.cat_file(marker) == str(project.id).encode()
     # Another project with its name, e.g., after it's deleted, can't have it
     renamed = SimpleNamespace(
-        owner_account_name=owner, name=project.name, id=uuid.uuid4()
+        owner_account_name=owner,
+        address=project.name,
+        name=project.name,
+        id=uuid.uuid4(),
     )
     with pytest.raises(storage.FolderTakenError):
         storage.claim_project_folder(target, renamed)  # type: ignore[arg-type]

@@ -1228,6 +1228,11 @@ class REnvironment(ComposableEnvironment):
         description="Path to the project's DESCRIPTION file. The renv lock "
         "file is created next to it."
     )
+    r: str | None = Field(
+        default=None,
+        description="R version to use, e.g., '4.5'. Defaults to the one in "
+        "the renv lock file.",
+    )
     prefix: str | None = Field(
         default=None, description="Path at which to create the environment."
     )
@@ -2443,6 +2448,14 @@ class ProjectInfo(Model):
     )
     git_repo_url: str | None = Field(
         default=None, description="URL of the project's Git repository."
+    )
+    show_provenance: bool = Field(
+        default=True,
+        description=(
+            "Show where each figure, table, file, and value a Quarto or MyST "
+            "document shows from the project came from, collapsed under it. "
+            "Each can turn it off for itself with 'provenance=false'."
+        ),
     )
     derived_from: DerivedFromProject | None = Field(
         default=None,

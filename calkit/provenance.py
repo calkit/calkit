@@ -1669,7 +1669,7 @@ class ProvenanceGap:
 
 #: Where Calkit writes the values documents quote from references, as
 #: ``calkit.references.values.VALUES_DIR`` names it
-REF_VALUES_DIR = ".calkit/reference-values"
+REF_VALUES_DIR = ".calkit/local/file-parts/calkit.yaml/reference-values"
 
 
 def find_provenance_gaps(
@@ -1691,18 +1691,10 @@ def find_provenance_gaps(
     ``dvc.yaml`` where they haven't, except for matrix stages, whose
     expansions aren't known until they run.
     """
+    from calkit.pipeline import get_stage_inputs_and_outputs
 
     def norm(path: str, wdir: str = "") -> str:
         return posixpath.normpath(posixpath.join(wdir, path))
-
-    def stage_paths(items: list | None, wdir: str) -> list[str]:
-        out = []
-        for item in items or []:
-            if isinstance(item, dict):
-                item = item.get("path") or next(iter(item), None)
-            if isinstance(item, str) and "${" not in item:
-                out.append(norm(item, wdir))
-        return out
 
     def under(path: str, parent: str) -> bool:
         return path == parent or path.startswith(parent.rstrip("/") + "/")
@@ -1768,29 +1760,7 @@ def find_provenance_gaps(
                 continue
             walk(dep, trail + [ProvenanceStep(path, stage)])
 
-    yaml_stages = dvc_yaml.get("stages") or {}
-    lock_stages = dvc_lock.get("stages") or {}
-    # Each stage's inputs and outputs, relative to the project
-    stages: dict[str, tuple[list[str], list[str]]] = {}
-    for name, stage in lock_stages.items():
-        base = (yaml_stages.get(name.split("@")[0]) or {}).get("wdir") or ""
-        stages[name] = (
-            stage_paths((stage or {}).get("deps"), base),
-            stage_paths((stage or {}).get("outs"), base),
-        )
-    for name, stage in yaml_stages.items():
-        if (
-            not isinstance(stage, dict)
-            or name in stages
-            or "matrix" in stage
-            or "foreach" in stage
-        ):
-            continue
-        wdir = stage.get("wdir") or ""
-        stages[name] = (
-            stage_paths(stage.get("deps"), wdir),
-            stage_paths(stage.get("outs"), wdir),
-        )
+    stages = get_stage_inputs_and_outputs(dvc_yaml, dvc_lock)
     entries = [
         entry
         for items in ck_info.values()
@@ -1852,6 +1822,7 @@ def find_project_provenance_gaps(
 ) -> list[ProvenanceGap]:
     """:func:`find_provenance_gaps` for a project on disk."""
     import calkit
+    from calkit.pipeline import get_live_lock_stages
 
     def read_yaml(name: str) -> dict:
         fpath = os.path.join(wdir, name)
@@ -1862,11 +1833,20 @@ def find_project_provenance_gaps(
 
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
+    dvc_yaml = read_yaml("dvc.yaml")
+    # dvc.lock keeps entries for stages since removed or renamed, which
+    # account for nothing
+    dvc_lock = {
+        "stages": get_live_lock_stages(
+            read_yaml("dvc.lock").get("stages") or {},
+            dvc_yaml.get("stages") or {},
+        )
+    }
     return find_provenance_gaps(
         paths,
         ck_info=ck_info,
-        dvc_yaml=read_yaml("dvc.yaml"),
-        dvc_lock=read_yaml("dvc.lock"),
+        dvc_yaml=dvc_yaml,
+        dvc_lock=dvc_lock,
         is_data=lambda path: is_data_path(
             path,
             is_file=lambda p: os.path.isfile(os.path.join(wdir, p)),
@@ -1947,9 +1927,10 @@ def get_path_provenance(
         )
 
     def get_ck_stage(stage: str) -> dict | None:
-        # A matrix stage's expansions share one definition
+        # A matrix stage's expansions share one definition, and a stage one
+        # generates, e.g., a Markdown file's `name/pdf`, is from that one
         stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-        ck_stage = stages.get(stage.split("@")[0])
+        ck_stage = stages.get(stage.split("@")[0].split("/")[0])
         return ck_stage if isinstance(ck_stage, dict) else None
 
     def get_value() -> tuple[object, str | None]:
@@ -2010,6 +1991,7 @@ def get_path_provenance(
         "message": None,
         "inputs": [],
         "input_to_stages": [],
+        "used_in": [],
         "stage_status": None,
         "stale_reason": None,
         "copied_from": None,
@@ -2151,6 +2133,23 @@ def get_path_provenance(
                 out["input_to_stages"].append(base)
                 break
     out["input_to_stages"] = list(dict.fromkeys(out["input_to_stages"]))
+    # What those stages make, e.g., a figure from this data
+    for name in list(lock_stages) + list(yaml_stages):
+        base = name.split("@")[0]
+        if base not in out["input_to_stages"]:
+            continue
+        dvc_wdir = (yaml_stages.get(base) or {}).get("wdir") or ""
+        outs = (lock_stages.get(name) or {}).get("outs") or (
+            yaml_stages.get(name) or {}
+        ).get("outs")
+        for stage_out in outs or []:
+            if isinstance(stage_out, dict):
+                stage_out = stage_out.get("path")
+            if not isinstance(stage_out, str) or "${" in stage_out:
+                continue
+            stage_out = posixpath.normpath(posixpath.join(dvc_wdir, stage_out))
+            if all(u["path"] != stage_out for u in out["used_in"]):
+                out["used_in"].append({"path": stage_out, "stage": base})
     if stage is None:
         return out
     out["stage"] = stage

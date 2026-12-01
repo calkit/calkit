@@ -627,7 +627,7 @@ def user_saved_figure_script(
         "Saved figure script",
         add_event_info=dict(
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             env_created=env_created,
             n_inputs=n_inputs,
             n_packages=n_packages,

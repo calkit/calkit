@@ -165,6 +165,8 @@ stages:
       - .calkit/local/file-parts/calkit.yaml/owner.json
       - .calkit/local/file-parts/calkit.yaml/name.json
       - .calkit/local/file-parts/calkit.yaml/hub.json
+      - results/traction.json
+      - results/2027-budget.json
       - docs/img/pipeline.png
       - docs/img/2027-budget.png
       - .calkit/env-locks/tex

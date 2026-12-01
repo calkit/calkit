@@ -177,7 +177,7 @@ export function buildConnectionsHtml(nonce: string): string {
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; font-family: var(--vscode-font-family, system-ui, sans-serif); font-size: var(--vscode-font-size, 13px); color: var(--vscode-foreground, #333); background: var(--vscode-editor-background, #fff); }
-  body { display: flex; flex-direction: column; --missing: var(--vscode-errorForeground, #d1242f); --muted: var(--vscode-descriptionForeground, #6e7781); --border: var(--vscode-panel-border, #c8ccd0); --box: var(--vscode-editorWidget-background, #f6f8fa); --accent: var(--vscode-focusBorder, #0969da); --pending: var(--vscode-editorWarning-foreground, #bf8700); }
+  body { display: flex; flex-direction: column; --missing: var(--vscode-errorForeground, #d1242f); --muted: var(--vscode-descriptionForeground, #6e7781); --border: var(--vscode-panel-border, #c8ccd0); --box: var(--vscode-editorWidget-background, #f6f8fa); --accent: var(--vscode-focusBorder, #0969da); --pending: var(--vscode-editorWarning-foreground, #bf8700); --overleaf: #138a07; }
   #toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
   #status { flex: 1; color: var(--muted); }
   #status.missing { color: var(--missing); cursor: pointer; }
@@ -243,6 +243,9 @@ export function buildConnectionsHtml(nonce: string): string {
   .frame.link rect { stroke: var(--accent); stroke-dasharray: 5 4; fill: transparent; }
   .frame.link .title { fill: var(--accent); }
   .frame.link:hover rect { fill: var(--box); }
+  body.vscode-dark, body.vscode-high-contrast { --overleaf: #4cae4f; }
+  .frame.overleaf rect { stroke: var(--overleaf); }
+  .frame.overleaf .title { fill: var(--overleaf); }
   .frame.storage rect { fill: var(--box); }
   .frame.storage:hover rect { stroke: var(--accent); }
   .frame .link { cursor: pointer; }
@@ -457,7 +460,7 @@ export function buildConnectionsHtml(nonce: string): string {
     // Where a document with no copy on Overleaf yet can be linked to one
     layout.frames.forEach(function (frame) {
       if (frame.role !== "link") { return; }
-      const g = el("g", { class: "frame link" }, canvas);
+      const g = el("g", { class: "frame link " + frame.kind }, canvas);
       el("rect", { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, g);
       el("text", { class: "title", x: frame.x + 14, y: frame.y + 15 }, g, "+ Link to Overleaf");
       el("text", { class: "kind", x: frame.x + 14, y: frame.y + 32 }, g, shorten(frame.label || "", 36));
@@ -468,7 +471,7 @@ export function buildConnectionsHtml(nonce: string): string {
     layout.frames.forEach(function (frame) {
       if (frame.role !== "copy" && frame.role !== "storage") { return; }
       const name = SYSTEMS[frame.kind] || frame.label || frame.kind;
-      const g = el("g", { class: "frame " + frame.role }, canvas);
+      const g = el("g", { class: "frame " + frame.role + " " + frame.kind }, canvas);
       g.dataset.id = frame.id;
       el("rect", { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, g);
       const titleY = frame.role === "storage" ? frame.y + 15 : frame.y + FRAME_TITLE / 2 + 2;

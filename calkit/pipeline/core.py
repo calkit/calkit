@@ -2385,6 +2385,50 @@ def get_current_expansions(
     return result
 
 
+def get_stage_inputs_and_outputs(
+    dvc_yaml: dict, dvc_lock: dict
+) -> dict[str, tuple[list[str], list[str]]]:
+    """Each stage's inputs and outputs, relative to the project.
+
+    Stages are read from ``dvc.lock`` where they've run, and from
+    ``dvc.yaml`` where they haven't, except for matrix stages, whose
+    expansions aren't known until they run.
+    """
+
+    def stage_paths(items: list | None, wdir: str) -> list[str]:
+        out = []
+        for item in items or []:
+            if isinstance(item, dict):
+                item = item.get("path") or next(iter(item), None)
+            if isinstance(item, str) and "${" not in item:
+                out.append(posixpath.normpath(posixpath.join(wdir, item)))
+        return out
+
+    yaml_stages = dvc_yaml.get("stages") or {}
+    lock_stages = dvc_lock.get("stages") or {}
+    stages: dict[str, tuple[list[str], list[str]]] = {}
+    for name, stage in lock_stages.items():
+        base = (yaml_stages.get(name.split("@")[0]) or {}).get("wdir") or ""
+        stages[name] = (
+            stage_paths((stage or {}).get("deps"), base),
+            stage_paths((stage or {}).get("outs"), base),
+        )
+    for name, stage in yaml_stages.items():
+        if (
+            not isinstance(stage, dict)
+            or name in stages
+            or "matrix" in stage
+            or "foreach" in stage
+        ):
+            continue
+        wdir = stage.get("wdir") or ""
+        stages[name] = (
+            stage_paths(stage.get("deps"), wdir),
+            stage_paths(stage.get("outs"), wdir),
+        )
+    return stages
+
+
 def get_live_lock_stages(lock_stages: dict, yaml_stages: dict) -> dict:
     """The lock entries that are stages of the current pipeline.
 

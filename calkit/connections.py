@@ -102,7 +102,7 @@ def get_graph(
     followed back to the original, so they add no nodes.
 
     ``stage_paths`` are each compiled stage's inputs and outputs, as
-    ``calkit.provenance.get_stage_inputs_and_outputs`` returns them.
+    ``calkit.pipeline.get_stage_inputs_and_outputs`` returns them.
     ``shown`` is what each document stage's source shows, each with a
     ``path``, ``kind``, and for a value, ``key``. ``gap_paths`` are the
     paths with no origin, and ``typed_numbers`` what
@@ -617,6 +617,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     import calkit.git
     import calkit.hub
     import calkit.latex
+    import calkit.pipeline
     import calkit.provenance
     import calkit.questions
     import calkit.reproducibility
@@ -631,7 +632,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     dvc_yaml, dvc_lock = read_yaml("dvc.yaml"), read_yaml("dvc.lock")
-    stage_paths = calkit.provenance.get_stage_inputs_and_outputs(
+    stage_paths = calkit.pipeline.get_stage_inputs_and_outputs(
         dvc_yaml, dvc_lock
     )
     ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}

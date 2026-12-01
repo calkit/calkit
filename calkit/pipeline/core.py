@@ -1460,9 +1460,11 @@ def get_gated_stages(
                 is not None
             ):
                 unmet = (unmet or []) + implied_apps
+                implied_envs = dict(resolved)
                 implied_reason = "; ".join(
-                    f"environment '{env_name}' is built with {app}, which "
-                    "isn't installed"
+                    envs_mod.describe_missing_app(
+                        env_name, app, implied_envs.get(env_name) or {}
+                    )
                     for env_name, app in implied.items()
                     if checked.get(calkit.get_requirement_key(app))
                 )

@@ -175,6 +175,20 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
             "path_add": "~/.local/bin",
         },
     },
+    # Installs the R version an environment needs, as juliaup does Julia's
+    "rig": {
+        "unix": {
+            "script": "curl -LsSf https://r-lib.github.io/rig/install.sh | sh",
+            "path_add": "~/.local/bin",
+        },
+        "windows": {
+            "script": (
+                "powershell -ExecutionPolicy ByPass -c "
+                '"irm https://r-lib.github.io/rig/install.ps1 | iex"'
+            ),
+            "path_add": "~\\.local\\bin",
+        },
+    },
     "rustup": _RUSTUP_INSTALLER,
     "juliaup": _JULIAUP_INSTALLER,
     # Determinate Systems' Nix installer ships flakes on by default and
@@ -491,6 +505,12 @@ NAME_ALIASES = {"nodejs": "node", "vscode": "code"}
 # Apps whose presence means another is present too, e.g., R ships Rscript,
 # so declaring the first covers an implied requirement on the second
 PROVIDES = {"R": ["Rscript"], "juliaup": ["julia"]}
+
+
+# What to say is missing, for apps that only install what a project needs
+MISSING_MESSAGES = {
+    "rig": "The version of R this project needs is not installed.",
+}
 
 
 # Apps that are known to be unsupported on a given platform, mapped to the

@@ -2421,7 +2421,7 @@ def is_connected_to_hub() -> bool:
     if not has_git_remote:
         return False
     try:
-        remotes = calkit.dvc.get_remotes()
+        remotes = calkit.dvc.get_remotes(include_implied=False)
     except Exception:
         return False
     return any(

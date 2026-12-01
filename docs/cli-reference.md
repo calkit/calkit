@@ -2247,6 +2247,7 @@ List Calkit objects.
 | [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                              |
 | [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                  |
 | [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                          |
+| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                   |
 | [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                  |
 | [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                        |
 | [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                 |
@@ -2534,6 +2535,27 @@ Options:
 | -------------- | ------- | -------- | ------- | -------------------------------- |
 | `--kind`, `-k` | str     | no       |         | Only show templates of one kind. |
 | `--json`       | boolean | no       | False   | Output result as JSON.           |
+
+<a id="subcommand-list-ls-installed"></a>
+
+#### `calkit list|ls installed`
+
+List apps installed on this machine that Calkit can install.
+
+What's reported is whether the app is on this machine, not whether Calkit put it there, since an app installed another way satisfies a requirement just the same. `installed_by_calkit` says which ones Calkit installed, so this doubles as a record of what it changed here. The resolved path is reported rather than a yes, because which copy is found is usually the thing worth seeing, e.g., a system Julia ahead of the one a project's environment loads.
+
+Usage:
+
+```text
+calkit list|ls installed [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description                         |
+| -------- | ------- | -------- | ------- | ----------------------------------- |
+| `--all`  | boolean | no       | False   | Include apps that aren't installed. |
+| `--json` | boolean | no       | False   | Output result as JSON.              |
 
 <a id="subcommand-list-ls-installers"></a>
 
@@ -4244,9 +4266,10 @@ Arguments:
 
 Options:
 
-| Option      | Type    | Required | Default | Description           |
-| ----------- | ------- | -------- | ------- | --------------------- |
-| `--verbose` | boolean | no       | False   | Print verbose output. |
+| Option        | Type    | Required | Default | Description                             |
+| ------------- | ------- | -------- | ------- | --------------------------------------- |
+| `--verbose`   | boolean | no       | False   | Print verbose output.                   |
+| `--r-version` | str     | no       |         | R version; defaults to the lock file's. |
 
 <a id="subcommand-check-docker-env"></a>
 

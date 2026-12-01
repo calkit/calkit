@@ -785,6 +785,12 @@ def test_get_staged_files_for_a_deleted_path(tmp_dir):
         "gone.txt",
         "keep.txt",
     ]
+    # A renamed file, and other alphabets
+    repo.git.mv("other.txt", "é.txt")
+    assert {"status": "R100", "path": "é.txt"} in (
+        calkit.git.get_staged_files_with_status(repo=repo)
+    )
+    assert "é.txt" in calkit.git.get_staged_files(repo=repo)
 
 
 def test_get_web_file_url() -> None:

@@ -39,6 +39,10 @@ USE_CK_REMOTE_BY_DEFAULT = True
 AUTOSTAGE = True
 # Size in MB of a file too large for Git
 LARGE_MB = 50
+# Where it's noted that data stays on this machine, so a push doesn't ask
+DECLINED_STORAGE_PATH = os.path.join(
+    calkit.core.LOCAL_DIR, "declined-dvc-storage"
+)
 
 
 class _FrozenStageWarningFilter(logging.Filter):
@@ -832,6 +836,20 @@ def ensure_writable_site_cache() -> None:
     os.environ["DVC_SITE_CACHE_DIR"] = os.path.join(cache_home, "dvc", "site")
 
 
+@contextlib.contextmanager
+def hide_progress_bars() -> Iterator[None]:
+    """Hide DVC's progress bars, e.g., since each would be printed above a
+    spinner."""
+    # They're shown only if this is at or below their level
+    progress_logger = logging.getLogger("dvc.progress")
+    previous = progress_logger.level
+    progress_logger.setLevel(logging.CRITICAL + 1)
+    try:
+        yield
+    finally:
+        progress_logger.setLevel(previous)
+
+
 def get_dvc_repo(wdir: str | None = None) -> dvc.repo.Repo:
     """Return a DVC repo with ``ck://`` scheme support registered."""
     register_ck_scheme()
@@ -1059,6 +1077,51 @@ def dvc_init_needs_subdir(wdir: str | None = None) -> bool:
     return not enclosing_repo_ignores(base)
 
 
+def find_project_needing_repo(wdir: str | None = None) -> str | None:
+    """The folder of the project a folder is in if it has no DVC repo of its
+    own and is in that of another project it isn't part of, with nothing
+    tracked there yet, so its data would be stored as the other's.
+
+    A subproject's is the top superproject in its neighbor. One with
+    something tracked is left as it is, since its own repo couldn't get at
+    that.
+    """
+    from dvc.exceptions import NotDvcRepoError
+
+    import calkit.git
+
+    project_dir = calkit.core.find_project_dir(wdir)
+    try:
+        root = os.path.realpath(dvc.repo.Repo.find_root(project_dir))
+    except NotDvcRepoError:
+        return None
+    while project_dir != root:
+        superproject_dir = calkit.core.get_superproject_dir(project_dir)
+        if superproject_dir is None:
+            break
+        project_dir = superproject_dir
+    if (
+        root == project_dir
+        or not os.path.isfile(os.path.join(project_dir, "calkit.yaml"))
+        or not os.path.isfile(os.path.join(root, "calkit.yaml"))
+        or os.path.isfile(os.path.join(project_dir, "dvc.lock"))
+        # Its superproject's repo can be below it
+        or os.path.relpath(project_dir, root).startswith("..")
+    ):
+        return None
+    try:
+        repo = calkit.git.get_repo(project_dir)
+        same_repo = os.path.realpath(
+            str(repo.working_tree_dir)
+        ) == os.path.realpath(str(calkit.git.get_repo(root).working_tree_dir))
+        pointers = repo.git.ls_files(
+            "--cached", "--others", "--", os.path.join(project_dir, "*.dvc")
+        )
+    except Exception:
+        return None
+    return project_dir if same_repo and not pointers else None
+
+
 def enclosing_repo_ignores(path: str | None = None) -> bool:
     """Return whether the Git repo above ``path`` ignores it.
 
@@ -1242,10 +1305,15 @@ def run_dvc_command(
     clear_off_hub_auth(wdir=wdir)
     if cwd:
         argv = ["--cd", cwd] + argv
-    if lock_timeout is not None:
-        with dvc_lock_timeout(lock_timeout):
-            return run_dvc_cli(argv)
-    return run_dvc_cli(argv)
+    # DVC changes this process's directory for --cd, and leaves it there
+    prev_wdir = os.getcwd()
+    try:
+        if lock_timeout is not None:
+            with dvc_lock_timeout(lock_timeout):
+                return run_dvc_cli(argv)
+        return run_dvc_cli(argv)
+    finally:
+        os.chdir(prev_wdir)
 
 
 def make_remote_name(use_ck: bool = USE_CK_REMOTE_BY_DEFAULT) -> str:
@@ -1456,6 +1524,99 @@ def configure_remote(
     return remote_name
 
 
+def get_implied_remote_config(project_dir: str) -> dict[str, Any]:
+    """DVC config for the remote of a project that doesn't configure one.
+
+    A subproject with its own DVC repo shares its superproject's. Any other
+    project that names a hub, e.g., one that shares a repo with others,
+    stores its data there. Empty if neither applies, or if storing data on
+    the hub was declined on this machine.
+    """
+    from copy import deepcopy
+
+    from dvc.config import Config
+    from dvc.exceptions import NotDvcRepoError
+
+    import calkit.git
+
+    if os.path.isfile(os.path.join(project_dir, DECLINED_STORAGE_PATH)):
+        return {}
+    superproject_dir = calkit.core.get_superproject_dir(project_dir)
+    if superproject_dir is not None:
+        try:
+            root = dvc.repo.Repo.find_root(superproject_dir)
+        except NotDvcRepoError:
+            return get_implied_remote_config(superproject_dir)
+        # The one found is another project's, which shares the repo
+        if find_project_needing_repo(superproject_dir) is not None:
+            return get_implied_remote_config(superproject_dir)
+        # Its remotes' auth is used too, so it has to be safe to
+        clear_off_hub_auth(wdir=root)
+        config = Config(os.path.join(root, ".dvc"))
+        if not config.get("remote"):
+            return {}
+        implied = {"remote": deepcopy(dict(config["remote"]))}
+        default = config["core"].get("remote")
+        if default:
+            implied["core"] = {"remote": default}
+        return implied
+    info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
+    if not isinstance(info.get("hub"), str):
+        return {}
+    # The Git remote names the project at the top of the repo, not others
+    if not info.get("name"):
+        top_dir = calkit.git.get_repo(project_dir).working_tree_dir
+        if os.path.realpath(str(top_dir)) != os.path.realpath(project_dir):
+            return {}
+    name = make_remote_name()
+    url = f"ck://{calkit.detect_project_name(wdir=project_dir)}"
+    return {"remote": {name: {"url": url}}, "core": {"remote": name}}
+
+
+def _imply_remotes() -> None:
+    """Make DVC use the remote a project implies when it configures none.
+
+    Otherwise, a project in a folder of a repo, which a push of the repo
+    adds to the hub without anyone connecting it, has nowhere for its data.
+    It's worked out rather than written to ``.dvc/config``, so it can't
+    disagree with ``calkit.yaml``.
+    """
+    from dvc.config import Config
+
+    original_load = Config.load
+
+    def load(self: Any, *args: Any, **kwargs: Any) -> None:
+        original_load(self, *args, **kwargs)
+        # The local one, since the other can be in a Git commit
+        dvc_dir = self.local_dvc_dir
+        if not dvc_dir or self["core"].get("remote"):
+            return
+        # Those added for imports, e.g., "calkit:owner/project", are only for
+        # reading other projects' data
+        remotes = self.get("remote") or {}
+        if any(":" not in name for name in remotes):
+            return
+        project_dir = os.path.dirname(os.path.abspath(dvc_dir))
+        if not os.path.isfile(os.path.join(project_dir, "calkit.yaml")):
+            return
+        try:
+            implied = get_implied_remote_config(project_dir)
+        except Exception as e:
+            logger.debug(f"Can't tell DVC remote for {project_dir}: {e}")
+            return
+        if not implied:
+            return
+        register_ck_scheme()
+        self["remote"] = {**implied["remote"], **remotes}
+        if "core" in implied:
+            self["core"]["remote"] = implied["core"]["remote"]
+
+    Config.load = load
+
+
+_imply_remotes()
+
+
 def clear_remote_local_http_auth(
     remote_name: str | None = None, wdir: str | None = None
 ) -> None:
@@ -1612,9 +1773,14 @@ def read_pipeline(wdir: str = ".") -> dict:
         return calkit.ryaml.load(f)
 
 
-def get_remotes(wdir: str | None = None) -> dict[str, str]:
+def get_remotes(
+    wdir: str | None = None, include_implied: bool = True
+) -> dict[str, str]:
     """Get a dictionary of DVC remotes, keyed by name, with URL as the
     value.
+
+    Implied remotes are those a project uses when it configures none; see
+    ``get_implied_remote_config``.
     """
     from dvc.exceptions import NotDvcRepoError
 
@@ -1623,7 +1789,8 @@ def get_remotes(wdir: str | None = None) -> dict[str, str]:
     except NotDvcRepoError:
         return {}
     try:
-        remote_cfg = repo.config.get("remote", {})
+        config = repo.config if include_implied else repo.config.read()
+        remote_cfg = config.get("remote", {})
         if not isinstance(remote_cfg, dict):
             return {}
         remotes: dict[str, str] = {}
@@ -1635,6 +1802,39 @@ def get_remotes(wdir: str | None = None) -> dict[str, str]:
         return remotes
     finally:
         repo.close()
+
+
+def get_isolated_subproject_paths() -> list[str]:
+    """Paths of subprojects with their own DVC repos, i.e., isolated ones,
+    including nested ones.
+    """
+
+    def visit(wdir: str) -> None:
+        try:
+            info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+            entries = info.get("subprojects") or []
+        except Exception as e:
+            # One that can't be read shouldn't hold up the others
+            logger.warning(f"Can't read subprojects of {wdir}: {e}")
+            return
+        for entry in entries:
+            path = entry.get("path") if isinstance(entry, dict) else None
+            if not isinstance(path, str):
+                continue
+            path = Path(os.path.normpath(os.path.join(wdir, path))).as_posix()
+            real = os.path.realpath(path)
+            if real in seen:
+                continue
+            seen.add(real)
+            if os.path.isdir(os.path.join(path, ".dvc")):
+                paths.append(path)
+            if os.path.isfile(os.path.join(path, "calkit.yaml")):
+                visit(path)
+
+    paths: list[str] = []
+    seen = {os.path.realpath(".")}
+    visit(".")
+    return paths
 
 
 def get_missing_outs(wdir: str | None = None) -> list[str]:

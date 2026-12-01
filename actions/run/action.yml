@@ -22,6 +22,12 @@ inputs:
     description: Whether or not to cache DVC data.
     required: false
     default: "true"
+  working_directory:
+    description: >-
+      Folder of the project to run, e.g., one of several in a repo. Defaults to
+      the top of the repo.
+    required: false
+    default: "."
   run_args:
     description: Arguments passed to calkit run command.
     required: false
@@ -77,6 +83,7 @@ runs:
     - name: Detect setup requirements
       id: detect
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
       run: |
         set -euo pipefail
 
@@ -156,6 +163,7 @@ runs:
         needs_pixi=false
         needs_julia=false
         needs_r=false
+        needs_rig=false
         needs_matlab=false
         needs_docker=false
         docker_cli_missing=false
@@ -196,6 +204,19 @@ runs:
           if [ "$r_missing" = true ]; then
             needs_r=true
           fi
+          # Calkit installs the version of R each environment was locked with
+          # through rig, as it does Julia's through juliaup, unless the one
+          # here has the same minor version
+          if ! command -v rig >/dev/null 2>&1; then
+            here=$(Rscript --version 2>&1 | grep -oE '[0-9]+\.[0-9]+' \
+              | head -n 1 || true)
+            while IFS= read -r -d '' lock; do
+              locked=$(jq -r '.R.Version // empty' "$lock" || true)
+              if [ -n "$locked" ] && [ "${locked%.*}" != "$here" ]; then
+                needs_rig=true
+              fi
+            done < <(git ls-files -z -- '*renv.lock')
+          fi
         fi
         if has_kind "matlab"; then
           if [ "$matlab_missing" = true ]; then
@@ -234,6 +255,7 @@ runs:
         echo "needs_pixi=${needs_pixi}" >> "$GITHUB_OUTPUT"
         echo "needs_julia=${needs_julia}" >> "$GITHUB_OUTPUT"
         echo "needs_r=${needs_r}" >> "$GITHUB_OUTPUT"
+        echo "needs_rig=${needs_rig}" >> "$GITHUB_OUTPUT"
         echo "needs_matlab=${needs_matlab}" >> "$GITHUB_OUTPUT"
         echo "needs_docker=${needs_docker}" >> "$GITHUB_OUTPUT"
         echo "docker_cli_missing=${docker_cli_missing}" >> "$GITHUB_OUTPUT"
@@ -275,6 +297,44 @@ runs:
     - name: Setup R
       if: ${{ steps.detect.outputs.needs_r == 'true' }}
       uses: r-lib/actions/setup-r@v2
+
+    # A pinned release, checked against what it was when it was pinned. Where
+    # there's none, or it fails, Calkit says which R is missing.
+    - name: Setup rig
+      if: ${{ steps.detect.outputs.needs_rig == 'true' }}
+      continue-on-error: true
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=0.11.1
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64)
+            name=linux-x86_64
+            sha=757b5b7886b09a8a97f35ab6e71546b68044d323ffbcaa68adcbe818409af156
+            ;;
+          Linux-ARM64)
+            name=linux-aarch64
+            sha=2b796885bc0398ae7700f8c95847a855e29c359769f31e1993569274316fb508
+            ;;
+          macOS-ARM64)
+            name=macos-arm64
+            sha=ee9b1eceaa99382e2b88a69e14ba4c178d14dcb5c64241bc58ef01d1750afe4b
+            ;;
+          macOS-X64)
+            name=macos-x86_64
+            sha=8434e9c11205c6606aa0a4fd619a2bb0dafb25c951ad2f3d9dea5f4fc48a579c
+            ;;
+          *)
+            echo "::warning::Not setting up rig on $RUNNER_OS-$RUNNER_ARCH"
+            exit 0
+            ;;
+        esac
+        archive="$RUNNER_TEMP/rig.tar.gz"
+        curl -fsSL -o "$archive" "https://github.com/r-lib/rig/releases/download/v$version/rig-$name-$version.tar.gz"
+        echo "$sha  $archive" | shasum -a 256 -c -
+        mkdir -p "$HOME/.local"
+        tar -xzf "$archive" -C "$HOME/.local"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
     - name: Setup MATLAB
       if: ${{ steps.detect.outputs.needs_matlab == 'true' }}
@@ -331,17 +391,34 @@ runs:
       run: |
         echo "::notice::Detected kind 'docker' in calkit.yaml, but Docker CLI is not available on this runner. Install Docker on the runner to use docker environments."
 
+    # Each project in a repo has a cache of its own
+    - name: Name DVC cache
+      id: cache-names
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working_directory }}
+      run: |
+        dir="${WORKING_DIRECTORY#./}"
+        dir="${dir%/}"
+        if [ -z "$dir" ] || [ "$dir" = . ]; then
+          echo "path=.dvc/cache" >> "$GITHUB_OUTPUT"
+          echo "prefix=" >> "$GITHUB_OUTPUT"
+        else
+          echo "path=$dir/.dvc/cache" >> "$GITHUB_OUTPUT"
+          echo "prefix=$dir-" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Restore DVC cache for current branch
       if: ${{ inputs.cache_dvc == 'true' }}
       id: cache-dvc-restore
       uses: actions/cache/restore@v5
       with:
-        path: .dvc/cache
+        path: ${{ steps.cache-names.outputs.path }}
         key: >-
-          ${{ runner.os }}-dvc-cache-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
+          ${{ runner.os }}-dvc-cache-${{ steps.cache-names.outputs.prefix }}${{ github.head_ref || github.ref_name }}-${{ github.sha }}
         restore-keys: |
-          ${{ runner.os }}-dvc-cache-${{ github.head_ref || github.ref_name }}-
-          ${{ runner.os }}-dvc-cache-${{ github.event.repository.default_branch }}-
+          ${{ runner.os }}-dvc-cache-${{ steps.cache-names.outputs.prefix }}${{ github.head_ref || github.ref_name }}-
+          ${{ runner.os }}-dvc-cache-${{ steps.cache-names.outputs.prefix }}${{ github.event.repository.default_branch }}-
 
     # A stage can need the hub itself, e.g., 'calkit latex diff' fetching a
     # revision's DVC-tracked figures, so a token is obtained whether or not
@@ -391,6 +468,7 @@ runs:
       if: ${{ inputs.save == 'true' || inputs.pull_dvc == 'true' ||
         inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
@@ -398,6 +476,7 @@ runs:
     - run: calkit dvc pull
       if: ${{ inputs.pull_dvc == 'true' }}
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
       continue-on-error: true
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
@@ -405,6 +484,7 @@ runs:
 
     - run: calkit run ${{ inputs.run_args }}
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
@@ -412,6 +492,19 @@ runs:
     - run: calkit save -am "Run pipeline"
       if: ${{ inputs.save == 'true' }}
       shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      env:
+        CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
+        CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
+
+    # Saving pushes only with a commit, but outputs that came out just as
+    # recorded can still be missing from storage, e.g., if never pushed. A
+    # project that can't push here, and had nothing to save, hasn't failed.
+    - run: calkit push --no-git --no-docker
+      if: ${{ inputs.save == 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
@@ -421,6 +514,6 @@ runs:
       id: cache-dvc-save
       uses: actions/cache/save@v5
       with:
-        path: .dvc/cache
+        path: ${{ steps.cache-names.outputs.path }}
         key: >-
-          ${{ runner.os }}-dvc-cache-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
+          ${{ runner.os }}-dvc-cache-${{ steps.cache-names.outputs.prefix }}${{ github.head_ref || github.ref_name }}-${{ github.sha }}

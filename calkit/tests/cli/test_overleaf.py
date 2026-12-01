@@ -629,6 +629,138 @@ def test_overleaf_link(tmp_dir):
     )
     assert res.returncode != 0
     assert "already synced with Overleaf" in res.stderr + res.stdout
+    # Either a project to link or --new to create one, not both or neither
+    for args in ([], [ol_url, "--new"]):
+        res = subprocess.run(
+            ["calkit", "overleaf", "link", "other", *args],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode != 0
+        assert "or --new to create one" in res.stderr + res.stdout
+    assert not os.path.exists("other")
+
+
+def test_overleaf_link_root(tmp_dir):
+    pid = str(uuid.uuid4())
+    ol_repo = _make_temp_overleaf_project(pid)
+    ol_repo.git.config(["receive.denyCurrentBranch", "ignore"])
+    subprocess.run(["calkit", "init"], check=True)
+    repo = git.Repo()
+    tmp_remote = (
+        Path(tempfile.gettempdir()) / "overleaf-sync-remotes" / pid
+    ).as_posix()
+    os.makedirs(tmp_remote, exist_ok=True)
+    git.Repo.init(path=tmp_remote, bare=True)
+    repo.git.config(["push.autoSetupRemote", "true"])
+    repo.git.remote(["add", "origin", tmp_remote])
+    ol_url = calkit.overleaf.get_git_remote_url(pid, "no token")
+    # A document at the top of the project, beside everything else
+    with open("main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\title{T}\n"
+            "\\begin{document}\nRoot\n\\end{document}\n"
+        )
+    os.makedirs("data")
+    with open("data/raw.csv", "w") as f:
+        f.write("a,b\n1,2\n")
+    repo.git.add("-A")
+    repo.git.commit("-m", "Add paper")
+    # Linking the project's own folder pushes everything saved in it
+    subprocess.run(["calkit", "overleaf", "link", ".", ol_url], check=True)
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["overleaf_sync"]["."]["url"] == ol_url
+    assert list(ck_info["pipeline"]["stages"]) == ["build-main"]
+    assert "Root" in ol_repo.git.show("HEAD:main.tex")
+    tree = ol_repo.git.ls_tree("-r", "--name-only", "HEAD").split("\n")
+    assert "data/raw.csv" in tree
+    # And writing on Overleaf comes back
+    ol_repo.git.reset("--hard")
+    with open(os.path.join(ol_repo.working_dir, "main.tex"), "a") as f:
+        f.write("% edited on Overleaf\n")
+    ol_repo.git.commit("-am", "Edit")
+    subprocess.run(
+        ["calkit", "overleaf", "sync", "--allow-stale", "--no-build"],
+        check=True,
+    )
+    with open("main.tex") as f:
+        assert "% edited on Overleaf" in f.read()
+
+
+def test_get_overleaf_browser_session(monkeypatch):
+    import sys
+    import time
+    import webbrowser
+
+    import calkit.browser_link
+    import calkit.cli.overleaf as cli
+    import calkit.config
+
+    class Config:
+        overleaf_session = None
+
+    class Client:
+        def __init__(self, session):
+            self.session = session
+
+    state = {"requested": False, "opened": [], "slept": 0}
+    monkeypatch.setattr(calkit.config, "read", lambda: Config())
+    monkeypatch.setattr(calkit.config, "forget_secret", lambda key: None)
+    monkeypatch.setattr(calkit.overleaf, "WebClient", Client)
+    monkeypatch.setattr(
+        cli, "_get_overleaf_session_from_hub", lambda stale=None: None
+    )
+    monkeypatch.setattr(calkit.browser_link, "host_installed", lambda: True)
+    monkeypatch.setattr(
+        calkit.browser_link, "find_extension_browsers", lambda: ["chrome"]
+    )
+    monkeypatch.setattr(
+        calkit.browser_link, "get_default_browser", lambda: "chrome"
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "request_overleaf_session",
+        lambda: state.update(requested=True),
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "cancel_overleaf_session_request",
+        lambda: state.update(requested=False),
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "overleaf_session_requested",
+        lambda: state["requested"],
+    )
+    monkeypatch.setattr(webbrowser, "open", state["opened"].append)
+
+    def sleep(seconds):
+        # The extension hands over the browser's session on the third wait
+        state["slept"] += 1
+        if state["slept"] == 3:
+            Config.overleaf_session = "abc"
+            state["requested"] = False
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    # Nothing's opened or waited for where nobody could sign in
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert cli._get_overleaf_browser_session() is None
+    assert state["opened"] == []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    # Overleaf opens, and what the extension stores is returned
+    assert cli._get_overleaf_browser_session() == "abc"
+    assert state["opened"] == ["https://www.overleaf.com/project"]
+    assert (state["slept"], state["requested"]) == (3, False)
+    # One stored is used without asking, unless it's the one that's stale,
+    # in which case the browser's is taken even if it's the same again
+    state["slept"] = 0
+    state["opened"].clear()
+    assert cli._get_overleaf_browser_session() == "abc"
+    assert state["opened"] == []
+    assert cli._get_overleaf_browser_session(stale="abc") == "abc"
+    assert state["slept"] == 3
+    assert len(state["opened"]) == 1
 
 
 def test_get_repo_disables_credential_store(tmp_dir):

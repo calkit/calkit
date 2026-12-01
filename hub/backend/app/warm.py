@@ -248,6 +248,27 @@ def _steps() -> list[
             ),
         )
 
+    def overleaf_links(
+        project: Project, user: User | None, session: Session
+    ) -> None:
+        # Another step that writes: which Overleaf projects this one syncs
+        # with, so finding the Calkit projects an Overleaf project is in is
+        # one query, rather than reading each project's calkit.yaml when
+        # someone asks
+        import app.projects
+        from app.git import get_repo
+
+        repo = get_repo(
+            project=project,
+            user=user,
+            session=session,
+            ttl=routes.DEFAULT_REPO_TTL,
+            read_only=True,
+        )
+        app.projects.record_overleaf_links(
+            session=session, project=project, repo=repo
+        )
+
     def repo_projects(
         project: Project, user: User | None, session: Session
     ) -> None:
@@ -308,6 +329,7 @@ def _steps() -> list[
         ("publications", publications),
         ("questions", questions),
         ("index", index),
+        ("overleaf-links", overleaf_links),
         ("datasets", datasets),
         ("repo-projects", repo_projects),
     ]

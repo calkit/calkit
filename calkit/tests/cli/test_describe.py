@@ -262,6 +262,97 @@ def test_describe_storage():
         assert "account hub storage used" not in result.output
 
 
+def test_describe_connections(tmp_dir):
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(
+        ["git", "remote", "add", "origin", "git@github.com:someone/proj.git"]
+    )
+    os.makedirs("paper")
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\usepackage{graphicx}\n"
+            "\\begin{document}\n\\includegraphics{plot.png}\n"
+            "\\includegraphics{photo.png}\n\\end{document}\n"
+        )
+    for name in ("plot.png", "photo.png"):
+        with open(f"paper/{name}", "wb") as f:
+            f.write(b"png")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {
+                    "py": {"kind": "uv", "path": "pyproject.toml"}
+                },
+                "pipeline": {
+                    "stages": {
+                        "plot": {
+                            "kind": "python-script",
+                            "script_path": "plot.py",
+                            "environment": "py",
+                        },
+                        "paper": {
+                            "kind": "latex",
+                            "target_path": "paper/main.tex",
+                        },
+                    }
+                },
+                "overleaf_sync": {
+                    "paper": {"url": "https://www.overleaf.com/project/1"}
+                },
+                "owner": "someone",
+                "name": "proj",
+                "hub": "localhost:5173",
+            },
+            f,
+        )
+    with open("dvc.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "stages": {
+                    "plot": {
+                        "cmd": "python plot.py",
+                        "deps": ["plot.py"],
+                        "outs": ["paper/plot.png"],
+                    },
+                    "paper": {
+                        "cmd": "calkit latex build paper/main.tex",
+                        "deps": ["paper/main.tex", "paper/plot.png"],
+                        "outs": ["paper/main.pdf"],
+                    },
+                }
+            },
+            f,
+        )
+    # As JSON, the graph says what the paper shows, which of it has no
+    # origin, and where the project is kept
+    result = CliRunner().invoke(app, ["describe", "connections", "--json"])
+    assert result.exit_code == 0, result.output
+    graph = json.loads(result.output)
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    assert nodes["paper/plot.png"]["parent"] == "stage:plot"
+    assert nodes["stage:paper:paper/photo.png"]["missing"] is True
+    assert {
+        "source": "paper/plot.png",
+        "target": "stage:paper:paper/plot.png",
+    } in (graph["edges"])
+    assert [s["id"] for s in graph["systems"]] == [
+        "overleaf:paper",
+        "hub",
+        "git",
+    ]
+    assert [e["id"] for e in graph["environments"]] == ["env:py"]
+    # A hub named without a scheme still gets a link that opens
+    assert graph["systems"][1]["url"] == "http://localhost:5173/someone/proj"
+    # Without, the same is listed for reading
+    result = CliRunner().invoke(app, ["describe", "connections"])
+    assert result.exit_code == 0, result.output
+    assert "document main.tex (overleaf)" in result.output
+    assert "shows figure plot.png <- figure plot.png from plot.py" in (
+        result.output
+    )
+    assert "shows figure photo.png: missing origin" in result.output
+
+
 def test_describe_file(kit_project, tmp_path):
     import calkit.hub
     import calkit.kits

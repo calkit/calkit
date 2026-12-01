@@ -226,6 +226,67 @@ def test_get_reply(tmp_path, monkeypatch):
         assert get_editor_info() == expected
 
 
+def test_overleaf_session_request(tmp_path, monkeypatch):
+    import calkit.browser_link
+    import calkit.config
+    import calkit.overleaf
+
+    home = tmp_path / "home"
+    os.makedirs(home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    accepted = []
+
+    class Client:
+        def __init__(self, session):
+            self.session = session
+
+        @property
+        def csrf_token(self):
+            if self.session == "signed-out":
+                raise calkit.overleaf.AuthError("Not signed in")
+            accepted.append(self.session)
+            return "tok"
+
+    saved = []
+
+    class Config:
+        overleaf_session = None
+
+        def write(self):
+            saved.append(str(self.overleaf_session))
+
+    monkeypatch.setattr(calkit.overleaf, "WebClient", Client)
+    monkeypatch.setattr(calkit.config, "read", lambda: Config())
+    monkeypatch.setattr(
+        calkit.config, "KeyringOptionalSecret", lambda value: value
+    )
+    wanted = {"type": "overleaf.sessionWanted"}
+    # Nothing's handed over unless a command here asked
+    assert get_reply(wanted)["result"] == {"wanted": False}
+    reply = get_reply({"type": "overleaf.saveSession", "session": "abc"})
+    assert not reply["ok"]
+    assert saved == []
+    calkit.browser_link.request_overleaf_session()
+    assert get_reply(wanted)["result"] == {"wanted": True}
+    # A browser that isn't signed in yet leaves the request open
+    reply = get_reply(
+        {"type": "overleaf.saveSession", "session": "signed-out"}
+    )
+    assert not reply["ok"]
+    assert get_reply(wanted)["result"] == {"wanted": True}
+    # Once it is, the session is stored, and no longer asked for
+    reply = get_reply({"type": "overleaf.saveSession", "session": "abc"})
+    assert reply["result"] == {"saved": True}
+    assert (saved, accepted) == (["abc"], ["abc"])
+    assert get_reply(wanted)["result"] == {"wanted": False}
+    # A request nobody answered stops being one
+    calkit.browser_link.request_overleaf_session()
+    monkeypatch.setattr(calkit.browser_link.time, "time", lambda: 4102444800.0)
+    assert get_reply(wanted)["result"] == {"wanted": False}
+
+
 def test_install_host(tmp_path, monkeypatch):
     if os.name == "nt":
         pytest.skip("Windows registers hosts in the registry")
@@ -258,6 +319,40 @@ def test_install_host(tmp_path, monkeypatch):
         "dev@calkit.io",
     ]
     assert get_manifest("chrome")["path"] == chrome["path"]
+    # The extension is found in a browser's profile, or as one registered
+    # by hand, e.g., unpacked, and only where profiles can be read
+    import calkit.browser_link as browser_link
+
+    assert browser_link.host_installed()
+    assert browser_link.find_extension_browsers() == ["chrome"]
+    install_host()
+    assert browser_link.find_extension_browsers() == []
+    os.makedirs(
+        home
+        / ".config"
+        / "google-chrome"
+        / "Profile 1"
+        / "Extensions"
+        / "idhdomgapfolnpffanajdckdaojencal"
+    )
+    assert browser_link.find_extension_browsers() == ["chrome"]
+    monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path / "nobody"))
+    assert browser_link.find_extension_browsers() is None
+    assert not browser_link.host_installed()
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    # The default browser is named as the others are, where it's known
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args, 0, stdout="google-chrome.desktop\n"
+        ),
+    )
+    assert browser_link.get_default_browser() == "chrome"
+    monkeypatch.undo()
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    install_host(extension_ids=["abc", "dev@calkit.io"])
     # The launcher starts the host with this Python, which answers
     assert os.access(chrome["path"], os.X_OK)
     msg = json.dumps({"type": "ping", "id": 7}).encode()

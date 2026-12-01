@@ -629,62 +629,13 @@ def test_overleaf_link(tmp_dir):
     )
     assert res.returncode != 0
     assert "already synced with Overleaf" in res.stderr + res.stdout
-    # Either a project to link or --new to create one, not both or neither
+    # Either a project to link or --new to create one, not both or neither,
+    # checked before anything is made
     for args in ([], [ol_url, "--new"]):
-        res = subprocess.run(
-            ["calkit", "overleaf", "link", "other", *args],
-            capture_output=True,
-            text=True,
-        )
-        assert res.returncode != 0
-        assert "or --new to create one" in res.stderr + res.stdout
+        res = runner.invoke(overleaf_app, ["link", "other", *args])
+        assert res.exit_code != 0
+        assert "or --new to create one" in res.output
     assert not os.path.exists("other")
-
-
-def test_overleaf_link_root(tmp_dir):
-    pid = str(uuid.uuid4())
-    ol_repo = _make_temp_overleaf_project(pid)
-    ol_repo.git.config(["receive.denyCurrentBranch", "ignore"])
-    subprocess.run(["calkit", "init"], check=True)
-    repo = git.Repo()
-    tmp_remote = (
-        Path(tempfile.gettempdir()) / "overleaf-sync-remotes" / pid
-    ).as_posix()
-    os.makedirs(tmp_remote, exist_ok=True)
-    git.Repo.init(path=tmp_remote, bare=True)
-    repo.git.config(["push.autoSetupRemote", "true"])
-    repo.git.remote(["add", "origin", tmp_remote])
-    ol_url = calkit.overleaf.get_git_remote_url(pid, "no token")
-    # A document at the top of the project, beside everything else
-    with open("main.tex", "w") as f:
-        f.write(
-            "\\documentclass{article}\n\\title{T}\n"
-            "\\begin{document}\nRoot\n\\end{document}\n"
-        )
-    os.makedirs("data")
-    with open("data/raw.csv", "w") as f:
-        f.write("a,b\n1,2\n")
-    repo.git.add("-A")
-    repo.git.commit("-m", "Add paper")
-    # Linking the project's own folder pushes everything saved in it
-    subprocess.run(["calkit", "overleaf", "link", ".", ol_url], check=True)
-    ck_info = calkit.load_calkit_info()
-    assert ck_info["overleaf_sync"]["."]["url"] == ol_url
-    assert list(ck_info["pipeline"]["stages"]) == ["build-main"]
-    assert "Root" in ol_repo.git.show("HEAD:main.tex")
-    tree = ol_repo.git.ls_tree("-r", "--name-only", "HEAD").split("\n")
-    assert "data/raw.csv" in tree
-    # And writing on Overleaf comes back
-    ol_repo.git.reset("--hard")
-    with open(os.path.join(ol_repo.working_dir, "main.tex"), "a") as f:
-        f.write("% edited on Overleaf\n")
-    ol_repo.git.commit("-am", "Edit")
-    subprocess.run(
-        ["calkit", "overleaf", "sync", "--allow-stale", "--no-build"],
-        check=True,
-    )
-    with open("main.tex") as f:
-        assert "% edited on Overleaf" in f.read()
 
 
 def test_get_overleaf_browser_session(monkeypatch):

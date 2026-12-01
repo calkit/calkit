@@ -364,6 +364,25 @@ def test_lock(tmp_dir):
     other.release()
 
 
+def test_sync_paths_under_folder():
+    def get_paths(folder):
+        sync = calkit.overleaf.OverleafSyncPaths(None, None, folder, {})  # type: ignore[arg-type]
+        return sync._rel_under_folder(
+            ["main.tex", "data/raw.csv", "paper/main.tex", "paper/figs/a.png"]
+        )
+
+    # A folder's files are named from inside it
+    assert get_paths("paper") == {"main.tex", "figs/a.png"}
+    # The project's own folder holds all of them, however it's written
+    for root in (".", "./", ""):
+        assert get_paths(root) == {
+            "main.tex",
+            "data/raw.csv",
+            "paper/main.tex",
+            "paper/figs/a.png",
+        }
+
+
 def test_web_client():
     import io
     import zipfile

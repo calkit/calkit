@@ -196,6 +196,13 @@ _MISSING_LUA_RE = re.compile(r"module '([^']+)' not found")
 # pdfTeX's for a font with metrics but no outlines, e.g., T1-encoded
 # Computer Modern without cm-super, falling back to a bitmap
 _MISSING_FONT_RE = re.compile(r"Font (\S+) at \d+ not found")
+# pdfTeX's for one of those fonts under microtype's font expansion, which
+# stops the build before the font is named, with the line wrapped anywhere
+_UNSCALABLE_FONT_RE = re.compile(
+    r"auto\s+expansion\s+is\s+only\s+possible\s+with\s+scalable\s+fonts"
+)
+# One of cm-super's outlines, standing in for the font that error leaves out
+CM_SUPER_FONT_FILE = "sfrm1000.pfb"
 
 
 def get_texmf_cache_dir(wdir: str | None = None) -> str:
@@ -332,7 +339,9 @@ def find_missing_tex_files(log: str) -> list[str]:
     Style and class files are named as they are; a font whose metrics are
     missing is named as its ``.tfm`` file, and one whose outlines are as
     its ``.pfb`` file, which is what finds the package providing it. One
-    fontspec loads by file name is named as that file.
+    fontspec loads by file name is named as that file. A font that can't be
+    expanded for want of outlines isn't named in the log, so it's taken to
+    be T1-encoded Computer Modern, and named as one of cm-super's files.
     """
     found = (
         _MISSING_FILE_RE.findall(log)
@@ -340,6 +349,7 @@ def find_missing_tex_files(log: str) -> list[str]:
         + [f"{name}.lua" for name in _MISSING_LUA_RE.findall(log)]
         + [f"{name}.pfb" for name in _MISSING_FONT_RE.findall(log)]
         + _MISSING_FONT_FILE_RE.findall(log)
+        + [CM_SUPER_FONT_FILE for _ in _UNSCALABLE_FONT_RE.findall(log)]
     )
     return list(dict.fromkeys(found))
 

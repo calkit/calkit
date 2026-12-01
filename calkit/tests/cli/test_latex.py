@@ -1781,6 +1781,8 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
         "! Font TU/texgyretermes-regular.otf(0)/m/n/10=[texgyretermes-regular"
         ".otf]/OT at\n 10.0pt not loadable: Metric (TFM) file or installed "
         "font not found.\n"
+        "! pdfTeX error (font expansion): auto expansion is only possible "
+        "with scalable \nfonts.\n"
     )
     assert find_missing_tex_files(log) == [
         "xurl.sty",
@@ -1788,6 +1790,7 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
         "pdftexcmds.lua",
         "ecrm1000.pfb",
         "texgyretermes-regular.otf",
+        "sfrm1000.pfb",
     ]
     assert find_missing_tex_files("Output written on main.pdf") == []
     os.makedirs("paper")

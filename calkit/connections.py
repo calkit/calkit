@@ -66,6 +66,7 @@ def get_graph(
     dvc_remotes: dict[str, str] | None = None,
     overleaf_statuses: dict[str, dict] | None = None,
     hub_url: str | None = None,
+    answers: list[str | None] | None = None,
 ) -> dict[str, list[dict]]:
     """A project's components, their parts, and the connections between
     them, as ``nodes`` and ``edges``, with the ``environments`` components
@@ -79,6 +80,10 @@ def get_graph(
     given by name with their URLs, that aren't the hub's, each reached
     ``via`` the hub, and Docker registries. Each lists the ``commands``
     that send things there, starting with the one that does all of them.
+
+    The project's ``questions`` say why it exists, each with the ids of
+    the nodes its evidence is, and its answer as ``answers`` words it, in
+    the order calkit.yaml lists them, with its values filled in.
 
     Each node has a ``role``:
 
@@ -383,6 +388,36 @@ def get_graph(
                 missing=retyped or None,
                 suggested_source=finding.get("source"),
             )
+    # What the project is for, tied to what answers it
+    questions = []
+    for n, question in enumerate(ck_info.get("questions") or []):
+        if isinstance(question, str):
+            question = {"question": question}
+        if not isinstance(question, dict) or not question.get("question"):
+            continue
+        evidence = [
+            ev
+            for ev in question.get("evidence") or []
+            if isinstance(ev, dict) and isinstance(ev.get("path"), str)
+        ]
+        answer = answers[n] if answers and n < len(answers) else None
+        questions.append(
+            {
+                "id": f"question:{n}",
+                "question": str(question["question"]).strip(),
+                "hypothesis": question.get("hypothesis"),
+                "answer": answer,
+                "answered": bool(question.get("answer")),
+                "n_evidence": len(evidence),
+                "evidence": list(
+                    dict.fromkeys(
+                        made
+                        for ev in evidence
+                        if (made := resolve(posixpath.normpath(ev["path"])))
+                    )
+                ),
+            }
+        )
     for folder in replaced_folders:
         if not any(folder in edge for edge in edges):
             nodes.pop(folder, None)
@@ -543,6 +578,7 @@ def get_graph(
         "nodes": list(nodes.values()),
         "edges": list(edges.values()),
         "environments": used_environments,
+        "questions": questions,
         "systems": systems + list(registries.values()),
     }
 
@@ -558,6 +594,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     import calkit.hub
     import calkit.latex
     import calkit.provenance
+    import calkit.questions
     import calkit.reproducibility
     from calkit.browser_link import get_checkout_status
 
@@ -629,7 +666,19 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
         )
     except Exception:
         hub_url = None
+    # Each question's answer as it reads with its evidence's values
+    answers: list[str | None] = []
+    for question in ck_info.get("questions") or []:
+        try:
+            rendered = calkit.questions.render_question(
+                question, ck_info=ck_info, wdir=wdir
+            )
+        except Exception:
+            rendered = question
+        answer = rendered.get("answer") if isinstance(rendered, dict) else None
+        answers.append(answer.strip() if isinstance(answer, str) else None)
     return get_graph(
+        answers=answers,
         hub_url=hub_url,
         git_url=git_url,
         dvc_remotes=calkit.dvc.get_remotes(wdir),

@@ -3,6 +3,7 @@
  * shows and makes, and the connections between them, with what's missing an
  * origin marked.
  */
+import * as path from "node:path";
 import * as vscode from "vscode";
 import {
   BOX_WIDTH,
@@ -23,6 +24,7 @@ type ViewMessage = {
     | "refresh"
     | "add"
     | "link"
+    | "question"
     | "select"
     | "openSystem";
   id?: string;
@@ -45,7 +47,7 @@ export function openConnectionsView(
     { enableScripts: true, retainContextWhenHidden: true },
   );
   context.subscriptions.push(panel);
-  let graph: ConnectionGraph = { nodes: [], edges: [], systems: [] };
+  let graph: ConnectionGraph = { nodes: [], edges: [] };
   const collapsed = new Set<string>();
   const postLayout = (): void => {
     void panel.webview.postMessage({
@@ -104,6 +106,18 @@ export function openConnectionsView(
           collapsed.add(msg.id);
         }
         postLayout();
+      } else if (msg?.type === "question") {
+        // Open calkit.yaml where the question is written
+        const asked = graph.questions?.find((q) => q.id === msg.id);
+        const uri = vscode.Uri.file(path.join(workspaceRoot, "calkit.yaml"));
+        void vscode.workspace.openTextDocument(uri).then((doc) => {
+          const start = asked?.question.split(/\s+/).slice(0, 4).join(" ");
+          const offset = start ? doc.getText().indexOf(start) : -1;
+          const position = doc.positionAt(Math.max(offset, 0));
+          return vscode.window.showTextDocument(doc, {
+            selection: new vscode.Range(position, position),
+          });
+        });
       } else if (msg?.type === "link") {
         const texPath = graph.nodes.find((n) => n.id === msg.id)?.path;
         if (texPath) {
@@ -165,6 +179,14 @@ export function buildConnectionsHtml(nonce: string): string {
   .box > rect { fill: var(--box); stroke: var(--border); rx: 6; }
   .box.source > rect { rx: 15; }
   .box.missing > rect { stroke: var(--missing); stroke-dasharray: 5 3; }
+  .question { cursor: pointer; }
+  .question rect { fill: var(--box); stroke: var(--border); rx: 6; }
+  .question:hover rect { stroke: var(--accent); }
+  .question .mark { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; }
+  .question.open .mark, .question.open .kind { stroke: none; fill: var(--pending); }
+  .question.open .mark { fill: none; stroke: var(--pending); }
+  .question .label { font-size: 0.92em; }
+  .box.lit > rect { stroke: var(--accent); stroke-width: 2; }
   .box.unchecked > rect { stroke: var(--pending); stroke-dasharray: 5 3; }
   .box.unchecked .kind { fill: var(--pending); }
   .box .label { font-weight: 600; cursor: pointer; }
@@ -420,6 +442,26 @@ export function buildConnectionsHtml(nonce: string): string {
       // Light up what's kept there
       g.addEventListener("mouseenter", function () { keep(frame, true); });
       g.addEventListener("mouseleave", function () { keep(frame, false); });
+    });
+    // What the project is for, each lighting up its evidence
+    layout.questions.forEach(function (q) {
+      const state = q.answered ? "answered" : "open";
+      const g = el("g", { class: "question " + state }, canvas);
+      el("rect", { x: q.x, y: q.y, width: q.width, height: q.height }, g);
+      el("path", { class: "mark", transform: "translate(" + (q.x + 8) + "," + (q.y + 6) + ")", d: "M5.5 6a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.6M8 12.2v.1" }, g);
+      q.lines.forEach(function (line, i) { el("text", { class: "label", x: q.x + 28, y: q.y + 14 + i * 15 }, g, line); });
+      el("text", { class: "kind", x: q.x + 28, y: q.y + q.height - 11 }, g, state + " \u00B7 " + (q.nEvidence ? q.nEvidence + " evidence" : "no evidence"));
+      tip(g, [{ text: q.question, strong: true }].concat(q.hypothesis ? [{ text: "Hypothesis: " + q.hypothesis }] : [], q.answer ? [{ text: "Answer: " + q.answer }] : []));
+      const show = function (on) {
+        q.evidence.forEach(function (id) {
+          const node = canvas.querySelector('.row[data-id="' + CSS.escape(id) + '"], .box[data-id="' + CSS.escape(id) + '"]');
+          if (node) { node.classList.toggle("lit", on); }
+          light(id, on);
+        });
+      };
+      g.addEventListener("mouseenter", function () { show(true); });
+      g.addEventListener("mouseleave", function () { show(false); });
+      g.addEventListener("click", function () { post("question", q.id); });
     });
     layout.boxes.forEach(function (box) {
       const isSource = box.role === "source";

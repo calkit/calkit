@@ -1586,6 +1586,11 @@ export function activate(context: vscode.ExtensionContext): void {
                 description: "Script, notebook, or command",
               },
               { id: "environment", label: "$(package) Environment" },
+              {
+                id: "question",
+                label: "$(question) Question",
+                description: "What project is meant to answer",
+              },
               ...getUnlinkedDocuments(graph).map((node) => ({
                 id: `link:${node.path}`,
                 label: `$(link) Overleaf project for ${node.label}`,
@@ -1606,6 +1611,8 @@ export function activate(context: vscode.ExtensionContext): void {
             );
           } else if (kind?.id === "stage") {
             await vscode.commands.executeCommand(COMMAND_NEW_STAGE);
+          } else if (kind?.id === "question") {
+            await vscode.commands.executeCommand("calkit-vscode.addQuestion");
           } else if (kind?.id === "environment") {
             await vscode.commands.executeCommand(COMMAND_CREATE_ENV);
           } else if (kind?.id === "overleaf") {

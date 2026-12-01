@@ -63,11 +63,23 @@ export type ConnectionEnvironment = {
   components: string[];
 };
 
+// What the project is for, with the ids of the nodes that are its evidence
+export type ConnectionQuestion = {
+  id: string;
+  question: string;
+  hypothesis?: string | null;
+  answer?: string | null;
+  answered?: boolean;
+  n_evidence?: number;
+  evidence?: string[];
+};
+
 export type ConnectionGraph = {
   nodes: ConnectionNode[];
   edges: { source: string; target: string }[];
   systems?: ConnectionSystem[];
   environments?: ConnectionEnvironment[];
+  questions?: ConnectionQuestion[];
 };
 
 // A line in a component's box: something it shows or makes, or its typed
@@ -147,8 +159,26 @@ export type Frame = {
   height: number;
 };
 
+// A question, drawn above the components, with the rows and boxes drawn
+// for its evidence
+export type QuestionCard = {
+  id: string;
+  lines: string[];
+  question: string;
+  hypothesis?: string;
+  answer?: string;
+  answered: boolean;
+  nEvidence: number;
+  evidence: string[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 export type Layout = {
   boxes: Box[];
+  questions: QuestionCard[];
   wires: Wire[];
   frames: Frame[];
   width: number;
@@ -173,6 +203,8 @@ export const STORAGE_HEIGHT = 46;
 const VIA_GAP = 60;
 // The source of a wire to storage, since all of the project goes there
 export const PROJECT_ID = "project";
+export const QUESTION_HEIGHT = 58;
+const QUESTION_CHARS = 31;
 
 // How many of some things there are, e.g., "2 figures"
 export function getCountText(n: number, noun: string): string {
@@ -206,6 +238,31 @@ export function getTypedNumbers(
   return graph.nodes.filter(
     (node) => node.parent === componentId && node.kind === "typed-number",
   );
+}
+
+// Text broken into lines of some length at its spaces, cut short with an
+// ellipsis past some number of lines
+export function getWrappedLines(
+  text: string,
+  maxChars: number,
+  maxLines: number,
+): string[] {
+  const lines: string[] = [];
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const last = lines[lines.length - 1];
+    if (last !== undefined && `${last} ${word}`.length <= maxChars) {
+      lines[lines.length - 1] = `${last} ${word}`;
+    } else {
+      lines.push(word);
+    }
+  }
+  if (lines.length <= maxLines) {
+    return lines;
+  }
+  const kept = lines.slice(0, maxLines);
+  kept[maxLines - 1] =
+    kept[maxLines - 1].slice(0, maxChars - 1).trimEnd() + "\u2026";
+  return kept;
 }
 
 // A name for files and stages from what someone typed, e.g., a title
@@ -435,7 +492,14 @@ export function getLayout(
   const rowById = new Map<string, Row>();
   const frames: Frame[] = [];
   const left = MARGIN + FRAME_PADDING + ENVIRONMENT_PADDING;
-  const top = MARGIN + FRAME_TITLE_HEIGHT;
+  // Questions go first, in rows across the columns, since they're what the
+  // rest is for
+  const perRow = Math.max(1, nColumns);
+  const asked = nColumns > 0 ? graph.questions ?? [] : [];
+  const top =
+    MARGIN +
+    FRAME_TITLE_HEIGHT +
+    Math.ceil(asked.length / perRow) * (QUESTION_HEIGHT + BOX_GAP);
   let bottom = top;
   for (let column = 0; column < nColumns; column++) {
     const inColumn = tops.filter((node) => columns.get(node.id) === column);
@@ -636,6 +700,29 @@ export function getLayout(
     frames.push(frame);
     outsideY += frame.height + BOX_GAP;
   }
+  // Evidence lights up where it's drawn: its row, or its box when folded
+  const questions: QuestionCard[] = asked.map((q, i) => ({
+    id: q.id,
+    lines: getWrappedLines(q.question, QUESTION_CHARS, 2),
+    question: q.question,
+    hypothesis: q.hypothesis ?? undefined,
+    answer: q.answer ?? undefined,
+    answered: !!q.answered,
+    nEvidence: q.n_evidence ?? q.evidence?.length ?? 0,
+    evidence: (q.evidence ?? [])
+      .map((id) => (rowById.has(id) ? id : getBoxId(id)))
+      .filter(
+        (id): id is string =>
+          id !== undefined && (rowById.has(id) || boxById.has(id)),
+      ),
+    x: left + (i % perRow) * (BOX_WIDTH + COLUMN_GAP),
+    y:
+      MARGIN +
+      FRAME_TITLE_HEIGHT +
+      Math.floor(i / perRow) * (QUESTION_HEIGHT + BOX_GAP),
+    width: BOX_WIDTH,
+    height: QUESTION_HEIGHT,
+  }));
   const hasOutside = outsideY > MARGIN;
   project.height = Math.max(
     project.height,
@@ -669,6 +756,7 @@ export function getLayout(
   }
   return {
     boxes,
+    questions,
     wires: [...wires.values(), ...outside],
     frames,
     width:

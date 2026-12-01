@@ -54,6 +54,18 @@ def test_get_graph():
             },
         ],
         "overleaf_sync": {"paper": {"url": "https://overleaf.com/project/1"}},
+        "questions": [
+            "Does it scale?",
+            {
+                "question": "How fast does it fade?",
+                "answer": "At {rate} per second.",
+                "evidence": [
+                    {"kind": "result", "path": "results/fit.json"},
+                    {"kind": "figure", "path": "figures/decay.png"},
+                    {"kind": "figure", "path": "nowhere.png"},
+                ],
+            },
+        ],
         "environments": {
             "py": {
                 "kind": "docker",
@@ -89,6 +101,7 @@ def test_get_graph():
             ]
         },
         gap_paths={"paper/setup.png", "data/log.csv"},
+        answers=[None, "At 0.42 per second."],
         git_url="git@github.com:someone/project.git",
         dvc_remotes={
             "calkit": "ck://someone/project",
@@ -178,6 +191,29 @@ def test_get_graph():
     )
     # Outputs that say where they're kept, including inside a folder
     assert nodes["results/fit.json#rate"]["storage"] == "git"
+    # Questions say what the project is for, tied to the nodes that are
+    # their evidence, where those are in the project
+    assert graph["questions"] == [
+        {
+            "id": "question:0",
+            "question": "Does it scale?",
+            "hypothesis": None,
+            "answer": None,
+            "answered": False,
+            "n_evidence": 0,
+            "evidence": [],
+        },
+        {
+            "id": "question:1",
+            "question": "How fast does it fade?",
+            "hypothesis": None,
+            "answer": "At 0.42 per second.",
+            "answered": True,
+            "n_evidence": 3,
+            "evidence": ["results/fit.json", "figures/decay.png"],
+        },
+    ]
+    assert nodes["results/fit.json"]["parent"] == "stage:fit"
     # Only environments something runs in are listed
     assert graph["environments"] == [
         {
@@ -245,5 +281,6 @@ def test_get_graph():
         "nodes": [],
         "edges": [],
         "environments": [],
+        "questions": [],
         "systems": [],
     }

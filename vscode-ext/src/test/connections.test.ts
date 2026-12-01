@@ -9,6 +9,7 @@ import {
   getSlug,
   getTypedNumbers,
   getUnlinkedDocuments,
+  getWrappedLines,
 } from "../connections/core";
 import type { ConnectionGraph } from "../connections/core";
 
@@ -89,6 +90,17 @@ const graph: ConnectionGraph = {
     },
     { id: "git", kind: "github", role: "storage", via: "hub" },
     { id: "dvc:s3", kind: "dvc", role: "storage", via: "hub" },
+  ],
+  questions: [
+    {
+      id: "question:0",
+      question: "How fast does the dye fade at each temperature we measured?",
+      answer: "Fast.",
+      answered: true,
+      n_evidence: 2,
+      evidence: ["figures/fit.png", "gone.png"],
+    },
+    { id: "question:1", question: "Does it scale?" },
   ],
   environments: [
     {
@@ -189,10 +201,27 @@ test("getLayout puts components in columns, with rows and wires", () => {
   assert.equal(fit.environment, "env:py");
   assert.ok(env.x < fit.x && env.y < fit.y);
   assert.ok(env.y + env.height > fit.y + fit.height);
+  // Questions are above the components, wrapped, with evidence that's drawn
+  assert.deepEqual(getWrappedLines("a bb ccc dddd", 5, 2), [
+    "a bb",
+    "ccc\u2026",
+  ]);
+  const [asked, open] = layout.questions;
+  assert.deepEqual(asked.lines, [
+    "How fast does the dye fade at",
+    "each temperature we measured?",
+  ]);
+  assert.deepEqual(asked.evidence, ["figures/fit.png"]);
+  assert.deepEqual([asked.answered, asked.nEvidence], [true, 2]);
+  assert.deepEqual([open.answered, open.nEvidence], [false, 0]);
+  assert.ok(asked.y > project.y && asked.y + asked.height < fit.y);
+  assert.ok(open.x > asked.x);
   // Collapsed, a component has no rows, and wires end at the boxes
   const collapsed = getLayout(graph, new Set(["stage:paper", "stage:fit"]));
   const small = collapsed.boxes.find((b) => b.id === "stage:paper")!;
   assert.deepEqual(small.rows, []);
+  // Evidence in a folded component is the component
+  assert.deepEqual(collapsed.questions[0].evidence, ["stage:fit"]);
   assert.equal(small.summary, "shows 2");
   assert.ok(small.height < paper.height);
   assert.deepEqual(

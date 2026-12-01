@@ -13,10 +13,10 @@ that produced them, for fast iteration and full transparency.**
   researchers and groups with projects on [calkit.io](https://calkit.io)
 - **<!-- ckval results/traction.json papers_shipped -->5<!-- /ckval -->**
   reproducible publications shipped
-- **<!-- ckval results/traction.json releases_per_week_last_90_days -->9.0<!-- /ckval -->**
+- **<!-- ckval results/traction.json releases_per_week_last_90_days -->8.9<!-- /ckval -->**
   releases per week
 
-as of <!-- ckval results/traction.json date -->2026-11-30<!-- /ckval -->
+as of <!-- ckval results/traction.json date -->2026-12-01<!-- /ckval -->
 
 ## The problem
 

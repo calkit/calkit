@@ -197,6 +197,14 @@ _MISSING_LUA_RE = re.compile(r"module '([^']+)' not found")
 # pdfTeX's for a font with metrics but no outlines, e.g., T1-encoded
 # Computer Modern without cm-super, falling back to a bitmap
 _MISSING_FONT_RE = re.compile(r"Font (\S+) at \d+ not found")
+# pdfTeX's for one of those fonts under microtype's font expansion, which
+# stops the build before the font is named, with the line wrapped anywhere
+_UNSCALABLE_FONT_RE = re.compile(
+    r"auto\s+expansion\s+is\s+only\s+possible\s+with\s+scalable\s+fonts"
+)
+# The metrics of an EC or TC font, i.e., T1- or TS1-encoded Computer
+# Modern, among the files a build's recorder says it read
+_EC_FONT_TFM_RE = re.compile(r"[/\\]((?:ec|tc)[a-z]{2}\d{4})\.tfm")
 
 
 def get_texmf_cache_dir(wdir: str | None = None) -> str:
@@ -327,20 +335,29 @@ def get_latexmk_programs(latexmk_cmd: list[str], wdir: str = ".") -> list[str]:
     ]
 
 
-def find_missing_tex_files(log: str) -> list[str]:
+def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
     """The files a LaTeX log says it couldn't find, in the order it says.
 
     Style and class files are named as they are; a font whose metrics are
     missing is named as its ``.tfm`` file, and one whose outlines are as
     its ``.pfb`` file, which is what finds the package providing it. One
-    fontspec loads by file name is named as that file.
+    fontspec loads by file name is named as that file. A font that can't be
+    expanded for want of outlines isn't named in the log, so it's taken to
+    be the first EC or TC font in ``fls``, the build's list of files read,
+    or ecrm1000 without one.
     """
+    unscalable = []
+    if _UNSCALABLE_FONT_RE.search(log):
+        unscalable = _EC_FONT_TFM_RE.findall(fls or "")[:1]
+        if fls is None:
+            unscalable = ["ecrm1000"]
     found = (
         _MISSING_FILE_RE.findall(log)
         + [f"{name}.tfm" for name in _MISSING_TFM_RE.findall(log)]
         + [f"{name}.lua" for name in _MISSING_LUA_RE.findall(log)]
         + [f"{name}.pfb" for name in _MISSING_FONT_RE.findall(log)]
         + _MISSING_FONT_FILE_RE.findall(log)
+        + [f"{name}.pfb" for name in unscalable]
     )
     return list(dict.fromkeys(found))
 

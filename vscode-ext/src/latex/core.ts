@@ -264,3 +264,16 @@ export function needsLatexStage(
     )
   );
 }
+
+// LaTeX documents the pipeline builds that aren't listed as a publication
+// or presentation yet, each as its source and PDF
+export function unlistedLatexDocuments(
+  stages: Record<string, unknown>,
+  listedPaths: string[],
+): { source: string; pdf: string }[] {
+  const listed = new Set(listedPaths);
+  return stageDocuments(stages)
+    .filter((d) => d.kind === "latex")
+    .filter((d) => !listed.has(d.pdf) && !listed.has(d.source))
+    .map((d) => ({ source: d.source, pdf: d.pdf }));
+}

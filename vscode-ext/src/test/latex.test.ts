@@ -12,6 +12,7 @@ import {
   needsLatexStage,
   pipelineLatexDiffs,
   reviewPath,
+  unlistedLatexDocuments,
 } from "../latex/core";
 import {
   findInSource,
@@ -441,4 +442,20 @@ test("needsLatexStage offers a stage for documents nothing builds or reads", () 
     needsLatexStage("a.tex", "  \\documentclass[11pt]{article} % x\n", {}),
     true,
   );
+});
+
+test("unlistedLatexDocuments finds built documents not yet listed", () => {
+  const stages = {
+    paper: { kind: "latex", target_path: "paper/main.tex" },
+    notes: { kind: "latex", target_path: "notes.tex", wdir: "docs" },
+    talk: { kind: "latex", target_path: "talk/slides.tex" },
+    plot: { kind: "python-script", script_path: "plot.py" },
+  };
+  // Listed by its PDF as a publication or presentation, it's not repeated
+  assert.deepEqual(
+    unlistedLatexDocuments(stages, ["paper/main.pdf", "talk/slides.pdf"]),
+    [{ source: "docs/notes.tex", pdf: "docs/notes.pdf" }],
+  );
+  assert.equal(unlistedLatexDocuments(stages, []).length, 3);
+  assert.deepEqual(unlistedLatexDocuments({}, []), []);
 });

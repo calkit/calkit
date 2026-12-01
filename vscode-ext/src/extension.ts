@@ -182,6 +182,7 @@ const SIDEBAR_SECTIONS: { id: string; label: string }[] = [
   { id: "notebooks", label: "Notebooks" },
   { id: "figures", label: "Figures" },
   { id: "datasets", label: "Datasets" },
+  { id: "documents", label: "Documents" },
   { id: "publications", label: "Publications" },
   { id: "overleaf", label: "Overleaf" },
   { id: "presentations", label: "Presentations" },

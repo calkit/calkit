@@ -568,6 +568,11 @@
           "group": "1_options"
         },
         {
+          "command": "calkit-vscode.showConnections",
+          "when": "view == calkit-sidebar && calkit-vscode.hasProject",
+          "group": "0_views"
+        },
+        {
           "command": "calkit-vscode.enableAutoSyncOverleaf",
           "when": "view == calkit-sidebar && calkit-vscode.syncsWithOverleaf && !calkit-vscode.autoSyncOverleaf",
           "group": "1_options"
@@ -1135,6 +1140,7 @@
               "notebooks",
               "figures",
               "datasets",
+              "documents",
               "publications",
               "presentations",
               "results"

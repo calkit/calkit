@@ -501,7 +501,11 @@ INSTALLERS["npm"] = _NODE_INSTALLER
 INSTALLERS["npx"] = _NODE_INSTALLER
 # Names an app goes by that aren't a binary it provides, which is what an
 # install is checked for afterward
-NAME_ALIASES = {"nodejs": "node", "vscode": "code"}
+NAME_ALIASES = {
+    "nodejs": "node",
+    "vscode": "code",
+    "buildkite-cli": "bk",
+}
 # Apps whose presence means another is present too, e.g., R ships Rscript,
 # so declaring the first covers an implied requirement on the second
 PROVIDES = {"R": ["Rscript"], "juliaup": ["julia"]}

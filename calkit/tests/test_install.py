@@ -363,7 +363,11 @@ def test_install_cli_command(monkeypatch):
         m_install.assert_called_once_with("pixi")
         m_prompt.assert_not_called()
     # Apps are installed by the binary they provide, e.g., node for nodejs
-    for alias, app in [("nodejs", "node"), ("vscode", "code")]:
+    for alias, app in [
+        ("nodejs", "node"),
+        ("vscode", "code"),
+        ("buildkite-cli", "bk"),
+    ]:
         with (
             mock.patch("calkit.install.sys.platform", "win32"),
             mock.patch(

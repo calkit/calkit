@@ -256,6 +256,45 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
             "path_add": "%ProgramFiles%\\GitHub CLI",
         },
     },
+    # Buildkite's CLI. Homebrew's core formula named ``bk`` is an
+    # unrelated EPUB reader, and its ``buildkite`` formula installs the
+    # command as ``buildkite``, so macOS takes Buildkite's own tap.
+    "bk": {
+        "mac": {
+            "script": "brew install buildkite/buildkite/bk@3",
+            "path_add": _BREW_BINS,
+            "requires": ["brew"],
+        },
+        # Not packaged for conda-forge, so this takes the release binary,
+        # which is static and needs no runtime. The asset name carries the
+        # version, so the tag comes from GitHub's redirect to the latest
+        # release rather than being guessed.
+        "linux": {
+            "script": (
+                'mkdir -p "$HOME/.local/bin" && d="$(mktemp -d)" && '
+                "tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "
+                "https://github.com/buildkite/cli/releases/latest "
+                "| sed 's#.*/tag/##') && "
+                'case "$(uname -m)" in '
+                "x86_64) arch=amd64 ;; "
+                "aarch64|arm64) arch=arm64 ;; "
+                '*) echo "No bk release for $(uname -m)" >&2; exit 1 ;; '
+                "esac && "
+                'curl -fsSL -o "$d/bk.tar.gz" '
+                '"https://github.com/buildkite/cli/releases/download/$tag'
+                '/bk_${tag#v}_linux_$arch.tar.gz" && '
+                'tar -xzf "$d/bk.tar.gz" -C "$d" --strip-components=1 && '
+                'install -m 0755 "$d/bk" "$HOME/.local/bin/bk" && '
+                'rm -rf "$d"'
+            ),
+            "path_add": "~/.local/bin",
+        },
+        "windows": {
+            "script": _WINGET + "Buildkite.CLI",
+            # Where winget links a portable package's command alias
+            "path_add": "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links",
+        },
+    },
     # Comes with the developer tools on macOS and Linux
     "make": {
         "windows": {
@@ -462,7 +501,11 @@ INSTALLERS["npm"] = _NODE_INSTALLER
 INSTALLERS["npx"] = _NODE_INSTALLER
 # Names an app goes by that aren't a binary it provides, which is what an
 # install is checked for afterward
-NAME_ALIASES = {"nodejs": "node", "vscode": "code"}
+NAME_ALIASES = {
+    "nodejs": "node",
+    "vscode": "code",
+    "buildkite-cli": "bk",
+}
 # Apps whose presence means another is present too, e.g., R ships Rscript,
 # so declaring the first covers an implied requirement on the second
 PROVIDES = {"R": ["Rscript"], "juliaup": ["julia"]}

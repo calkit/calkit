@@ -268,7 +268,7 @@ export function buildConnectionsHtml(nonce: string): string {
   // images a registry holds
   function keep(frame, on) {
     canvas.querySelectorAll(".row").forEach(function (row) {
-      if (frame.storage && row.dataset.storage === frame.storage) { row.classList.toggle("lit", on); }
+      if ((frame.storages || []).indexOf(row.dataset.storage) >= 0) { row.classList.toggle("lit", on); }
     });
     canvas.querySelectorAll(".frame.environment").forEach(function (env) {
       if ((frame.environments || []).indexOf(env.dataset.id.split("@")[0]) >= 0) { env.classList.toggle("lit", on); }

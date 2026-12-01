@@ -41,7 +41,10 @@ export type ConnectionSystem = {
   // Ids of the environments whose images a registry holds
   environments?: string[];
   holds?: string;
-  storage?: string;
+  // Which kinds of storage it is, i.e., "git" and "dvc"
+  storages?: string[];
+  // The id of the storage that passes things on to it, e.g., the hub
+  via?: string;
   // What sends things there, starting with what saves everything
   commands?: string[];
   n_files_to_push?: number;
@@ -128,7 +131,7 @@ export type Frame = {
   url?: string;
   remote?: boolean;
   holds?: string;
-  storage?: string;
+  storages?: string[];
   environments?: string[];
   commands?: string[];
   // What a system with copies has waiting to be pushed to it
@@ -162,6 +165,7 @@ const FRAME_PADDING = 14;
 export const ENVIRONMENT_TITLE_HEIGHT = 20;
 const ENVIRONMENT_PADDING = 8;
 export const STORAGE_HEIGHT = 46;
+const VIA_GAP = 60;
 // The source of a wire to storage, since all of the project goes there
 export const PROJECT_ID = "project";
 
@@ -425,6 +429,7 @@ export function getLayout(
   const outsideX = project.x + project.width + COLUMN_GAP;
   const outsideWidth = BOX_WIDTH + 2 * FRAME_PADDING;
   let outsideY = MARGIN;
+  let farRight = outsideX + outsideWidth;
   for (const system of nColumns > 0 ? graph.systems ?? [] : []) {
     const frame: Frame = {
       id: system.id,
@@ -433,7 +438,7 @@ export function getLayout(
       label: system.label,
       url: system.url,
       holds: system.holds,
-      storage: system.storage,
+      storages: system.storages,
       environments: system.environments,
       commands: system.commands,
       files: system.files_to_push,
@@ -442,6 +447,30 @@ export function getLayout(
       width: outsideWidth,
       height: STORAGE_HEIGHT,
     };
+    const via = frames.find((f) => f.id === system.via);
+    if (frame.role === "storage" && via) {
+      // Storage reached through other storage goes right of it, in a
+      // stack starting beside it
+      const stacked = frames.filter((f) => f.x > via.x && f.y >= via.y);
+      frame.x = via.x + via.width + VIA_GAP;
+      frame.y = via.y + stacked.length * (STORAGE_HEIGHT + BOX_GAP);
+      farRight = Math.max(farRight, frame.x + frame.width);
+      project.height = Math.max(
+        project.height,
+        frame.y + frame.height - MARGIN,
+      );
+      outside.push({
+        source: via.id,
+        target: frame.id,
+        store: true,
+        x1: via.x + via.width,
+        y1: via.y + via.height / 2,
+        x2: frame.x,
+        y2: frame.y + frame.height / 2,
+      });
+      frames.push(frame);
+      continue;
+    }
     if (frame.role === "storage") {
       outside.push({
         source: PROJECT_ID,
@@ -491,8 +520,11 @@ export function getLayout(
     outsideY += frame.height + BOX_GAP;
   }
   const hasOutside = outsideY > MARGIN;
-  project.height =
-    Math.max(bottom + FRAME_PADDING, outsideY - BOX_GAP) - MARGIN;
+  project.height = Math.max(
+    project.height,
+    bottom + FRAME_PADDING - MARGIN,
+    outsideY - BOX_GAP - MARGIN,
+  );
   if (nColumns > 0) {
     frames.unshift(project);
   }
@@ -527,7 +559,7 @@ export function getLayout(
         ? 0
         : project.x +
           project.width +
-          (hasOutside ? COLUMN_GAP + outsideWidth : 0) +
+          (hasOutside ? farRight - project.x - project.width : 0) +
           MARGIN,
     height: nColumns === 0 ? 0 : project.y + project.height + MARGIN,
     nMissing: getMissingNodes(graph).length,

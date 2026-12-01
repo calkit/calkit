@@ -65,6 +65,7 @@ def get_graph(
     git_url: str | None = None,
     dvc_remotes: dict[str, str] | None = None,
     overleaf_statuses: dict[str, dict] | None = None,
+    hub_url: str | None = None,
 ) -> dict[str, list[dict]]:
     """A project's components, their parts, and the connections between
     them, as ``nodes`` and ``edges``, with the ``environments`` components
@@ -74,9 +75,10 @@ def get_graph(
     in sync, e.g., an Overleaf project holding a document and what it
     shows, with how many files are waiting to be pushed there. One with
     the ``storage`` role is where the project's files or environments go
-    when saved, e.g., its Git repo, DVC remotes, given by name with their
-    URLs, and Docker registries. Each lists the ``commands`` that send
-    things there, starting with the one that does all of them.
+    when saved: the hub at ``hub_url``, the Git repo and any DVC remotes,
+    given by name with their URLs, that aren't the hub's, each reached
+    ``via`` the hub, and Docker registries. Each lists the ``commands``
+    that send things there, starting with the one that does all of them.
 
     Each node has a ``role``:
 
@@ -409,45 +411,72 @@ def get_graph(
                     in ("n_files_to_push", "files_to_push", "never_synced")
                 }
             )
-    # Where the project's files go when saved
-    if git_url is not None:
-        owner_and_name = calkit.get_owner_and_name_from_git_url(git_url)
-        on_github = "github.com" in git_url and owner_and_name is not None
+    # Where the project's files go when saved, drawn as all going to the
+    # hub, which passes them on to the Git host and any other storage, since
+    # that's how to think of it, though Git pushes go straight to the host
+    remotes = dvc_remotes or {}
+    if git_url is not None or remotes:
+        owner_and_name = (
+            calkit.get_owner_and_name_from_git_url(git_url)
+            if git_url is not None
+            else None
+        )
+        project_name = "/".join(owner_and_name or [])
         systems.append(
             {
-                "id": "git",
-                "kind": "github" if on_github else "git",
+                "id": "hub",
+                "kind": "calkit-hub",
                 "role": "storage",
-                "label": "/".join(owner_and_name or []) or git_url,
-                "url": "https://github.com/" + "/".join(owner_and_name or [])
-                if on_github
+                "label": project_name or None,
+                "url": f"{hub_url.rstrip('/')}/{project_name}"
+                if hub_url and project_name
                 else None,
-                "holds": "Code, text, small files",
-                "storage": "git",
-                "commands": [
-                    SAVE_COMMAND,
-                    "calkit push --no-dvc --no-docker",
-                    "git push",
-                ],
+                "holds": "Everything saved",
+                "storages": ["git", "dvc"],
+                "commands": [SAVE_COMMAND, "calkit push"],
             }
         )
-    for name, url in (dvc_remotes or {}).items():
-        on_hub = url.startswith("ck://") or "/dvc" in url and "calkit" in url
-        systems.append(
-            {
-                "id": f"dvc:{name}",
-                "kind": "calkit-hub" if on_hub else "dvc",
-                "role": "storage",
-                "label": url.removeprefix("ck://") if on_hub else url,
-                "holds": "Data, large files",
-                "storage": "dvc",
-                "commands": [
-                    SAVE_COMMAND,
-                    "calkit push --no-git --no-docker",
-                    "calkit dvc push",
-                ],
-            }
-        )
+        if git_url is not None:
+            on_github = "github.com" in git_url and owner_and_name is not None
+            systems.append(
+                {
+                    "id": "git",
+                    "kind": "github" if on_github else "git",
+                    "role": "storage",
+                    "via": "hub",
+                    "label": project_name or git_url,
+                    "url": f"https://github.com/{project_name}"
+                    if on_github
+                    else None,
+                    "holds": "Code, text, small files",
+                    "storages": ["git"],
+                    "commands": [
+                        SAVE_COMMAND,
+                        "calkit push --no-dvc --no-docker",
+                        "git push",
+                    ],
+                }
+            )
+        for name, url in remotes.items():
+            # The hub's own storage is part of the hub
+            if url.startswith("ck://") or "/dvc" in url and "calkit" in url:
+                continue
+            systems.append(
+                {
+                    "id": f"dvc:{name}",
+                    "kind": "dvc",
+                    "role": "storage",
+                    "via": "hub",
+                    "label": url,
+                    "holds": "Data, large files",
+                    "storages": ["dvc"],
+                    "commands": [
+                        SAVE_COMMAND,
+                        "calkit push --no-git --no-docker",
+                        "calkit dvc push",
+                    ],
+                }
+            )
     # Each environment with the components that run in it, and the Docker
     # registries their images are pulled from, or pushed to if built here
     registries: dict[str, dict] = {}
@@ -511,6 +540,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     import calkit
     import calkit.dvc
     import calkit.git
+    import calkit.hub
     import calkit.latex
     import calkit.provenance
     import calkit.reproducibility
@@ -578,7 +608,12 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
         }
     except Exception:
         overleaf_statuses = {}
+    try:
+        hub_url = ck_info.get("hub") or calkit.hub.get_hub_url()
+    except Exception:
+        hub_url = None
     return get_graph(
+        hub_url=hub_url,
         git_url=git_url,
         dvc_remotes=calkit.dvc.get_remotes(wdir),
         overleaf_statuses=overleaf_statuses,

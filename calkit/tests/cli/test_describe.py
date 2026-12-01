@@ -332,7 +332,11 @@ def test_describe_connections(tmp_dir):
         "source": "paper/plot.png",
         "target": "stage:paper:paper/plot.png",
     } in (graph["edges"])
-    assert [s["id"] for s in graph["systems"]] == ["overleaf:paper", "git"]
+    assert [s["id"] for s in graph["systems"]] == [
+        "overleaf:paper",
+        "hub",
+        "git",
+    ]
     assert [e["id"] for e in graph["environments"]] == ["env:py"]
     # Without, the same is listed for reading
     result = CliRunner().invoke(app, ["describe", "connections"])

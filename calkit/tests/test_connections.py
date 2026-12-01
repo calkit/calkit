@@ -85,7 +85,11 @@ def test_get_graph():
         },
         gap_paths={"paper/setup.png", "data/log.csv"},
         git_url="git@github.com:someone/project.git",
-        dvc_remotes={"calkit": "ck://someone/project"},
+        dvc_remotes={
+            "calkit": "ck://someone/project",
+            "bucket": "s3://bucket/project",
+        },
+        hub_url="https://calkit.io",
         overleaf_statuses={
             "paper": {
                 "path": "paper",
@@ -146,16 +150,22 @@ def test_get_graph():
         "n_files_to_push": 1,
         "files_to_push": ["paper/main.tex"],
     }
-    # Where the project's files and environments go, and what sends them
+    # Where the project's files and environments go, and what sends them:
+    # everything to the hub, which passes it on to GitHub and storage that
+    # isn't its own
     assert [
-        (s["id"], s["kind"], s["label"]) for s in graph["systems"][1:]
+        (s["id"], s["kind"], s["label"], s.get("via"))
+        for s in graph["systems"][1:]
     ] == [
-        ("git", "github", "someone/project"),
-        ("dvc:calkit", "calkit-hub", "someone/project"),
-        ("docker:ghcr.io", "docker-registry", "ghcr.io"),
+        ("hub", "calkit-hub", "someone/project", None),
+        ("git", "github", "someone/project", "hub"),
+        ("dvc:bucket", "dvc", "s3://bucket/project", "hub"),
+        ("docker:ghcr.io", "docker-registry", "ghcr.io", None),
     ]
+    assert systems["hub"]["url"] == "https://calkit.io/someone/project"
+    assert systems["hub"]["storages"] == ["git", "dvc"]
     assert systems["git"]["url"] == "https://github.com/someone/project"
-    assert systems["dvc:calkit"]["commands"][-1] == "calkit dvc push"
+    assert systems["dvc:bucket"]["commands"][-1] == "calkit dvc push"
     assert systems["docker:ghcr.io"]["environments"] == ["env:py"]
     assert (
         "calkit push --no-git --no-dvc"

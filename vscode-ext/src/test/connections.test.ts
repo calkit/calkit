@@ -77,12 +77,14 @@ const graph: ConnectionGraph = {
       n_files_to_push: 2,
     },
     {
-      id: "dvc:calkit",
+      id: "hub",
       kind: "calkit-hub",
       role: "storage",
-      storage: "dvc",
-      commands: ["calkit dvc push"],
+      storages: ["git", "dvc"],
+      commands: ["calkit push"],
     },
+    { id: "git", kind: "github", role: "storage", via: "hub" },
+    { id: "dvc:s3", kind: "dvc", role: "storage", via: "hub" },
   ],
   environments: [
     {
@@ -154,12 +156,26 @@ test("getLayout puts components in columns, with rows and wires", () => {
     assert.ok(box(id).y + box(id).height < project.y + project.height);
   }
   const storage = layout.frames.find((f) => f.role === "storage")!;
-  assert.deepEqual(storage.commands, ["calkit dvc push"]);
+  assert.deepEqual(storage.commands, ["calkit push"]);
   assert.ok(storage.y > frame.y + frame.height);
   assert.ok(storage.y + storage.height <= project.y + project.height);
-  const store = layout.wires.find((w) => w.store)!;
-  assert.deepEqual([store.source, store.target], ["project", "dvc:calkit"]);
-  assert.equal(store.x1, project.x + project.width);
+  const stores = layout.wires.filter((w) => w.store);
+  assert.deepEqual(
+    stores.map((w) => [w.source, w.target]),
+    [
+      ["project", "hub"],
+      ["hub", "git"],
+      ["hub", "dvc:s3"],
+    ],
+  );
+  assert.equal(stores[0].x1, project.x + project.width);
+  // What the hub passes things on to is right of it, one under another
+  const frameAt = (id: string) => layout.frames.find((f) => f.id === id)!;
+  assert.ok(frameAt("git").x > storage.x + storage.width);
+  assert.equal(frameAt("git").y, storage.y);
+  assert.ok(frameAt("dvc:s3").y > frameAt("git").y + frameAt("git").height);
+  assert.ok(layout.width > frameAt("git").x + frameAt("git").width);
+  assert.ok(layout.height > frameAt("dvc:s3").y + frameAt("dvc:s3").height);
   // What's kept there is marked on the row it's made in
   assert.equal(box("stage:fit").rows[0].storage, "dvc");
   // An environment is a frame around the components that run in it

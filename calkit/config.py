@@ -585,6 +585,13 @@ def get_secret(key: str) -> str | None:
     return password
 
 
+def forget_secret(key: str) -> None:
+    """Read a secret from the keyring again the next time it's asked for,
+    e.g., while waiting for another process to store it.
+    """
+    _secret_cache.pop((get_app_name(), _keyring_username(key)), None)
+
+
 def delete_secret(key: str) -> None:
     """Delete a secret using keyring."""
     service_name = get_app_name()

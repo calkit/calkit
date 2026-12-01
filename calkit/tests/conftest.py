@@ -4,10 +4,44 @@ import functools
 import os
 import shutil
 import subprocess
+import zlib
 
 import pytest
 
 TOOLS = ["docker", "juliaup", "chrome"]
+
+
+def get_shard(name: str, n_shards: int) -> int:
+    """Which of ``n_shards`` parts of the suite something runs in, from 1,
+    the same on every machine and run.
+    """
+    return zlib.crc32(name.encode()) % n_shards + 1
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    # One part of the suite, as "i/n", e.g., "1/2", so parts can run on
+    # separate machines at once; from the environment, since an option
+    # defined here isn't known when no path is given
+    shard = os.environ.get("CALKIT_TEST_SHARD")
+    if not shard:
+        return
+    index, n_shards = (int(part) for part in shard.split("/"))
+    selected, deselected = [], []
+    for item in items:
+        # Tests that share something built once per run, e.g., a TeX Live
+        # store, stay together, so only one part builds it
+        group = next(
+            (m.args[0] for m in item.iter_markers("xdist_group") if m.args),
+            None,
+        )
+        if get_shard(group or item.nodeid, n_shards) == index:
+            selected.append(item)
+        else:
+            deselected.append(item)
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = selected
 
 
 def pytest_configure(config: pytest.Config) -> None:

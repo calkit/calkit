@@ -276,6 +276,37 @@ def test_get_graph():
     typed = nodes["stage:paper:paper/main.tex:3:9"]
     assert typed["kind"] == "typed-number"
     assert "missing" not in typed
+    # A document at the top of the project is in the Overleaf project its
+    # folder syncs with, an output that isn't stored is kept nowhere, and
+    # only storage that isn't the hub's is its own
+    graph = get_graph(
+        ck_info={
+            "pipeline": {
+                "stages": {
+                    "main": {
+                        "kind": "latex",
+                        "target_path": "main.tex",
+                        "outputs": [{"path": "main.log", "storage": None}],
+                    }
+                }
+            },
+            "overleaf_sync": {".": {"url": "https://overleaf.com/project/2"}},
+        },
+        stage_paths={"main": (["main.tex"], ["main.pdf", "main.log"])},
+        shown={"main": []},
+        gap_paths=set(),
+        dvc_remotes={
+            "calkit": "ck://someone/project",
+            "calkit-s3": "s3://calkit-lab/dvc-store",
+        },
+    )
+    assert [s["id"] for s in graph["systems"]] == [
+        "overleaf:.",
+        "hub",
+        "dvc:calkit-s3",
+    ]
+    assert graph["systems"][0]["components"] == ["stage:main"]
+    assert not any("storage" in node for node in graph["nodes"])
     # A project with no pipeline has nothing to show
     assert get_graph({}, {}, {}, set()) == {
         "nodes": [],

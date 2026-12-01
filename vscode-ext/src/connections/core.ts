@@ -376,6 +376,25 @@ export function getResultScript(
   ].join("\n");
 }
 
+// A LaTeX document to start writing in, with no template, which can show
+// things from the project
+export function getBlankLatexDocument(title: string): string {
+  return [
+    "\\documentclass{article}",
+    "\\usepackage{graphicx}",
+    "\\usepackage{calkit}",
+    "",
+    `\\title{${title.replace(/[\\{}%&#$_^~]/g, (c) => `\\${c}`)}}`,
+    "",
+    "\\begin{document}",
+    "",
+    "\\maketitle",
+    "",
+    "\\end{document}",
+    "",
+  ].join("\n");
+}
+
 // The LaTeX that shows something from the project in a document, by its
 // path in the project, with calkit.sty's commands, or nothing for a kind
 // they can't show. A value needs the name it has in its file.
@@ -426,7 +445,9 @@ export function insertIntoDocument(
   snippet: string,
   afterLine?: number,
 ): { text: string; startLine: number; endLine: number } {
-  const lines = text.split("\n");
+  // Kept as the file has them
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
   const end = lines.findIndex((line) => /^\s*\\end\{document\}/.test(line));
   const begin = lines.findIndex((line) => /^\s*\\begin\{document\}/.test(line));
   // Only in the body, which a cursor in the preamble isn't
@@ -444,7 +465,9 @@ export function insertIntoDocument(
   const loads = lines.some((line) =>
     /^[^%]*\\usepackage(\[[^\]]*\])?\{[^}]*\bcalkit\b[^}]*\}/.test(line),
   );
-  if (!loads) {
+  // A file with no class is one a document inputs, which loads it
+  const hasClass = lines.some((line) => /^\s*\\documentclass\b/.test(line));
+  if (!loads && hasClass) {
     // After the last package loaded, or else the class
     let last = -1;
     lines.forEach((line, i) => {
@@ -459,7 +482,7 @@ export function insertIntoDocument(
     startLine += 1;
   }
   return {
-    text: lines.join("\n"),
+    text: lines.join(eol),
     startLine,
     endLine: startLine + added.length - 1,
   };

@@ -110,6 +110,7 @@ def get_graph(
     """
     import calkit
     from calkit.detect import DATASET_EXTENSIONS
+    from calkit.dvc import detect_calkit_remote_type
     from calkit.latex import _GRAPHICS_EXTS
     from calkit.pipeline import get_map_paths_source
     from calkit.provenance import (
@@ -120,6 +121,9 @@ def get_graph(
     )
 
     def under(path: str, parent: str) -> bool:
+        # The project's own folder holds everything
+        if parent in ("", "."):
+            return True
         return path == parent or path.startswith(parent.rstrip("/") + "/")
 
     def get_path_kind(path: str) -> str:
@@ -142,15 +146,15 @@ def get_graph(
                     return name, out
         return None
 
-    def add_node(id: str, **fields: Any) -> str:
-        if id not in nodes:
-            nodes[id] = {"id": id} | {
+    def add_node(node_id: str, **fields: Any) -> str:
+        if node_id not in nodes:
+            nodes[node_id] = {"id": node_id} | {
                 k: v for k, v in fields.items() if v is not None
             }
         # Being cited says more about what something is than its name
-        elif nodes[id].get("kind") == "file" and fields.get("kind"):
-            nodes[id]["kind"] = fields["kind"]
-        return id
+        elif nodes[node_id].get("kind") == "file" and fields.get("kind"):
+            nodes[node_id]["kind"] = fields["kind"]
+        return node_id
 
     def add_edge(source: str, target: str) -> None:
         edges[(source, target)] = {"source": source, "target": target}
@@ -249,7 +253,12 @@ def get_graph(
         for out in (
             (stage.get("outputs") or []) if isinstance(stage, dict) else []
         ):
-            if isinstance(out, dict) and "path" in out and "storage" in out:
+            # One with no storage isn't kept anywhere
+            if (
+                isinstance(out, dict)
+                and "path" in out
+                and out.get("storage") in ("git", "dvc", "dvc-zip")
+            ):
                 path = posixpath.normpath(
                     posixpath.join(stage.get("wdir") or "", out["path"])
                 )
@@ -306,23 +315,23 @@ def get_graph(
             else None,
         )
     # What each component makes
-    for name, id in component_ids.items():
+    for name, node_id in component_ids.items():
         for out in io.get(name, ([], []))[1]:
             if not out.startswith(".calkit/"):
                 resolve(out)
     # What each uses
-    for name, id in component_ids.items():
+    for name, node_id in component_ids.items():
         deps = [
             dep
             for dep in io.get(name, ([], []))[0]
             if not dep.startswith(".calkit/")
             and dep != "calkit.yaml"
-            and dep != nodes[id].get("path")
+            and dep != nodes[node_id].get("path")
         ]
         if name not in shown:
             for dep in deps:
                 if (src := resolve(dep)) is not None:
-                    add_edge(src, id)
+                    add_edge(src, node_id)
             continue
         # A document's parts, then anything else it's built from
         parts = list(shown[name])
@@ -343,13 +352,13 @@ def get_graph(
                 # Written by the authors, e.g., a section's source
                 continue
             part_id = add_node(
-                f"{id}:{path}" + (f"#{key}" if key else ""),
+                f"{node_id}:{path}" + (f"#{key}" if key else ""),
                 role="input",
                 kind=part.get("kind") or get_path_kind(path),
                 label=key or posixpath.basename(path),
                 path=path,
                 key=key,
-                parent=id,
+                parent=node_id,
                 missing=src is None or None,
             )
             if src is not None:
@@ -361,11 +370,12 @@ def get_graph(
             folder = posixpath.dirname(finding["file"])
             parent = next(
                 (
-                    id
-                    for name, id in component_ids.items()
+                    node_id
+                    for name, node_id in component_ids.items()
                     if name in shown
                     and under(
-                        folder, posixpath.dirname(nodes[id].get("path") or "")
+                        folder,
+                        posixpath.dirname(nodes[node_id].get("path") or ""),
                     )
                 ),
                 None,
@@ -418,17 +428,20 @@ def get_graph(
                 ),
             }
         )
+    cited = {
+        node_id for question in questions for node_id in question["evidence"]
+    }
     for folder in replaced_folders:
-        if not any(folder in edge for edge in edges):
+        if folder not in cited and not any(folder in edge for edge in edges):
             nodes.pop(folder, None)
     # Each Overleaf project holds the documents in the folder it syncs with
     systems = []
     for folder, sync in overleaf_sync.items():
         copied = [
-            id
-            for id in component_ids.values()
-            if nodes[id].get("path")
-            and under(nodes[id]["path"], posixpath.normpath(folder))
+            node_id
+            for node_id in component_ids.values()
+            if nodes[node_id].get("path")
+            and under(nodes[node_id]["path"], posixpath.normpath(folder))
         ]
         if copied:
             systems.append(
@@ -508,7 +521,7 @@ def get_graph(
             )
         for name, url in remotes.items():
             # The hub's own storage is part of the hub
-            if url.startswith("ck://") or "/dvc" in url and "calkit" in url:
+            if detect_calkit_remote_type(name, url) is not None:
                 continue
             systems.append(
                 {
@@ -533,7 +546,7 @@ def get_graph(
     for name, env in environments.items():
         if not isinstance(env, dict):
             continue
-        id = f"env:{name}"
+        node_id = f"env:{name}"
         kind = str(env.get("kind") or "")
         used = [
             node["id"]
@@ -543,7 +556,7 @@ def get_graph(
         if used:
             used_environments.append(
                 {
-                    "id": id,
+                    "id": node_id,
                     "name": name,
                     "kind": kind,
                     "remote": kind in REMOTE_ENVIRONMENT_KINDS,
@@ -567,7 +580,7 @@ def get_graph(
                 "commands": [],
             },
         )
-        registry["environments"].append(id)
+        registry["environments"].append(node_id)
         # An image is only pushed if the project builds it
         if env.get("path") is not None and not registry["commands"]:
             registry["commands"] = [

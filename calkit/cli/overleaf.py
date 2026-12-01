@@ -142,13 +142,20 @@ def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
 
     import calkit.browser_link
 
-    def get_stored() -> str | None:
+    def get_stored(given: bool = False) -> str | None:
         # As it is now, since the browser extension stores it from another
         # process while this one waits
         calkit.config.forget_secret("overleaf_session")
-        # Compared as the client sends it, without a cookie name
-        stored = calkit.config.read().overleaf_session
-        if stored and calkit.overleaf.WebClient(stored).session != stale:
+        try:
+            stored = calkit.config.read().overleaf_session
+        except Exception:
+            # Being written right now
+            return None
+        # Compared as the client sends it, without a cookie name. One the
+        # browser just gave is current, even if it's the same as before.
+        if stored and (
+            given or calkit.overleaf.WebClient(stored).session != stale
+        ):
             return str(stored)
         return None
 
@@ -180,21 +187,31 @@ def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
             "Overleaf there",
             prefix="",
         )
-    calkit.browser_link.request_overleaf_session()
-    typer.echo(
-        "Opening Overleaf in your browser; sign in there, and the Calkit "
-        "browser extension will connect it (Ctrl+C to enter session by hand)"
+    # With no extension to give it, there's nothing to wait for
+    n_seconds_left = (
+        0
+        if found == []
+        else calkit.browser_link.OVERLEAF_SESSION_REQUEST_SECONDS
     )
-    webbrowser.open(f"{calkit.overleaf.OVERLEAF_URL}/project")
-    waited = 0
+    if n_seconds_left:
+        calkit.browser_link.request_overleaf_session()
+        typer.echo(
+            "Opening Overleaf in your browser; sign in there, and the "
+            "Calkit browser extension will connect it (Ctrl+C to enter "
+            "session by hand)"
+        )
+        webbrowser.open(f"{calkit.overleaf.OVERLEAF_URL}/project")
     try:
-        while waited < calkit.browser_link.OVERLEAF_SESSION_REQUEST_SECONDS:
+        while n_seconds_left > 0:
             time.sleep(2)
-            waited += 2
-            session = get_stored()
+            n_seconds_left -= 2
+            # The extension's answer takes the request away
+            session = get_stored(
+                given=not calkit.browser_link.overleaf_session_requested()
+            )
             # The extension may save it to the hub instead, e.g., when
             # connected there from an Overleaf project
-            if not session and waited % 10 == 0:
+            if not session and n_seconds_left % 10 == 0:
                 session = _get_overleaf_session_from_hub(stale=stale)
             if session:
                 typer.echo("Connected to Overleaf")
@@ -749,10 +766,18 @@ def link_publication(
             or os.path.basename(os.path.abspath(folder))
             or "Untitled"
         )
+        client = calkit.overleaf.WebClient(session)
         try:
-            project_id = calkit.overleaf.WebClient(session).create_project(
-                project_name
-            )
+            try:
+                project_id = client.create_project(project_name)
+            except calkit.overleaf.AuthError:
+                # The stored session has expired, so get the browser's
+                session = _get_overleaf_browser_session(stale=client.session)
+                if not session:
+                    raise
+                project_id = calkit.overleaf.WebClient(session).create_project(
+                    project_name
+                )
         except (calkit.overleaf.AuthError, RuntimeError) as e:
             raise_error(str(e))
         project_url = f"{calkit.overleaf.OVERLEAF_URL}/project/{project_id}"

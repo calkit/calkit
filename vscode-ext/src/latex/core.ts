@@ -267,7 +267,7 @@ export function needsLatexStage(
 
 // LaTeX documents the pipeline builds that aren't listed as a publication
 // or presentation yet, each as its source and PDF
-export function unlistedLatexDocuments(
+export function getUnlistedLatexDocuments(
   stages: Record<string, unknown>,
   listedPaths: string[],
 ): { source: string; pdf: string }[] {

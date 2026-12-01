@@ -718,7 +718,11 @@ export function registerOverleaf(
           { title: "Add Overleaf project", placeHolder: "Select document" },
         );
         if (document) {
-          await linkDocument(root, document.rel, picked.id as "new");
+          await linkDocument(
+            root,
+            document.rel,
+            picked.id === "new" ? "new" : "existing",
+          );
         }
       }),
     ),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BOX_WIDTH,
+  getBlankLatexDocument,
   getCkSnippet,
   getDataPaths,
   getFigureScript,
@@ -410,6 +411,24 @@ test("insertIntoDocument shows a figure, table, or value in a document", () => {
   assert.equal(again.text.match(/usepackage\{calkit\}/g)!.length, 1);
   // A cursor in the preamble doesn't put it there
   assert.equal(insertIntoDocument(text, figure, 0).startLine, 7);
+  // Line endings are kept, and a file a document inputs gets no package
+  const windows = insertIntoDocument(text.replace(/\n/g, "\r\n"), figure);
+  assert.ok(!/[^\r]\n/.test(windows.text));
+  assert.equal(windows.startLine, atEnd.startLine);
+  assert.equal(
+    insertIntoDocument("Some text.\n", "\\ckvalue{a.json}{b}").text,
+    "Some text.\n\n\\ckvalue{a.json}{b}",
+  );
+  // A blank document loads what it needs to show things, with its title
+  const blank = getBlankLatexDocument("Rates & 50% more");
+  assert.ok(blank.includes("\\usepackage{calkit}"));
+  assert.ok(blank.includes("\\title{Rates \\& 50\\% more}"));
+  assert.equal(
+    insertIntoDocument(blank, "\\ckvalue{a.json}{b}").text.match(
+      /usepackage\{calkit\}/g,
+    )!.length,
+    1,
+  );
   // What a connection can be drawn into is a LaTeX document
   const boxes = getLayout({
     nodes: [

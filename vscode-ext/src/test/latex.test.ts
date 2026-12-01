@@ -12,7 +12,7 @@ import {
   needsLatexStage,
   pipelineLatexDiffs,
   reviewPath,
-  unlistedLatexDocuments,
+  getUnlistedLatexDocuments,
 } from "../latex/core";
 import {
   findInSource,
@@ -444,7 +444,7 @@ test("needsLatexStage offers a stage for documents nothing builds or reads", () 
   );
 });
 
-test("unlistedLatexDocuments finds built documents not yet listed", () => {
+test("getUnlistedLatexDocuments finds built documents not yet listed", () => {
   const stages = {
     paper: { kind: "latex", target_path: "paper/main.tex" },
     notes: { kind: "latex", target_path: "notes.tex", wdir: "docs" },
@@ -453,9 +453,9 @@ test("unlistedLatexDocuments finds built documents not yet listed", () => {
   };
   // Listed by its PDF as a publication or presentation, it's not repeated
   assert.deepEqual(
-    unlistedLatexDocuments(stages, ["paper/main.pdf", "talk/slides.pdf"]),
+    getUnlistedLatexDocuments(stages, ["paper/main.pdf", "talk/slides.pdf"]),
     [{ source: "docs/notes.tex", pdf: "docs/notes.pdf" }],
   );
-  assert.equal(unlistedLatexDocuments(stages, []).length, 3);
-  assert.deepEqual(unlistedLatexDocuments({}, []), []);
+  assert.equal(getUnlistedLatexDocuments(stages, []).length, 3);
+  assert.deepEqual(getUnlistedLatexDocuments({}, []), []);
 });

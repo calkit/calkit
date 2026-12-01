@@ -106,6 +106,7 @@ import {
 } from "./figures/view";
 import {
   getDataPaths,
+  getBlankLatexDocument,
   getCkSnippet,
   getFigureScript,
   getResultScript,
@@ -1583,6 +1584,11 @@ export function activate(context: vscode.ExtensionContext): void {
                 description: "New script that plots data",
               },
               {
+                id: "document",
+                label: "$(file-text) Document",
+                description: "New LaTeX document, optionally from template",
+              },
+              {
                 id: "result",
                 label: "$(symbol-number) Result",
                 description: "New script that calculates values",
@@ -1615,6 +1621,203 @@ export function activate(context: vscode.ExtensionContext): void {
           } else if (kind?.id === "overleaf") {
             await vscode.commands.executeCommand("calkit-vscode.addOverleaf");
           }
+          if (kind?.id === "document") {
+            // A document is a LaTeX file in a folder of its own, built by
+            // a stage in an environment, and listed as a publication if
+            // it's said what kind it is
+            const flowTitle = "New document";
+            const run = (args: string[]) =>
+              execFileAsync("calkit", args, {
+                cwd: workspaceRoot,
+                timeout: 120_000,
+              });
+            const title = await vscode.window.showInputBox({
+              title: flowTitle,
+              prompt: "Title",
+              ignoreFocusOut: true,
+            });
+            if (!title?.trim()) {
+              return;
+            }
+            const folder = await vscode.window.showInputBox({
+              title: flowTitle,
+              prompt: "Folder in project to put it in",
+              value: fs.existsSync(path.join(workspaceRoot, "paper"))
+                ? getSlug(title)
+                : "paper",
+              ignoreFocusOut: true,
+              validateInput: (value) =>
+                /^[\w.-]+(\/[\w.-]+)*$/.test(value.trim()) &&
+                !value.split("/").includes("..")
+                  ? fs.existsSync(path.join(workspaceRoot, value.trim()))
+                    ? "Folder already exists"
+                    : undefined
+                  : "Name a folder in the project",
+            });
+            if (!folder) {
+              return;
+            }
+            const NOT_PUBLICATION = "Not a publication yet";
+            const pubKind = await vscode.window.showQuickPick(
+              [
+                NOT_PUBLICATION,
+                "journal-article",
+                "conference-paper",
+                "report",
+                "thesis",
+                "phd-thesis",
+                "proposal",
+                "book",
+                "blog",
+              ],
+              {
+                title: flowTitle,
+                placeHolder: "Select kind to list it as publication",
+                ignoreFocusOut: true,
+              },
+            );
+            if (!pubKind) {
+              return;
+            }
+            // Templates come with listing it, since that's what makes one
+            const BLANK = "Blank";
+            let template = BLANK;
+            if (pubKind !== NOT_PUBLICATION) {
+              let templates: { name: string; title: string }[] = [];
+              try {
+                const { stdout } = await run(["list", "templates", "--json"]);
+                templates = JSON.parse(stdout).latex ?? [];
+              } catch {
+                // Only a blank one, then
+              }
+              const picked = await vscode.window.showQuickPick(
+                [
+                  { label: BLANK, name: BLANK },
+                  ...templates.map((t) => ({
+                    label: t.title,
+                    description: t.name,
+                    name: t.name,
+                  })),
+                ],
+                {
+                  title: flowTitle,
+                  placeHolder: "Select template",
+                  ignoreFocusOut: true,
+                },
+              );
+              if (!picked) {
+                return;
+              }
+              template = picked.name;
+            }
+            const NEW_ENV = "New TeX Live environment";
+            const allEnvs = currentCalkitConfig?.environments ?? {};
+            const latexEnvs = Object.entries(allEnvs)
+              .filter(
+                ([, env]) =>
+                  env?.kind === "texlive" ||
+                  (env?.kind === "docker" &&
+                    /texlive|calkit\/latex/.test(
+                      String((env as { image?: string }).image ?? ""),
+                    )),
+              )
+              .map(([name]) => name);
+            const envPick =
+              latexEnvs.length === 0
+                ? NEW_ENV
+                : await vscode.window.showQuickPick([...latexEnvs, NEW_ENV], {
+                    title: flowTitle,
+                    placeHolder: "Select environment to build it in",
+                    ignoreFocusOut: true,
+                  });
+            if (!envPick) {
+              return;
+            }
+            const dir = folder.trim();
+            const stageName = `build-${getSlug(dir)}`;
+            let texPath = `${dir}/main.tex`;
+            try {
+              await vscode.window.withProgress(
+                {
+                  location: vscode.ProgressLocation.Notification,
+                  title: `Adding document in ${dir}`,
+                },
+                async () => {
+                  let envName = envPick;
+                  if (envPick === NEW_ENV) {
+                    envName = "tex" in allEnvs ? `tex-${getSlug(dir)}` : "tex";
+                    await run([
+                      "new",
+                      "texlive-env",
+                      "--name",
+                      envName,
+                      "--no-check",
+                      "--no-commit",
+                    ]);
+                  }
+                  if (template === BLANK) {
+                    fs.mkdirSync(path.join(workspaceRoot, dir), {
+                      recursive: true,
+                    });
+                    fs.writeFileSync(
+                      path.join(workspaceRoot, texPath),
+                      getBlankLatexDocument(title.trim()),
+                    );
+                  }
+                  if (pubKind !== NOT_PUBLICATION) {
+                    // Listed by its PDF, which a template names itself
+                    await run([
+                      "new",
+                      "publication",
+                      template === BLANK ? `${dir}/main.pdf` : dir,
+                      "--title",
+                      title.trim(),
+                      "--kind",
+                      pubKind,
+                      "--stage",
+                      stageName,
+                      ...(template === BLANK ? [] : ["--template", template]),
+                      "--no-commit",
+                    ]);
+                    const listed = YAML.parse(
+                      fs.readFileSync(
+                        path.join(workspaceRoot, "calkit.yaml"),
+                        "utf8",
+                      ),
+                    )?.publications as { path?: string }[] | undefined;
+                    const pdfPath = listed
+                      ?.map((p) => p.path ?? "")
+                      .find((p) => p.startsWith(`${dir}/`));
+                    texPath = pdfPath
+                      ? pdfPath.replace(/\.pdf$/, ".tex")
+                      : texPath;
+                  }
+                  await run([
+                    "new",
+                    "latex-stage",
+                    "--name",
+                    stageName,
+                    "--environment",
+                    envName,
+                    "--target",
+                    texPath,
+                    "--no-check",
+                    "--no-commit",
+                  ]);
+                },
+              );
+            } catch (error) {
+              void vscode.window.showErrorMessage(
+                `Couldn't add document: ${
+                  (error as { stderr?: string }).stderr?.trim() ||
+                  (error instanceof Error ? error.message : String(error))
+                }`,
+              );
+              return;
+            }
+            await openAt(texPath);
+            return;
+          }
           if (kind?.id !== "figure" && kind?.id !== "result") {
             return;
           }
@@ -1625,7 +1828,7 @@ export function activate(context: vscode.ExtensionContext): void {
           const flowTitle = `New ${what}`;
           const title = await vscode.window.showInputBox({
             title: flowTitle,
-            prompt: isFigure ? "What the figure shows" : "What it calculates",
+            prompt: isFigure ? "What figure shows" : "What it calculates",
             ignoreFocusOut: true,
           });
           if (!title?.trim()) {
@@ -1634,7 +1837,7 @@ export function activate(context: vscode.ExtensionContext): void {
           const slug = getSlug(title);
           const verb = isFigure ? "plot" : "calculate";
           const stageName = `${verb}-${slug}`;
-          const figurePath = isFigure
+          const outputPath = isFigure
             ? `figures/${slug}.png`
             : `results/${slug}.json`;
           const scriptPath = `scripts/${verb}_${slug.replace(/-/g, "_")}.py`;
@@ -1664,13 +1867,16 @@ export function activate(context: vscode.ExtensionContext): void {
           const NEW_ENV = isFigure
             ? "New uv environment with matplotlib and pandas"
             : "New uv environment with pandas";
+          // In the order the hub's figure editor prefers them
+          const pythonKinds = ["uv", "uv-venv", "pixi", "conda", "venv"];
           const pythonEnvs = Object.entries(
             currentCalkitConfig?.environments ?? {},
           )
-            .filter(([, env]) =>
-              ["uv", "uv-venv", "venv", "conda", "pixi"].includes(
-                String(env?.kind),
-              ),
+            .filter(([, env]) => pythonKinds.includes(String(env?.kind)))
+            .sort(
+              ([, a], [, b]) =>
+                pythonKinds.indexOf(String(a?.kind)) -
+                pythonKinds.indexOf(String(b?.kind)),
             )
             .map(([name]) => name);
           const envPick =
@@ -1693,7 +1899,7 @@ export function activate(context: vscode.ExtensionContext): void {
             await vscode.window.withProgress(
               {
                 location: vscode.ProgressLocation.Notification,
-                title: `Adding ${what} ${figurePath}`,
+                title: `Adding ${what} ${outputPath}`,
               },
               async () => {
                 let envName = envPick;
@@ -1719,8 +1925,8 @@ export function activate(context: vscode.ExtensionContext): void {
                 fs.writeFileSync(
                   scriptFsPath,
                   isFigure
-                    ? getFigureScript(inputs, figurePath)
-                    : getResultScript(inputs, figurePath),
+                    ? getFigureScript(inputs, outputPath)
+                    : getResultScript(inputs, outputPath),
                 );
                 await run([
                   "new",
@@ -1734,7 +1940,7 @@ export function activate(context: vscode.ExtensionContext): void {
                   ...inputs.flatMap((input) => ["--input", input]),
                   // Values are small text, so they're kept with the code
                   isFigure ? "--output" : "--out-git",
-                  figurePath,
+                  outputPath,
                   "--no-check",
                   "--no-commit",
                 ]);
@@ -1787,7 +1993,7 @@ export function activate(context: vscode.ExtensionContext): void {
           const snippet = getCkSnippet(shown);
           if (!snippet) {
             void vscode.window.showInformationMessage(
-              `Can't show ${source.label} in a LaTeX document`,
+              `Can't show ${source.label} in LaTeX document`,
             );
             return;
           }

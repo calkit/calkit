@@ -98,6 +98,7 @@ CONCURRENT_REQUEST_TYPES = (
     "checkouts.get",
     "overleaf.lookup",
     "overleaf.sessionWanted",
+    "overleaf.saveSession",
     "publication.pdf",
     "publication.synctex",
     "publication.source",
@@ -340,7 +341,7 @@ def get_result(msg: dict) -> Any:
         result = {"wanted": overleaf_session_requested()}
     elif kind == "overleaf.saveSession":
         if not isinstance(msg.get("session"), str):
-            raise ValueError("A session is needed")
+            raise ValueError("Session needed")
         save_overleaf_session(msg["session"])
         result = {"saved": True}
     elif kind == "overleaf.lookup":
@@ -2759,6 +2760,7 @@ OVERLEAF_SESSION_REQUEST_SECONDS = 300
 
 
 def get_overleaf_session_request_path() -> str:
+    """Where a command here leaves its request for an Overleaf session."""
     return os.path.join(get_host_dir(), "overleaf-session-request")
 
 
@@ -2783,10 +2785,10 @@ def overleaf_session_requested() -> bool:
     """Whether a command here asked for an Overleaf session lately."""
     try:
         with open(get_overleaf_session_request_path()) as f:
-            asked = float(f.read())
+            asked_at = float(f.read())
     except (OSError, ValueError):
         return False
-    return 0 <= time.time() - asked < OVERLEAF_SESSION_REQUEST_SECONDS
+    return 0 <= time.time() - asked_at < OVERLEAF_SESSION_REQUEST_SECONDS
 
 
 def save_overleaf_session(session: str) -> None:

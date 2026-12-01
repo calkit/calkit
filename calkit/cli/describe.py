@@ -349,6 +349,14 @@ def describe_connections(
     """
     import calkit.connections
 
+    def describe(node: dict) -> str:
+        text = f"{node['kind']} {node['label']}"
+        if node.get("parent") in nodes and node["role"] == "output":
+            text += f" from {nodes[node['parent']]['label']}"
+        elif node.get("origin"):
+            text += f" ({node['origin']})"
+        return text
+
     graph = calkit.connections.get_project_graph()
     if as_json:
         echo_json(graph)
@@ -357,14 +365,6 @@ def describe_connections(
     made_from: dict[str, list[str]] = {}
     for edge in graph["edges"]:
         made_from.setdefault(edge["target"], []).append(edge["source"])
-
-    def describe(node: dict) -> str:
-        text = f"{node['kind']} {node['label']}"
-        if node.get("parent") in nodes and node["role"] == "output":
-            text += f" from {nodes[node['parent']]['label']}"
-        elif node.get("origin"):
-            text += f" ({node['origin']})"
-        return text
 
     for node in graph["nodes"]:
         if node["role"] != "component":

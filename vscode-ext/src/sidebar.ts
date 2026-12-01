@@ -15,7 +15,7 @@ import type {
   StaleStageDetail,
 } from "./types";
 import { getNotebookHtmlPath, getStageNotebookPath } from "./notebooks";
-import { pipelineLatexDiffs, unlistedLatexDocuments } from "./latex/core";
+import { pipelineLatexDiffs, getUnlistedLatexDocuments } from "./latex/core";
 import {
   classifyStaleStage,
   dvcStageOutputPaths,
@@ -1221,7 +1221,7 @@ export class CalkitSidebarProvider
       ...(this.calkitConfig?.publications ?? []),
       ...(this.calkitConfig?.presentations ?? []),
     ].map((entry) => entry.path);
-    const documents = unlistedLatexDocuments(
+    const documents = getUnlistedLatexDocuments(
       this.calkitConfig?.pipeline?.stages ?? {},
       listed,
     ).filter((d) => this.matchesFilter(d.source, path.basename(d.source)));

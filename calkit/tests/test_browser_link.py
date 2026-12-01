@@ -341,17 +341,15 @@ def test_install_host(tmp_path, monkeypatch):
     assert not browser_link.host_installed()
     monkeypatch.setenv("CALKIT_USER_HOME", str(home))
     # The default browser is named as the others are, where it's known
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *args, **kwargs: subprocess.CompletedProcess(
-            args, 0, stdout="google-chrome.desktop\n"
-        ),
-    )
-    assert browser_link.get_default_browser() == "chrome"
-    monkeypatch.undo()
-    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
-    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            subprocess,
+            "run",
+            lambda *args, **kwargs: subprocess.CompletedProcess(
+                args, 0, stdout="google-chrome.desktop\n"
+            ),
+        )
+        assert browser_link.get_default_browser() == "chrome"
     install_host(extension_ids=["abc", "dev@calkit.io"])
     # The launcher starts the host with this Python, which answers
     assert os.access(chrome["path"], os.X_OK)

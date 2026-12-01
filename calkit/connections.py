@@ -399,7 +399,7 @@ def get_graph(
                 suggested_source=finding.get("source"),
             )
     # What the project is for, tied to what answers it
-    questions = []
+    questions: list[dict[str, Any]] = []
     for n, question in enumerate(ck_info.get("questions") or []):
         if isinstance(question, str):
             question = {"question": question}

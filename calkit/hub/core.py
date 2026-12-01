@@ -368,11 +368,7 @@ def get_project_name(wdir: str | None = None) -> str:
     A subproject is on the hub under its superproject, named, e.g.,
     'parent~sub', rather than by the name in its own calkit.yaml.
     """
-    import posixpath
-    from pathlib import Path
-
     import calkit
-    import calkit.git
 
     def get_own_name(project_dir: str) -> str:
         info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
@@ -382,40 +378,13 @@ def get_project_name(wdir: str | None = None) -> str:
         return os.path.basename(project_dir).lower()
 
     project_dir = os.path.realpath(wdir or ".")
-    # A superproject is in the same repo, so a Git submodule, which is a
-    # repo of its own, is never nested in the one it's checked out in
-    try:
-        top_dir: str | None = os.path.realpath(
-            str(calkit.git.get_repo(project_dir).working_tree_dir)
-        )
-    except Exception:
-        top_dir = None
     own_names: list[str] = []
-    while project_dir != top_dir:
-        # The nearest project above, which only nests this one if it lists
-        # it as a subproject
-        parent = os.path.dirname(project_dir)
-        while (
-            parent != os.path.dirname(parent)
-            and parent != top_dir
-            and not os.path.isfile(os.path.join(parent, "calkit.yaml"))
-        ):
-            parent = os.path.dirname(parent)
-        if not os.path.isfile(os.path.join(parent, "calkit.yaml")):
-            break
-        superproject_info = calkit.load_calkit_info(
-            wdir=parent, read_only=True
-        )
-        listed = {
-            posixpath.normpath(
-                s.get("path", "") if isinstance(s, dict) else str(s)
-            )
-            for s in superproject_info.get("subprojects") or []
-        }
-        if Path(project_dir).relative_to(parent).as_posix() not in listed:
+    while True:
+        superproject_dir = calkit.core.get_superproject_dir(project_dir)
+        if superproject_dir is None:
             break
         own_names.insert(0, get_own_name(project_dir))
-        project_dir = parent
+        project_dir = superproject_dir
     top = calkit.detect_project_name(wdir=project_dir)
     return "~".join([top, *own_names])
 

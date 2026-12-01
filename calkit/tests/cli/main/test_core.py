@@ -4038,6 +4038,19 @@ def test_project_dir_option(tmp_dir):
 
 
 def test_commit(tmp_dir):
+    # With nothing tracked, or the only file taken out of Git
+    subprocess.check_call(["git", "init", "-q", "other"])
+    Path("other/a.txt").touch()
+    commit_all = ["calkit", "-C", "other", "commit", "-am", "Commit"]
+    subprocess.check_call(commit_all)
+    subprocess.check_call(["git", "add", "a.txt"], cwd="other")
+    subprocess.check_call(commit_all)
+    subprocess.check_call(
+        ["git", "rm", "-q", "--cached", "a.txt"], cwd="other"
+    )
+    subprocess.check_call(commit_all)
+    assert git.Repo("other").git.ls_tree("HEAD") == ""
+    calkit.git.rmtree("other")
     subprocess.check_call(["calkit", "init"])
     os.makedirs("test")
     Path("test/yo.txt").touch()
@@ -4047,6 +4060,12 @@ def test_commit(tmp_dir):
     subprocess.check_call(["calkit", "add", "test/sup.txt"])
     subprocess.check_call(["calkit", "commit", "hey.txt", "-M"])
     assert calkit.git.get_staged_files() == ["test/sup.txt"]
+    # Names Git quotes
+    for fname in ["é.txt", "é 2.txt"]:
+        Path(fname).touch()
+        subprocess.check_call(["calkit", "save", fname, "-M", "--no-push"])
+        repo = calkit.git.get_repo()
+        assert repo.head.commit.message.strip() == f"Add {fname}"
     # Test committing to DVC, where the path itself is kept out of Git, so
     # only its pointer and ignore rule can be committed for it
     Path("data.csv").write_text("data\n")
@@ -4253,7 +4272,7 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
         calkit.cli.update, "update_hub", lambda hub: connected.append(hub)
     )
     monkeypatch.setattr(typer, "prompt", lambda *a, **kw: answers.pop(0))
-    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kw: {})
     monkeypatch.setattr(
         calkit.dvc,
         "detect_calkit_remote_type",
@@ -4294,7 +4313,7 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     # it's only recreated when someone says to
     connected.clear()
     monkeypatch.setattr(
-        calkit.dvc, "get_remotes", lambda: {"calkit": "ck://o/p"}
+        calkit.dvc, "get_remotes", lambda **kw: {"calkit": "ck://o/p"}
     )
     lookups[:] = [http_error(404)]
     assert not cli_core._ensure_on_declared_hub()
@@ -4339,7 +4358,7 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
         cli_core._ensure_on_declared_hub()
     # As does failing to create it, e.g., since the name is taken
     monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
-    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kw: {})
     lookups[:] = [http_error(404)]
     with pytest.raises(typer.Exit):
         cli_core._ensure_on_declared_hub()
@@ -4347,7 +4366,7 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     # one's storage, so it was never on the hub, and is created
     monkeypatch.setattr(calkit.cli.update, "update_hub", connect)
     monkeypatch.setattr(
-        calkit.dvc, "get_remotes", lambda: {"calkit": "ck://o/p-figs"}
+        calkit.dvc, "get_remotes", lambda **kw: {"calkit": "ck://o/p-figs"}
     )
     lookups[:] = [http_error(404)]
     connected.clear()

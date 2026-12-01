@@ -40,6 +40,8 @@ Its `calkit.yaml` is kept as it is.
 
 A subproject shares its superproject's Git repo and DVC storage,
 so it's saved, pushed, and pulled with it.
+A subproject with its own DVC repo uses its superproject's DVC remote
+unless it configures one itself.
 
 <!-- TODO: needs human review -->
 
@@ -53,6 +55,19 @@ the project at the top of the repo doesn't run their pipelines or list
 them under `subprojects`,
 and each one has its own name, which has to be unique for its owner,
 like any project's.
+
+Each has its own storage too,
+so saving, pushing, or pulling one leaves the others' files and data alone,
+except that saving the project at the top of the repo saves the whole repo's
+files.
+To work with one from the top of the repo, use `-C`, e.g.:
+
+```sh
+calkit -C examples/myst pull
+```
+
+A project that names a hub in its `calkit.yaml` stores its data there,
+so there's no DVC remote to set up.
 
 The difference is what the projects are for.
 Subprojects are parts of a larger study that add up to its goal,

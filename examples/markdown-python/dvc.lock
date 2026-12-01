@@ -1,7 +1,8 @@
 schema: '2.0'
 stages:
   README.md/usage:
-    cmd: calkit xenv -n py --no-check -- python .calkit/markdown/README.md/usage.py
+    cmd: calkit xenv -n py --no-check -- python 
+      .calkit/markdown/README.md/usage.py
     deps:
     - path: .calkit/markdown/README.md/usage.py
       hash: md5
@@ -17,15 +18,16 @@ stages:
       size: 5
     - path: src/wavetools
       hash: md5
-      md5: 2a9968d37de9927d1cebf59ce2544efe.dir
-      size: 1694
-      nfiles: 2
+      md5: 2993973ed9328ccd56ed20cfe8bd5531.dir
+      size: 508
+      nfiles: 1
     - path: uv.lock
       hash: md5
       md5: e956bfe5b8c433b91d12f19a4907996e
       size: 90987
   README.md/figure:
-    cmd: calkit xenv -n py --no-check -- python .calkit/markdown/README.md/figure.py
+    cmd: calkit xenv -n py --no-check -- python 
+      .calkit/markdown/README.md/figure.py
     deps:
     - path: .calkit/markdown/README.md/figure.py
       hash: md5
@@ -41,9 +43,9 @@ stages:
       size: 5
     - path: src/wavetools
       hash: md5
-      md5: 2a9968d37de9927d1cebf59ce2544efe.dir
-      size: 1694
-      nfiles: 2
+      md5: 2993973ed9328ccd56ed20cfe8bd5531.dir
+      size: 508
+      nfiles: 1
     - path: uv.lock
       hash: md5
       md5: e956bfe5b8c433b91d12f19a4907996e

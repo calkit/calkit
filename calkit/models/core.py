@@ -1228,6 +1228,11 @@ class REnvironment(ComposableEnvironment):
         description="Path to the project's DESCRIPTION file. The renv lock "
         "file is created next to it."
     )
+    r: str | None = Field(
+        default=None,
+        description="R version to use, e.g., '4.5'. Defaults to the one in "
+        "the renv lock file.",
+    )
     prefix: str | None = Field(
         default=None, description="Path at which to create the environment."
     )

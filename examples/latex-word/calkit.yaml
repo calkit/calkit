@@ -30,12 +30,8 @@ pipeline:
       environment: py
       outputs:
         - figures/wake-deficit.pdf
-    figs-to-paper:
-      kind: map-paths
-      paths:
-        - kind: dir-to-dir-replace
-          src: figures
-          dest: paper/figures
+        - path: results/wake-model.json
+          storage: git
     build-paper:
       kind: latex
       target_path: paper/main.tex
@@ -43,7 +39,6 @@ pipeline:
       inputs:
         - paper/methods.tex
         - paper/refs.bib
-        - from_stage_outputs: figs-to-paper
 
 publications:
   - path: paper/main.pdf

@@ -61,7 +61,7 @@ stages:
       - results/peaks.csv
       - results/sim.json
       - results/fit.json
-      - analysis.ipynb
+      - .calkit/notebooks/cleaned/analysis.ipynb
       - analysis.html
     outs:
       - report.html

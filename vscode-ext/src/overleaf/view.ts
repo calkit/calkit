@@ -512,6 +512,72 @@ export function registerOverleaf(
       }),
     ),
     vscode.commands.registerCommand(
+      "calkit-vscode.linkOverleaf",
+      // Takes the document's path in the project, or else the open one's
+      (texPath?: string) =>
+        withRoot(async (root) => {
+          const active = vscode.window.activeTextEditor?.document.uri.fsPath;
+          const target =
+            typeof texPath === "string"
+              ? texPath
+              : active?.endsWith(".tex")
+              ? path.relative(root, active).replace(/\\/g, "/")
+              : undefined;
+          if (!target) {
+            void vscode.window.showInformationMessage(
+              "Open LaTeX document to link",
+            );
+            return;
+          }
+          const NEW = "New Overleaf project";
+          const EXISTING = "Existing Overleaf project";
+          const picked = await vscode.window.showQuickPick([NEW, EXISTING], {
+            title: `Link ${path.basename(target)} to Overleaf`,
+            // A document at the top of the project shares its folder with
+            // everything else
+            placeHolder:
+              path.posix.dirname(target) === "."
+                ? "Every saved file in project is pushed there"
+                : "Its folder's files are pushed there",
+          });
+          if (!picked) {
+            return;
+          }
+          let project = ["--new"];
+          if (picked === EXISTING) {
+            const url = await vscode.window.showInputBox({
+              title: `Link ${path.basename(target)} to Overleaf`,
+              prompt: "Overleaf project URL",
+              placeHolder: "https://www.overleaf.com/project/...",
+              ignoreFocusOut: true,
+              validateInput: (value) =>
+                /overleaf\.com\/project\/\w+/.test(value)
+                  ? undefined
+                  : "Paste the URL of an Overleaf project",
+            });
+            if (!url) {
+              return;
+            }
+            project = [url.trim()];
+          }
+          const folder = path.posix.dirname(target);
+          await runSteps(
+            root,
+            [
+              [
+                "overleaf",
+                "link",
+                folder,
+                ...project,
+                "--target",
+                path.posix.basename(target),
+              ],
+            ],
+            [],
+          );
+        })(),
+    ),
+    vscode.commands.registerCommand(
       "calkit-vscode.importOverleaf",
       withRoot(async (root) => {
         const url = await vscode.window.showInputBox({

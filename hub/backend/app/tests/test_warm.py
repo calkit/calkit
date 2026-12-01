@@ -58,3 +58,22 @@ def test_warm_project_needs_access(
     db.delete(secret)
     db.delete(parent)
     db.commit()
+
+
+def test_warm_indexes_overleaf_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.projects
+
+    # Warming a project records which Overleaf projects it syncs with, read
+    # from the checkout it already has
+    steps = dict(app.warm._steps())
+    assert "overleaf-links" in steps
+    repo, project, session = object(), Project(name="paper"), object()
+    recorded = []
+    monkeypatch.setattr(app.git, "get_repo", lambda **kwargs: repo)
+    monkeypatch.setattr(
+        app.projects,
+        "record_overleaf_links",
+        lambda **kwargs: recorded.append(kwargs),
+    )
+    steps["overleaf-links"](project, None, session)  # type: ignore[arg-type]
+    assert recorded == [{"session": session, "project": project, "repo": repo}]

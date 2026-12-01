@@ -129,7 +129,8 @@ export type Wire = {
 // holds, or storage
 export type Frame = {
   id: string;
-  role: "project" | "environment" | "copy" | "storage";
+  // A link is where a copy would go, for a document with none yet
+  role: "project" | "environment" | "copy" | "storage" | "link";
   kind: string;
   label?: string;
   url?: string;
@@ -176,6 +177,19 @@ export const PROJECT_ID = "project";
 // How many of some things there are, e.g., "2 figures"
 export function getCountText(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+// LaTeX documents no Overleaf project holds a copy of yet
+export function getUnlinkedDocuments(graph: ConnectionGraph): ConnectionNode[] {
+  const copied = new Set(
+    (graph.systems ?? []).flatMap((system) => system.components ?? []),
+  );
+  return graph.nodes.filter(
+    (node) =>
+      node.role === "component" &&
+      !!node.path?.endsWith(".tex") &&
+      !copied.has(node.id),
+  );
 }
 
 // What's missing an origin: parts of documents and sources nothing made
@@ -502,6 +516,37 @@ export function getLayout(
   const outsideWidth = BOX_WIDTH + 2 * FRAME_PADDING;
   let outsideY = MARGIN;
   let farRight = outsideX + outsideWidth;
+  // A document with no copy anywhere gets a place to link one from, above
+  // everything else outside the project
+  const links: Frame[] = [];
+  for (const node of nColumns > 0 ? getUnlinkedDocuments(graph) : []) {
+    const original = boxById.get(node.id);
+    if (!original) {
+      continue;
+    }
+    const frame: Frame = {
+      id: `link:${node.id}`,
+      role: "link",
+      kind: "overleaf",
+      label: node.label,
+      x: outsideX,
+      y: outsideY,
+      width: outsideWidth,
+      height: STORAGE_HEIGHT,
+    };
+    links.push(frame);
+    outside.push({
+      source: original.id,
+      target: frame.id,
+      sync: true,
+      x1: original.x + original.width,
+      y1: original.y + HEADER_HEIGHT / 2,
+      x2: frame.x,
+      y2: frame.y + frame.height / 2,
+    });
+    outsideY += frame.height + BOX_GAP;
+  }
+  frames.push(...links);
   for (const system of nColumns > 0 ? graph.systems ?? [] : []) {
     const frame: Frame = {
       id: system.id,

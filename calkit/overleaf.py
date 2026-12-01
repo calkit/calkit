@@ -277,6 +277,25 @@ class WebClient:
         content: bytes = resp.content
         return content
 
+    def create_project(self, name: str) -> str:
+        """Create a project with only a ``main.tex``, as the dashboard's
+        "Blank Project" does, and return its ID.
+        """
+        resp = self.http.post(
+            f"{self.url}/project/new",
+            json={"projectName": name, "template": "none"},
+            headers={"X-CSRF-Token": self.csrf_token},
+            timeout=60,
+        )
+        self._check(resp, "create a project")
+        try:
+            project_id = resp.json().get("project_id")
+        except ValueError:
+            project_id = None
+        if not project_id:
+            raise RuntimeError("Overleaf didn't say which project it created")
+        return str(project_id)
+
     def get_root_folder(self, project_id: str) -> dict:
         """Get the project's file tree, which has the IDs needed to upload
         and delete files.

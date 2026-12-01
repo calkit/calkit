@@ -109,6 +109,7 @@ import {
   getFigureScript,
   getSlug,
   getTypedNumbers,
+  getUnlinkedDocuments,
 } from "./connections/core";
 import type { ConnectionGraph } from "./connections/core";
 import { openConnectionsView } from "./connections/view";
@@ -1584,15 +1585,25 @@ export function activate(context: vscode.ExtensionContext): void {
                 description: "Script, notebook, or command",
               },
               { id: "environment", label: "$(package) Environment" },
+              ...getUnlinkedDocuments(graph).map((node) => ({
+                id: `link:${node.path}`,
+                label: `$(link) Overleaf project for ${node.label}`,
+                description: "Push it to new or existing one",
+              })),
               {
                 id: "overleaf",
-                label: "$(cloud-download) Overleaf project",
+                label: "$(cloud-download) Document from Overleaf",
                 description: "Import and keep in sync",
               },
             ],
             { placeHolder: "Add to project" },
           );
-          if (kind?.id === "stage") {
+          if (kind?.id.startsWith("link:")) {
+            await vscode.commands.executeCommand(
+              "calkit-vscode.linkOverleaf",
+              kind.id.slice(5),
+            );
+          } else if (kind?.id === "stage") {
             await vscode.commands.executeCommand(COMMAND_NEW_STAGE);
           } else if (kind?.id === "environment") {
             await vscode.commands.executeCommand(COMMAND_CREATE_ENV);

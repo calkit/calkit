@@ -629,6 +629,16 @@ def test_overleaf_link(tmp_dir):
     )
     assert res.returncode != 0
     assert "already synced with Overleaf" in res.stderr + res.stdout
+    # Either a project to link or --new to create one, not both or neither
+    for args in ([], [ol_url, "--new"]):
+        res = subprocess.run(
+            ["calkit", "overleaf", "link", "other", *args],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode != 0
+        assert "or --new to create one" in res.stderr + res.stdout
+    assert not os.path.exists("other")
 
 
 def test_get_repo_disables_credential_store(tmp_dir):

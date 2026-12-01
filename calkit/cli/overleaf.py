@@ -570,14 +570,30 @@ def link_publication(
         typer.Argument(help="Folder in the project, e.g., 'paper'."),
     ],
     project_url: Annotated[
-        str,
+        str | None,
         typer.Argument(
             help=(
                 "Overleaf project URL, e.g., "
-                "https://www.overleaf.com/project/6800005973cb2e35."
+                "https://www.overleaf.com/project/6800005973cb2e35. "
+                "Omit with --new."
             )
         ),
-    ],
+    ] = None,
+    new: Annotated[
+        bool,
+        typer.Option(
+            "--new",
+            help="Create Overleaf project to link (needs 'overleaf login').",
+        ),
+    ] = False,
+    name: Annotated[
+        str | None,
+        typer.Option(
+            "--name",
+            "-n",
+            help="Name for new Overleaf project (default: title or folder).",
+        ),
+    ] = None,
     title: Annotated[
         str | None,
         typer.Option(
@@ -607,7 +623,37 @@ def link_publication(
     there.
 
     Like 'import --push-only', for a document that starts in the project.
+    With --new, the Overleaf project is created first.
     """
+    if new == (project_url is not None):
+        raise_error("Give an Overleaf project URL, or --new to create one")
+    if new:
+        # Only a browser session can create a project; a Git token can't
+        session = calkit.config.read().overleaf_session or (
+            _get_overleaf_session_from_hub()
+        )
+        if not session:
+            raise_error(
+                "Creating an Overleaf project needs a browser session; "
+                "run 'calkit overleaf login' first"
+            )
+        if folder in (calkit.load_calkit_info().get("overleaf_sync") or {}):
+            raise_error(f"'{folder}' is already synced with Overleaf")
+        project_name = (
+            name
+            or title
+            or os.path.basename(os.path.abspath(folder))
+            or "Untitled"
+        )
+        try:
+            project_id = calkit.overleaf.WebClient(session).create_project(
+                project_name
+            )
+        except (calkit.overleaf.AuthError, RuntimeError) as e:
+            raise_error(str(e))
+        project_url = f"{calkit.overleaf.OVERLEAF_URL}/project/{project_id}"
+        typer.echo(f"Created Overleaf project '{project_name}': {project_url}")
+    assert project_url is not None
     import_publication(
         src_url=project_url,
         dest_dir=folder,

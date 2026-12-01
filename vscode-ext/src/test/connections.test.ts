@@ -8,6 +8,7 @@ import {
   getMissingNodes,
   getSlug,
   getTypedNumbers,
+  getUnlinkedDocuments,
 } from "../connections/core";
 import type { ConnectionGraph } from "../connections/core";
 
@@ -202,6 +203,22 @@ test("getLayout puts components in columns, with rows and wires", () => {
       ["data/raw.csv", "stage:fit"],
       ["stage:fit", "stage:paper"],
     ],
+  );
+  // A LaTeX document with no copy anywhere gets a place to link one
+  const unlinked: ConnectionGraph = {
+    nodes: [{ ...graph.nodes[0], path: "paper/main.tex" }],
+    edges: [],
+  };
+  assert.deepEqual(
+    getUnlinkedDocuments(unlinked).map((n) => n.id),
+    ["stage:paper"],
+  );
+  const link = getLayout(unlinked).frames.find((f) => f.role === "link")!;
+  assert.deepEqual([link.id, link.label], ["link:stage:paper", "main.tex"]);
+  assert.ok(link.x > getLayout(unlinked).boxes[0].x + BOX_WIDTH);
+  assert.deepEqual(
+    getUnlinkedDocuments({ ...unlinked, systems: graph.systems }),
+    [],
   );
   const empty = getLayout({ nodes: [], edges: [] });
   assert.deepEqual([empty.boxes, empty.frames, empty.width], [[], [], 0]);

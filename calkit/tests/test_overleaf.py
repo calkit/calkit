@@ -413,6 +413,22 @@ def test_web_client():
     )
     with pytest.raises(calkit.overleaf.AuthError):
         client.csrf_token
+    # A new project is created with the CSRF token, and named
+    client = calkit.overleaf.WebClient("abc")
+    client.http = Http(
+        {
+            ("POST", "/project/new"): response(json={"project_id": "p9"}),
+            ("GET", "/project"): response(page),
+        }
+    )
+    assert client.create_project("My paper") == "p9"
+    method, url, kwargs = client.http.requests[-1]
+    assert url == "https://www.overleaf.com/project/new"
+    assert kwargs["json"]["projectName"] == "My paper"
+    assert kwargs["headers"] == {"X-CSRF-Token": "tok123"}
+    client.http.responses[("POST", "/project/new")] = response(json={})
+    with pytest.raises(RuntimeError):
+        client.create_project("My paper")
     # Downloads must actually be zip archives
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:

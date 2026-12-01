@@ -22,6 +22,7 @@ type ViewMessage = {
     | "collapseAll"
     | "refresh"
     | "add"
+    | "link"
     | "select"
     | "openSystem";
   id?: string;
@@ -103,6 +104,14 @@ export function openConnectionsView(
           collapsed.add(msg.id);
         }
         postLayout();
+      } else if (msg?.type === "link") {
+        const texPath = graph.nodes.find((n) => n.id === msg.id)?.path;
+        if (texPath) {
+          void vscode.commands.executeCommand(
+            "calkit-vscode.linkOverleaf",
+            texPath,
+          );
+        }
       } else if (msg?.type === "openSystem") {
         const url = graph.systems?.find((s) => s.id === msg.id)?.url;
         if (url) {
@@ -187,6 +196,10 @@ export function buildConnectionsHtml(nonce: string): string {
   .frame.environment.lit rect { stroke: var(--accent); stroke-dasharray: none; stroke-width: 2; }
   .frame.copy rect { stroke: var(--accent); }
   .frame.copy .title { fill: var(--accent); }
+  .frame.link { cursor: pointer; }
+  .frame.link rect { stroke: var(--accent); stroke-dasharray: 5 4; fill: transparent; }
+  .frame.link .title { fill: var(--accent); }
+  .frame.link:hover rect { fill: var(--box); }
   .frame.storage rect { fill: var(--box); }
   .frame.storage:hover rect { stroke: var(--accent); }
   .frame .link { cursor: pointer; }
@@ -378,6 +391,16 @@ export function buildConnectionsHtml(nonce: string): string {
         const label = el("text", { class: "wire-label" + (wire.pending ? " pending" : ""), x: (wire.x1 + wire.x2) / 2, y: (wire.y1 + wire.y2) / 2 - 9, "text-anchor": "middle" }, canvas, wire.label);
         if (target) { tip(label, describe(target)); }
       }
+    });
+    // Where a document with no copy on Overleaf yet can be linked to one
+    layout.frames.forEach(function (frame) {
+      if (frame.role !== "link") { return; }
+      const g = el("g", { class: "frame link" }, canvas);
+      el("rect", { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, g);
+      el("text", { class: "title", x: frame.x + 14, y: frame.y + 15 }, g, "+ Link to Overleaf");
+      el("text", { class: "kind", x: frame.x + 14, y: frame.y + 32 }, g, fit(frame.label || "", 36));
+      tip(g, [{ text: "Push " + frame.label + " and what it shows to new or existing Overleaf project", strong: true }, { text: "Sent by" }, { text: "calkit overleaf link <folder> --new", code: true }]);
+      g.addEventListener("click", function () { post("link", frame.id.slice(5)); });
     });
     // What's outside the project: systems holding copies, and storage
     layout.frames.forEach(function (frame) {

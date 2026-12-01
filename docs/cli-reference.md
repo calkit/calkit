@@ -5012,25 +5012,27 @@ Options:
 
 Link a folder in the project to an Overleaf project, pushing its files there.
 
-Like 'import --push-only', for a document that starts in the project.
+Like 'import --push-only', for a document that starts in the project. With --new, the Overleaf project is created first.
 
 Usage:
 
 ```text
-calkit overleaf|ol link [OPTIONS] FOLDER PROJECT-URL
+calkit overleaf|ol link [OPTIONS] FOLDER [PROJECT-URL]
 ```
 
 Arguments:
 
-| Argument      | Type | Required | Default | Description                                                                    |
-| ------------- | ---- | -------- | ------- | ------------------------------------------------------------------------------ |
-| `folder`      | str  | yes      |         | Folder in the project, e.g., 'paper'.                                          |
-| `project_url` | str  | yes      |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. |
+| Argument      | Type | Required | Default | Description                                                                                     |
+| ------------- | ---- | -------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `folder`      | str  | yes      |         | Folder in the project, e.g., 'paper'.                                                           |
+| `project_url` | str  | no       |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. Omit with --new. |
 
 Options:
 
 | Option              | Type      | Required | Default | Description                                                    |
 | ------------------- | --------- | -------- | ------- | -------------------------------------------------------------- |
+| `--new`             | boolean   | no       | False   | Create Overleaf project to link (needs 'overleaf login').      |
+| `--name`, `-n`      | str       | no       |         | Name for new Overleaf project (default: title or folder).      |
 | `--title`, `-t`     | str       | no       |         | Title, if the publication isn't in calkit.yaml yet.            |
 | `--target`, `-T`    | str       | no       |         | Target TeX file in the folder.                                 |
 | `--push-path`, `-p` | list[str] | no       |         | Paths in the folder to only push to Overleaf, e.g., 'figures'. |

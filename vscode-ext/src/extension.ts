@@ -106,7 +106,10 @@ import {
 } from "./figures/view";
 import {
   getDataPaths,
+  getCkSnippet,
   getFigureScript,
+  getResultScript,
+  insertIntoDocument,
   getSlug,
   getTypedNumbers,
 } from "./connections/core";
@@ -1580,6 +1583,11 @@ export function activate(context: vscode.ExtensionContext): void {
                 description: "New script that plots data",
               },
               {
+                id: "result",
+                label: "$(symbol-number) Result",
+                description: "New script that calculates values",
+              },
+              {
                 id: "stage",
                 label: "$(code) Stage",
                 description: "Script, notebook, or command",
@@ -1607,23 +1615,29 @@ export function activate(context: vscode.ExtensionContext): void {
           } else if (kind?.id === "overleaf") {
             await vscode.commands.executeCommand("calkit-vscode.addOverleaf");
           }
-          if (kind?.id !== "figure") {
+          if (kind?.id !== "figure" && kind?.id !== "result") {
             return;
           }
-          // A figure is a script in an environment, started from the data
-          // it plots, as the hub's figure editor makes one
+          // A figure or result is a script in an environment, started
+          // from the data it uses, as the hub's figure editor makes one
+          const isFigure = kind.id === "figure";
+          const what = isFigure ? "figure" : "result";
+          const flowTitle = `New ${what}`;
           const title = await vscode.window.showInputBox({
-            title: "New figure",
-            prompt: "What the figure shows",
+            title: flowTitle,
+            prompt: isFigure ? "What the figure shows" : "What it calculates",
             ignoreFocusOut: true,
           });
           if (!title?.trim()) {
             return;
           }
           const slug = getSlug(title);
-          const stageName = `plot-${slug}`;
-          const figurePath = `figures/${slug}.png`;
-          const scriptPath = `scripts/plot_${slug.replace(/-/g, "_")}.py`;
+          const verb = isFigure ? "plot" : "calculate";
+          const stageName = `${verb}-${slug}`;
+          const figurePath = isFigure
+            ? `figures/${slug}.png`
+            : `results/${slug}.json`;
+          const scriptPath = `scripts/${verb}_${slug.replace(/-/g, "_")}.py`;
           const scriptFsPath = path.join(workspaceRoot, scriptPath);
           if (
             fs.existsSync(scriptFsPath) ||
@@ -1639,15 +1653,17 @@ export function activate(context: vscode.ExtensionContext): void {
             dataPaths.length === 0
               ? []
               : await vscode.window.showQuickPick(dataPaths, {
-                  title: "New figure",
-                  placeHolder: "Select data to plot",
+                  title: flowTitle,
+                  placeHolder: `Select data to ${verb} from`,
                   canPickMany: true,
                   ignoreFocusOut: true,
                 });
           if (inputs === undefined) {
             return;
           }
-          const NEW_ENV = "New uv environment with matplotlib and pandas";
+          const NEW_ENV = isFigure
+            ? "New uv environment with matplotlib and pandas"
+            : "New uv environment with pandas";
           const pythonEnvs = Object.entries(
             currentCalkitConfig?.environments ?? {},
           )
@@ -1661,7 +1677,7 @@ export function activate(context: vscode.ExtensionContext): void {
             pythonEnvs.length === 0
               ? NEW_ENV
               : await vscode.window.showQuickPick([...pythonEnvs, NEW_ENV], {
-                  title: "New figure",
+                  title: flowTitle,
                   placeHolder: "Select environment to run script in",
                   ignoreFocusOut: true,
                 });
@@ -1677,7 +1693,7 @@ export function activate(context: vscode.ExtensionContext): void {
             await vscode.window.withProgress(
               {
                 location: vscode.ProgressLocation.Notification,
-                title: `Adding figure ${figurePath}`,
+                title: `Adding ${what} ${figurePath}`,
               },
               async () => {
                 let envName = envPick;
@@ -1695,14 +1711,16 @@ export function activate(context: vscode.ExtensionContext): void {
                     `.calkit/envs/${envName}/requirements.txt`,
                     "--no-check",
                     "--no-commit",
-                    "matplotlib",
+                    ...(isFigure ? ["matplotlib"] : []),
                     "pandas",
                   ]);
                 }
                 fs.mkdirSync(path.dirname(scriptFsPath), { recursive: true });
                 fs.writeFileSync(
                   scriptFsPath,
-                  getFigureScript(inputs, figurePath),
+                  isFigure
+                    ? getFigureScript(inputs, figurePath)
+                    : getResultScript(inputs, figurePath),
                 );
                 await run([
                   "new",
@@ -1714,7 +1732,8 @@ export function activate(context: vscode.ExtensionContext): void {
                   "--environment",
                   envName,
                   ...inputs.flatMap((input) => ["--input", input]),
-                  "--output",
+                  // Values are small text, so they're kept with the code
+                  isFigure ? "--output" : "--out-git",
                   figurePath,
                   "--no-check",
                   "--no-commit",
@@ -1723,7 +1742,7 @@ export function activate(context: vscode.ExtensionContext): void {
             );
           } catch (error) {
             void vscode.window.showErrorMessage(
-              `Couldn't add figure: ${
+              `Couldn't add ${what}: ${
                 (error as { stderr?: string }).stderr?.trim() ||
                 (error instanceof Error ? error.message : String(error))
               }`,
@@ -1731,6 +1750,83 @@ export function activate(context: vscode.ExtensionContext): void {
             return;
           }
           await openAt(scriptPath);
+        },
+        async (source, target) => {
+          // Show what was dragged in the document it was dropped on, and
+          // go there, with what was added selected
+          if (!target.path || !source.path) {
+            return;
+          }
+          let shown = { ...source };
+          // A file of values is cited one value at a time
+          if (!source.key && /\.(json|ya?ml)$/i.test(source.path)) {
+            let names: string[] = [];
+            try {
+              const data = YAML.parse(
+                fs.readFileSync(path.join(workspaceRoot, source.path), "utf8"),
+              );
+              names = Object.keys(data ?? {});
+            } catch {
+              // Not made yet, so its values can't be listed
+            }
+            const key =
+              names.length > 0
+                ? await vscode.window.showQuickPick(names, {
+                    title: `Show value from ${source.label}`,
+                    placeHolder: "Select value",
+                  })
+                : await vscode.window.showInputBox({
+                    title: `Show value from ${source.label}`,
+                    prompt: "Name of value in file",
+                  });
+            if (!key) {
+              return;
+            }
+            shown = { ...source, key };
+          }
+          const snippet = getCkSnippet(shown);
+          if (!snippet) {
+            void vscode.window.showInformationMessage(
+              `Can't show ${source.label} in a LaTeX document`,
+            );
+            return;
+          }
+          const uri = vscode.Uri.file(path.join(workspaceRoot, target.path));
+          const doc = await vscode.workspace.openTextDocument(uri);
+          // Where the cursor is, if the document's open, or else its end
+          const open = vscode.window.visibleTextEditors.find(
+            (e) => e.document.uri.toString() === uri.toString(),
+          );
+          const result = insertIntoDocument(
+            doc.getText(),
+            snippet,
+            open?.selection.active.line,
+          );
+          const edit = new vscode.WorkspaceEdit();
+          edit.replace(
+            uri,
+            new vscode.Range(
+              doc.positionAt(0),
+              doc.positionAt(doc.getText().length),
+            ),
+            result.text,
+          );
+          await vscode.workspace.applyEdit(edit);
+          await doc.save();
+          const selection = new vscode.Range(
+            result.startLine,
+            0,
+            result.endLine,
+            doc.lineAt(result.endLine).text.length,
+          );
+          const editor = await vscode.window.showTextDocument(doc, {
+            viewColumn: open?.viewColumn ?? vscode.ViewColumn.Beside,
+            selection,
+          });
+          editor.revealRange(
+            selection,
+            vscode.TextEditorRevealType.InCenterIfOutsideViewport,
+          );
         },
         workspaceRoot,
       );

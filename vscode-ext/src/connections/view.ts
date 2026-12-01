@@ -17,6 +17,8 @@ import {
 import type { ConnectionGraph, ConnectionNode } from "./core";
 
 type ViewMessage = {
+  // What a connection was drawn to
+  target?: string;
   type?:
     | "toggle"
     | "expandAll"
@@ -24,6 +26,7 @@ type ViewMessage = {
     | "refresh"
     | "add"
     | "link"
+    | "connect"
     | "question"
     | "select"
     | "openSystem";
@@ -38,6 +41,7 @@ export function openConnectionsView(
   loadGraph: () => Promise<ConnectionGraph>,
   onSelect: (node: ConnectionNode, graph: ConnectionGraph) => void,
   onAdd: (graph: ConnectionGraph) => Promise<void>,
+  onConnect: (source: ConnectionNode, target: ConnectionNode) => Promise<void>,
   workspaceRoot: string,
 ): vscode.WebviewPanel {
   const panel = vscode.window.createWebviewPanel(
@@ -106,6 +110,12 @@ export function openConnectionsView(
           collapsed.add(msg.id);
         }
         postLayout();
+      } else if (msg?.type === "connect") {
+        const source = graph.nodes.find((n) => n.id === msg.id);
+        const target = graph.nodes.find((n) => n.id === msg.target);
+        if (source && target) {
+          void onConnect(source, target).then(load);
+        }
       } else if (msg?.type === "question") {
         // Open calkit.yaml where the question is written
         const asked = graph.questions?.find((q) => q.id === msg.id);
@@ -187,6 +197,11 @@ export function buildConnectionsHtml(nonce: string): string {
   .question.open .mark { fill: none; stroke: var(--pending); }
   .question .label { font-size: 0.92em; }
   .box.lit > rect { stroke: var(--accent); stroke-width: 2; }
+  .grip { fill: transparent; cursor: crosshair; }
+  .connectable:hover .port { fill: var(--accent); }
+  .wire.drawing { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; opacity: 1; pointer-events: none; }
+  .connecting .box.accepts > rect { stroke: var(--accent); stroke-dasharray: 4 3; }
+  .connecting .box.accepts.over > rect { stroke-dasharray: none; stroke-width: 2.5; }
   .box.unchecked > rect { stroke: var(--pending); stroke-dasharray: 5 3; }
   .box.unchecked .kind { fill: var(--pending); }
   .box .label { font-weight: 600; cursor: pointer; }
@@ -358,6 +373,25 @@ export function buildConnectionsHtml(nonce: string): string {
     });
     node.addEventListener("mouseleave", function () { tooltip.hidden = true; });
   }
+  // Let a connection be drawn from a port to a document, which shows what
+  // the port stands for there
+  let drawing = null;
+  function connectable(port, owner, id, x, y) {
+    owner.classList.add("connectable");
+    // Easier to grab than the dot
+    const grip = el("circle", { class: "grip", cx: x, cy: y, r: 9 }, owner);
+    el("title", {}, grip, "Drag to document to show there");
+    grip.addEventListener("mousedown", function (event) {
+      event.stopPropagation();
+      event.preventDefault();
+      drawing = { id: id, x: x, y: y, path: el("path", { class: "wire drawing" }, canvas) };
+      canvas.classList.add("connecting");
+    });
+  }
+  function accepting(event) {
+    const over = document.elementFromPoint(event.clientX, event.clientY);
+    return over && over.closest ? over.closest(".box.accepts") : null;
+  }
   function hover(node, id) {
     node.addEventListener("mouseenter", function () { light(id, true); });
     node.addEventListener("mouseleave", function () { light(id, false); });
@@ -485,7 +519,13 @@ export function buildConnectionsHtml(nonce: string): string {
       label.addEventListener("click", pick(box.id));
       el("text", { class: system && !isSource ? "system" : "kind", x: box.x + box.width - 10, y: headerY, "text-anchor": "end" }, g, tag);
       hover(g, box.id);
-      if (isSource) { return; }
+      if (box.accepts) { g.classList.add("accepts"); }
+      if (isSource) {
+        // What isn't made here can be shown in a document too
+        const port = el("circle", { class: "port", cx: box.x + box.width, cy: headerY, r: 4 }, g);
+        connectable(port, g, box.id, box.x + box.width, headerY);
+        return;
+      }
       const toggle = el("text", { class: "toggle", x: box.x + 10, y: headerY }, g, box.collapsed ? "\\u25B8" : "\\u25BE");
       toggle.addEventListener("click", function () { post("toggle", inFrame ? box.id.slice(box.frame.length + 1) : box.id); });
       if (box.collapsed) {
@@ -503,7 +543,10 @@ export function buildConnectionsHtml(nonce: string): string {
         const y = row.y + ROW / 2;
         // Wide enough to click anywhere on the line
         el("rect", { x: box.x, y: row.y, width: box.width, height: ROW, fill: "transparent", stroke: "none" }, r);
-        if (row.role !== "typed-numbers") { el("circle", { class: "port", cx: out ? box.x + box.width : box.x, cy: y, r: 4 }, r); }
+        if (row.role !== "typed-numbers") {
+          const port = el("circle", { class: "port", cx: out ? box.x + box.width : box.x, cy: y, r: 4 }, r);
+          if (out && !inFrame) { connectable(port, r, row.id, box.x + box.width, y); }
+        }
         const what = row.kind.replace("-", " ") + " " + row.label;
         icon(row.kind, out ? box.x + box.width - 28 : box.x + 12, y - 8, r, pick(row.id), row.role === "typed-numbers" ? "List typed numbers" : verb(row) + what);
         const text = el("text", { class: "label", x: out ? box.x + box.width - 34 : box.x + 34, y: y, "text-anchor": out ? "end" : "start" }, r, fit(row.label, row.missing ? 16 : 26));
@@ -548,12 +591,33 @@ export function buildConnectionsHtml(nonce: string): string {
     viewport.classList.add("dragging");
   });
   window.addEventListener("mousemove", function (event) {
+    if (drawing) {
+      const rect = viewport.getBoundingClientRect();
+      const x = (event.clientX - rect.left - tx) / scale, y = (event.clientY - rect.top - ty) / scale;
+      const bend = Math.max(40, Math.abs(x - drawing.x) / 2);
+      drawing.path.setAttribute("d", "M" + drawing.x + "," + drawing.y + " C" + (drawing.x + bend) + "," + drawing.y + " " + (x - bend) + "," + y + " " + x + "," + y);
+      canvas.querySelectorAll(".box.over").forEach(function (box) { box.classList.remove("over"); });
+      const target = accepting(event);
+      if (target) { target.classList.add("over"); }
+      return;
+    }
     if (!drag) { return; }
     tx = event.clientX - drag.x;
     ty = event.clientY - drag.y;
     apply();
   });
-  window.addEventListener("mouseup", function () { drag = null; viewport.classList.remove("dragging"); });
+  window.addEventListener("mouseup", function (event) {
+    if (drawing) {
+      const target = accepting(event);
+      drawing.path.remove();
+      canvas.classList.remove("connecting");
+      canvas.querySelectorAll(".box.over").forEach(function (box) { box.classList.remove("over"); });
+      if (target) { vscode.postMessage({ type: "connect", id: drawing.id, target: target.dataset.id }); }
+      drawing = null;
+    }
+    drag = null;
+    viewport.classList.remove("dragging");
+  });
 })();
 </script>
 </body>

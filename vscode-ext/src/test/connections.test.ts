@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BOX_WIDTH,
+  getCkSnippet,
   getDataPaths,
   getFigureScript,
   getLayout,
   getMissingNodes,
+  getResultScript,
   getSlug,
   getTypedNumbers,
   getUnlinkedDocuments,
   getWrappedLines,
+  insertIntoDocument,
 } from "../connections/core";
 import type { ConnectionGraph } from "../connections/core";
 
@@ -298,6 +301,8 @@ test("getFigureScript starts a figure from the data selected for it", () => {
       "figures/decay.png",
     ),
     [
+      "import os",
+      "",
       "import matplotlib.pyplot as plt",
       "import pandas as pd",
       "",
@@ -309,6 +314,7 @@ test("getFigureScript starts a figure from the data selected for it", () => {
       "# Select the columns to plot; df.columns lists them",
       "df.plot(ax=ax)",
       "fig.tight_layout()",
+      'os.makedirs("figures", exist_ok=True)',
       'fig.savefig("figures/decay.png", dpi=150)',
       "",
     ].join("\n"),
@@ -317,5 +323,103 @@ test("getFigureScript starts a figure from the data selected for it", () => {
     getFigureScript([], "figures/a.png").includes(
       "# Load the data and plot it here",
     ),
+  );
+});
+
+test("insertIntoDocument shows a figure, table, or value in a document", () => {
+  // A result is a script that saves named values
+  assert.equal(
+    getResultScript(["data/raw.csv", "data/runs"], "results/rate.json"),
+    [
+      "import json",
+      "import os",
+      "",
+      "import pandas as pd",
+      "",
+      'df = pd.read_csv("data/raw.csv")',
+      "# Input: data/runs",
+      "",
+      "# Calculate values here; a document can cite each by its name",
+      "results = {",
+      '    "n_rows": len(df),',
+      "}",
+      'os.makedirs("results", exist_ok=True)',
+      'with open("results/rate.json", "w") as f:',
+      "    json.dump(results, f, indent=2)",
+      "",
+    ].join("\n"),
+  );
+  assert.ok(!getResultScript([], "r.json").includes("pandas"));
+  // Each kind is shown with its own command, by its path in the project
+  const figure = getCkSnippet({ kind: "figure", path: "figures/fit_1.png" })!;
+  assert.deepEqual(figure.split("\n").slice(2, 5), [
+    "  \\ckfigure[width=\\linewidth]{figures/fit_1.png}",
+    "  \\caption{}",
+    "  \\label{fig:fit-1}",
+  ]);
+  assert.ok(
+    getCkSnippet({ kind: "table", path: "results/t.tex" })!.includes(
+      "\\cktable{results/t.tex}",
+    ),
+  );
+  assert.equal(
+    getCkSnippet({ kind: "value", path: "results/fit.json", key: "rate" }),
+    "\\ckvalue{results/fit.json}{rate}",
+  );
+  // A notebook's value is cited by the notebook
+  assert.equal(
+    getCkSnippet({
+      kind: "value",
+      path: ".calkit/notebooks/outputs/nbs/fit.ipynb/values.json",
+      key: "k",
+    }),
+    "\\ckvalue{nbs/fit.ipynb}{k}",
+  );
+  assert.equal(
+    getCkSnippet({ kind: "dataset", path: "data/raw.csv" }),
+    undefined,
+  );
+  const text = [
+    "\\documentclass{article}",
+    "\\usepackage{graphicx}",
+    "\\begin{document}",
+    "Intro.",
+    "More.",
+    "\\end{document}",
+    "",
+  ].join("\n");
+  // At the end, with calkit.sty loaded after the other packages, and the
+  // lines it's on to select
+  const atEnd = insertIntoDocument(text, figure);
+  const lines = atEnd.text.split("\n");
+  assert.equal(lines[2], "\\usepackage{calkit}");
+  assert.deepEqual([atEnd.startLine, atEnd.endLine], [7, 12]);
+  assert.equal(lines[6], "");
+  assert.equal(lines[7], "\\begin{figure}");
+  assert.equal(lines[12], "\\end{figure}");
+  assert.equal(lines[13], "");
+  assert.equal(lines[14], "\\end{document}");
+  // After the cursor's line, when it's in the body, and not loaded twice
+  const again = insertIntoDocument(
+    atEnd.text,
+    "\\ckvalue{results/fit.json}{rate}",
+    4,
+  );
+  assert.equal(again.text.split("\n")[5], "\\ckvalue{results/fit.json}{rate}");
+  assert.deepEqual([again.startLine, again.endLine], [5, 5]);
+  assert.equal(again.text.match(/usepackage\{calkit\}/g)!.length, 1);
+  // A cursor in the preamble doesn't put it there
+  assert.equal(insertIntoDocument(text, figure, 0).startLine, 7);
+  // What a connection can be drawn into is a LaTeX document
+  const boxes = getLayout({
+    nodes: [
+      { ...graph.nodes[0], path: "paper/main.tex" },
+      { ...graph.nodes[1], path: "fit.py" },
+    ],
+    edges: [],
+  }).boxes;
+  assert.deepEqual(
+    boxes.map((b) => !!b.accepts),
+    [true, false],
   );
 });

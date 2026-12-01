@@ -117,6 +117,9 @@ export type Box = {
   // What a collapsed box says about its parts
   summary: string;
   nMissing: number;
+  // Whether a figure, table, or value can be connected into it, i.e., it's
+  // a LaTeX document
+  accepts?: boolean;
   rows: Row[];
 };
 
@@ -300,7 +303,13 @@ export function getFigureScript(
   const isCsv = (p: string) => /\.(csv|tsv)$/i.test(p);
   const isHdf = (p: string) => /\.(h5|hdf5)$/i.test(p);
   const frames = inputPaths.filter((p) => isCsv(p) || isHdf(p));
-  const lines = ["import matplotlib.pyplot as plt", "import pandas as pd", ""];
+  const lines = [
+    "import os",
+    "",
+    "import matplotlib.pyplot as plt",
+    "import pandas as pd",
+    "",
+  ];
   for (const p of inputPaths) {
     const i = frames.indexOf(p);
     if (i < 0) {
@@ -315,6 +324,7 @@ export function getFigureScript(
     );
   }
   lines.push("", "fig, ax = plt.subplots(figsize=(5, 3.5))");
+  const folder = figurePath.split("/").slice(0, -1).join("/");
   if (frames.length > 0 && frames[0] === inputPaths[0]) {
     lines.push(
       "# Select the columns to plot; df.columns lists them",
@@ -325,10 +335,134 @@ export function getFigureScript(
   }
   lines.push(
     "fig.tight_layout()",
+    ...(folder
+      ? [`os.makedirs(${JSON.stringify(folder)}, exist_ok=True)`]
+      : []),
     `fig.savefig(${JSON.stringify(figurePath)}, dpi=150)`,
     "",
   );
   return lines.join("\n");
+}
+
+// A script to start a result from: it loads each input pandas can read,
+// names the others, and saves values, each of which a document can cite
+export function getResultScript(
+  inputPaths: string[],
+  resultPath: string,
+): string {
+  const loads = getFigureScript(inputPaths, "")
+    .split("\n")
+    .filter((line) => /^(df\d* = |# Input: )/.test(line));
+  const hasFrame = loads.some((line) => line.startsWith("df = "));
+  return [
+    "import json",
+    "import os",
+    "",
+    ...(loads.some((line) => line.includes("pd."))
+      ? ["import pandas as pd", ""]
+      : []),
+    ...loads,
+    ...(loads.length > 0 ? [""] : []),
+    "# Calculate values here; a document can cite each by its name",
+    "results = {",
+    hasFrame ? '    "n_rows": len(df),' : '    "value": 1.0,',
+    "}",
+    `os.makedirs(${JSON.stringify(
+      resultPath.split("/").slice(0, -1).join("/") || ".",
+    )}, exist_ok=True)`,
+    `with open(${JSON.stringify(resultPath)}, "w") as f:`,
+    "    json.dump(results, f, indent=2)",
+    "",
+  ].join("\n");
+}
+
+// The LaTeX that shows something from the project in a document, by its
+// path in the project, with calkit.sty's commands, or nothing for a kind
+// they can't show. A value needs the name it has in its file.
+export function getCkSnippet(
+  node: Pick<ConnectionNode, "kind" | "path" | "key">,
+): string | undefined {
+  if (!node.path) {
+    return undefined;
+  }
+  const label = getSlug(
+    (node.path.split("/").pop() ?? node.path).replace(/\.[^.]+$/, ""),
+  );
+  if (node.key) {
+    // A notebook's values are cited by the notebook
+    const notebook = node.path.match(
+      /^\.calkit\/notebooks\/outputs\/(.+\.ipynb)\/values\.json$/,
+    );
+    return `\\ckvalue{${notebook ? notebook[1] : node.path}}{${node.key}}`;
+  }
+  if (node.kind === "figure" || /\.(png|jpe?g|pdf|eps)$/i.test(node.path)) {
+    return [
+      "\\begin{figure}",
+      "  \\centering",
+      `  \\ckfigure[width=\\linewidth]{${node.path}}`,
+      "  \\caption{}",
+      `  \\label{fig:${label}}`,
+      "\\end{figure}",
+    ].join("\n");
+  }
+  if (node.path.endsWith(".tex")) {
+    return [
+      "\\begin{table}",
+      "  \\centering",
+      `  \\cktable{${node.path}}`,
+      "  \\caption{}",
+      `  \\label{tab:${label}}`,
+      "\\end{table}",
+    ].join("\n");
+  }
+  return undefined;
+}
+
+// A LaTeX document with something added after a line, counted from zero,
+// or else at its end, loading calkit.sty if it doesn't yet, and the lines
+// the addition is on, to select it
+export function insertIntoDocument(
+  text: string,
+  snippet: string,
+  afterLine?: number,
+): { text: string; startLine: number; endLine: number } {
+  const lines = text.split("\n");
+  const end = lines.findIndex((line) => /^\s*\\end\{document\}/.test(line));
+  const begin = lines.findIndex((line) => /^\s*\\begin\{document\}/.test(line));
+  // Only in the body, which a cursor in the preamble isn't
+  let at = end >= 0 ? end : lines.length;
+  if (afterLine !== undefined && afterLine >= begin && afterLine < at) {
+    at = afterLine + 1;
+  }
+  const added = snippet.split("\n");
+  // A block gets a blank line either side; a value goes on its own line
+  const block = added.length > 1;
+  const before = block && at > 0 && lines[at - 1].trim() !== "" ? [""] : [];
+  const after = block && (lines[at] ?? "").trim() !== "" ? [""] : [];
+  lines.splice(at, 0, ...before, ...added, ...after);
+  let startLine = at + before.length;
+  const loads = lines.some((line) =>
+    /^[^%]*\\usepackage(\[[^\]]*\])?\{[^}]*\bcalkit\b[^}]*\}/.test(line),
+  );
+  if (!loads) {
+    // After the last package loaded, or else the class
+    let last = -1;
+    lines.forEach((line, i) => {
+      if (
+        (begin < 0 || i < begin) &&
+        /^\s*\\(usepackage|documentclass)\b/.test(line)
+      ) {
+        last = i;
+      }
+    });
+    lines.splice(last + 1, 0, "\\usepackage{calkit}");
+    startLine += 1;
+  }
+  return {
+    text: lines.join("\n"),
+    startLine,
+    endLine: startLine + added.length - 1,
+  };
 }
 
 // Lay components out in columns, left to right from what's made first to
@@ -447,6 +581,11 @@ export function getLayout(
       unchecked: node.unchecked,
       summary,
       nMissing,
+      accepts:
+        (frame === undefined &&
+          node.role === "component" &&
+          node.path?.endsWith(".tex")) ||
+        undefined,
       rows: [],
     };
     if (node.role === "component") {

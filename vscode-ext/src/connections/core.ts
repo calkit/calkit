@@ -23,9 +23,20 @@ export type ConnectionNode = {
   suggested_source?: string;
 };
 
+// Somewhere outside the project holding copies of some components, kept in
+// sync, e.g., an Overleaf project
+export type ConnectionSystem = {
+  id: string;
+  kind: string;
+  path?: string;
+  url?: string;
+  components: string[];
+};
+
 export type ConnectionGraph = {
   nodes: ConnectionNode[];
   edges: { source: string; target: string }[];
+  systems?: ConnectionSystem[];
 };
 
 // A line in a component's box: something it shows or makes, or its typed
@@ -41,7 +52,10 @@ export type Row = {
 
 export type Box = {
   id: string;
-  role: "component" | "source";
+  // A copy is a component as an external system holds it
+  role: "component" | "source" | "copy";
+  // The frame a copy is in
+  frame?: string;
   kind: string;
   label: string;
   x: number;
@@ -61,15 +75,29 @@ export type Box = {
 export type Wire = {
   source: string;
   target: string;
+  // Between a component and a copy of it, rather than what's made and used
+  sync?: boolean;
   x1: number;
   y1: number;
   x2: number;
   y2: number;
 };
 
+// An external system, drawn around the copies it holds
+export type Frame = {
+  id: string;
+  kind: string;
+  url?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 export type Layout = {
   boxes: Box[];
   wires: Wire[];
+  frames: Frame[];
   width: number;
   height: number;
   nMissing: number;
@@ -84,6 +112,8 @@ const BOX_PADDING = 8;
 const COLUMN_GAP = 120;
 const BOX_GAP = 22;
 const MARGIN = 24;
+export const FRAME_TITLE_HEIGHT = 30;
+const FRAME_PADDING = 14;
 
 // How many of some things there are, e.g., "2 figures"
 export function getCountText(n: number, noun: string): string {
@@ -172,6 +202,89 @@ export function getLayout(
       );
     }
   }
+  // A node's box at a point, listing its parts unless it's collapsed, or
+  // as the copy of it in an external system's frame
+  const getBox = (
+    node: ConnectionNode,
+    x: number,
+    y: number,
+    frame?: string,
+  ): Box => {
+    const parts = graph.nodes.filter((part) => part.parent === node.id);
+    const typed = parts.filter((part) => part.kind === "typed-number");
+    const listed = parts.filter((part) => part.kind !== "typed-number");
+    const inputs = listed.filter((part) => part.role === "input");
+    const outputs = listed.filter((part) => part.role === "output");
+    const nMissing =
+      listed.filter((part) => part.missing).length + (node.missing ? 1 : 0);
+    const isCollapsed = collapsed.has(node.id);
+    // A copy's ids are its own, under its system's
+    const prefix = frame === undefined ? "" : `${frame}|`;
+    const shown = frame === undefined ? [...inputs, ...outputs] : inputs;
+    const summary = [
+      inputs.length > 0 ? `shows ${inputs.length}` : "",
+      outputs.length > 0 && frame === undefined
+        ? `makes ${outputs.length}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const box: Box = {
+      id: prefix + node.id,
+      role:
+        frame !== undefined
+          ? "copy"
+          : node.role === "source"
+          ? "source"
+          : "component",
+      frame,
+      kind: node.kind,
+      label: node.label,
+      x,
+      y,
+      width: BOX_WIDTH,
+      height: SOURCE_HEIGHT,
+      collapsed: isCollapsed,
+      system: node.system,
+      url: node.url,
+      origin: node.origin,
+      summary,
+      nMissing,
+      rows: [],
+    };
+    if (node.role === "component") {
+      box.height = HEADER_HEIGHT;
+      if (isCollapsed) {
+        box.height += summary || nMissing > 0 ? SUMMARY_HEIGHT : 0;
+      } else {
+        let rowY = y + HEADER_HEIGHT;
+        for (const part of shown) {
+          box.rows.push({
+            id: prefix + part.id,
+            role: part.role === "input" ? "input" : "output",
+            kind: part.kind,
+            label: part.label,
+            y: rowY,
+            missing: !!part.missing,
+          });
+          rowY += ROW_HEIGHT;
+        }
+        if (typed.length > 0 && frame === undefined) {
+          box.rows.push({
+            id: `${node.id}:typed-numbers`,
+            role: "typed-numbers",
+            kind: "typed-number",
+            label: getCountText(typed.length, "typed number"),
+            y: rowY,
+            missing: false,
+          });
+          rowY += ROW_HEIGHT;
+        }
+        box.height = rowY - y + (box.rows.length > 0 ? BOX_PADDING : 0);
+      }
+    }
+    return box;
+  };
   const nColumns = Math.max(0, ...columns.values()) + 1;
   const boxes: Box[] = [];
   const boxById = new Map<string, Box>();
@@ -193,68 +306,7 @@ export function getLayout(
     inColumn.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     let y = MARGIN;
     for (const node of inColumn) {
-      const parts = graph.nodes.filter((part) => part.parent === node.id);
-      const typed = parts.filter((part) => part.kind === "typed-number");
-      const listed = parts.filter((part) => part.kind !== "typed-number");
-      const inputs = listed.filter((part) => part.role === "input");
-      const outputs = listed.filter((part) => part.role === "output");
-      const nMissing =
-        listed.filter((part) => part.missing).length + (node.missing ? 1 : 0);
-      const isCollapsed = collapsed.has(node.id);
-      const summary = [
-        inputs.length > 0 ? `shows ${inputs.length}` : "",
-        outputs.length > 0 ? `makes ${outputs.length}` : "",
-      ]
-        .filter(Boolean)
-        .join(", ");
-      const box: Box = {
-        id: node.id,
-        role: node.role === "source" ? "source" : "component",
-        kind: node.kind,
-        label: node.label,
-        x: MARGIN + column * (BOX_WIDTH + COLUMN_GAP),
-        y,
-        width: BOX_WIDTH,
-        height: SOURCE_HEIGHT,
-        collapsed: isCollapsed,
-        system: node.system,
-        url: node.url,
-        origin: node.origin,
-        summary,
-        nMissing,
-        rows: [],
-      };
-      if (node.role === "component") {
-        box.height = HEADER_HEIGHT;
-        if (isCollapsed) {
-          box.height += summary || nMissing > 0 ? SUMMARY_HEIGHT : 0;
-        } else {
-          let rowY = y + HEADER_HEIGHT;
-          for (const part of [...inputs, ...outputs]) {
-            box.rows.push({
-              id: part.id,
-              role: part.role === "input" ? "input" : "output",
-              kind: part.kind,
-              label: part.label,
-              y: rowY,
-              missing: !!part.missing,
-            });
-            rowY += ROW_HEIGHT;
-          }
-          if (typed.length > 0) {
-            box.rows.push({
-              id: `${node.id}:typed-numbers`,
-              role: "typed-numbers",
-              kind: "typed-number",
-              label: getCountText(typed.length, "typed number"),
-              y: rowY,
-              missing: false,
-            });
-            rowY += ROW_HEIGHT;
-          }
-          box.height = rowY - y + (box.rows.length > 0 ? BOX_PADDING : 0);
-        }
-      }
+      const box = getBox(node, MARGIN + column * (BOX_WIDTH + COLUMN_GAP), y);
       for (const row of box.rows) {
         rowById.set(row.id, row);
       }
@@ -263,6 +315,49 @@ export function getLayout(
       y += box.height + BOX_GAP;
     }
     height = Math.max(height, y - BOX_GAP + MARGIN);
+  }
+  // Each external system is a frame right of the project, around a copy of
+  // each component it holds, which lists only what the component shows
+  const frames: Frame[] = [];
+  const syncs: Wire[] = [];
+  let frameY = MARGIN;
+  const frameX = MARGIN + nColumns * (BOX_WIDTH + COLUMN_GAP);
+  for (const system of nColumns > 0 ? graph.systems ?? [] : []) {
+    let y = frameY + FRAME_TITLE_HEIGHT;
+    for (const id of system.components) {
+      const node = byId.get(id);
+      const original = boxById.get(id);
+      if (!node || !original) {
+        continue;
+      }
+      const copy = getBox(node, frameX + FRAME_PADDING, y, system.id);
+      boxes.push(copy);
+      syncs.push({
+        source: original.id,
+        target: copy.id,
+        sync: true,
+        x1: original.x + original.width,
+        y1: original.y + HEADER_HEIGHT / 2,
+        x2: copy.x,
+        y2: copy.y + HEADER_HEIGHT / 2,
+      });
+      y += copy.height + BOX_GAP;
+    }
+    if (y === frameY + FRAME_TITLE_HEIGHT) {
+      continue;
+    }
+    const frame: Frame = {
+      id: system.id,
+      kind: system.kind,
+      url: system.url,
+      x: frameX,
+      y: frameY,
+      width: BOX_WIDTH + 2 * FRAME_PADDING,
+      height: y - BOX_GAP + FRAME_PADDING - frameY,
+    };
+    frames.push(frame);
+    frameY += frame.height + BOX_GAP;
+    height = Math.max(height, frameY - BOX_GAP + MARGIN);
   }
   // A wire runs between rows, or between boxes where a row isn't listed
   const wires = new Map<string, Wire>();
@@ -288,11 +383,15 @@ export function getLayout(
   }
   return {
     boxes,
-    wires: [...wires.values()],
+    wires: [...wires.values(), ...syncs],
+    frames,
     width:
       nColumns === 0
         ? 0
-        : 2 * MARGIN + nColumns * BOX_WIDTH + (nColumns - 1) * COLUMN_GAP,
+        : 2 * MARGIN +
+          nColumns * BOX_WIDTH +
+          (nColumns - 1) * COLUMN_GAP +
+          (frames.length > 0 ? COLUMN_GAP + BOX_WIDTH + 2 * FRAME_PADDING : 0),
     height,
     nMissing: getMissingNodes(graph).length,
   };

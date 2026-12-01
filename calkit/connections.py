@@ -58,13 +58,15 @@ def get_graph(
     typed_numbers: dict[str, list[dict]] | None = None,
 ) -> dict[str, list[dict]]:
     """A project's components, their parts, and the connections between
-    them, as ``nodes`` and ``edges``.
+    them, as ``nodes`` and ``edges``, with the external ``systems`` that
+    hold copies of some of them, kept in sync, e.g., an Overleaf project
+    holding a document and what it shows.
 
     Each node has a ``role``:
 
     - ``component``: a pipeline stage, named for what someone edits, e.g.,
       a script, notebook, or document, with the ``system`` it's edited in
-      when that's outside the project, e.g., ``overleaf``.
+      when that's another app, e.g., ``inkscape``.
     - ``output``: something its ``parent`` component makes.
     - ``input``: something its ``parent`` document shows, e.g., a figure
       or value, which is ``missing`` when nothing records its origin.
@@ -207,6 +209,8 @@ def get_graph(
         if isinstance(entry, dict) and isinstance(entry.get("path"), str)
     ]
     overleaf_sync = ck_info.get("overleaf_sync") or {}
+    if not isinstance(overleaf_sync, dict):
+        overleaf_sync = {}
     # Each stage's inputs and outputs, with a matrix stage's runs together
     io: dict[str, tuple[list[str], list[str]]] = {}
     for name, (deps, outs) in stage_paths.items():
@@ -240,12 +244,6 @@ def get_graph(
                 if get_path_kind(out) in ("publication", "presentation"):
                     kind = get_path_kind(out)
         system, url = STAGE_KIND_SYSTEMS.get(stage_kind), None
-        for folder, sync in overleaf_sync.items():
-            if source_path is not None and under(
-                source_path, posixpath.normpath(folder)
-            ):
-                system = "overleaf"
-                url = sync.get("url") if isinstance(sync, dict) else None
         if isinstance(stage.get("presentation_url"), str):
             url = stage["presentation_url"]
         component_ids[name] = add_node(
@@ -344,7 +342,30 @@ def get_graph(
     for folder in replaced_folders:
         if not any(folder in edge for edge in edges):
             nodes.pop(folder, None)
-    return {"nodes": list(nodes.values()), "edges": list(edges.values())}
+    # Each Overleaf project holds the documents in the folder it syncs with
+    systems = []
+    for folder, sync in overleaf_sync.items():
+        copied = [
+            id
+            for id in component_ids.values()
+            if nodes[id].get("path")
+            and under(nodes[id]["path"], posixpath.normpath(folder))
+        ]
+        if copied:
+            systems.append(
+                {
+                    "id": f"overleaf:{folder}",
+                    "kind": "overleaf",
+                    "path": folder,
+                    "url": sync.get("url") if isinstance(sync, dict) else None,
+                    "components": copied,
+                }
+            )
+    return {
+        "nodes": list(nodes.values()),
+        "edges": list(edges.values()),
+        "systems": systems,
+    }
 
 
 def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:

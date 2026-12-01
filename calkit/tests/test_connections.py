@@ -101,10 +101,19 @@ def test_get_graph():
     }
     assert components == {
         "stage:fit": ("script", "fit.py", None),
-        "stage:paper": ("publication", "main.tex", "overleaf"),
+        "stage:paper": ("publication", "main.tex", None),
         "stage:slides": ("presentation", "talk.pptx", "powerpoint"),
     }
-    assert nodes["stage:paper"]["url"] == "https://overleaf.com/project/1"
+    # The Overleaf project holds a copy of the paper
+    assert graph["systems"] == [
+        {
+            "id": "overleaf:paper",
+            "kind": "overleaf",
+            "path": "paper",
+            "url": "https://overleaf.com/project/1",
+            "components": ["stage:paper"],
+        }
+    ]
     # What a script reads: data someone created, and data with no origin
     assert nodes["data/raw.csv"]["origin"] == "created"
     assert "missing" not in nodes["data/raw.csv"]
@@ -150,4 +159,8 @@ def test_get_graph():
     assert typed["kind"] == "typed-number"
     assert "missing" not in typed
     # A project with no pipeline has nothing to show
-    assert get_graph({}, {}, {}, set()) == {"nodes": [], "edges": []}
+    assert get_graph({}, {}, {}, set()) == {
+        "nodes": [],
+        "edges": [],
+        "systems": [],
+    }

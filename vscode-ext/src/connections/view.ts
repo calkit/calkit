@@ -6,6 +6,7 @@
 import * as vscode from "vscode";
 import {
   BOX_WIDTH,
+  FRAME_TITLE_HEIGHT,
   HEADER_HEIGHT,
   ROW_HEIGHT,
   SOURCE_HEIGHT,
@@ -14,7 +15,13 @@ import {
 import type { ConnectionGraph, ConnectionNode } from "./core";
 
 type ViewMessage = {
-  type?: "toggle" | "expandAll" | "collapseAll" | "refresh" | "select";
+  type?:
+    | "toggle"
+    | "expandAll"
+    | "collapseAll"
+    | "refresh"
+    | "select"
+    | "openSystem";
   id?: string;
 };
 
@@ -33,7 +40,7 @@ export function openConnectionsView(
     { enableScripts: true, retainContextWhenHidden: true },
   );
   context.subscriptions.push(panel);
-  let graph: ConnectionGraph = { nodes: [], edges: [] };
+  let graph: ConnectionGraph = { nodes: [], edges: [], systems: [] };
   const collapsed = new Set<string>();
   const postLayout = (): void => {
     void panel.webview.postMessage({
@@ -69,6 +76,11 @@ export function openConnectionsView(
           collapsed.add(msg.id);
         }
         postLayout();
+      } else if (msg?.type === "openSystem") {
+        const url = graph.systems?.find((s) => s.id === msg.id)?.url;
+        if (url) {
+          void vscode.env.openExternal(vscode.Uri.parse(url));
+        }
       } else if (msg?.type === "select" && typeof msg.id === "string") {
         // A document's typed numbers are listed under its own id
         const id = msg.id.replace(/:typed-numbers$/, "");
@@ -128,6 +140,20 @@ export function buildConnectionsHtml(nonce: string): string {
   .row.missing .port { fill: var(--vscode-editor-background, #fff); stroke: var(--missing); stroke-width: 1.5; }
   .row.missing text, .box.missing .label, .summary.missing { fill: var(--missing); }
   .row.typed-numbers text { fill: var(--muted); font-style: italic; }
+  .box.copy .row:not(.missing) .port { display: none; }
+  .wire.sync { stroke: var(--accent); stroke-dasharray: 2 4; stroke-width: 2; }
+  .frame rect { fill: none; stroke: var(--accent); stroke-width: 1.5; rx: 10; }
+  .frame text { fill: var(--accent); font-weight: 600; cursor: pointer; }
+  .frame text:hover { text-decoration: underline; }
+  .icon { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; cursor: pointer; }
+  .icon rect.hit { stroke: none; fill: transparent; }
+  .icon.figure { stroke: var(--vscode-charts-green, #1a7f37); }
+  .icon.table { stroke: var(--vscode-charts-purple, #8250df); }
+  .icon.value { stroke: var(--vscode-charts-orange, #bc4c00); }
+  .icon.dataset { stroke: var(--vscode-charts-blue, #0969da); }
+  .box > .icon { stroke: var(--vscode-foreground, #333); }
+  .row.missing .icon, .box.missing .icon { stroke: var(--missing); }
+  .icon:hover { stroke: var(--accent); }
 </style>
 </head>
 <body>
@@ -141,8 +167,25 @@ export function buildConnectionsHtml(nonce: string): string {
 <div id="viewport"><div id="message"></div><svg id="svg" hidden><g id="canvas"></g></svg></div>
 <script nonce="${nonce}">
 (function () {
-  const BOX_WIDTH = ${BOX_WIDTH}, HEADER = ${HEADER_HEIGHT}, ROW = ${ROW_HEIGHT}, SOURCE = ${SOURCE_HEIGHT};
+  const BOX_WIDTH = ${BOX_WIDTH}, HEADER = ${HEADER_HEIGHT}, ROW = ${ROW_HEIGHT}, SOURCE = ${SOURCE_HEIGHT}, FRAME_TITLE = ${FRAME_TITLE_HEIGHT};
   const NS = "http://www.w3.org/2000/svg";
+  // One 16-pixel line drawing per kind of component and part
+  const ICONS = {
+    script: "M6 5L3 8l3 3M10 5l3 3-3 3",
+    notebook: "M5 2h7a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5zM5 2v12M3 5h2M3 8h2M3 11h2",
+    document: "M4 2h5l3 3v9H4zM9 2v3h3M6 8.5h4M6 11h4",
+    publication: "M4 2h5l3 3v9H4zM9 2v3h3M6 8.5h4M6 11h4",
+    presentation: "M2 3h12v8H2zM8 11v3M5.5 14h5",
+    export: "M8 2v8M5 7l3 3 3-3M3 13h10",
+    "manual-step": "M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 14c0-3 2.2-4.5 5-4.5s5 1.5 5 4.5",
+    command: "M3 4l4 4-4 4M8.5 12H13",
+    figure: "M2 3h12v10H2zM3 11.5l3.5-4 2.5 3 2-2 2 2.5M10.5 6.2a.6.6 0 1 0 0-.1",
+    table: "M2 3h12v10H2zM2 6.5h12M2 9.75h12M6.5 3v10",
+    value: "M6 3L5 13M11 3l-1 10M3 6.5h10.5M2.5 10H13",
+    "typed-number": "M6 3L5 13M11 3l-1 10M3 6.5h10.5M2.5 10H13",
+    dataset: "M3 4.5c0-1.1 2.2-2 5-2s5 .9 5 2-2.2 2-5 2-5-.9-5-2zM3 4.5v7c0 1.1 2.2 2 5 2s5-.9 5-2v-7M3 8c0 1.1 2.2 2 5 2s5-.9 5-2",
+    file: "M4 2h5l3 3v9H4zM9 2v3h3",
+  };
   const SYSTEMS = { overleaf: "Overleaf", powerpoint: "PowerPoint", "google-slides": "Google Slides", inkscape: "Inkscape", gimp: "GIMP", word: "Word" };
   const vscode = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : { postMessage: function () {} };
   const viewport = document.getElementById("viewport");
@@ -161,6 +204,16 @@ export function buildConnectionsHtml(nonce: string): string {
   // Shorten a label to fit, keeping its end, which says more in a path
   function fit(text, max) {
     return text.length > max ? text.slice(0, max - 1) + "\\u2026" : text;
+  }
+  // Draw a kind's icon with its top left corner at a point, which selects
+  // what it stands for when clicked
+  function icon(kind, x, y, parent, onClick, title) {
+    const g = el("g", { class: "icon " + kind, transform: "translate(" + x + "," + y + ")" }, parent);
+    el("rect", { class: "hit", x: -2, y: -2, width: 20, height: 20 }, g);
+    el("path", { d: ICONS[kind] || ICONS.file }, g);
+    el("title", {}, g, title);
+    g.addEventListener("click", function (event) { event.stopPropagation(); onClick(); });
+    return g;
   }
   function post(type, id) { vscode.postMessage({ type: type, id: id }); }
   function apply() { canvas.setAttribute("transform", "translate(" + tx + "," + ty + ") scale(" + scale + ")"); }
@@ -203,28 +256,42 @@ export function buildConnectionsHtml(nonce: string): string {
     layout.wires.forEach(function (wire) {
       const bend = Math.max(40, (wire.x2 - wire.x1) / 2);
       const path = el("path", {
-        class: "wire",
+        class: "wire" + (wire.sync ? " sync" : ""),
         d: "M" + wire.x1 + "," + wire.y1 + " C" + (wire.x1 + bend) + "," + wire.y1 + " " + (wire.x2 - bend) + "," + wire.y2 + " " + wire.x2 + "," + wire.y2,
       }, canvas);
       path.dataset.source = wire.source;
       path.dataset.target = wire.target;
     });
+    layout.frames.forEach(function (frame) {
+      const name = SYSTEMS[frame.kind] || frame.kind;
+      const g = el("g", { class: "frame" }, canvas);
+      el("rect", { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, g);
+      const title = el("text", { x: frame.x + 14, y: frame.y + FRAME_TITLE / 2 + 2 }, g, name + " \u2197");
+      el("title", {}, title, "Open in " + name);
+      title.addEventListener("click", function () { post("openSystem", frame.id); });
+    });
     layout.boxes.forEach(function (box) {
       const isSource = box.role === "source";
+      // A copy opens in the system holding it, and folds with its original
+      const inFrame = box.frame !== undefined;
+      const name = inFrame ? SYSTEMS[box.frame.split(":")[0]] || box.frame : "";
+      const pick = function (id) { return function () { inFrame ? post("openSystem", box.frame) : post("select", id); }; };
+      const verb = function (row) { return inFrame ? "Open in " + name + ": " : row && row.missing ? "Define origin of " : "Open "; };
       const g = el("g", { class: "box " + box.role + (isSource && box.nMissing ? " missing" : "") }, canvas);
       g.dataset.id = box.id;
       el("rect", { x: box.x, y: box.y, width: box.width, height: box.height }, g);
       const headerY = box.y + (isSource ? SOURCE : HEADER) / 2;
       const system = box.system ? SYSTEMS[box.system] || box.system : "";
-      const tag = isSource ? (box.nMissing ? "missing origin" : box.origin || box.kind) : system || box.kind;
-      const label = el("text", { class: "label", x: box.x + (isSource ? 14 : 26), y: headerY }, g, fit(box.label, isSource ? 18 : 20));
+      const tag = isSource ? (box.nMissing ? "missing origin" : box.origin || "") : system;
+      icon(box.kind, box.x + (isSource ? 10 : 22), headerY - 8, g, pick(box.id), verb() + box.kind.replace("-", " ") + " " + box.label);
+      const label = el("text", { class: "label", x: box.x + (isSource ? 32 : 44), y: headerY }, g, fit(box.label, tag ? (isSource ? 15 : 17) : 24));
       el("title", {}, label, box.label);
-      label.addEventListener("click", function () { post("select", box.id); });
+      label.addEventListener("click", pick(box.id));
       el("text", { class: system && !isSource ? "system" : "kind", x: box.x + box.width - 10, y: headerY, "text-anchor": "end" }, g, tag);
       hover(g, box.id);
       if (isSource) { return; }
       const toggle = el("text", { class: "toggle", x: box.x + 10, y: headerY }, g, box.collapsed ? "\\u25B8" : "\\u25BE");
-      toggle.addEventListener("click", function () { post("toggle", box.id); });
+      toggle.addEventListener("click", function () { post("toggle", inFrame ? box.id.slice(box.frame.length + 1) : box.id); });
       if (box.collapsed) {
         const parts = [box.summary];
         if (box.nMissing) { parts.push(box.nMissing + " missing origin"); }
@@ -240,10 +307,12 @@ export function buildConnectionsHtml(nonce: string): string {
         // Wide enough to click anywhere on the line
         el("rect", { x: box.x, y: row.y, width: box.width, height: ROW, fill: "transparent", stroke: "none" }, r);
         if (row.role !== "typed-numbers") { el("circle", { class: "port", cx: out ? box.x + box.width : box.x, cy: y, r: 4 }, r); }
-        const text = el("text", { class: "label", x: out ? box.x + box.width - 12 : box.x + 12, y: y, "text-anchor": out ? "end" : "start"}, r, fit(row.label, 22));
+        const what = row.kind.replace("-", " ") + " " + row.label;
+        icon(row.kind, out ? box.x + box.width - 28 : box.x + 12, y - 8, r, pick(row.id), row.role === "typed-numbers" ? "List typed numbers" : verb(row) + what);
+        const text = el("text", { class: "label", x: out ? box.x + box.width - 34 : box.x + 34, y: y, "text-anchor": out ? "end" : "start" }, r, fit(row.label, row.missing ? 16 : 26));
         el("title", {}, text, row.label);
-        el("text", { class: "kind", x: out ? box.x + 12 : box.x + box.width - 12, y: y, "text-anchor": out ? "start" : "end" }, r, row.missing ? "missing origin" : row.role === "typed-numbers" ? "" : row.kind);
-        r.addEventListener("click", function () { post("select", row.id); });
+        if (row.missing) { el("text", { class: "kind", x: box.x + box.width - 10, y: y, "text-anchor": "end" }, r, "missing origin"); }
+        r.addEventListener("click", pick(row.id));
         hover(r, row.id);
       });
     });

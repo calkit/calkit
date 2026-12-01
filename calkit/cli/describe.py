@@ -369,7 +369,13 @@ def describe_connections(
     for node in graph["nodes"]:
         if node["role"] != "component":
             continue
-        system = f" ({node['system']})" if node.get("system") else ""
+        systems = [node["system"]] if node.get("system") else []
+        systems += [
+            s["kind"]
+            for s in graph["systems"]
+            if node["id"] in s["components"]
+        ]
+        system = f" ({', '.join(systems)})" if systems else ""
         typer.echo(f"{node['kind']} {node['label']}{system}")
         for src in made_from.get(node["id"], []):
             typer.echo(f"  uses {describe(nodes[src])}")

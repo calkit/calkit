@@ -15,7 +15,6 @@ const graph: ConnectionGraph = {
       role: "component",
       kind: "publication",
       label: "main.tex",
-      system: "overleaf",
     },
     { id: "stage:fit", role: "component", kind: "script", label: "fit.py" },
     {
@@ -61,6 +60,14 @@ const graph: ConnectionGraph = {
     { source: "data/raw.csv", target: "stage:fit" },
     { source: "figures/fit.png", target: "stage:paper:figures/fit.png" },
   ],
+  systems: [
+    {
+      id: "overleaf:paper",
+      kind: "overleaf",
+      url: "https://overleaf.com/project/1",
+      components: ["stage:paper"],
+    },
+  ],
 };
 
 test("getLayout puts components in columns, with rows and wires", () => {
@@ -92,6 +99,25 @@ test("getLayout puts components in columns, with rows and wires", () => {
   assert.equal(wire.x1, box("stage:fit").x + BOX_WIDTH);
   assert.equal(wire.x2, paper.x);
   assert.ok(wire.y2 > paper.rows[0].y && wire.y2 < paper.rows[1].y);
+  // Overleaf is a frame right of the project, around a copy of the paper
+  // listing what it shows, tied to the original
+  const [frame] = layout.frames;
+  const copy = box("overleaf:paper|stage:paper");
+  assert.equal(frame.kind, "overleaf");
+  assert.equal(copy.frame, "overleaf:paper");
+  assert.ok(frame.x > paper.x + BOX_WIDTH);
+  assert.ok(copy.x > frame.x && copy.y > frame.y);
+  assert.ok(copy.y + copy.height < frame.y + frame.height);
+  assert.ok(layout.width > frame.x + frame.width);
+  assert.deepEqual(
+    copy.rows.map((r) => [r.id, r.missing]),
+    [
+      ["overleaf:paper|stage:paper:figures/fit.png", false],
+      ["overleaf:paper|stage:paper:paper/setup.png", true],
+    ],
+  );
+  const sync = layout.wires.find((w) => w.sync)!;
+  assert.deepEqual([sync.source, sync.target], ["stage:paper", copy.id]);
   // Collapsed, a component has no rows, and wires end at the boxes
   const collapsed = getLayout(graph, new Set(["stage:paper", "stage:fit"]));
   const small = collapsed.boxes.find((b) => b.id === "stage:paper")!;
@@ -99,7 +125,7 @@ test("getLayout puts components in columns, with rows and wires", () => {
   assert.equal(small.summary, "shows 2");
   assert.ok(small.height < paper.height);
   assert.deepEqual(
-    collapsed.wires.map((w) => [w.source, w.target]),
+    collapsed.wires.filter((w) => !w.sync).map((w) => [w.source, w.target]),
     [
       ["data/raw.csv", "stage:fit"],
       ["stage:fit", "stage:paper"],

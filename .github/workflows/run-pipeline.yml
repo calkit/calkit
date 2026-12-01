@@ -85,7 +85,9 @@ jobs:
             --skip find-calkit-projects --skip find-calkit-papers
             --skip traction
 
-  # Whether anything that can make an example stale changed
+  # Which examples a pull request could make stale: all of them if it changes
+  # Calkit itself, apart from its tests, or how they're run, and otherwise
+  # only those whose own files it changes
   changes:
     if: >-
       github.event_name == 'pull_request'
@@ -97,19 +99,27 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      examples: ${{ steps.filter.outputs.examples }}
+      examples: ${{ steps.find.outputs.examples }}
     steps:
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
-        with:
-          filters: |
-            examples:
-              - "examples/**"
-              - "calkit/**"
-              - "pyproject.toml"
-              - "uv.lock"
-              - "actions/run/**"
-              - ".github/workflows/run-pipeline.yml"
+      - name: Find examples to run
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+          ALL: '["latex-word","markdown","markdown-python","myst","quarto","subprojects"]'
+        run: |
+          files=$(gh api "$FILES_URL" --paginate --jq '.[].filename')
+          shared='^(pyproject\.toml|uv\.lock|actions/run/|\.github/workflows/run-pipeline\.yml)'
+          if echo "$files" | grep -qE "$shared" \
+            || echo "$files" | grep -E '^calkit/' | grep -qvE '^calkit/tests/'
+          then
+            examples=$ALL
+          else
+            examples=$(echo "$files" | sed -n 's|^examples/\([^/]*\)/.*|\1|p' \
+              | sort -u | jq -R . \
+              | jq -sc --argjson all "$ALL" 'map(select(. as $e | $all | index($e)))')
+          fi
+          echo "examples=$examples" >> "$GITHUB_OUTPUT"
 
   # The examples in this repo, not those in submodules, which have workflows
   # of their own, nor multi-hpc, whose stages need a cluster
@@ -121,7 +131,10 @@ jobs:
       !cancelled()
       && (
         github.event_name == 'workflow_dispatch'
-        || needs.changes.outputs.examples == 'true'
+        || (
+          needs.changes.outputs.examples != ''
+          && needs.changes.outputs.examples != '[]'
+        )
       )
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -129,13 +142,12 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        example:
-          - latex-word
-          - markdown
-          - markdown-python
-          - myst
-          - quarto
-          - subprojects
+        # All of them when run by hand, when nothing says which
+        example: >-
+          ${{ fromJSON(
+            needs.changes.outputs.examples
+            || '["latex-word","markdown","markdown-python","myst","quarto","subprojects"]'
+          ) }}
     steps:
       - uses: actions/checkout@v7
         with:

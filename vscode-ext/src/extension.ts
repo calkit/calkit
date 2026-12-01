@@ -2017,8 +2017,17 @@ export function activate(context: vscode.ExtensionContext): void {
             ),
             result.text,
           );
+          // Saved so it shows here as connected, unless that would save
+          // other edits nobody asked to
+          const hadEdits = doc.isDirty;
           await vscode.workspace.applyEdit(edit);
-          await doc.save();
+          if (hadEdits) {
+            void vscode.window.showInformationMessage(
+              `Save ${path.basename(target.path)} to show connection`,
+            );
+          } else {
+            await doc.save();
+          }
           const selection = new vscode.Range(
             result.startLine,
             0,

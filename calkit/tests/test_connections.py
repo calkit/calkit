@@ -292,8 +292,12 @@ def test_get_graph():
             },
             "overleaf_sync": {".": {"url": "https://overleaf.com/project/2"}},
         },
-        stage_paths={"main": (["main.tex"], ["main.pdf", "main.log"])},
-        shown={"main": []},
+        stage_paths={
+            "main": (["main.tex"], ["main.pdf", "main.log"]),
+            "by-hand": (["plot.sh"], ["figures/a.png"]),
+            "_check-env": ([], [".calkit/env-locks/py"]),
+        },
+        shown={"main": [{"path": "figures/a.png"}]},
         gap_paths=set(),
         dvc_remotes={
             "calkit": "ck://someone/project",
@@ -307,6 +311,12 @@ def test_get_graph():
     ]
     assert graph["systems"][0]["components"] == ["stage:main"]
     assert not any("storage" in node for node in graph["nodes"])
+    # A stage only dvc.yaml has still makes what it makes, but not one of
+    # Calkit's own
+    by_id = {node["id"]: node for node in graph["nodes"]}
+    assert by_id["stage:by-hand"]["kind"] == "command"
+    assert by_id["figures/a.png"]["parent"] == "stage:by-hand"
+    assert "stage:_check-env" not in by_id
     # A project with no pipeline has nothing to show
     assert get_graph({}, {}, {}, set()) == {
         "nodes": [],

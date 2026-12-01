@@ -744,6 +744,21 @@ async function handle(
       void announceAuthChange();
       return saved;
     }
+    case "overleaf.giveLocalSession": {
+      // Read on a click in the browser, and given only to Calkit on this
+      // machine, and only while a command there waits for it
+      const cookie = await chrome.cookies.get({
+        url: OVERLEAF_URL,
+        name: OVERLEAF_SESSION_COOKIE,
+      });
+      if (!cookie) {
+        throw new Error("Sign in to Overleaf first");
+      }
+      return askLocal<{ saved: boolean }>({
+        type: "overleaf.saveSession",
+        session: cookie.value,
+      });
+    }
     case "overleaf.import":
       return request<{ path: string; title: string }>(
         `${projectPath(message.owner, message.project)}/publications/overleaf`,
@@ -1026,12 +1041,13 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 /**
- * Give Calkit on this machine the browser's Overleaf session when a
- * command there is waiting for one, e.g., `calkit overleaf link --new`,
- * which opened Overleaf to get it. Asked for by the person at that
- * machine, so it's read without a click here, and goes nowhere else.
+ * Ask, on an Overleaf page, whether Calkit on this machine may have the
+ * browser's Overleaf session, when a command there is waiting for one,
+ * e.g., `calkit overleaf link --new`, which opened Overleaf to get it.
+ * Nothing's read until Connect is clicked, since anything on this machine
+ * could have left the request.
  */
-async function giveLocalOverleafSession(): Promise<void> {
+async function offerLocalOverleafSession(tabId: number): Promise<void> {
   if (!(await getLocalStatus()).version) {
     return;
   }
@@ -1041,19 +1057,61 @@ async function giveLocalOverleafSession(): Promise<void> {
   if (!wanted) {
     return;
   }
-  const cookie = await chrome.cookies.get({
-    url: OVERLEAF_URL,
-    name: OVERLEAF_SESSION_COOKIE,
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    // Runs in the page, so it can only use what it's given and the
+    // extension's messaging
+    func: (type: string) => {
+      const id = "calkit-session-request";
+      if (document.getElementById(id)) {
+        return;
+      }
+      const bar = document.createElement("div");
+      bar.id = id;
+      bar.style.cssText =
+        "position:fixed;z-index:2147483647;top:12px;right:12px;display:flex;" +
+        "gap:8px;align-items:center;padding:10px 12px;border-radius:8px;" +
+        "background:#1b222c;color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.3);" +
+        "font:13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif";
+      const text = document.createElement("span");
+      text.textContent = "Connect Calkit on this machine to Overleaf?";
+      const button = (label: string, primary: boolean) => {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.style.cssText =
+          "border:0;border-radius:4px;padding:4px 10px;cursor:pointer;" +
+          (primary
+            ? "background:#009688;color:#fff"
+            : "background:transparent;color:#cbd5e1");
+        return b;
+      };
+      const connect = button("Connect", true);
+      const dismiss = button("Dismiss", false);
+      dismiss.addEventListener("click", () => bar.remove());
+      connect.addEventListener("click", () => {
+        connect.disabled = true;
+        text.textContent = "Connecting";
+        chrome.runtime.sendMessage({ type }, (reply) => {
+          text.textContent = reply?.ok
+            ? "Connected Calkit to Overleaf"
+            : reply?.error ?? "Couldn't connect";
+          connect.remove();
+          dismiss.textContent = "Close";
+          if (reply?.ok) {
+            setTimeout(() => bar.remove(), 4000);
+          }
+        });
+      });
+      bar.append(text, connect, dismiss);
+      document.body.append(bar);
+    },
+    args: ["overleaf.giveLocalSession"],
   });
-  if (cookie) {
-    // Refused while not signed in, so the next page load tries again
-    await askLocal({ type: "overleaf.saveSession", session: cookie.value });
-  }
 }
 
 // Any Overleaf page finishing loading is a chance to, including the
 // dashboard and the one signing in lands on
-chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status !== "complete" || !tab.url) {
     return;
   }
@@ -1065,6 +1123,6 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   }
   if (host === "www.overleaf.com" || host === "overleaf.com") {
     // An older Calkit doesn't know the question, which is no error here
-    giveLocalOverleafSession().catch(() => undefined);
+    offerLocalOverleafSession(tabId).catch(() => undefined);
   }
 });

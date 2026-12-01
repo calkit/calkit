@@ -314,6 +314,17 @@ def get_graph(
             if isinstance(stage.get("environment"), str)
             else None,
         )
+    # A stage written straight into dvc.yaml is a component too, known
+    # only by its name, leaving out Calkit's own, which start with "_"
+    for name in io:
+        if name not in ck_stages and not name.startswith("_"):
+            component_ids[name] = add_node(
+                f"stage:{name}",
+                role="component",
+                kind="command",
+                label=name,
+                stage=name,
+            )
     # What each component makes
     for name, node_id in component_ids.items():
         for out in io.get(name, ([], []))[1]:

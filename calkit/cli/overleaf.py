@@ -128,6 +128,22 @@ def _get_overleaf_token_from_hub(stale: str | None = None) -> str | None:
     return str(token)
 
 
+def _store_overleaf_session(session: str, check: bool = True) -> None:
+    """Keep a browser session in config, if Overleaf accepts it, unless
+    it's about to be tried anyway.
+    """
+    if check:
+        try:
+            calkit.overleaf.WebClient(session).csrf_token
+        except Exception as e:
+            raise_error(str(e))
+    calkit_config = calkit.config.read()
+    calkit_config.overleaf_session = calkit.config.KeyringOptionalSecret(
+        session
+    )
+    calkit_config.write()
+
+
 def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
     """Get an Overleaf browser session, other than a ``stale`` one: one in
     config, or saved to the hub, or else, in a terminal, from the browser
@@ -196,9 +212,9 @@ def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
     if n_seconds_left:
         calkit.browser_link.request_overleaf_session()
         typer.echo(
-            "Opening Overleaf in your browser; sign in there, and the "
-            "Calkit browser extension will connect it (Ctrl+C to enter "
-            "session by hand)"
+            "Opening Overleaf in your browser; sign in there, then click "
+            "Connect when the Calkit browser extension asks (Ctrl+C to "
+            "enter session by hand)"
         )
         webbrowser.open(f"{calkit.overleaf.OVERLEAF_URL}/project")
     try:
@@ -224,15 +240,7 @@ def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
     session = str(
         typer.prompt("Enter Overleaf session cookie", hide_input=True)
     )
-    try:
-        calkit.overleaf.WebClient(session).csrf_token
-    except Exception as e:
-        raise_error(str(e))
-    calkit_config = calkit.config.read()
-    calkit_config.overleaf_session = calkit.config.KeyringOptionalSecret(
-        session
-    )
-    calkit_config.write()
+    _store_overleaf_session(session)
     return session
 
 
@@ -287,15 +295,11 @@ def _get_pulled_overleaf_repo(
             raise_error(
                 "Set one with 'calkit overleaf login --session' and try again"
             )
-        session = typer.prompt(
-            "Enter Overleaf session cookie", hide_input=True
+        session = str(
+            typer.prompt("Enter Overleaf session cookie", hide_input=True)
         )
-        calkit_config = calkit.config.read()
-        calkit_config.overleaf_session = calkit.config.KeyringOptionalSecret(
-            session
-        )
-        calkit_config.write()
-        return str(session)
+        _store_overleaf_session(session, check=False)
+        return session
 
     while True:
         try:
@@ -378,15 +382,8 @@ def login(
         )
         if session is None:
             raise_error("Give a session with --session")
-    try:
-        calkit.overleaf.WebClient(session).csrf_token
-    except Exception as e:
-        raise_error(str(e))
+    _store_overleaf_session(session)
     calkit_config = calkit.config.read()
-    calkit_config.overleaf_session = calkit.config.KeyringOptionalSecret(
-        session
-    )
-    calkit_config.write()
     typer.echo("Stored Overleaf session in Calkit config")
     if hub:
         try:
@@ -783,18 +780,29 @@ def link_publication(
         project_url = f"{calkit.overleaf.OVERLEAF_URL}/project/{project_id}"
         typer.echo(f"Created Overleaf project '{project_name}': {project_url}")
     assert project_url is not None
-    import_publication(
-        src_url=project_url,
-        dest_dir=folder,
-        title=title,
-        target_path=target_path,
-        description=None,
-        kind=None,
-        push_paths=push_paths,
-        no_commit=no_commit,
-        overwrite=False,
-        push_only=True,
-    )
+    try:
+        import_publication(
+            src_url=project_url,
+            dest_dir=folder,
+            title=title,
+            target_path=target_path,
+            description=None,
+            kind=None,
+            push_paths=push_paths,
+            no_commit=no_commit,
+            overwrite=False,
+            push_only=True,
+        )
+    except (typer.Exit, SystemExit):
+        # The project made for this is still there to link, or to delete
+        if new:
+            warn(
+                f"The Overleaf project was created at {project_url}; link "
+                f"it with 'calkit overleaf link {folder} {project_url}', "
+                "or delete it there",
+                prefix="",
+            )
+        raise
 
 
 def _get_document_stages(folders: list[str]) -> dict[str, str]:

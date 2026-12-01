@@ -601,10 +601,17 @@ def _run_latexmk(
                 log = f.read()
         except OSError:
             return status
+        # The files the build read, which latexmk records unless told not to
+        try:
+            fls_path = os.path.splitext(log_path)[0] + ".fls"
+            with open(fls_path, encoding="utf-8", errors="replace") as f:
+                fls = f.read()
+        except OSError:
+            fls = None
         # A file still missing after fetching it is one fetching can't fix
         missing = [
             f
-            for f in calkit.latex.find_missing_tex_files(log)
+            for f in calkit.latex.find_missing_tex_files(log, fls)
             if f not in fetched
         ]
         if not missing:
@@ -621,14 +628,17 @@ def _run_latexmk(
             try:
                 owners = env_texlive.find_packages_for_files(lock, missing)
                 packages = list(dict.fromkeys(owners.values()))
-                if not packages:
+                # A package the environment already has isn't what's wrong
+                added = env_texlive.add_packages(
+                    tex_env_name, tex_env, packages
+                )
+                if not added:
                     return status
                 typer.echo(
-                    "Adding TeX Live packages to environment "
+                    "Added TeX Live packages to environment "
                     f"'{tex_env_name}' for {', '.join(owners)}: "
-                    + ", ".join(packages)
+                    + ", ".join(added)
                 )
-                env_texlive.add_packages(tex_env_name, tex_env, packages)
             except (ValueError, OSError) as e:
                 warn(f"Could not add TeX Live packages: {e}")
                 return status

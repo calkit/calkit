@@ -1789,6 +1789,21 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
         "ecrm1000.pfb",
         "texgyretermes-regular.otf",
     ]
+    # A font that can't be expanded is the EC font the build read, where
+    # it recorded what it read, and nothing where it read none
+    log = (
+        "! pdfTeX error (font expansion): auto expansion is only possible "
+        "with scalable \nfonts.\n"
+    )
+    fls = (
+        "INPUT /tl/texmf-dist/fonts/tfm/public/cm/cmr10.tfm\n"
+        "INPUT /tl/texmf-dist/fonts/tfm/jknappen/ec/ecss1000.tfm\n"
+        "INPUT /tl/texmf-dist/fonts/tfm/jknappen/ec/ecrm1000.tfm\n"
+    )
+    assert find_missing_tex_files(log, fls) == ["ecss1000.pfb"]
+    assert find_missing_tex_files(log) == ["ecrm1000.pfb"]
+    assert find_missing_tex_files(log, "INPUT /tl/bbm10.tfm\n") == []
+    assert find_missing_tex_files("Output written", fls) == []
     assert find_missing_tex_files("Output written on main.pdf") == []
     os.makedirs("paper")
     log_path = os.path.join("paper", "main.log")

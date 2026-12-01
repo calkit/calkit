@@ -93,12 +93,12 @@ stages:
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: 4bd5045e930ece53e1ff7ff5194a6679
+      md5: f2d2a4f69c6e5366490831fc656ff0bb
       size: 11
     - path: data/calkit-projects/papers.csv
       hash: md5
-      md5: 8922d813a4e72bf1600400fd0d6f38d8
-      size: 5368
+      md5: feb36ef6437adbcd02e01ff1b71a1f59
+      size: 5477
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -114,14 +114,14 @@ stages:
     outs:
     - path: results/traction.json
       hash: md5
-      md5: aa4b9b999a0197420645639e4617c39b
+      md5: cb80d921ab853d4c700f619a4f98fd82
       size: 539
   find-calkit-projects:
     cmd: uv run --locked --script scripts/find-calkit-projects.py
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: 4bd5045e930ece53e1ff7ff5194a6679
+      md5: f2d2a4f69c6e5366490831fc656ff0bb
       size: 11
     - path: scripts/.python-version
       hash: md5
@@ -138,18 +138,18 @@ stages:
     outs:
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: 5e48cae51722b3c2a52fa11e8d2d3cef
+      md5: 57c3f6931ab9557f2709233f26454c42
       size: 12043
   find-calkit-papers:
     cmd: uv run --locked --script scripts/find-calkit-papers.py
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: 4bd5045e930ece53e1ff7ff5194a6679
+      md5: f2d2a4f69c6e5366490831fc656ff0bb
       size: 11
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: 5e48cae51722b3c2a52fa11e8d2d3cef
+      md5: 57c3f6931ab9557f2709233f26454c42
       size: 12043
     - path: scripts/.python-version
       hash: md5
@@ -166,8 +166,8 @@ stages:
     outs:
     - path: data/calkit-projects/papers.csv
       hash: md5
-      md5: 8922d813a4e72bf1600400fd0d6f38d8
-      size: 5368
+      md5: feb36ef6437adbcd02e01ff1b71a1f59
+      size: 5477
   latex-word-round-trip-docx-pdf:
     cmd: calkit xenv -n libreoffice --no-check -- sh -c "soffice 
       -env:UserInstallation=file:///tmp/calkit-libreoffice --headless 
@@ -452,7 +452,7 @@ stages:
       size: 50359
     - path: docs/one-pager/main.md
       hash: md5
-      md5: 77a781ae508e675764f4e79bb519a275
+      md5: 0c9ab047a7f91feaf3608a3fc27c51eb
       size: 4743
     - path: docs/one-pager/one-pager.lua
       hash: md5
@@ -468,10 +468,10 @@ stages:
       size: 2007
     - path: results/traction.json
       hash: md5
-      md5: aa4b9b999a0197420645639e4617c39b
+      md5: cb80d921ab853d4c700f619a4f98fd82
       size: 539
     outs:
     - path: docs/one-pager/main.pdf
       hash: md5
-      md5: 2a7dd13601c8d7e05a4871aae4e83343
-      size: 176491
+      md5: 11ca5dbc25771f22df858f4092664900
+      size: 176393

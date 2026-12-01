@@ -23,6 +23,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterable
 from typing import Any, BinaryIO
 
@@ -96,6 +97,7 @@ CONCURRENT_REQUEST_TYPES = (
     "project.open",
     "checkouts.get",
     "overleaf.lookup",
+    "overleaf.sessionWanted",
     "publication.pdf",
     "publication.synctex",
     "publication.source",
@@ -199,6 +201,9 @@ def get_reply(msg: dict) -> dict:
       ``checkouts.choose`` to remember which to use.
     - ``overleaf.lookup``: the projects here that sync a folder with an
       Overleaf project, shaped as the hub's lookup is.
+    - ``overleaf.sessionWanted``: whether a command here is waiting for an
+      Overleaf browser session, and ``overleaf.saveSession``, to give it
+      the browser's.
     - ``overleaf.status``: what a sync of a project's checkout would do,
       after pulling from Overleaf, shaped as the hub's status is.
     - ``project.figures``, ``project.pipeline``, and ``project.provenance``:
@@ -331,6 +336,13 @@ def get_result(msg: dict) -> Any:
             raise ValueError(f"{path} isn't a checkout of {owner}/{name}")
         remember_checkout(owner, name, path)
         result = {"paths": get_checkout_paths(owner, name), "path": path}
+    elif kind == "overleaf.sessionWanted":
+        result = {"wanted": overleaf_session_requested()}
+    elif kind == "overleaf.saveSession":
+        if not isinstance(msg.get("session"), str):
+            raise ValueError("A session is needed")
+        save_overleaf_session(msg["session"])
+        result = {"saved": True}
     elif kind == "overleaf.lookup":
         overleaf_project_id = msg.get("overleaf_project_id")
         if not isinstance(overleaf_project_id, str):
@@ -2739,6 +2751,61 @@ def serve(stdin: BinaryIO, stdout: BinaryIO) -> None:
     # to tell
     for thread in answering:
         thread.join()
+
+
+# How long a command waits for the browser's Overleaf session, after which
+# the extension isn't asked for it
+OVERLEAF_SESSION_REQUEST_SECONDS = 300
+
+
+def get_overleaf_session_request_path() -> str:
+    return os.path.join(get_host_dir(), "overleaf-session-request")
+
+
+def request_overleaf_session() -> None:
+    """Ask the browser extension for the Overleaf session it's signed in
+    with, which it gives the next time an Overleaf page loads.
+    """
+    request_path = get_overleaf_session_request_path()
+    os.makedirs(os.path.dirname(request_path), exist_ok=True)
+    with open(request_path, "w") as f:
+        f.write(str(time.time()))
+
+
+def cancel_overleaf_session_request() -> None:
+    try:
+        os.remove(get_overleaf_session_request_path())
+    except OSError:
+        pass
+
+
+def overleaf_session_requested() -> bool:
+    """Whether a command here asked for an Overleaf session lately."""
+    try:
+        with open(get_overleaf_session_request_path()) as f:
+            asked = float(f.read())
+    except (OSError, ValueError):
+        return False
+    return 0 <= time.time() - asked < OVERLEAF_SESSION_REQUEST_SECONDS
+
+
+def save_overleaf_session(session: str) -> None:
+    """Keep the Overleaf session the browser extension gives, if a command
+    here asked for one and Overleaf accepts it, so one from a browser that
+    isn't signed in is left for the next page to replace.
+    """
+    import calkit.config
+    import calkit.overleaf
+
+    if not overleaf_session_requested():
+        raise ValueError("Nothing here asked for an Overleaf session")
+    calkit.overleaf.WebClient(session).csrf_token
+    calkit_config = calkit.config.read()
+    calkit_config.overleaf_session = calkit.config.KeyringOptionalSecret(
+        session
+    )
+    calkit_config.write()
+    cancel_overleaf_session_request()
 
 
 def get_host_dir() -> str:

@@ -1024,3 +1024,47 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     // The tab may not have a content script of ours listening yet
     .catch(() => undefined);
 });
+
+/**
+ * Give Calkit on this machine the browser's Overleaf session when a
+ * command there is waiting for one, e.g., `calkit overleaf link --new`,
+ * which opened Overleaf to get it. Asked for by the person at that
+ * machine, so it's read without a click here, and goes nowhere else.
+ */
+async function giveLocalOverleafSession(): Promise<void> {
+  if (!(await getLocalStatus()).version) {
+    return;
+  }
+  const { wanted } = await askLocal<{ wanted: boolean }>({
+    type: "overleaf.sessionWanted",
+  });
+  if (!wanted) {
+    return;
+  }
+  const cookie = await chrome.cookies.get({
+    url: OVERLEAF_URL,
+    name: OVERLEAF_SESSION_COOKIE,
+  });
+  if (cookie) {
+    // Refused while not signed in, so the next page load tries again
+    await askLocal({ type: "overleaf.saveSession", session: cookie.value });
+  }
+}
+
+// Any Overleaf page finishing loading is a chance to, including the
+// dashboard and the one signing in lands on
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (changeInfo.status !== "complete" || !tab.url) {
+    return;
+  }
+  let host: string;
+  try {
+    host = new URL(tab.url).hostname;
+  } catch {
+    return;
+  }
+  if (host === "www.overleaf.com" || host === "overleaf.com") {
+    // An older Calkit doesn't know the question, which is no error here
+    giveLocalOverleafSession().catch(() => undefined);
+  }
+});

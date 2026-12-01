@@ -4961,6 +4961,8 @@ Interact with Overleaf.
 
 Sign in with a browser session to sync without Overleaf Premium.
 
+Without --session, Overleaf opens in the browser, and the Calkit browser extension connects the session there.
+
 Usage:
 
 ```text
@@ -5031,7 +5033,7 @@ Options:
 
 | Option              | Type      | Required | Default | Description                                                    |
 | ------------------- | --------- | -------- | ------- | -------------------------------------------------------------- |
-| `--new`             | boolean   | no       | False   | Create Overleaf project to link (needs 'overleaf login').      |
+| `--new`             | boolean   | no       | False   | Create Overleaf project to link.                               |
 | `--name`, `-n`      | str       | no       |         | Name for new Overleaf project (default: title or folder).      |
 | `--title`, `-t`     | str       | no       |         | Title, if the publication isn't in calkit.yaml yet.            |
 | `--target`, `-T`    | str       | no       |         | Target TeX file in the folder.                                 |

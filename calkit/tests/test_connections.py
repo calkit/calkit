@@ -12,7 +12,15 @@ def test_get_graph():
     ck_info = {
         "pipeline": {
             "stages": {
-                "fit": {"kind": "python-script", "script_path": "fit.py"},
+                "fit": {
+                    "kind": "python-script",
+                    "script_path": "fit.py",
+                    "environment": "py",
+                    "outputs": [
+                        {"path": "results/fit.json", "storage": "git"},
+                        {"path": "figures", "storage": "dvc"},
+                    ],
+                },
                 "copy": {
                     "kind": "map-paths",
                     "paths": [
@@ -42,6 +50,14 @@ def test_get_graph():
             }
         ],
         "overleaf_sync": {"paper": {"url": "https://overleaf.com/project/1"}},
+        "environments": {
+            "py": {
+                "kind": "docker",
+                "image": "ghcr.io/someone/py:1",
+                "path": "Dockerfile",
+            },
+            "unused": {"kind": "slurm"},
+        },
     }
     stage_paths = {
         "fit": (
@@ -68,6 +84,15 @@ def test_get_graph():
             ]
         },
         gap_paths={"paper/setup.png", "data/log.csv"},
+        git_url="git@github.com:someone/project.git",
+        dvc_remotes={"calkit": "ck://someone/project"},
+        overleaf_statuses={
+            "paper": {
+                "path": "paper",
+                "n_files_to_push": 1,
+                "files_to_push": ["paper/main.tex"],
+            }
+        },
         typed_numbers={
             "retyped": [
                 {
@@ -104,14 +129,48 @@ def test_get_graph():
         "stage:paper": ("publication", "main.tex", None),
         "stage:slides": ("presentation", "talk.pptx", "powerpoint"),
     }
-    # The Overleaf project holds a copy of the paper
-    assert graph["systems"] == [
+    # The Overleaf project holds a copy of the paper, with what's waiting
+    # to be pushed to it
+    systems = {system["id"]: system for system in graph["systems"]}
+    assert systems["overleaf:paper"] == {
+        "id": "overleaf:paper",
+        "kind": "overleaf",
+        "role": "copy",
+        "path": "paper",
+        "url": "https://overleaf.com/project/1",
+        "components": ["stage:paper"],
+        "commands": [
+            "calkit save -am '<message>' --overleaf",
+            "calkit overleaf sync",
+        ],
+        "n_files_to_push": 1,
+        "files_to_push": ["paper/main.tex"],
+    }
+    # Where the project's files and environments go, and what sends them
+    assert [
+        (s["id"], s["kind"], s["label"]) for s in graph["systems"][1:]
+    ] == [
+        ("git", "github", "someone/project"),
+        ("dvc:calkit", "calkit-hub", "someone/project"),
+        ("docker:ghcr.io", "docker-registry", "ghcr.io"),
+    ]
+    assert systems["git"]["url"] == "https://github.com/someone/project"
+    assert systems["dvc:calkit"]["commands"][-1] == "calkit dvc push"
+    assert systems["docker:ghcr.io"]["environments"] == ["env:py"]
+    assert (
+        "calkit push --no-git --no-dvc"
+        in (systems["docker:ghcr.io"]["commands"])
+    )
+    # Outputs that say where they're kept, including inside a folder
+    assert nodes["results/fit.json#rate"]["storage"] == "git"
+    # Only environments something runs in are listed
+    assert graph["environments"] == [
         {
-            "id": "overleaf:paper",
-            "kind": "overleaf",
-            "path": "paper",
-            "url": "https://overleaf.com/project/1",
-            "components": ["stage:paper"],
+            "id": "env:py",
+            "name": "py",
+            "kind": "docker",
+            "remote": False,
+            "components": ["stage:fit"],
         }
     ]
     # What a script reads: data someone created, and data with no origin
@@ -162,5 +221,6 @@ def test_get_graph():
     assert get_graph({}, {}, {}, set()) == {
         "nodes": [],
         "edges": [],
+        "environments": [],
         "systems": [],
     }

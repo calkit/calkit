@@ -35,6 +35,12 @@ ARTIFACT_LIST_KINDS = {
 }
 
 
+# Environment kinds that run stages on another machine
+REMOTE_ENVIRONMENT_KINDS = ("slurm", "pbs")
+# What saves everything, to every place a project keeps things
+SAVE_COMMAND = "calkit save -am '<message>'"
+
+
 def get_component_kind(stage_kind: str) -> str:
     """What kind of component a pipeline stage of some kind is."""
     if stage_kind in DOCUMENT_STAGE_KINDS:
@@ -56,11 +62,21 @@ def get_graph(
     shown: dict[str, list[dict]],
     gap_paths: set[str],
     typed_numbers: dict[str, list[dict]] | None = None,
+    git_url: str | None = None,
+    dvc_remotes: dict[str, str] | None = None,
+    overleaf_statuses: dict[str, dict] | None = None,
 ) -> dict[str, list[dict]]:
     """A project's components, their parts, and the connections between
-    them, as ``nodes`` and ``edges``, with the external ``systems`` that
-    hold copies of some of them, kept in sync, e.g., an Overleaf project
-    holding a document and what it shows.
+    them, as ``nodes`` and ``edges``, with the ``environments`` components
+    run in, and the external ``systems`` the project is kept in.
+
+    A system with the ``copy`` role holds copies of some components, kept
+    in sync, e.g., an Overleaf project holding a document and what it
+    shows, with how many files are waiting to be pushed there. One with
+    the ``storage`` role is where the project's files or environments go
+    when saved, e.g., its Git repo, DVC remotes, given by name with their
+    URLs, and Docker registries. Each lists the ``commands`` that send
+    things there, starting with the one that does all of them.
 
     Each node has a ``role``:
 
@@ -84,6 +100,7 @@ def get_graph(
     paths with no origin, and ``typed_numbers`` what
     ``calkit.reproducibility.find_literals_in_project`` found.
     """
+    import calkit
     from calkit.detect import DATASET_EXTENSIONS
     from calkit.latex import _GRAPHICS_EXTS
     from calkit.pipeline import get_map_paths_source
@@ -154,6 +171,7 @@ def get_graph(
                     path=path,
                     key=key,
                     parent=component_ids[stage_name],
+                    storage=storage.get(path),
                 )
             src = get_map_paths_source(ck_stages.get(stage_name) or {}, path)
             if src is None:
@@ -208,6 +226,20 @@ def get_graph(
         for entry in items
         if isinstance(entry, dict) and isinstance(entry.get("path"), str)
     ]
+    environments = ck_info.get("environments") or {}
+    if not isinstance(environments, dict):
+        environments = {}
+    # Where each output is kept, for those that say
+    storage: dict[str, str] = {}
+    for stage in ck_stages.values():
+        for out in (
+            (stage.get("outputs") or []) if isinstance(stage, dict) else []
+        ):
+            if isinstance(out, dict) and "path" in out and "storage" in out:
+                path = posixpath.normpath(
+                    posixpath.join(stage.get("wdir") or "", out["path"])
+                )
+                storage[path] = "git" if out["storage"] == "git" else "dvc"
     overleaf_sync = ck_info.get("overleaf_sync") or {}
     if not isinstance(overleaf_sync, dict):
         overleaf_sync = {}
@@ -255,6 +287,9 @@ def get_graph(
             stage=name,
             system=system,
             url=url,
+            environment=stage.get("environment")
+            if isinstance(stage.get("environment"), str)
+            else None,
         )
     # What each component makes
     for name, id in component_ids.items():
@@ -356,15 +391,116 @@ def get_graph(
                 {
                     "id": f"overleaf:{folder}",
                     "kind": "overleaf",
+                    "role": "copy",
                     "path": folder,
                     "url": sync.get("url") if isinstance(sync, dict) else None,
                     "components": copied,
+                    "commands": [
+                        SAVE_COMMAND + " --overleaf",
+                        "calkit overleaf sync",
+                    ],
+                }
+                | {
+                    k: v
+                    for k, v in (overleaf_statuses or {})
+                    .get(folder, {})
+                    .items()
+                    if k
+                    in ("n_files_to_push", "files_to_push", "never_synced")
                 }
             )
+    # Where the project's files go when saved
+    if git_url is not None:
+        owner_and_name = calkit.get_owner_and_name_from_git_url(git_url)
+        on_github = "github.com" in git_url and owner_and_name is not None
+        systems.append(
+            {
+                "id": "git",
+                "kind": "github" if on_github else "git",
+                "role": "storage",
+                "label": "/".join(owner_and_name or []) or git_url,
+                "url": "https://github.com/" + "/".join(owner_and_name or [])
+                if on_github
+                else None,
+                "holds": "Code, text, small files",
+                "storage": "git",
+                "commands": [
+                    SAVE_COMMAND,
+                    "calkit push --no-dvc --no-docker",
+                    "git push",
+                ],
+            }
+        )
+    for name, url in (dvc_remotes or {}).items():
+        on_hub = url.startswith("ck://") or "/dvc" in url and "calkit" in url
+        systems.append(
+            {
+                "id": f"dvc:{name}",
+                "kind": "calkit-hub" if on_hub else "dvc",
+                "role": "storage",
+                "label": url.removeprefix("ck://") if on_hub else url,
+                "holds": "Data, large files",
+                "storage": "dvc",
+                "commands": [
+                    SAVE_COMMAND,
+                    "calkit push --no-git --no-docker",
+                    "calkit dvc push",
+                ],
+            }
+        )
+    # Each environment with the components that run in it, and the Docker
+    # registries their images are pulled from, or pushed to if built here
+    registries: dict[str, dict] = {}
+    used_environments = []
+    for name, env in environments.items():
+        if not isinstance(env, dict):
+            continue
+        id = f"env:{name}"
+        kind = str(env.get("kind") or "")
+        used = [
+            node["id"]
+            for node in nodes.values()
+            if node.get("environment") == name
+        ]
+        if used:
+            used_environments.append(
+                {
+                    "id": id,
+                    "name": name,
+                    "kind": kind,
+                    "remote": kind in REMOTE_ENVIRONMENT_KINDS,
+                    "components": used,
+                }
+            )
+        image = env.get("image")
+        if kind != "docker" or not isinstance(image, str) or not used:
+            continue
+        first = image.split("/")[0]
+        host = first if "/" in image and ("." in first or ":" in first) else ""
+        registry = registries.setdefault(
+            host or "docker.io",
+            {
+                "id": f"docker:{host or 'docker.io'}",
+                "kind": "docker-registry",
+                "role": "storage",
+                "label": host or "Docker Hub",
+                "holds": "Environment images",
+                "environments": [],
+                "commands": [],
+            },
+        )
+        registry["environments"].append(id)
+        # An image is only pushed if the project builds it
+        if env.get("path") is not None and not registry["commands"]:
+            registry["commands"] = [
+                SAVE_COMMAND,
+                "calkit push --no-git --no-dvc",
+            ]
     return {
         "nodes": list(nodes.values()),
         "edges": list(edges.values()),
-        "systems": systems,
+        "environments": used_environments,
+        "systems": systems + list(registries.values()),
     }
 
 
@@ -373,9 +509,12 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     compiled.
     """
     import calkit
+    import calkit.dvc
+    import calkit.git
     import calkit.latex
     import calkit.provenance
     import calkit.reproducibility
+    from calkit.browser_link import get_checkout_status
 
     def read_yaml(name: str) -> dict:
         fpath = os.path.join(wdir, name)
@@ -425,7 +564,24 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     gaps = calkit.provenance.find_project_provenance_gaps(
         list(dict.fromkeys(paths)), wdir=wdir, ck_info=ck_info
     )
+    # Where the project is kept, without reaching the network
+    try:
+        git_url = ck_info.get("git_repo_url") or (
+            calkit.git.get_repo(wdir).remote().url
+        )
+    except Exception:
+        git_url = None
+    try:
+        overleaf_statuses = {
+            status["path"]: status
+            for status in get_checkout_status(wdir)["overleaf"]
+        }
+    except Exception:
+        overleaf_statuses = {}
     return get_graph(
+        git_url=git_url,
+        dvc_remotes=calkit.dvc.get_remotes(wdir),
+        overleaf_statuses=overleaf_statuses,
         ck_info=ck_info,
         stage_paths=stage_paths,
         shown=shown,

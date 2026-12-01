@@ -16,7 +16,13 @@ const graph: ConnectionGraph = {
       kind: "publication",
       label: "main.tex",
     },
-    { id: "stage:fit", role: "component", kind: "script", label: "fit.py" },
+    {
+      id: "stage:fit",
+      role: "component",
+      kind: "script",
+      label: "fit.py",
+      environment: "py",
+    },
     {
       id: "data/raw.csv",
       role: "source",
@@ -30,6 +36,7 @@ const graph: ConnectionGraph = {
       kind: "figure",
       label: "fit.png",
       parent: "stage:fit",
+      storage: "dvc",
     },
     {
       id: "stage:paper:figures/fit.png",
@@ -64,8 +71,26 @@ const graph: ConnectionGraph = {
     {
       id: "overleaf:paper",
       kind: "overleaf",
+      role: "copy",
       url: "https://overleaf.com/project/1",
       components: ["stage:paper"],
+      n_files_to_push: 2,
+    },
+    {
+      id: "dvc:calkit",
+      kind: "calkit-hub",
+      role: "storage",
+      storage: "dvc",
+      commands: ["calkit dvc push"],
+    },
+  ],
+  environments: [
+    {
+      id: "env:py",
+      name: "py",
+      kind: "slurm",
+      remote: true,
+      components: ["stage:fit"],
     },
   ],
 };
@@ -101,7 +126,7 @@ test("getLayout puts components in columns, with rows and wires", () => {
   assert.ok(wire.y2 > paper.rows[0].y && wire.y2 < paper.rows[1].y);
   // Overleaf is a frame right of the project, around a copy of the paper
   // listing what it shows, tied to the original
-  const [frame] = layout.frames;
+  const frame = layout.frames.find((f) => f.role === "copy")!;
   const copy = box("overleaf:paper|stage:paper");
   assert.equal(frame.kind, "overleaf");
   assert.equal(copy.frame, "overleaf:paper");
@@ -118,6 +143,32 @@ test("getLayout puts components in columns, with rows and wires", () => {
   );
   const sync = layout.wires.find((w) => w.sync)!;
   assert.deepEqual([sync.source, sync.target], ["stage:paper", copy.id]);
+  // With what's waiting to go there
+  assert.deepEqual([sync.label, sync.pending], ["2 to push", true]);
+  // The project is a frame around everything in it, tied to its storage,
+  // which is under the systems with copies
+  const project = layout.frames.find((f) => f.role === "project")!;
+  for (const id of ["data/raw.csv", "stage:fit", "stage:paper"]) {
+    assert.ok(box(id).x > project.x && box(id).y > project.y);
+    assert.ok(box(id).x + BOX_WIDTH < project.x + project.width);
+    assert.ok(box(id).y + box(id).height < project.y + project.height);
+  }
+  const storage = layout.frames.find((f) => f.role === "storage")!;
+  assert.deepEqual(storage.commands, ["calkit dvc push"]);
+  assert.ok(storage.y > frame.y + frame.height);
+  assert.ok(storage.y + storage.height <= project.y + project.height);
+  const store = layout.wires.find((w) => w.store)!;
+  assert.deepEqual([store.source, store.target], ["project", "dvc:calkit"]);
+  assert.equal(store.x1, project.x + project.width);
+  // What's kept there is marked on the row it's made in
+  assert.equal(box("stage:fit").rows[0].storage, "dvc");
+  // An environment is a frame around the components that run in it
+  const env = layout.frames.find((f) => f.role === "environment")!;
+  assert.deepEqual([env.label, env.kind, env.remote], ["py", "slurm", true]);
+  const fit = box("stage:fit");
+  assert.equal(fit.environment, "env:py");
+  assert.ok(env.x < fit.x && env.y < fit.y);
+  assert.ok(env.y + env.height > fit.y + fit.height);
   // Collapsed, a component has no rows, and wires end at the boxes
   const collapsed = getLayout(graph, new Set(["stage:paper", "stage:fit"]));
   const small = collapsed.boxes.find((b) => b.id === "stage:paper")!;
@@ -125,11 +176,14 @@ test("getLayout puts components in columns, with rows and wires", () => {
   assert.equal(small.summary, "shows 2");
   assert.ok(small.height < paper.height);
   assert.deepEqual(
-    collapsed.wires.filter((w) => !w.sync).map((w) => [w.source, w.target]),
+    collapsed.wires
+      .filter((w) => !w.sync && !w.store)
+      .map((w) => [w.source, w.target]),
     [
       ["data/raw.csv", "stage:fit"],
       ["stage:fit", "stage:paper"],
     ],
   );
-  assert.deepEqual(getLayout({ nodes: [], edges: [] }).boxes, []);
+  const empty = getLayout({ nodes: [], edges: [] });
+  assert.deepEqual([empty.boxes, empty.frames, empty.width], [[], [], 0]);
 });

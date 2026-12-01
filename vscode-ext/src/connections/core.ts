@@ -21,15 +21,40 @@ export type ConnectionNode = {
   line?: number;
   context?: string;
   suggested_source?: string;
+  // The name of the environment a component runs in
+  environment?: string;
+  // Where an output is kept, i.e., "git" or "dvc", if it says
+  storage?: string;
 };
 
-// Somewhere outside the project holding copies of some components, kept in
-// sync, e.g., an Overleaf project
+// Somewhere outside the project it's kept in: one holding copies of some
+// components, kept in sync, e.g., an Overleaf project, or storage its files
+// or environments go to when saved, e.g., a Git repo or Docker registry
 export type ConnectionSystem = {
   id: string;
   kind: string;
+  role?: "copy" | "storage";
+  label?: string;
   path?: string;
   url?: string;
+  components?: string[];
+  // Ids of the environments whose images a registry holds
+  environments?: string[];
+  holds?: string;
+  storage?: string;
+  // What sends things there, starting with what saves everything
+  commands?: string[];
+  n_files_to_push?: number;
+  files_to_push?: string[];
+  never_synced?: boolean;
+};
+
+export type ConnectionEnvironment = {
+  id: string;
+  name: string;
+  kind: string;
+  // Whether it runs stages on another machine, e.g., a cluster
+  remote?: boolean;
   components: string[];
 };
 
@@ -37,6 +62,7 @@ export type ConnectionGraph = {
   nodes: ConnectionNode[];
   edges: { source: string; target: string }[];
   systems?: ConnectionSystem[];
+  environments?: ConnectionEnvironment[];
 };
 
 // A line in a component's box: something it shows or makes, or its typed
@@ -48,14 +74,17 @@ export type Row = {
   label: string;
   y: number;
   missing: boolean;
+  storage?: string;
 };
 
 export type Box = {
   id: string;
   // A copy is a component as an external system holds it
   role: "component" | "source" | "copy";
-  // The frame a copy is in
+  // The system frame a copy is in
   frame?: string;
+  // The id of the environment a component runs in
+  environment?: string;
   kind: string;
   label: string;
   x: number;
@@ -77,17 +106,33 @@ export type Wire = {
   target: string;
   // Between a component and a copy of it, rather than what's made and used
   sync?: boolean;
+  // Between the project and where it's stored
+  store?: boolean;
+  // What a sync has left to do, and whether that's anything
+  label?: string;
+  pending?: boolean;
   x1: number;
   y1: number;
   x2: number;
   y2: number;
 };
 
-// An external system, drawn around the copies it holds
+// Something drawn around or beside boxes: the project, an environment
+// around the components that run in it, a system around the copies it
+// holds, or storage
 export type Frame = {
   id: string;
+  role: "project" | "environment" | "copy" | "storage";
   kind: string;
+  label?: string;
   url?: string;
+  remote?: boolean;
+  holds?: string;
+  storage?: string;
+  environments?: string[];
+  commands?: string[];
+  // What a system with copies has waiting to be pushed to it
+  files?: string[];
   x: number;
   y: number;
   width: number;
@@ -114,6 +159,11 @@ const BOX_GAP = 22;
 const MARGIN = 24;
 export const FRAME_TITLE_HEIGHT = 30;
 const FRAME_PADDING = 14;
+export const ENVIRONMENT_TITLE_HEIGHT = 20;
+const ENVIRONMENT_PADDING = 8;
+export const STORAGE_HEIGHT = 46;
+// The source of a wire to storage, since all of the project goes there
+export const PROJECT_ID = "project";
 
 // How many of some things there are, e.g., "2 figures"
 export function getCountText(n: number, noun: string): string {
@@ -266,6 +316,7 @@ export function getLayout(
             label: part.label,
             y: rowY,
             missing: !!part.missing,
+            storage: part.storage,
           });
           rowY += ROW_HEIGHT;
         }
@@ -285,11 +336,17 @@ export function getLayout(
     }
     return box;
   };
-  const nColumns = Math.max(0, ...columns.values()) + 1;
+  const nColumns = tops.length === 0 ? 0 : Math.max(0, ...columns.values()) + 1;
+  const environments = new Map(
+    (graph.environments ?? []).map((env) => [env.name, env]),
+  );
   const boxes: Box[] = [];
   const boxById = new Map<string, Box>();
   const rowById = new Map<string, Row>();
-  let height = 0;
+  const frames: Frame[] = [];
+  const left = MARGIN + FRAME_PADDING + ENVIRONMENT_PADDING;
+  const top = MARGIN + FRAME_TITLE_HEIGHT;
+  let bottom = top;
   for (let column = 0; column < nColumns; column++) {
     const inColumn = tops.filter((node) => columns.get(node.id) === column);
     // Ordered by where what they use is, to keep wires short
@@ -304,60 +361,140 @@ export function getLayout(
     };
     const order = new Map(inColumn.map((node) => [node.id, getOrder(node.id)]));
     inColumn.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-    let y = MARGIN;
+    // Components that run in one environment go together, in its frame
+    const groups: { env?: ConnectionEnvironment; nodes: ConnectionNode[] }[] =
+      [];
     for (const node of inColumn) {
-      const box = getBox(node, MARGIN + column * (BOX_WIDTH + COLUMN_GAP), y);
-      for (const row of box.rows) {
-        rowById.set(row.id, row);
+      const env = environments.get(node.environment ?? "");
+      const group = env && groups.find((g) => g.env === env);
+      if (group) {
+        group.nodes.push(node);
+      } else {
+        groups.push({ env, nodes: [node] });
       }
-      boxes.push(box);
-      boxById.set(box.id, box);
-      y += box.height + BOX_GAP;
     }
-    height = Math.max(height, y - BOX_GAP + MARGIN);
+    const x = left + column * (BOX_WIDTH + COLUMN_GAP);
+    let y = top;
+    for (const group of groups) {
+      const groupTop = y;
+      y += group.env ? ENVIRONMENT_TITLE_HEIGHT : 0;
+      for (const node of group.nodes) {
+        const box = getBox(node, x, y);
+        box.environment = group.env?.id;
+        for (const row of box.rows) {
+          rowById.set(row.id, row);
+        }
+        boxes.push(box);
+        boxById.set(box.id, box);
+        y += box.height + BOX_GAP;
+      }
+      if (group.env) {
+        y += ENVIRONMENT_PADDING - BOX_GAP;
+        frames.push({
+          id: `${group.env.id}@${column}`,
+          role: "environment",
+          kind: group.env.kind,
+          label: group.env.name,
+          remote: group.env.remote,
+          x: x - ENVIRONMENT_PADDING,
+          y: groupTop,
+          width: BOX_WIDTH + 2 * ENVIRONMENT_PADDING,
+          height: y - groupTop,
+        });
+        y += BOX_GAP;
+      }
+    }
+    bottom = Math.max(bottom, y - BOX_GAP);
   }
-  // Each external system is a frame right of the project, around a copy of
-  // each component it holds, which lists only what the component shows
-  const frames: Frame[] = [];
-  const syncs: Wire[] = [];
-  let frameY = MARGIN;
-  const frameX = MARGIN + nColumns * (BOX_WIDTH + COLUMN_GAP);
+  // Everything so far is the project, and what's outside it goes right of
+  // it: each system with copies as a frame around a copy of each component
+  // it holds, listing only what the component shows, then storage
+  const project: Frame = {
+    id: PROJECT_ID,
+    role: "project",
+    kind: "project",
+    x: MARGIN,
+    y: MARGIN,
+    width:
+      2 * (FRAME_PADDING + ENVIRONMENT_PADDING) +
+      nColumns * BOX_WIDTH +
+      (nColumns - 1) * COLUMN_GAP,
+    height: 0,
+  };
+  const outside: Wire[] = [];
+  const outsideX = project.x + project.width + COLUMN_GAP;
+  const outsideWidth = BOX_WIDTH + 2 * FRAME_PADDING;
+  let outsideY = MARGIN;
   for (const system of nColumns > 0 ? graph.systems ?? [] : []) {
-    let y = frameY + FRAME_TITLE_HEIGHT;
-    for (const id of system.components) {
-      const node = byId.get(id);
-      const original = boxById.get(id);
-      if (!node || !original) {
-        continue;
-      }
-      const copy = getBox(node, frameX + FRAME_PADDING, y, system.id);
-      boxes.push(copy);
-      syncs.push({
-        source: original.id,
-        target: copy.id,
-        sync: true,
-        x1: original.x + original.width,
-        y1: original.y + HEADER_HEIGHT / 2,
-        x2: copy.x,
-        y2: copy.y + HEADER_HEIGHT / 2,
-      });
-      y += copy.height + BOX_GAP;
-    }
-    if (y === frameY + FRAME_TITLE_HEIGHT) {
-      continue;
-    }
     const frame: Frame = {
       id: system.id,
+      role: system.role === "storage" ? "storage" : "copy",
       kind: system.kind,
+      label: system.label,
       url: system.url,
-      x: frameX,
-      y: frameY,
-      width: BOX_WIDTH + 2 * FRAME_PADDING,
-      height: y - BOX_GAP + FRAME_PADDING - frameY,
+      holds: system.holds,
+      storage: system.storage,
+      environments: system.environments,
+      commands: system.commands,
+      files: system.files_to_push,
+      x: outsideX,
+      y: outsideY,
+      width: outsideWidth,
+      height: STORAGE_HEIGHT,
     };
+    if (frame.role === "storage") {
+      outside.push({
+        source: PROJECT_ID,
+        target: frame.id,
+        store: true,
+        x1: project.x + project.width,
+        y1: frame.y + frame.height / 2,
+        x2: frame.x,
+        y2: frame.y + frame.height / 2,
+      });
+    } else {
+      let y = outsideY + FRAME_TITLE_HEIGHT;
+      const n = system.n_files_to_push;
+      for (const id of system.components ?? []) {
+        const node = byId.get(id);
+        const original = boxById.get(id);
+        if (!node || !original) {
+          continue;
+        }
+        const copy = getBox(node, outsideX + FRAME_PADDING, y, system.id);
+        boxes.push(copy);
+        outside.push({
+          source: original.id,
+          target: copy.id,
+          sync: true,
+          label: system.never_synced
+            ? "never synced"
+            : n === undefined
+            ? undefined
+            : n > 0
+            ? `${n} to push`
+            : "nothing to push",
+          pending: system.never_synced || (n ?? 0) > 0,
+          x1: original.x + original.width,
+          y1: original.y + HEADER_HEIGHT / 2,
+          x2: copy.x,
+          y2: copy.y + HEADER_HEIGHT / 2,
+        });
+        y += copy.height + BOX_GAP;
+      }
+      if (y === outsideY + FRAME_TITLE_HEIGHT) {
+        continue;
+      }
+      frame.height = y - BOX_GAP + FRAME_PADDING - outsideY;
+    }
     frames.push(frame);
-    frameY += frame.height + BOX_GAP;
-    height = Math.max(height, frameY - BOX_GAP + MARGIN);
+    outsideY += frame.height + BOX_GAP;
+  }
+  const hasOutside = outsideY > MARGIN;
+  project.height =
+    Math.max(bottom + FRAME_PADDING, outsideY - BOX_GAP) - MARGIN;
+  if (nColumns > 0) {
+    frames.unshift(project);
   }
   // A wire runs between rows, or between boxes where a row isn't listed
   const wires = new Map<string, Wire>();
@@ -383,16 +520,16 @@ export function getLayout(
   }
   return {
     boxes,
-    wires: [...wires.values(), ...syncs],
+    wires: [...wires.values(), ...outside],
     frames,
     width:
       nColumns === 0
         ? 0
-        : 2 * MARGIN +
-          nColumns * BOX_WIDTH +
-          (nColumns - 1) * COLUMN_GAP +
-          (frames.length > 0 ? COLUMN_GAP + BOX_WIDTH + 2 * FRAME_PADDING : 0),
-    height,
+        : project.x +
+          project.width +
+          (hasOutside ? COLUMN_GAP + outsideWidth : 0) +
+          MARGIN,
+    height: nColumns === 0 ? 0 : project.y + project.height + MARGIN,
     nMissing: getMissingNodes(graph).length,
   };
 }

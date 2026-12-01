@@ -6,6 +6,7 @@
 import * as vscode from "vscode";
 import {
   BOX_WIDTH,
+  ENVIRONMENT_TITLE_HEIGHT,
   FRAME_TITLE_HEIGHT,
   HEADER_HEIGHT,
   ROW_HEIGHT,
@@ -111,7 +112,7 @@ export function buildConnectionsHtml(nonce: string): string {
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; font-family: var(--vscode-font-family, system-ui, sans-serif); font-size: var(--vscode-font-size, 13px); color: var(--vscode-foreground, #333); background: var(--vscode-editor-background, #fff); }
-  body { display: flex; flex-direction: column; --missing: var(--vscode-errorForeground, #d1242f); --muted: var(--vscode-descriptionForeground, #6e7781); --border: var(--vscode-panel-border, #c8ccd0); --box: var(--vscode-editorWidget-background, #f6f8fa); --accent: var(--vscode-focusBorder, #0969da); }
+  body { display: flex; flex-direction: column; --missing: var(--vscode-errorForeground, #d1242f); --muted: var(--vscode-descriptionForeground, #6e7781); --border: var(--vscode-panel-border, #c8ccd0); --box: var(--vscode-editorWidget-background, #f6f8fa); --accent: var(--vscode-focusBorder, #0969da); --pending: var(--vscode-editorWarning-foreground, #bf8700); }
   #toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
   #status { flex: 1; color: var(--muted); }
   #status.missing { color: var(--missing); cursor: pointer; }
@@ -142,9 +143,28 @@ export function buildConnectionsHtml(nonce: string): string {
   .row.typed-numbers text { fill: var(--muted); font-style: italic; }
   .box.copy .row:not(.missing) .port { display: none; }
   .wire.sync { stroke: var(--accent); stroke-dasharray: 2 4; stroke-width: 2; }
-  .frame rect { fill: none; stroke: var(--accent); stroke-width: 1.5; rx: 10; }
-  .frame text { fill: var(--accent); font-weight: 600; cursor: pointer; }
-  .frame text:hover { text-decoration: underline; }
+  .wire.store { stroke-dasharray: 6 4; }
+  .wire.pending { stroke: var(--pending); }
+  path.hit { fill: none; stroke: transparent; stroke-width: 14; }
+  .wire-label { fill: var(--muted); font-size: 0.85em; paint-order: stroke; stroke: var(--vscode-editor-background, #fff); stroke-width: 4; }
+  .wire-label.pending { fill: var(--pending); }
+  .frame rect { fill: none; stroke: var(--border); stroke-width: 1.5; rx: 10; }
+  .frame.project > text, .frame .title { font-weight: 600; }
+  .frame.project > text { fill: var(--muted); }
+  .frame.environment rect { stroke-dasharray: 3 3; stroke-width: 1; rx: 8; }
+  .frame.environment > text { font-size: 0.85em; }
+  .frame.environment.remote rect { stroke: var(--pending); }
+  .frame.environment.lit rect { stroke: var(--accent); stroke-dasharray: none; stroke-width: 2; }
+  .frame.copy rect { stroke: var(--accent); }
+  .frame.copy .title { fill: var(--accent); }
+  .frame.storage rect { fill: var(--box); }
+  .frame.storage:hover rect { stroke: var(--accent); }
+  .frame .title.link { cursor: pointer; }
+  .frame .title.link:hover { text-decoration: underline; }
+  .row.lit .label { fill: var(--accent); }
+  #tooltip { position: fixed; z-index: 2; max-width: 420px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 4px; background: var(--vscode-editorHoverWidget-background, #fff); color: var(--vscode-editorHoverWidget-foreground, #333); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); pointer-events: none; line-height: 1.5; }
+  #tooltip .strong { font-weight: 600; }
+  #tooltip code { display: block; font-family: var(--vscode-editor-font-family, monospace); font-size: 0.9em; }
   .icon { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; cursor: pointer; }
   .icon rect.hit { stroke: none; fill: transparent; }
   .icon.figure { stroke: var(--vscode-charts-green, #1a7f37); }
@@ -164,10 +184,11 @@ export function buildConnectionsHtml(nonce: string): string {
   <button id="fit">Fit</button>
   <button id="refresh">Refresh</button>
 </div>
+<div id="tooltip" hidden></div>
 <div id="viewport"><div id="message"></div><svg id="svg" hidden><g id="canvas"></g></svg></div>
 <script nonce="${nonce}">
 (function () {
-  const BOX_WIDTH = ${BOX_WIDTH}, HEADER = ${HEADER_HEIGHT}, ROW = ${ROW_HEIGHT}, SOURCE = ${SOURCE_HEIGHT}, FRAME_TITLE = ${FRAME_TITLE_HEIGHT};
+  const BOX_WIDTH = ${BOX_WIDTH}, HEADER = ${HEADER_HEIGHT}, ROW = ${ROW_HEIGHT}, SOURCE = ${SOURCE_HEIGHT}, FRAME_TITLE = ${FRAME_TITLE_HEIGHT}, ENV_TITLE = ${ENVIRONMENT_TITLE_HEIGHT};
   const NS = "http://www.w3.org/2000/svg";
   // One 16-pixel line drawing per kind of component and part
   const ICONS = {
@@ -186,9 +207,10 @@ export function buildConnectionsHtml(nonce: string): string {
     dataset: "M3 4.5c0-1.1 2.2-2 5-2s5 .9 5 2-2.2 2-5 2-5-.9-5-2zM3 4.5v7c0 1.1 2.2 2 5 2s5-.9 5-2v-7M3 8c0 1.1 2.2 2 5 2s5-.9 5-2",
     file: "M4 2h5l3 3v9H4zM9 2v3h3",
   };
-  const SYSTEMS = { overleaf: "Overleaf", powerpoint: "PowerPoint", "google-slides": "Google Slides", inkscape: "Inkscape", gimp: "GIMP", word: "Word" };
+  const SYSTEMS = { github: "GitHub", git: "Git remote", "calkit-hub": "Calkit Hub", dvc: "DVC remote", overleaf: "Overleaf", powerpoint: "PowerPoint", "google-slides": "Google Slides", inkscape: "Inkscape", gimp: "GIMP", word: "Word" };
   const vscode = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : { postMessage: function () {} };
   const viewport = document.getElementById("viewport");
+  const tooltip = document.getElementById("tooltip");
   const svg = document.getElementById("svg");
   const canvas = document.getElementById("canvas");
   const status = document.getElementById("status");
@@ -242,6 +264,33 @@ export function buildConnectionsHtml(nonce: string): string {
       });
     });
   }
+  // Light up the outputs kept in some storage, or the environments whose
+  // images a registry holds
+  function keep(frame, on) {
+    canvas.querySelectorAll(".row").forEach(function (row) {
+      if (frame.storage && row.dataset.storage === frame.storage) { row.classList.toggle("lit", on); }
+    });
+    canvas.querySelectorAll(".frame.environment").forEach(function (env) {
+      if ((frame.environments || []).indexOf(env.dataset.id.split("@")[0]) >= 0) { env.classList.toggle("lit", on); }
+    });
+  }
+  // Show lines of text beside the pointer while it's over something
+  function tip(node, lines) {
+    node.addEventListener("mousemove", function (event) {
+      tooltip.textContent = "";
+      lines.forEach(function (line) {
+        const div = document.createElement(line.code ? "code" : "div");
+        div.textContent = line.text;
+        if (line.strong) { div.className = "strong"; }
+        tooltip.appendChild(div);
+      });
+      tooltip.hidden = false;
+      const rect = viewport.getBoundingClientRect();
+      tooltip.style.left = Math.min(event.clientX + 14, rect.right - tooltip.offsetWidth - 8) + "px";
+      tooltip.style.top = Math.min(event.clientY + 14, rect.bottom - tooltip.offsetHeight - 8) + "px";
+    });
+    node.addEventListener("mouseleave", function () { tooltip.hidden = true; });
+  }
   function hover(node, id) {
     node.addEventListener("mouseenter", function () { light(id, true); });
     node.addEventListener("mouseleave", function () { light(id, false); });
@@ -253,22 +302,67 @@ export function buildConnectionsHtml(nonce: string): string {
     message.textContent = empty ? "No pipeline stages yet" : "";
     status.textContent = empty ? "" : layout.nMissing > 0 ? layout.nMissing + " missing origin" : "All origins defined";
     status.classList.toggle("missing", layout.nMissing > 0);
+    const frameById = {};
+    layout.frames.forEach(function (frame) { frameById[frame.id] = frame; });
+    // What a place outside the project holds, and the commands that send
+    // things there
+    function describe(frame) {
+      const name = SYSTEMS[frame.kind] || frame.label || frame.kind;
+      const lines = [{ text: name + (frame.label && frame.label !== name ? ": " + frame.label : ""), strong: true }];
+      if (frame.holds) { lines.push({ text: frame.holds }); }
+      (frame.files || []).forEach(function (file) { lines.push({ text: "To push: " + file }); });
+      (frame.commands || []).forEach(function (command, i) {
+        if (i === 0) { lines.push({ text: "Sent by" }); }
+        lines.push({ text: command, code: true });
+      });
+      return lines;
+    }
+    // The project, with the environments its components run in
+    layout.frames.forEach(function (frame) {
+      if (frame.role !== "project" && frame.role !== "environment") { return; }
+      const g = el("g", { class: "frame " + frame.role + (frame.remote ? " remote" : "") }, canvas);
+      g.dataset.id = frame.id;
+      el("rect", { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, g);
+      if (frame.role === "project") {
+        el("text", { x: frame.x + 14, y: frame.y + FRAME_TITLE / 2 + 2 }, g, "Project");
+        return;
+      }
+      const title = el("text", { x: frame.x + 10, y: frame.y + ENV_TITLE / 2 + 1 }, g, fit(frame.label, 22));
+      el("title", {}, title, "Environment " + frame.label);
+      el("text", { class: "kind", x: frame.x + frame.width - 10, y: frame.y + ENV_TITLE / 2 + 1, "text-anchor": "end" }, g, frame.kind + (frame.remote ? " \u00B7 remote" : ""));
+    });
     layout.wires.forEach(function (wire) {
       const bend = Math.max(40, (wire.x2 - wire.x1) / 2);
-      const path = el("path", {
-        class: "wire" + (wire.sync ? " sync" : ""),
-        d: "M" + wire.x1 + "," + wire.y1 + " C" + (wire.x1 + bend) + "," + wire.y1 + " " + (wire.x2 - bend) + "," + wire.y2 + " " + wire.x2 + "," + wire.y2,
-      }, canvas);
+      const d = "M" + wire.x1 + "," + wire.y1 + " C" + (wire.x1 + bend) + "," + wire.y1 + " " + (wire.x2 - bend) + "," + wire.y2 + " " + wire.x2 + "," + wire.y2;
+      const path = el("path", { class: "wire" + (wire.sync ? " sync" : "") + (wire.store ? " store" : "") + (wire.pending ? " pending" : ""), d: d }, canvas);
       path.dataset.source = wire.source;
       path.dataset.target = wire.target;
+      if (!wire.sync && !wire.store) { return; }
+      // Wide enough to point at, and saying what the sync has left to do
+      const target = frameById[wire.store ? wire.target : wire.target.split("|")[0]];
+      const hit = el("path", { class: "hit", d: d }, canvas);
+      if (target) { tip(hit, describe(target)); }
+      if (wire.label) {
+        const label = el("text", { class: "wire-label" + (wire.pending ? " pending" : ""), x: (wire.x1 + wire.x2) / 2, y: (wire.y1 + wire.y2) / 2 - 9, "text-anchor": "middle" }, canvas, wire.label);
+        if (target) { tip(label, describe(target)); }
+      }
     });
+    // What's outside the project: systems holding copies, and storage
     layout.frames.forEach(function (frame) {
-      const name = SYSTEMS[frame.kind] || frame.kind;
-      const g = el("g", { class: "frame" }, canvas);
+      if (frame.role !== "copy" && frame.role !== "storage") { return; }
+      const name = SYSTEMS[frame.kind] || frame.label || frame.kind;
+      const g = el("g", { class: "frame " + frame.role }, canvas);
+      g.dataset.id = frame.id;
       el("rect", { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, g);
-      const title = el("text", { x: frame.x + 14, y: frame.y + FRAME_TITLE / 2 + 2 }, g, name + " \u2197");
-      el("title", {}, title, "Open in " + name);
-      title.addEventListener("click", function () { post("openSystem", frame.id); });
+      const titleY = frame.role === "storage" ? frame.y + 15 : frame.y + FRAME_TITLE / 2 + 2;
+      const title = el("text", { class: "title" + (frame.url ? " link" : ""), x: frame.x + 14, y: titleY }, g, name + (frame.url ? " \u2197" : ""));
+      if (frame.url) { title.addEventListener("click", function () { post("openSystem", frame.id); }); }
+      tip(frame.role === "storage" ? g : title, describe(frame));
+      if (frame.role !== "storage") { return; }
+      el("text", { class: "kind", x: frame.x + 14, y: frame.y + 32 }, g, frame.holds || "");
+      // Light up what's kept there
+      g.addEventListener("mouseenter", function () { keep(frame, true); });
+      g.addEventListener("mouseleave", function () { keep(frame, false); });
     });
     layout.boxes.forEach(function (box) {
       const isSource = box.role === "source";
@@ -303,6 +397,7 @@ export function buildConnectionsHtml(nonce: string): string {
         const out = row.role === "output";
         const r = el("g", { class: "row " + row.role + (row.missing ? " missing" : "") }, g);
         r.dataset.id = row.id;
+        if (row.storage && !inFrame) { r.dataset.storage = row.storage; }
         const y = row.y + ROW / 2;
         // Wide enough to click anywhere on the line
         el("rect", { x: box.x, y: row.y, width: box.width, height: ROW, fill: "transparent", stroke: "none" }, r);

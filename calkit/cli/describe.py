@@ -373,7 +373,7 @@ def describe_connections(
         systems += [
             s["kind"]
             for s in graph["systems"]
-            if node["id"] in s["components"]
+            if node["id"] in s.get("components", [])
         ]
         system = f" ({', '.join(systems)})" if systems else ""
         typer.echo(f"{node['kind']} {node['label']}{system}")

@@ -811,7 +811,8 @@ export function drawRail(): void {
       body.append(renderStageCard(link, pipeline, name));
     }
   }
-  body.append(renderRuns(link, true));
+  // How a run is going, and, off this machine, a button to start one
+  body.append(renderRuns(link, !link.local_path));
   // On this machine, a run is offered only when something's out of date
   const staleStages = (pipeline?.ck_stages ?? []).filter((name) =>
     ["stale", "not-run"].includes(pipeline?.stage_statuses[name]?.status ?? ""),

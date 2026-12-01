@@ -25,8 +25,8 @@ stages:
     deps:
     - path: .calkit/notebooks/cleaned/analysis.ipynb
       hash: md5
-      md5: 913167198c14dddecb9499644e5f2a77
-      size: 3940
+      md5: 332bb90d93b749cac2645e177f70f0d8
+      size: 3936
     - path: data/sim.csv
       hash: md5
       md5: 05a12e0f23928d3253961d6ed3a6c3af
@@ -50,7 +50,7 @@ stages:
     outs:
     - path: analysis.html
       hash: md5
-      md5: f636d4446dfd8d504dcde9044e0ca5d7
+      md5: 75a64e0932fe5a789456fcc617b178ef
       size: 4103353
     - path: figures/peaks.svg
       hash: md5
@@ -58,7 +58,7 @@ stages:
       size: 23426
     - path: results/fit.json
       hash: md5
-      md5: 7af7f73ca345a9d998b30cfd4f6bf32a
+      md5: ecf2bf66d963ea0cce6623c127053625
       size: 50
     - path: results/peaks.csv
       hash: md5
@@ -69,11 +69,11 @@ stages:
     deps:
     - path: .calkit/notebooks/cleaned/analysis.ipynb
       hash: md5
-      md5: 913167198c14dddecb9499644e5f2a77
-      size: 3940
+      md5: 332bb90d93b749cac2645e177f70f0d8
+      size: 3936
     - path: analysis.html
       hash: md5
-      md5: f636d4446dfd8d504dcde9044e0ca5d7
+      md5: 75a64e0932fe5a789456fcc617b178ef
       size: 4103353
     - path: data/sim.csv
       hash: md5
@@ -89,11 +89,11 @@ stages:
       size: 357380
     - path: report.qmd
       hash: md5
-      md5: 31c600d14024fd7103ccb0c3b0695a39
-      size: 937
+      md5: 963a14c3f535209c617941817e2db83c
+      size: 931
     - path: results/fit.json
       hash: md5
-      md5: 7af7f73ca345a9d998b30cfd4f6bf32a
+      md5: ecf2bf66d963ea0cce6623c127053625
       size: 50
     - path: results/peaks.csv
       hash: md5
@@ -106,8 +106,8 @@ stages:
     outs:
     - path: report.html
       hash: md5
-      md5: 7ba0685220736d3866dfd25565f8c9ad
-      size: 4273685
+      md5: 44c76259ee1924ffb8fbeadab9baf086
+      size: 4215255
   energy:
     cmd: calkit xenv -n quarto --no-check -- python scripts/energy.py
     deps:

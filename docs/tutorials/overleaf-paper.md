@@ -1,9 +1,22 @@
 # Making an Overleaf project single-button reproducible and ready for coding agents
 
-Are you tired of manually copying your figures, tables, and results
-into Overleaf and worrying if they might be out-of-date or incorrect?
-Have you received reviews back from a journal only to realize you
-forgot how a figure was created, or the script no longer runs?
+Research projects involve a huge amount of information,
+which often gets disconnected and fragmented into different systems
+related to different stages of research.
+For example, figures, tables, and results are manually copied from
+the place where analysis is done to where the writing is done,
+and the connection only lives in the researcher's head.
+This can cause multiple problems:
+
+- After time has passed, e.g., waiting for a journal article review,
+  the way in which a figure was created may be forgotten, or the script
+  used to generate it no longer reproduces the figure the same way.
+- The paper may contain incorrect (stale) results because an update to the
+  analysis was not propagated all the way through.
+  The friction caused by manual data transfer also increases the amount
+  of time it takes to do one iteration cycle, inhibiting the desire
+  to improve the work through more iterations.
+
 In this tutorial you'll learn how to solve and prevent
 these problems by directly connecting all of your paper's components
 back to the code and data that produced them, so they can be
@@ -14,6 +27,9 @@ Lastly, you'll learn how to work on the entire project--literature review,
 data collection, analysis
 and writing--locally with AI coding agents,
 without losing the ability to write and collaborate on Overleaf.
+You'll gain full control and understanding of all of the information
+in your research project, where each part lives, how they relate,
+and how to quickly evolve and improve the entire system.
 
 <!--
 First pass, written ahead of the features it describes; see the PR for

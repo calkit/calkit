@@ -143,6 +143,9 @@ def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
     import calkit.browser_link
 
     def get_stored() -> str | None:
+        # As it is now, since the browser extension stores it from another
+        # process while this one waits
+        calkit.config.forget_secret("overleaf_session")
         # Compared as the client sends it, without a cookie name
         stored = calkit.config.read().overleaf_session
         if stored and calkit.overleaf.WebClient(stored).session != stale:

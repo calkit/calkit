@@ -123,9 +123,9 @@ stages:
     outs:
     - path: paper/_build/html
       hash: md5
-      md5: f4d8366238f4f79bac7e282d42244911.dir
-      size: 19316210
-      nfiles: 575
+      md5: f1d92ec47f0aa7f98795c221ff452e7f.dir
+      size: 18958589
+      nfiles: 564
   pdf:
     cmd: calkit myst build -e py --no-check paper/index.md -- --typst
     deps:
@@ -156,5 +156,5 @@ stages:
     outs:
     - path: paper/paper.pdf
       hash: md5
-      md5: 4821913f909f0d2037088adcf1184ace
-      size: 35499
+      md5: c39b93ba1088e7cd048661dd85caeed3
+      size: 35492

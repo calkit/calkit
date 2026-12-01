@@ -672,7 +672,8 @@ def test_quartostage(tmp_path):
     assert nb_stage.dvc_deps == ["nb.ipynb", "figures/plot.svg"]
     # The notebooks it embeds cells' outputs from are inputs too, and one
     # another stage executes makes it wait for that stage through one of
-    # its outputs, since the notebook itself isn't one
+    # its outputs, since the notebook itself isn't one, and is depended on
+    # without its outputs, which Git can strip
     (tmp_path / "_quarto.yml").unlink()
     (tmp_path / "analysis.ipynb").write_text("{}")
     (tmp_path / "report" / "report.qmd").write_text(
@@ -700,7 +701,7 @@ def test_quartostage(tmp_path):
     pipeline.preprocess_stages(str(tmp_path))
     assert pipeline.stages["report"].dvc_deps == [
         "report.qmd",
-        "../analysis.ipynb",
+        "../.calkit/notebooks/cleaned/analysis.ipynb",
         "../analysis.html",
     ]
     # One rendered without executing has nothing to wait for

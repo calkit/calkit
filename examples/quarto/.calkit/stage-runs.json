@@ -1,13 +1,13 @@
 {
   "analysis": {
-    "start_time": "2026-11-28T23:28:06.296000",
-    "end_time": "2026-11-28T23:28:16.496000",
+    "start_time": "2026-11-30T17:26:02.753000",
+    "end_time": "2026-11-30T17:26:27.872000",
     "environment": "quarto",
-    "git_rev": "3d51aee2f99d6cdca7cdcd57af5c86c33408eda1",
+    "git_rev": "61394aa159966e00d180703d15b6da975f96901e",
     "git_dirty": true,
-    "dvc_lock_hash": "sha256:8103ca4777ef458378a14a6f03fd9b1409d8df5801c1d347ec0fabd6820f35df",
-    "calkit_version": "0.53.2.dev47+g3d51aee2f.d20261128",
-    "calkit_git_rev": "3d51aee2f99d6cdca7cdcd57af5c86c33408eda1",
+    "dvc_lock_hash": "sha256:f4944ecc6580b674983bb903e54fee9e0d0a9d8276fa98f4e7cd67333bf85306",
+    "calkit_version": "0.54.1.dev1+g61394aa15",
+    "calkit_git_rev": "61394aa159966e00d180703d15b6da975f96901e",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",
@@ -38,14 +38,14 @@
     }
   },
   "report": {
-    "start_time": "2026-11-29T00:14:29.899000",
-    "end_time": "2026-11-29T00:14:39.238000",
+    "start_time": "2026-11-30T17:47:36.269000",
+    "end_time": "2026-11-30T17:47:46.197000",
     "environment": "quarto",
-    "git_rev": "c1b8575388af364c21392ce5d52b2e866430a35a",
+    "git_rev": "57db58ec5b42fc4beabc978bf18bc42b93e0d8ae",
     "git_dirty": true,
-    "dvc_lock_hash": "sha256:f7019af44299aafe84a064f156ef25904c5e2c7c546aaecd4d4d8a8150831ed3",
-    "calkit_version": "0.53.2.dev48+g44d291bfe",
-    "calkit_git_rev": "c1b8575388af364c21392ce5d52b2e866430a35a",
+    "dvc_lock_hash": "sha256:4066d12e2122976f26a7d8752f5cbd2e191c442ba11f7ffe8d5aa1a223614c97",
+    "calkit_version": "0.53.2.dev30+g9246627a9",
+    "calkit_git_rev": "57db58ec5b42fc4beabc978bf18bc42b93e0d8ae",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",

@@ -9201,6 +9201,19 @@
           "description": "Path at which to create the environment.",
           "title": "Prefix"
         },
+        "r": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "R version to use, e.g., '4.5'. Defaults to the one in the renv lock file.",
+          "title": "R"
+        },
         "with": {
           "default": [],
           "description": "Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.",

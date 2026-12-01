@@ -4555,22 +4555,29 @@ class Pipeline(Model):
             )
         # A Quarto document embedding a notebook another stage executes waits
         # for that stage, which writes outputs into it without declaring it
-        # as an output, through one it does declare
-        executed: dict[str, str] = {}
+        # as an output, through one it does declare, and depends on the
+        # notebook without them, since Git can strip them
+        executed: dict[str, list[str]] = {}
         for stage in self.stages.values():
             if isinstance(stage, QuartoStage) and stage.executes_notebook:
                 for out in stage.outputs:
                     path = out if isinstance(out, str) else out.path
-                    executed[stage.project_target_path] = posixpath.normpath(
-                        posixpath.join(stage.wdir or "", path)
-                    )
+                    executed[stage.project_target_path] = [
+                        stage.cleaned_notebook_path,
+                        posixpath.normpath(
+                            posixpath.join(stage.wdir or "", path)
+                        ),
+                    ]
                     break
         for stage in self.stages.values():
             if isinstance(stage, QuartoStage):
-                for path in list(stage._embedded_paths):
-                    out = executed.get(path)
-                    if out is not None and out not in stage._embedded_paths:
-                        stage._embedded_paths.append(out)
+                stage._embedded_paths = list(
+                    dict.fromkeys(
+                        p
+                        for path in stage._embedded_paths
+                        for p in executed.get(path, [path])
+                    )
+                )
 
     def set_file_parts(
         self, ck_info: dict, project_dir: str | None = None

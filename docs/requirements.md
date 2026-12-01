@@ -544,6 +544,17 @@ That way there's always a record of what Calkit changed on the machine.
 
 <!-- TODO: needs human review -->
 
+`calkit list installers` says what Calkit can install;
+`calkit list installed` says what this machine has.
+It reports each app's resolved path, rather than a yes,
+since which copy is found is usually what's worth seeing,
+and it marks the ones Calkit installed.
+Pass `--all` to include the ones that aren't installed.
+An app installed some other way still counts,
+because it satisfies a requirement just the same.
+
+<!-- TODO: needs human review -->
+
 A project can say how to install an app itself with a `setup_command`,
 which is offered the same way,
 in place of any installer in the registry,

@@ -1822,6 +1822,7 @@ def find_project_provenance_gaps(
 ) -> list[ProvenanceGap]:
     """:func:`find_provenance_gaps` for a project on disk."""
     import calkit
+    from calkit.pipeline import get_live_lock_stages
 
     def read_yaml(name: str) -> dict:
         fpath = os.path.join(wdir, name)
@@ -1832,11 +1833,20 @@ def find_project_provenance_gaps(
 
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
+    dvc_yaml = read_yaml("dvc.yaml")
+    # dvc.lock keeps entries for stages since removed or renamed, which
+    # account for nothing
+    dvc_lock = {
+        "stages": get_live_lock_stages(
+            read_yaml("dvc.lock").get("stages") or {},
+            dvc_yaml.get("stages") or {},
+        )
+    }
     return find_provenance_gaps(
         paths,
         ck_info=ck_info,
-        dvc_yaml=read_yaml("dvc.yaml"),
-        dvc_lock=read_yaml("dvc.lock"),
+        dvc_yaml=dvc_yaml,
+        dvc_lock=dvc_lock,
         is_data=lambda path: is_data_path(
             path,
             is_file=lambda p: os.path.isfile(os.path.join(wdir, p)),

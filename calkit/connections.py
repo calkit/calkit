@@ -632,6 +632,12 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     dvc_yaml, dvc_lock = read_yaml("dvc.yaml"), read_yaml("dvc.lock")
+    # dvc.lock keeps entries for stages since removed or renamed
+    dvc_lock = {
+        "stages": calkit.pipeline.get_live_lock_stages(
+            dvc_lock.get("stages") or {}, dvc_yaml.get("stages") or {}
+        )
+    }
     stage_paths = calkit.pipeline.get_stage_inputs_and_outputs(
         dvc_yaml, dvc_lock
     )

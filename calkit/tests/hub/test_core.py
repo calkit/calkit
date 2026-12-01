@@ -702,6 +702,14 @@ def test_get_project_name(tmp_dir):
     # or their folder's without one
     assert hub.get_project_name("paper") == "o/top~paper"
     assert hub.get_project_name("paper/figs") == "o/top~paper~figs"
+    # Whichever project above lists it, not only the nearest
+    os.makedirs("mid/sub")
+    for fpath in ["mid/calkit.yaml", "mid/sub/calkit.yaml"]:
+        with open(fpath, "w") as f:
+            f.write(f"owner: o\nname: {os.path.dirname(fpath)[-3:]}\n")
+    with open("calkit.yaml", "a") as f:
+        f.write("  - path: mid/sub\n  - path:\n")
+    assert hub.get_project_name("mid/sub") == "o/top~sub"
     # A Git submodule is a repo of its own, so it's never nested, even when
     # listed as a subproject
     import git

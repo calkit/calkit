@@ -4265,9 +4265,10 @@ Arguments:
 
 Options:
 
-| Option      | Type    | Required | Default | Description           |
-| ----------- | ------- | -------- | ------- | --------------------- |
-| `--verbose` | boolean | no       | False   | Print verbose output. |
+| Option        | Type    | Required | Default | Description                             |
+| ------------- | ------- | -------- | ------- | --------------------------------------- |
+| `--verbose`   | boolean | no       | False   | Print verbose output.                   |
+| `--r-version` | str     | no       |         | R version; defaults to the lock file's. |
 
 <a id="subcommand-check-docker-env"></a>
 

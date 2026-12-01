@@ -129,6 +129,17 @@ def capture_output(log: IO[str]) -> Iterator[None]:
             sys.stdin = saved_stdin
 
 
+@contextlib.contextmanager
+def discard_output() -> Iterator[None]:
+    """Discard what Python prints inside this block."""
+    with (
+        open(os.devnull, "w", encoding="utf-8") as null,
+        contextlib.redirect_stdout(null),
+        contextlib.redirect_stderr(null),
+    ):
+        yield
+
+
 def tail(log: IO[str], n: int = TAIL_LINES) -> str:
     """The last ``n`` lines written to ``log``."""
     log.flush()

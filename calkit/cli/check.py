@@ -799,7 +799,7 @@ def check_environment(
         env_path = env.get("path")
         if env_path is None:
             raise_error("renv environments require a path to DESCRIPTION")
-        check_renv(env_path=env_path, verbose=verbose)
+        check_renv(env_path=env_path, verbose=verbose, r_version=env.get("r"))
     elif env["kind"] == "matlab":
         check_matlab_env(
             env_name=env_name,
@@ -1151,7 +1151,9 @@ def check_environments(
         )
 
 
-def _renv_snapshot_from_description(env_dir: str, verbose: bool) -> None:
+def _renv_snapshot_from_description(
+    env_dir: str, verbose: bool, rscript: str
+) -> None:
     """Install packages from DESCRIPTION and (re)write renv.lock.
 
     Used to create the initial lock, to add newly declared packages, and as a
@@ -1159,7 +1161,7 @@ def _renv_snapshot_from_description(env_dir: str, verbose: bool) -> None:
     build against the installed R version).
     """
     hydrate_cmd = [
-        "Rscript",
+        rscript,
         "--vanilla",
         "-e",
         "renv::load(); renv::hydrate()",
@@ -1173,7 +1175,7 @@ def _renv_snapshot_from_description(env_dir: str, verbose: bool) -> None:
         if verbose:
             typer.echo("Warning: hydrate had issues, continuing to snapshot")
     snapshot_cmd = [
-        "Rscript",
+        rscript,
         "--vanilla",
         "-e",
         "renv::load(); renv::snapshot(type='explicit', prompt=FALSE)",
@@ -1197,8 +1199,16 @@ def check_renv(
     verbose: Annotated[
         bool, typer.Option("--verbose", help="Print verbose output.")
     ] = False,
+    r_version: Annotated[
+        str | None,
+        typer.Option(
+            "--r-version", help="R version; defaults to the lock file's."
+        ),
+    ] = None,
 ) -> None:
     """Check an renv R environment, initializing if needed."""
+    from calkit.environments import renv
+
     # Get the directory containing the DESCRIPTION file
     if env_path.endswith("DESCRIPTION"):
         env_dir = os.path.dirname(env_path)
@@ -1209,12 +1219,18 @@ def check_renv(
         env_dir = "."
     if verbose:
         typer.echo(f"Checking renv environment in: {env_dir}")
-    # First, ensure renv is installed in system R
+    # Use the R the environment needs, installing it if possible
+    rscript = renv.find_rscript(env_dir, r_version, install=True)
+    if rscript is None:
+        raise_error(renv.describe_missing_r(env_dir, r_version))
+    used_version = renv.get_r_version(rscript)
+    locked_version = renv.get_locked_r_version(env_dir)
+    # First, ensure renv is installed in that R
     # Use --vanilla to avoid loading .Rprofile which would activate renv
     if verbose:
         typer.echo("Ensuring renv is installed")
     install_cmd = [
-        "Rscript",
+        rscript,
         "--vanilla",
         "-e",
         (
@@ -1242,7 +1258,7 @@ def check_renv(
         if verbose:
             typer.echo("Initializing renv environment")
         # Initialize renv with bare=TRUE to set up directory structure
-        init_cmd = ["Rscript", "--vanilla", "-e", "renv::init(bare=TRUE)"]
+        init_cmd = [rscript, "--vanilla", "-e", "renv::init(bare=TRUE)"]
         if verbose:
             typer.echo(f"Running: {' '.join(init_cmd)}")
         try:
@@ -1252,15 +1268,23 @@ def check_renv(
         # Install packages from DESCRIPTION and write the lock file
         if verbose:
             typer.echo("Setting up environment from DESCRIPTION")
-        _renv_snapshot_from_description(env_dir, verbose=verbose)
+        _renv_snapshot_from_description(
+            env_dir, verbose=verbose, rscript=rscript
+        )
     else:
         # A lock file exists, so treat it as the source of truth: restore the
         # library to the exact recorded versions rather than re-resolving from
         # DESCRIPTION (which would bump packages and overwrite the lock).
         if verbose:
             typer.echo("Restoring library from lockfile")
+        # Restoring rewrites this for whichever version of renv is installed
+        activate_path = os.path.join(env_dir, "renv", "activate.R")
+        activate_content = None
+        if os.path.isfile(activate_path):
+            with open(activate_path, "rb") as fb:
+                activate_content = fb.read()
         restore_cmd = [
-            "Rscript",
+            rscript,
             "--vanilla",
             "-e",
             "renv::load(); renv::restore(prompt=FALSE)",
@@ -1272,6 +1296,15 @@ def check_renv(
             restored = True
         except subprocess.CalledProcessError:
             restored = False
+        # What's locked was for another version of R than the one declared
+        new_r = (
+            r_version is not None
+            and locked_version is not None
+            and not renv.satisfies(locked_version, r_version)
+        )
+        if restored and not new_r and activate_content is not None:
+            with open(activate_path, "wb") as fb:
+                fb.write(activate_content)
         if not restored:
             # The locked versions couldn't be installed (e.g. they don't build
             # against the installed R version). Fall back to re-resolving from
@@ -1282,7 +1315,9 @@ def check_renv(
                 "installed R version. Re-resolving from DESCRIPTION and "
                 "updating renv.lock."
             )
-            _renv_snapshot_from_description(env_dir, verbose=verbose)
+            _renv_snapshot_from_description(
+                env_dir, verbose=verbose, rscript=rscript
+            )
         else:
             # Only update the lock if DESCRIPTION declares dependencies the
             # lock doesn't cover (e.g. the user added a package). After the
@@ -1291,30 +1326,37 @@ def check_renv(
             # because packages were missing on a fresh checkout.
             if verbose:
                 typer.echo("Checking if DESCRIPTION matches lockfile")
+            in_sync = not new_r and not renv.get_missing_packages(env_dir)
             status_cmd = [
-                "Rscript",
+                rscript,
                 "--vanilla",
                 "-e",
                 "renv::load(); cat(renv::status()$synchronized)",
             ]
-            try:
-                result = subprocess.run(
-                    status_cmd,
-                    cwd=env_dir,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                in_sync = "TRUE" in result.stdout
-            except subprocess.CalledProcessError:
-                # If status fails, keep the lock rather than risk clobbering it
-                in_sync = True
-                if verbose:
-                    typer.echo("Warning: status check failed, keeping lock")
+            # renv also calls a project out of sync if R's version differs, e.g.,
+            # in its patch, which is no reason to lock it again
+            if in_sync and used_version == locked_version:
+                try:
+                    result = subprocess.run(
+                        status_cmd,
+                        cwd=env_dir,
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                    in_sync = "TRUE" in result.stdout
+                except subprocess.CalledProcessError:
+                    # Keep the lock rather than risk clobbering it
+                    if verbose:
+                        typer.echo(
+                            "Warning: status check failed, keeping lock"
+                        )
             if not in_sync:
                 if verbose:
                     typer.echo("DESCRIPTION changed; updating lockfile")
-                _renv_snapshot_from_description(env_dir, verbose=verbose)
+                _renv_snapshot_from_description(
+                    env_dir, verbose=verbose, rscript=rscript
+                )
             elif verbose:
                 typer.echo("Lockfile is already in sync with DESCRIPTION")
 

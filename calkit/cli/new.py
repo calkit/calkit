@@ -2978,6 +2978,7 @@ def new_renv(
 ):
     """Create a new R environment with renv."""
     from calkit.environments import create_r_description_content
+    from calkit.environments.renv import describe_missing_r, find_rscript
 
     if path is not None and not path.endswith("DESCRIPTION"):
         raise_error("Environment path must end with 'DESCRIPTION'")
@@ -3023,11 +3024,15 @@ def new_renv(
     # Check if renv is already initialized
     lock_path = os.path.join(envdir, "renv.lock")
     renv_already_initialized = os.path.isfile(lock_path)
+    rscript = find_rscript(envdir, r_version, install=True)
+    if rscript is None and not renv_already_initialized:
+        raise_error(describe_missing_r(envdir, r_version))
     # Initialize renv if not already initialized
     if not renv_already_initialized:
+        assert rscript is not None
         # First ensure renv is installed with CRAN mirror configured
         install_cmd = [
-            "Rscript",
+            rscript,
             "--vanilla",
             "-e",
             (
@@ -3040,26 +3045,21 @@ def new_renv(
         if res.returncode != 0:
             raise_error("Failed to install renv package")
         # Now initialize renv
-        init_cmd = ["Rscript", "-e", "renv::init(bare=TRUE)"]
+        init_cmd = [rscript, "-e", "renv::init(bare=TRUE)"]
         res = subprocess.run(init_cmd, cwd=envdir)
         if res.returncode != 0:
             raise_error("Failed to initialize renv environment")
-        # Set R version if specified (renv will store it in renv.lock)
-        if r_version:
-            version_cmd = ["Rscript", "-e", f'renv::use(r = "{r_version}")']
-            res = subprocess.run(version_cmd, cwd=envdir)
-            if res.returncode != 0:
-                warn(f"Failed to set R version to {r_version}")
     # Install packages from DESCRIPTION and create lockfile
     if packages and not no_check and not renv_already_initialized:
+        assert rscript is not None
         # Use hydrate to install packages from DESCRIPTION
-        hydrate_cmd = ["Rscript", "-e", "renv::hydrate()"]
+        hydrate_cmd = [rscript, "-e", "renv::hydrate()"]
         res = subprocess.run(hydrate_cmd, cwd=envdir)
         if res.returncode != 0:
             warn("Failed to hydrate environment from DESCRIPTION")
         # Create lockfile from DESCRIPTION
         snapshot_cmd = [
-            "Rscript",
+            rscript,
             "-e",
             "renv::snapshot(type='explicit', prompt=FALSE)",
         ]
@@ -3068,6 +3068,8 @@ def new_renv(
             raise_error("Failed to create renv lockfile")
     # Add to calkit.yaml
     env_info = dict(kind="renv", path=path)
+    if r_version:
+        env_info["r"] = r_version
     if description:
         env_info["description"] = description
     calkit.set_yaml_item(envs, name, env_info)

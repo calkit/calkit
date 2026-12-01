@@ -501,7 +501,15 @@ def import_publication(
                 break
     if stage_name is None:
         # Create a new stage
-        stage_name = calkit.to_kebab_case("build-" + dest_dir)
+        # A document at the top of the project is named for itself
+        stage_name = calkit.to_kebab_case(
+            "build-"
+            + (
+                Path(target_path).stem
+                if os.path.normpath(dest_dir) == "."
+                else dest_dir
+            )
+        )
         n = 1
         while stage_name in stages:
             stage_name = f"{stage_name}-{n}"

@@ -283,6 +283,12 @@
         "icon": "$(link-external)"
       },
       {
+        "command": "calkit-vscode.addOverleaf",
+        "title": "Add Overleaf Project",
+        "category": "Calkit",
+        "enablement": "calkit-vscode.hasProject"
+      },
+      {
         "command": "calkit-vscode.linkOverleaf",
         "title": "Link to Overleaf",
         "category": "Calkit",

@@ -1005,7 +1005,8 @@ class OverleafSyncPaths:
         synced folder, returning them relative to ``path_in_project``.
         """
         prefix = Path(self.path_in_project).as_posix().rstrip("/")
-        prefix_slash = (prefix + "/") if prefix else ""
+        # The project's own folder holds everything
+        prefix_slash = (prefix + "/") if prefix not in ("", ".") else ""
         res = set()
         for p in paths:
             pp = Path(p).as_posix()

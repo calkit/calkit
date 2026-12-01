@@ -2902,6 +2902,143 @@ def install_host(extension_ids: list[str] = []) -> list[str]:
     return list(WINDOWS_REGISTRY_KEYS)
 
 
+EXTENSION_URL = (
+    "https://chromewebstore.google.com/detail/calkit/"
+    + CHROME_EXTENSION_IDS[0]
+)
+# Where each browser keeps its profiles on Windows, under LOCALAPPDATA
+WINDOWS_PROFILE_DIRS = {
+    "chrome": r"Google\Chrome\User Data",
+    "edge": r"Microsoft\Edge\User Data",
+    "brave": r"BraveSoftware\Brave-Browser\User Data",
+}
+# What each system calls the browsers known here as its default
+DEFAULT_BROWSER_NAMES = {
+    "chrome": ("com.google.chrome", "google-chrome", "chromehtml"),
+    "chromium": ("org.chromium.chromium", "chromium"),
+    "edge": ("com.microsoft.edgemac", "microsoft-edge", "msedgehtm"),
+    "brave": ("com.brave.browser", "brave"),
+    "firefox": ("org.mozilla.firefox", "firefox"),
+    "safari": ("com.apple.safari",),
+}
+
+
+def find_extension_browsers() -> list[str] | None:
+    """The browsers here with the extension installed in some profile, or
+    None if that can't be told, e.g., where profiles can't be read.
+
+    Only an extension from the store is found, so one loaded unpacked in
+    development counts through the host's manifest naming it.
+    """
+    home = calkit.get_user_home()
+    system = platform.system()
+    if system == "Windows":
+        local = os.environ.get("LOCALAPPDATA")
+        bases = (
+            {
+                b: os.path.join(local, d)
+                for b, d in WINDOWS_PROFILE_DIRS.items()
+            }
+            if local
+            else {}
+        )
+    else:
+        bases = {
+            browser: os.path.join(home, base)
+            for browser, base in MANIFEST_DIRS.get(system, {}).items()
+            if browser != "firefox"
+        }
+    found = []
+    readable = False
+    for browser, base in bases.items():
+        try:
+            profiles = os.listdir(base)
+        except OSError:
+            continue
+        readable = True
+        if any(
+            os.path.isdir(os.path.join(base, profile, "Extensions", id))
+            for profile in profiles
+            for id in CHROME_EXTENSION_IDS
+        ):
+            found.append(browser)
+    # One registered by hand, e.g., unpacked, isn't among a profile's
+    if system != "Windows":
+        for browser, path in get_manifest_paths().items():
+            try:
+                with open(path) as f:
+                    origins = json.load(f).get("allowed_origins") or []
+            except (OSError, ValueError):
+                continue
+            if len(origins) > len(CHROME_EXTENSION_IDS):
+                readable = True
+                if browser not in found:
+                    found.append(browser)
+    return found if readable else None
+
+
+def get_default_browser() -> str | None:
+    """The browser links open in here, as named in ``MANIFEST_DIRS``, or
+    ``safari``, or None if it's another or can't be told.
+    """
+    system = platform.system()
+    try:
+        if system == "Darwin":
+            name = subprocess.run(
+                [
+                    "defaults",
+                    "read",
+                    "com.apple.LaunchServices/com.apple.launchservices.secure",
+                    "LSHandlers",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout.lower()
+            # The entry for https names what opens it, before or after
+            match = re.search(
+                r'lshandlerroleall = "?([\w.-]+)"?;\s*'
+                r"lshandlerurlscheme = https;"
+                r"|lshandlerurlscheme = https;\s*"
+                r'lshandlerroleall = "?([\w.-]+)"?;',
+                name,
+            )
+            name = (match.group(1) or match.group(2)) if match else ""
+        elif system == "Linux":
+            name = subprocess.run(
+                ["xdg-settings", "get", "default-web-browser"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout.lower()
+        elif sys.platform == "win32":
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\Shell\Associations"
+                r"\UrlAssociations\https\UserChoice",
+            ) as k:
+                name = str(winreg.QueryValueEx(k, "ProgId")[0]).lower()
+        else:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for browser, names in DEFAULT_BROWSER_NAMES.items():
+        if any(n in name for n in names):
+            return browser
+    return None
+
+
+def host_installed() -> bool:
+    """Whether the extension can start the host from some browser here."""
+    if not os.path.isfile(get_launcher_path()):
+        return False
+    if sys.platform == "win32":
+        return True
+    return any(os.path.isfile(p) for p in get_manifest_paths().values())
+
+
 def get_host_status() -> dict:
     """Whether the extension can start the host here: the launcher and the
     Python it runs, the browsers it's registered with, by browser, with the

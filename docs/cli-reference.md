@@ -3395,8 +3395,14 @@ Check whether the browser extension can reach Calkit on this machine.
 Usage:
 
 ```text
-calkit browser-link status
+calkit browser-link status [OPTIONS]
 ```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
 
 <a id="command-group-export"></a>
 

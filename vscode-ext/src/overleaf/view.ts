@@ -419,6 +419,49 @@ export function registerOverleaf(
     }
   };
   schedule();
+  // What to run first so the browser extension, which works with a
+  // document on Overleaf from then on, can reach Calkit here, saying so if
+  // the extension itself isn't in the browser links open in
+  const getBrowserLinkSteps = async (root: string): Promise<string[][]> => {
+    const status = await new Promise<{
+      installed?: boolean;
+      extension_browsers?: string[] | null;
+      default_browser?: string | null;
+      extension_url?: string;
+    }>((resolve) =>
+      execFile(
+        "calkit",
+        ["browser-link", "status", "--json"],
+        { cwd: root, timeout: 30_000 },
+        (error, stdout) => {
+          try {
+            resolve(error ? {} : JSON.parse(stdout));
+          } catch {
+            // An older Calkit, which can't say
+            resolve({});
+          }
+        },
+      ),
+    );
+    const found = status.extension_browsers;
+    const url = status.extension_url;
+    const browser = status.default_browser;
+    const missing =
+      found?.length === 0
+        ? "Calkit browser extension not installed"
+        : found && browser && !found.includes(browser)
+        ? `Calkit browser extension not installed in default browser (${browser})`
+        : undefined;
+    if (missing && url) {
+      const get = "Get extension";
+      void vscode.window.showWarningMessage(missing, get).then((picked) => {
+        if (picked === get) {
+          void vscode.env.openExternal(vscode.Uri.parse(url));
+        }
+      });
+    }
+    return status.installed === false ? [["browser-link", "install"]] : [];
+  };
   // Link a document in the project to an Overleaf project, new or existing,
   // pushing its folder's files there
   const linkDocument = async (
@@ -488,7 +531,10 @@ export function registerOverleaf(
     }
     await runSteps(
       root,
-      [["overleaf", "link", folder, ...project, "--target", name]],
+      [
+        ...(await getBrowserLinkSteps(root)),
+        ["overleaf", "link", folder, ...project, "--target", name],
+      ],
       [],
     );
   };
@@ -703,7 +749,10 @@ export function registerOverleaf(
         }
         await runSteps(
           root,
-          [["overleaf", "import", url.trim(), folder.trim()]],
+          [
+            ...(await getBrowserLinkSteps(root)),
+            ["overleaf", "import", url.trim(), folder.trim()],
+          ],
           [],
         );
       }),

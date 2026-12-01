@@ -157,6 +157,29 @@ def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
         return session
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return None
+    # The extension can only hand it over if it can reach Calkit here
+    if not calkit.browser_link.host_installed():
+        browsers = calkit.browser_link.install_host()
+        if browsers:
+            typer.echo(
+                "Connected Calkit here to its browser extension in "
+                + ", ".join(browsers)
+            )
+    found = calkit.browser_link.find_extension_browsers()
+    default_browser = calkit.browser_link.get_default_browser()
+    if found == []:
+        warn(
+            "Calkit browser extension isn't installed; get it at "
+            + calkit.browser_link.EXTENSION_URL,
+            prefix="",
+        )
+    elif found and default_browser and default_browser not in found:
+        warn(
+            f"Calkit browser extension is installed in {', '.join(found)}, "
+            f"not your default browser ({default_browser}), so open "
+            "Overleaf there",
+            prefix="",
+        )
     calkit.browser_link.request_overleaf_session()
     typer.echo(
         "Opening Overleaf in your browser; sign in there, and the Calkit "

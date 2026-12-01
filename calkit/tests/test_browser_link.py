@@ -319,6 +319,40 @@ def test_install_host(tmp_path, monkeypatch):
         "dev@calkit.io",
     ]
     assert get_manifest("chrome")["path"] == chrome["path"]
+    # The extension is found in a browser's profile, or as one registered
+    # by hand, e.g., unpacked, and only where profiles can be read
+    import calkit.browser_link as browser_link
+
+    assert browser_link.host_installed()
+    assert browser_link.find_extension_browsers() == ["chrome"]
+    install_host()
+    assert browser_link.find_extension_browsers() == []
+    os.makedirs(
+        home
+        / ".config"
+        / "google-chrome"
+        / "Profile 1"
+        / "Extensions"
+        / "idhdomgapfolnpffanajdckdaojencal"
+    )
+    assert browser_link.find_extension_browsers() == ["chrome"]
+    monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path / "nobody"))
+    assert browser_link.find_extension_browsers() is None
+    assert not browser_link.host_installed()
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    # The default browser is named as the others are, where it's known
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args, 0, stdout="google-chrome.desktop\n"
+        ),
+    )
+    assert browser_link.get_default_browser() == "chrome"
+    monkeypatch.undo()
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    install_host(extension_ids=["abc", "dev@calkit.io"])
     # The launcher starts the host with this Python, which answers
     assert os.access(chrome["path"], os.X_OK)
     msg = json.dumps({"type": "ping", "id": 7}).encode()

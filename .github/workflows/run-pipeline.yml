@@ -56,6 +56,11 @@ jobs:
             '41898282+github-actions[bot]@users.noreply.github.com'
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # A cache of its own, since installing Calkit as a tool resolves
+          # other versions than the lock file, which a cache shared with
+          # jobs that sync from it never holds, and one found is never saved
+          cache-suffix: tool-install
       # Stages use what this branch's Calkit can do, not the last release,
       # and the action only installs Calkit when it isn't already there
       - name: Install Calkit from this branch
@@ -162,6 +167,11 @@ jobs:
             '41898282+github-actions[bot]@users.noreply.github.com'
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # A cache of its own, since installing Calkit as a tool resolves
+          # other versions than the lock file, which a cache shared with
+          # jobs that sync from it never holds, and one found is never saved
+          cache-suffix: tool-install
       - name: Install Calkit from this branch
         run: |
           uv tool install --editable .

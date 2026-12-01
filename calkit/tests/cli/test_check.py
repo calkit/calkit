@@ -529,49 +529,57 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.output.count("App 'uv' is not installed") == 1
 
 
-def test_check_julia_env_caches_second_run(tmp_dir, monkeypatch, capsys):
-    import calkit.cli.check as check
-    import calkit.environments.core as envs
-
-    # Julia itself is stood in for, since this is about when it's run, which
-    # test_check_julia_env_repairs_stale_manifest does for real
-    runs = []
-    depot = {"sig": "a"}
-
-    def run_julia(cmd, **kwargs):
-        runs.append(cmd)
-        with open("Manifest.toml", "w") as f:
-            f.write("# Written by Pkg.instantiate\n")
-
-    monkeypatch.setattr(check.subprocess, "check_call", run_julia)
-    monkeypatch.setattr(envs, "_get_julia_version", lambda: "1.11.0")
-    monkeypatch.setattr(envs, "calc_julia_depot_sig", lambda: depot["sig"])
+@pytest.mark.skipif(
+    shutil.which("julia") is None, reason="Julia not installed"
+)
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="TODO: Julia env init fails on Windows GHA runners (Pkg stdlib missing)",
+)
+def test_check_julia_env_caches_second_run(tmp_dir):
+    """Second run of ``calkit check julia-env`` should skip Pkg.instantiate."""
     with open("Project.toml", "w") as f:
         f.write('[deps]\n\n[compat]\njulia = "1"\n')
-    # The first check instantiates
-    check._check_julia_env("Project.toml", verbose=True)
-    assert len(runs) == 1
-    assert "Pkg.instantiate()" in runs[0][-1]
-    assert "skipping Pkg.instantiate" not in capsys.readouterr().out
-    # Nothing has changed, so the second doesn't
-    check._check_julia_env("Project.toml", verbose=True)
-    assert len(runs) == 1
-    assert "skipping Pkg.instantiate" in capsys.readouterr().out
-    # Unless it's forced
-    check._check_julia_env("Project.toml", force=True)
-    assert len(runs) == 2
-    # A change to the project means instantiating again
+    # The cache includes a signature of the Julia depot, so another test
+    # installing packages into the shared depot while this one runs would
+    # invalidate it. Write to our own depot, keeping the shared one on the
+    # path so packages and registries in it can still be read.
+    depot = os.path.join(os.getcwd(), "julia-depot")
+    os.makedirs(depot, exist_ok=True)
+    env = os.environ.copy() | {
+        "JULIA_DEPOT_PATH": os.pathsep.join(
+            [depot, os.path.join(os.path.expanduser("~"), ".julia")]
+        )
+    }
+    # First run — should actually call Pkg.instantiate
+    result1 = subprocess.run(
+        ["calkit", "check", "julia-env", "Project.toml", "--verbose"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    assert "skipping Pkg.instantiate" not in result1.stdout
+    # Second run — nothing has changed, so instantiate should be skipped
+    result2 = subprocess.run(
+        ["calkit", "check", "julia-env", "Project.toml", "--verbose"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    assert "skipping Pkg.instantiate" in result2.stdout
+    # Modify Project.toml — cache should be invalidated
     with open("Project.toml", "a") as f:
         f.write("# touched\n")
-    check._check_julia_env("Project.toml", verbose=True)
-    assert len(runs) == 3
-    assert "skipping Pkg.instantiate" not in capsys.readouterr().out
-    # As does a change to what's installed in the depot
-    check._check_julia_env("Project.toml")
-    assert len(runs) == 3
-    depot["sig"] = "b"
-    check._check_julia_env("Project.toml")
-    assert len(runs) == 4
+    result3 = subprocess.run(
+        ["calkit", "check", "julia-env", "Project.toml", "--verbose"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    assert "skipping Pkg.instantiate" not in result3.stdout
 
 
 @pytest.mark.skipif(

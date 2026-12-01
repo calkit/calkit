@@ -654,7 +654,13 @@ def test_get_overleaf_browser_session(monkeypatch):
         def __init__(self, session):
             self.session = session
 
-    state = {"requested": False, "opened": [], "slept": 0}
+    state = {
+        "requested": False,
+        "given": False,
+        "answers": True,
+        "opened": [],
+        "slept": 0,
+    }
     monkeypatch.setattr(calkit.config, "read", lambda: Config())
     monkeypatch.setattr(calkit.config, "forget_secret", lambda key: None)
     monkeypatch.setattr(calkit.overleaf, "WebClient", Client)
@@ -671,7 +677,7 @@ def test_get_overleaf_browser_session(monkeypatch):
     monkeypatch.setattr(
         calkit.browser_link,
         "request_overleaf_session",
-        lambda: state.update(requested=True),
+        lambda: state.update(requested=True, given=False),
     )
     monkeypatch.setattr(
         calkit.browser_link,
@@ -680,17 +686,17 @@ def test_get_overleaf_browser_session(monkeypatch):
     )
     monkeypatch.setattr(
         calkit.browser_link,
-        "overleaf_session_requested",
-        lambda: state["requested"],
+        "overleaf_session_given",
+        lambda: state["given"],
     )
     monkeypatch.setattr(webbrowser, "open", state["opened"].append)
 
     def sleep(seconds):
         # The extension hands over the browser's session on the third wait
         state["slept"] += 1
-        if state["slept"] == 3:
+        if state["slept"] == 3 and state["answers"]:
             Config.overleaf_session = "abc"
-            state["requested"] = False
+            state["given"] = True
 
     monkeypatch.setattr(time, "sleep", sleep)
     # Nothing's opened or waited for where nobody could sign in
@@ -712,6 +718,16 @@ def test_get_overleaf_browser_session(monkeypatch):
     assert cli._get_overleaf_browser_session(stale="abc") == "abc"
     assert state["slept"] == 3
     assert len(state["opened"]) == 1
+    # With no answer, the stale one isn't taken for a new one once the
+    # wait ends, and the session is asked for
+    state.update(given=False, answers=False)
+    prompts = []
+    monkeypatch.setattr(
+        cli.typer, "prompt", lambda *a, **k: prompts.append(a) or "typed"
+    )
+    monkeypatch.setattr(cli, "_store_overleaf_session", lambda session: None)
+    assert cli._get_overleaf_browser_session(stale="abc") == "typed"
+    assert len(prompts) == 1
 
 
 def test_get_repo_disables_credential_store(tmp_dir):

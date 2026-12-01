@@ -276,15 +276,18 @@ def test_overleaf_session_request(tmp_path, monkeypatch):
     )
     assert not reply["ok"]
     assert get_reply(wanted)["result"] == {"wanted": True}
+    assert not calkit.browser_link.overleaf_session_given()
     # Once it is, the session is stored, and no longer asked for
     reply = get_reply({"type": "overleaf.saveSession", "session": "abc"})
     assert reply["result"] == {"saved": True}
     assert (saved, accepted) == (["abc"], ["abc"])
     assert get_reply(wanted)["result"] == {"wanted": False}
-    # A request nobody answered stops being one
+    assert calkit.browser_link.overleaf_session_given()
+    # A request nobody answered stops being one, and isn't an answer
     calkit.browser_link.request_overleaf_session()
     monkeypatch.setattr(calkit.browser_link.time, "time", lambda: 4102444800.0)
     assert get_reply(wanted)["result"] == {"wanted": False}
+    assert not calkit.browser_link.overleaf_session_given()
 
 
 def test_install_host(tmp_path, monkeypatch):

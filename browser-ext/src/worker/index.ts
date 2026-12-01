@@ -1088,7 +1088,11 @@ async function offerLocalOverleafSession(tabId: number): Promise<void> {
       const connect = button("Connect", true);
       const dismiss = button("Dismiss", false);
       dismiss.addEventListener("click", () => bar.remove());
-      connect.addEventListener("click", () => {
+      connect.addEventListener("click", (event) => {
+        // A person's click, not one a script on the page made
+        if (!event.isTrusted) {
+          return;
+        }
         connect.disabled = true;
         text.textContent = "Connecting";
         chrome.runtime.sendMessage({ type }, (reply) => {

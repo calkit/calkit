@@ -2757,6 +2757,8 @@ def serve(stdin: BinaryIO, stdout: BinaryIO) -> None:
 # How long a command waits for the browser's Overleaf session, after which
 # the extension isn't asked for it
 OVERLEAF_SESSION_REQUEST_SECONDS = 300
+# What the request holds once answered
+OVERLEAF_SESSION_GIVEN = "given"
 
 
 def get_overleaf_session_request_path() -> str:
@@ -2779,6 +2781,15 @@ def cancel_overleaf_session_request() -> None:
         os.remove(get_overleaf_session_request_path())
     except OSError:
         pass
+
+
+def overleaf_session_given() -> bool:
+    """Whether the browser extension answered the request made here."""
+    try:
+        with open(get_overleaf_session_request_path()) as f:
+            return f.read() == OVERLEAF_SESSION_GIVEN
+    except OSError:
+        return False
 
 
 def overleaf_session_requested() -> bool:
@@ -2807,7 +2818,9 @@ def save_overleaf_session(session: str) -> None:
         session
     )
     calkit_config.write()
-    cancel_overleaf_session_request()
+    # Answered, which the command waiting can tell from expired or canceled
+    with open(get_overleaf_session_request_path(), "w") as f:
+        f.write(OVERLEAF_SESSION_GIVEN)
 
 
 def get_host_dir() -> str:

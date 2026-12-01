@@ -221,9 +221,8 @@ def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
         while n_seconds_left > 0:
             time.sleep(2)
             n_seconds_left -= 2
-            # The extension's answer takes the request away
             session = get_stored(
-                given=not calkit.browser_link.overleaf_session_requested()
+                given=calkit.browser_link.overleaf_session_given()
             )
             # The extension may save it to the hub instead, e.g., when
             # connected there from an Overleaf project

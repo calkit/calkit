@@ -323,6 +323,19 @@ def test_describe_connections(tmp_dir):
             },
             f,
         )
+    # A stage since removed, which dvc.lock still has, isn't a component
+    with open("dvc.lock", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "stages": {
+                    "old": {
+                        "cmd": "python old.py",
+                        "outs": [{"path": "paper/photo.png", "md5": "a"}],
+                    }
+                }
+            },
+            f,
+        )
     # As JSON, the graph says what the paper shows, which of it has no
     # origin, and where the project is kept
     result = CliRunner().invoke(app, ["describe", "connections", "--json"])
@@ -331,6 +344,7 @@ def test_describe_connections(tmp_dir):
     nodes = {node["id"]: node for node in graph["nodes"]}
     assert nodes["paper/plot.png"]["parent"] == "stage:plot"
     assert nodes["stage:paper:paper/photo.png"]["missing"] is True
+    assert "stage:old" not in nodes
     assert {
         "source": "paper/plot.png",
         "target": "stage:paper:paper/plot.png",

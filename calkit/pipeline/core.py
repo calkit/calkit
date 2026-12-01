@@ -2392,7 +2392,8 @@ def get_stage_inputs_and_outputs(
 
     Stages are read from ``dvc.lock`` where they've run, and from
     ``dvc.yaml`` where they haven't, except for matrix stages, whose
-    expansions aren't known until they run.
+    expansions aren't known until they run. Entries ``dvc.lock`` keeps
+    for stages since removed or renamed are left out.
     """
 
     def stage_paths(items: list | None, wdir: str) -> list[str]:
@@ -2408,6 +2409,8 @@ def get_stage_inputs_and_outputs(
     lock_stages = dvc_lock.get("stages") or {}
     stages: dict[str, tuple[list[str], list[str]]] = {}
     for name, stage in lock_stages.items():
+        if name.split("@")[0] not in yaml_stages:
+            continue
         base = (yaml_stages.get(name.split("@")[0]) or {}).get("wdir") or ""
         stages[name] = (
             stage_paths((stage or {}).get("deps"), base),

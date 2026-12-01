@@ -629,6 +629,105 @@ def test_overleaf_link(tmp_dir):
     )
     assert res.returncode != 0
     assert "already synced with Overleaf" in res.stderr + res.stdout
+    # Either a project to link or --new to create one, not both or neither,
+    # checked before anything is made
+    for args in ([], [ol_url, "--new"]):
+        res = runner.invoke(overleaf_app, ["link", "other", *args])
+        assert res.exit_code != 0
+        assert "or --new to create one" in res.output
+    assert not os.path.exists("other")
+
+
+def test_get_overleaf_browser_session(monkeypatch):
+    import sys
+    import time
+    import webbrowser
+
+    import calkit.browser_link
+    import calkit.cli.overleaf as cli
+    import calkit.config
+
+    class Config:
+        overleaf_session = None
+
+    class Client:
+        def __init__(self, session):
+            self.session = session
+
+    state = {
+        "requested": False,
+        "given": False,
+        "answers": True,
+        "opened": [],
+        "slept": 0,
+    }
+    monkeypatch.setattr(calkit.config, "read", lambda: Config())
+    monkeypatch.setattr(calkit.config, "forget_secret", lambda key: None)
+    monkeypatch.setattr(calkit.overleaf, "WebClient", Client)
+    monkeypatch.setattr(
+        cli, "_get_overleaf_session_from_hub", lambda stale=None: None
+    )
+    monkeypatch.setattr(calkit.browser_link, "host_installed", lambda: True)
+    monkeypatch.setattr(
+        calkit.browser_link, "find_extension_browsers", lambda: ["chrome"]
+    )
+    monkeypatch.setattr(
+        calkit.browser_link, "get_default_browser", lambda: "chrome"
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "request_overleaf_session",
+        lambda: state.update(requested=True, given=False),
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "cancel_overleaf_session_request",
+        lambda: state.update(requested=False),
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "overleaf_session_given",
+        lambda: state["given"],
+    )
+    monkeypatch.setattr(webbrowser, "open", state["opened"].append)
+
+    def sleep(seconds):
+        # The extension hands over the browser's session on the third wait
+        state["slept"] += 1
+        if state["slept"] == 3 and state["answers"]:
+            Config.overleaf_session = "abc"
+            state["given"] = True
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    # Nothing's opened or waited for where nobody could sign in
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert cli._get_overleaf_browser_session() is None
+    assert state["opened"] == []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    # Overleaf opens, and what the extension stores is returned
+    assert cli._get_overleaf_browser_session() == "abc"
+    assert state["opened"] == ["https://www.overleaf.com/project"]
+    assert (state["slept"], state["requested"]) == (3, False)
+    # One stored is used without asking, unless it's the one that's stale,
+    # in which case the browser's is taken even if it's the same again
+    state["slept"] = 0
+    state["opened"].clear()
+    assert cli._get_overleaf_browser_session() == "abc"
+    assert state["opened"] == []
+    assert cli._get_overleaf_browser_session(stale="abc") == "abc"
+    assert state["slept"] == 3
+    assert len(state["opened"]) == 1
+    # With no answer, the stale one isn't taken for a new one once the
+    # wait ends, and the session is asked for
+    state.update(given=False, answers=False)
+    prompts = []
+    monkeypatch.setattr(
+        cli.typer, "prompt", lambda *a, **k: prompts.append(a) or "typed"
+    )
+    monkeypatch.setattr(cli, "_store_overleaf_session", lambda session: None)
+    assert cli._get_overleaf_browser_session(stale="abc") == "typed"
+    assert len(prompts) == 1
 
 
 def test_get_repo_disables_credential_store(tmp_dir):

@@ -100,8 +100,16 @@ jobs:
     if: needs.changes.outputs.cli == 'true'
     strategy:
       fail-fast: false
+      # The suite runs in parts at once, so it's done sooner, in more of
+      # them on Windows, where the same tests take about twice as long
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, shard: 1, shards: 2 }
+          - { os: ubuntu-latest, shard: 2, shards: 2 }
+          - { os: windows-latest, shard: 1, shards: 4 }
+          - { os: windows-latest, shard: 2, shards: 4 }
+          - { os: windows-latest, shard: 3, shards: 4 }
+          - { os: windows-latest, shard: 4, shards: 4 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -218,6 +226,7 @@ jobs:
       - name: Run tests
         env:
           CALKIT_TEST_TEXLIVE_HOME: ${{ runner.temp }}/texlive-home
+          CALKIT_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
         run: |
           pixi --version
           conda --version

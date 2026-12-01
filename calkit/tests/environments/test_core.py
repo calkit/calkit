@@ -309,7 +309,10 @@ def test_cache_uses_dir_signature_for_conda_prefix(tmp_dir, monkeypatch):
     assert not calkit.environments.check_cache(env_name="myenv", env=env)
 
 
-def test_cache_tracks_julia_manifest(tmp_dir):
+def test_cache_tracks_julia_manifest(tmp_dir, monkeypatch):
+    # A depot of its own, since the cache notices packages installed into
+    # the shared one, e.g., by another test running at the same time
+    monkeypatch.setenv("JULIA_DEPOT_PATH", os.path.abspath("julia-depot"))
     os.makedirs("juliaenv", exist_ok=True)
     with open("juliaenv/Project.toml", "w") as f:
         f.write('name = "demo"\n')
@@ -332,7 +335,10 @@ def test_cache_tracks_julia_manifest(tmp_dir):
     assert not calkit.environments.check_cache(env_name="jl", env=env)
 
 
-def test_cache_prefers_versioned_manifest(tmp_dir):
+def test_cache_prefers_versioned_manifest(tmp_dir, monkeypatch):
+    # A depot of its own, since the cache notices packages installed into
+    # the shared one, e.g., by another test running at the same time
+    monkeypatch.setenv("JULIA_DEPOT_PATH", os.path.abspath("julia-depot"))
     os.makedirs("juliaenv", exist_ok=True)
     with open("juliaenv/Project.toml", "w") as f:
         f.write('name = "demo"\n')

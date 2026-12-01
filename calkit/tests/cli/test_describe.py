@@ -299,6 +299,9 @@ def test_describe_connections(tmp_dir):
                 "overleaf_sync": {
                     "paper": {"url": "https://www.overleaf.com/project/1"}
                 },
+                "owner": "someone",
+                "name": "proj",
+                "hub": "localhost:5173",
             },
             f,
         )
@@ -338,6 +341,8 @@ def test_describe_connections(tmp_dir):
         "git",
     ]
     assert [e["id"] for e in graph["environments"]] == ["env:py"]
+    # A hub named without a scheme still gets a link that opens
+    assert graph["systems"][1]["url"] == "http://localhost:5173/someone/proj"
     # Without, the same is listed for reading
     result = CliRunner().invoke(app, ["describe", "connections"])
     assert result.exit_code == 0, result.output

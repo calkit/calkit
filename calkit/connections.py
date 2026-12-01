@@ -429,14 +429,21 @@ def get_graph(
             else None
         )
         project_name = "/".join(owner_and_name or [])
+        # A project is named on the hub as it says, which a clone's Git
+        # remote needn't match
+        hub_name = (
+            f"{ck_info['owner']}/{ck_info['name']}"
+            if ck_info.get("owner") and ck_info.get("name")
+            else project_name
+        )
         systems.append(
             {
                 "id": "hub",
                 "kind": "calkit-hub",
                 "role": "storage",
-                "label": project_name or None,
-                "url": f"{hub_url.rstrip('/')}/{project_name}"
-                if hub_url and project_name
+                "label": hub_name or None,
+                "url": f"{hub_url.rstrip('/')}/{hub_name}"
+                if hub_url and hub_name
                 else None,
                 "holds": "Everything saved",
                 "storages": ["git", "dvc"],
@@ -545,6 +552,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     compiled.
     """
     import calkit
+    import calkit.config
     import calkit.dvc
     import calkit.git
     import calkit.hub
@@ -616,7 +624,9 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     except Exception:
         overleaf_statuses = {}
     try:
-        hub_url = ck_info.get("hub") or calkit.hub.get_hub_url()
+        hub_url = calkit.config.normalize_hub_url(
+            str(ck_info.get("hub") or calkit.hub.get_hub_url())
+        )
     except Exception:
         hub_url = None
     return get_graph(

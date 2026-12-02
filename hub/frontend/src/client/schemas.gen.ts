@@ -432,7 +432,7 @@ export const Body_projects_post_project_figureSchema = {
   title: "Body_projects-post_project_figure",
 } as const
 
-export const Body_projects_post_project_google_presentation_figureSchema = {
+export const Body_projects_post_project_google_file_figureSchema = {
   properties: {
     file: {
       type: "string",
@@ -442,7 +442,7 @@ export const Body_projects_post_project_google_presentation_figureSchema = {
   },
   type: "object",
   required: ["file"],
-  title: "Body_projects-post_project_google_presentation_figure",
+  title: "Body_projects-post_project_google_file_figure",
 } as const
 
 export const Body_projects_post_project_overleaf_publicationSchema = {
@@ -4154,7 +4154,7 @@ export const GoogleFigurePutSchema = {
   title: "GoogleFigurePut",
 } as const
 
-export const GooglePresentationSchema = {
+export const GoogleFileSchema = {
   properties: {
     id: {
       type: "string",
@@ -4171,6 +4171,10 @@ export const GooglePresentationSchema = {
       ],
       title: "Title",
     },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
     url: {
       type: "string",
       title: "Url",
@@ -4181,8 +4185,28 @@ export const GooglePresentationSchema = {
     },
   },
   type: "object",
-  required: ["id", "title", "url", "modified_time"],
-  title: "GooglePresentation",
+  required: ["id", "title", "kind", "url", "modified_time"],
+  title: "GoogleFile",
+} as const
+
+export const GooglePickerSchema = {
+  properties: {
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    api_key: {
+      type: "string",
+      title: "Api Key",
+    },
+    app_id: {
+      type: "string",
+      title: "App Id",
+    },
+  },
+  type: "object",
+  required: ["access_token", "api_key", "app_id"],
+  title: "GooglePicker",
 } as const
 
 export const GooglePresentationPostSchema = {

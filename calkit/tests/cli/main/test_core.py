@@ -1899,13 +1899,13 @@ def test_status(tmp_dir):
         subprocess.check_output(["calkit", "status", "-c", "dvc", "--json"])
     )
     assert [p["path"] for p in status_json["storage"]] == ["data.csv"]
-    # Google Slides are checked for edits, but being offline only warns
+    # Google files are checked for edits, but being offline only warns
     ck_info = calkit.load_calkit_info()
     ck_info["pipeline"] = {
         "stages": {
             "export-poster": {
-                "kind": "google-slides-export",
-                "presentation_url": (
+                "kind": "google-export",
+                "url": (
                     "https://docs.google.com/presentation/d/"
                     "1AbCdEfGhIjKlMnOpQrStUv/edit"
                 ),
@@ -1932,7 +1932,7 @@ def test_status(tmp_dir):
         "export-poster"
         in json.loads(res.stdout)["pipeline"]["stale_stage_names"]
     )
-    assert "Failed to check Google Slides for edits" in res.stderr
+    assert "Failed to check Google files for edits" in res.stderr
     assert "couldn't reach the hub" in res.stderr
 
 

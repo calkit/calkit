@@ -1035,14 +1035,15 @@ def new_google_slides(
     stage that exports it.
     """
     import calkit.google
-    from calkit.cli.google import add_slides_presentation, get_hub_response
+    from calkit.cli.google import add_file, get_hub_response
 
     # Checked before it's created, so one that can't be added isn't left
     # behind in Drive
     stand_in = {
         "id": "x" * 20,
         "title": title,
-        "url": calkit.google.get_slides_presentation_url("x" * 20),
+        "kind": "presentation",
+        "url": calkit.google.get_file_url("presentation", "x" * 20),
     }
     try:
         calkit.google.add_slides_presentation(
@@ -1062,13 +1063,12 @@ def new_google_slides(
         )
     except Exception as e:
         raise_error(f"Failed to create the presentation: {e}")
-    add_slides_presentation(
+    add_file(
         info,
-        path=path,
-        kind=kind,
+        outputs=[path] + ([] if no_pptx else [path[:-4] + ".pptx"]),
         stage_name=stage_name,
         figures=figures,
-        pptx=not no_pptx,
+        presentation_kind=kind,
         no_commit=no_commit,
     )
 

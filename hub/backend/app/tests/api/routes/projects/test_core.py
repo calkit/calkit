@@ -1291,7 +1291,7 @@ def test_google_slides_presentations(
     import calkit.google as gs
 
     pid = "1AbCdEfGhIjKlMnOpQrStUv"
-    url = gs.get_slides_presentation_url(pid)
+    url = gs.get_file_url("presentation", pid)
     # A presentation exported from Google Slides says where it's edited,
     # its stage found from the pipeline's outputs, and what it shows
     shown = [{"kind": "value", "path": "results/wake.json", "key": "u"}]
@@ -1311,8 +1311,8 @@ def test_google_slides_presentations(
                 "pipeline": {
                     "stages": {
                         "export-poster": {
-                            "kind": "google-slides-export",
-                            "presentation_url": url,
+                            "kind": "google-export",
+                            "url": url,
                             "outputs": ["poster.pdf"],
                         }
                     }
@@ -1365,7 +1365,7 @@ def test_google_slides_presentations(
                 "app.api.routes.projects.core.push_and_expire"
             ) as push_and_expire,
             patch(
-                "app.api.routes.projects.core.users.get_google_slides_client",
+                "app.api.routes.projects.core.users.get_google_client",
                 return_value=Client(),
             ),
             patch(
@@ -1393,9 +1393,7 @@ def test_google_slides_presentations(
         "title": "My poster",
         "kind": "poster",
     }
-    assert ck_info["pipeline"]["stages"]["export-poster"][
-        "presentation_url"
-    ] == (url)
+    assert ck_info["pipeline"]["stages"]["export-poster"]["url"] == url
     assert (tmp_path / gs.get_edit_time_path(pid)).is_file()
     assert (
         repo.head.commit.message.strip()
@@ -1443,18 +1441,26 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         def __init__(self):
             self.calls = []
 
-        def get_presentation_info(self, presentation_id):
-            self.calls.append(("info", presentation_id))
+        def get_file_info(self, file_id):
+            self.calls.append(("info", file_id))
             return {
-                "id": presentation_id,
+                "id": file_id,
                 "title": "Poster",
-                "url": gs.get_slides_presentation_url(presentation_id),
+                "kind": "presentation",
+                "url": gs.get_file_url("presentation", file_id),
                 "modified_time": "t1",
             }
 
-        def export_presentation(self, presentation_id, mime_type):
-            self.calls.append(("export", presentation_id))
+        def export_file(self, file_id, mime_type):
+            self.calls.append(("export", file_id))
             return b"%PDF"
+
+        def get_slides(self, file_id):
+            return {"page_size": [720.0, 405.0], "slides": []}
+
+        def tag_slides(self, file_id, tags):
+            self.calls.append(("tags", file_id))
+            return len(tags)
 
         def share_file(self, file_id, email=None):
             self.calls.append(("share", file_id, email))
@@ -1470,12 +1476,10 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             raise HTTPException(403, gs.CONNECT_ADVICE)
         return clients[user.id]
 
-    with patch("app.users.get_google_slides_client", side_effect=get_client):
+    with patch("app.users.get_google_client", side_effect=get_client):
         # Linking it records whose Google account reaches it, and shares it
         # with the project's collaborators in Google, without emailing them
-        r = client.post(
-            f"{base}/google/presentations/{pid}", headers=owner_headers
-        )
+        r = client.post(f"{base}/google/files/{pid}", headers=owner_headers)
         assert r.status_code == 200, r.text
         link = db.get(ProjectGoogleFile, (project.id, pid))
         assert link is not None and link.user_id == owner.id
@@ -1483,13 +1487,11 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         assert ("share", pid, owner.email) not in clients[owner.id].calls
         # A collaborator without Google connected reaches it through the
         # owner's
-        r = client.get(
-            f"{base}/google/presentations/{pid}", headers=collab_headers
-        )
+        r = client.get(f"{base}/google/files/{pid}", headers=collab_headers)
         assert r.status_code == 200, r.text
         assert r.json()["modified_time"] == "t1"
         r = client.get(
-            f"{base}/google/presentations/{pid}/export",
+            f"{base}/google/files/{pid}/export",
             headers=collab_headers,
             params={"format": "pdf"},
         )
@@ -1497,9 +1499,7 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         assert r.content == b"%PDF"
         # A presentation nobody linked is reached through their own, which
         # they need to connect
-        r = client.get(
-            f"{base}/google/presentations/other", headers=collab_headers
-        )
+        r = client.get(f"{base}/google/files/other", headers=collab_headers)
         assert r.status_code == 403
         assert "Connect Google Drive" in r.json()["detail"]
         # Someone without access to the project can't reach it at all
@@ -1507,9 +1507,7 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         other_headers = authentication_token_from_email(
             client=client, email=other.email, db=db
         )
-        r = client.get(
-            f"{base}/google/presentations/{pid}", headers=other_headers
-        )
+        r = client.get(f"{base}/google/files/{pid}", headers=other_headers)
         assert r.status_code == 403
         # A collaborator added later is shared it too
         r = client.post(
@@ -1570,22 +1568,40 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
                 client=client, email=outsider.email, db=db
             )
             for headers in [{}, outsider_headers]:
-                r = client.get(
-                    f"{base}/google/presentations/{pid}", headers=headers
-                )
+                r = client.get(f"{base}/google/files/{pid}", headers=headers)
                 assert r.status_code == 200, r.text
                 r = client.get(
-                    f"{base}/google/presentations/{pid}/export",
+                    f"{base}/google/files/{pid}/export",
                     headers=headers,
                     params={"format": "pptx"},
                 )
                 assert r.status_code == 403
+                r = client.get(
+                    f"{base}/google/files/{pid}/slides", headers=headers
+                )
+                assert r.status_code == 403
+                r = client.post(
+                    f"{base}/google/files/{pid}/slide-tags",
+                    headers=headers,
+                    json={"tags": {"f.png": "p"}},
+                )
+                assert r.status_code in (401, 403, 404)
             r = client.get(
-                f"{base}/google/presentations/{pid}/export",
+                f"{base}/google/files/{pid}/export",
                 headers=collab_headers,
                 params={"format": "pptx"},
             )
             assert r.status_code == 200
+            r = client.get(
+                f"{base}/google/files/{pid}/slides", headers=collab_headers
+            )
+            assert r.status_code == 200, r.text
+            r = client.post(
+                f"{base}/google/files/{pid}/slide-tags",
+                headers=collab_headers,
+                json={"tags": {"f.png": "p"}},
+            )
+            assert r.json() == {"tagged": 1}
             r = client.patch(
                 base, headers=owner_headers, json={"is_public": False}
             )
@@ -1593,22 +1609,16 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         # If the owner disconnects Google, the project can't reach it until
         # someone links it with theirs
         del clients[owner.id]
-        r = client.get(
-            f"{base}/google/presentations/{pid}", headers=collab_headers
-        )
+        r = client.get(f"{base}/google/files/{pid}", headers=collab_headers)
         assert r.status_code == 403
         assert "whoever linked it" in r.json()["detail"]
         clients[collab.id] = FakeClient()
-        r = client.post(
-            f"{base}/google/presentations/{pid}", headers=collab_headers
-        )
+        r = client.post(f"{base}/google/files/{pid}", headers=collab_headers)
         assert r.status_code == 200, r.text
         db.expire_all()
         link = db.get(ProjectGoogleFile, (project.id, pid))
         assert link is not None and link.user_id == collab.id
-        r = client.get(
-            f"{base}/google/presentations/{pid}", headers=other_headers
-        )
+        r = client.get(f"{base}/google/files/{pid}", headers=other_headers)
         assert r.status_code == 200, r.text
 
 

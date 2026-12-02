@@ -114,8 +114,8 @@ const MakeProjectPublic = ({
                   isChecked={shareGoogleFiles}
                   onChange={(e) => setShareGoogleFiles(e.target.checked)}
                 >
-                  Also let anyone with the link view its Google Slides
-                  presentations, including speaker notes and skipped slides
+                  Also let anyone with the link view its Google files, including
+                  slides' speaker notes and skipped slides
                 </Checkbox>
               )}
             </AlertDialogBody>

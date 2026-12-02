@@ -246,9 +246,9 @@ export type BodyProjectsPostProjectFigure = {
 }
 
 /**
- * Body_projects-post_project_google_presentation_figure
+ * Body_projects-post_project_google_file_figure
  */
-export type BodyProjectsPostProjectGooglePresentationFigure = {
+export type BodyProjectsPostProjectGoogleFileFigure = {
   /**
    * File
    */
@@ -2478,9 +2478,9 @@ export type GoogleFigurePut = {
 }
 
 /**
- * GooglePresentation
+ * GoogleFile
  */
-export type GooglePresentation = {
+export type GoogleFile = {
   /**
    * Id
    */
@@ -2490,6 +2490,10 @@ export type GooglePresentation = {
    */
   title: string | null
   /**
+   * Kind
+   */
+  kind: string
+  /**
    * Url
    */
   url: string
@@ -2497,6 +2501,24 @@ export type GooglePresentation = {
    * Modified Time
    */
   modified_time: string
+}
+
+/**
+ * GooglePicker
+ */
+export type GooglePicker = {
+  /**
+   * Access Token
+   */
+  access_token: string
+  /**
+   * Api Key
+   */
+  api_key: string
+  /**
+   * App Id
+   */
+  app_id: string
 }
 
 /**
@@ -10896,51 +10918,68 @@ export type PostUserGooglePresentationResponses = {
   /**
    * Successful Response
    */
-  200: GooglePresentation
+  200: GoogleFile
 }
 
 export type PostUserGooglePresentationResponse =
   PostUserGooglePresentationResponses[keyof PostUserGooglePresentationResponses]
 
-export type GetUserGooglePresentationData = {
+export type GetUserGooglePickerData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/google/picker"
+}
+
+export type GetUserGooglePickerResponses = {
+  /**
+   * Successful Response
+   */
+  200: GooglePicker
+}
+
+export type GetUserGooglePickerResponse =
+  GetUserGooglePickerResponses[keyof GetUserGooglePickerResponses]
+
+export type GetUserGoogleFileData = {
   body?: never
   path: {
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query?: never
-  url: "/user/google/presentations/{presentation_id}"
+  url: "/user/google/files/{file_id}"
 }
 
-export type GetUserGooglePresentationErrors = {
+export type GetUserGoogleFileErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type GetUserGooglePresentationError =
-  GetUserGooglePresentationErrors[keyof GetUserGooglePresentationErrors]
+export type GetUserGoogleFileError =
+  GetUserGoogleFileErrors[keyof GetUserGoogleFileErrors]
 
-export type GetUserGooglePresentationResponses = {
+export type GetUserGoogleFileResponses = {
   /**
    * Successful Response
    */
-  200: GooglePresentation
+  200: GoogleFile
 }
 
-export type GetUserGooglePresentationResponse =
-  GetUserGooglePresentationResponses[keyof GetUserGooglePresentationResponses]
+export type GetUserGoogleFileResponse =
+  GetUserGoogleFileResponses[keyof GetUserGoogleFileResponses]
 
 export type PostUserGooglePresentationFigureData = {
   body: BodyUsersPostUserGooglePresentationFigure
   path: {
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query: {
     /**
@@ -10948,7 +10987,7 @@ export type PostUserGooglePresentationFigureData = {
      */
     path: string
   }
-  url: "/user/google/presentations/{presentation_id}/figures"
+  url: "/user/google/files/{file_id}/figures"
 }
 
 export type PostUserGooglePresentationFigureErrors = {
@@ -10975,12 +11014,12 @@ export type GetUserGooglePresentationSlidesData = {
   body?: never
   path: {
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query?: never
-  url: "/user/google/presentations/{presentation_id}/slides"
+  url: "/user/google/files/{file_id}/slides"
 }
 
 export type GetUserGooglePresentationSlidesErrors = {
@@ -11007,12 +11046,12 @@ export type PostUserGooglePresentationSlideTagsData = {
   body: GoogleSlideTagsPost
   path: {
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query?: never
-  url: "/user/google/presentations/{presentation_id}/slide-tags"
+  url: "/user/google/files/{file_id}/slide-tags"
 }
 
 export type PostUserGooglePresentationSlideTagsErrors = {
@@ -11039,12 +11078,12 @@ export type GetUserGooglePresentationComponentsData = {
   body?: never
   path: {
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query?: never
-  url: "/user/google/presentations/{presentation_id}/components"
+  url: "/user/google/files/{file_id}/components"
 }
 
 export type GetUserGooglePresentationComponentsErrors = {
@@ -11073,12 +11112,12 @@ export type PutUserGooglePresentationComponentsData = {
   body: GoogleComponentsPut
   path: {
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query?: never
-  url: "/user/google/presentations/{presentation_id}/components"
+  url: "/user/google/files/{file_id}/components"
 }
 
 export type PutUserGooglePresentationComponentsErrors = {
@@ -11101,34 +11140,34 @@ export type PutUserGooglePresentationComponentsResponses = {
 export type PutUserGooglePresentationComponentsResponse =
   PutUserGooglePresentationComponentsResponses[keyof PutUserGooglePresentationComponentsResponses]
 
-export type GetUserGooglePresentationExportData = {
+export type GetUserGoogleFileExportData = {
   body?: never
   path: {
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query: {
     /**
      * Format
      */
-    format: "pdf" | "pptx"
+    format: string
   }
-  url: "/user/google/presentations/{presentation_id}/export"
+  url: "/user/google/files/{file_id}/export"
 }
 
-export type GetUserGooglePresentationExportErrors = {
+export type GetUserGoogleFileExportErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type GetUserGooglePresentationExportError =
-  GetUserGooglePresentationExportErrors[keyof GetUserGooglePresentationExportErrors]
+export type GetUserGoogleFileExportError =
+  GetUserGoogleFileExportErrors[keyof GetUserGoogleFileExportErrors]
 
-export type GetUserGooglePresentationExportResponses = {
+export type GetUserGoogleFileExportResponses = {
   /**
    * Successful Response
    */
@@ -14094,7 +14133,7 @@ export type PostProjectGoogleSlidesPresentationResponses = {
 export type PostProjectGoogleSlidesPresentationResponse =
   PostProjectGoogleSlidesPresentationResponses[keyof PostProjectGoogleSlidesPresentationResponses]
 
-export type GetProjectGooglePresentationData = {
+export type GetProjectGoogleFileData = {
   body?: never
   path: {
     /**
@@ -14106,35 +14145,35 @@ export type GetProjectGooglePresentationData = {
      */
     project_name: string
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/google/presentations/{presentation_id}"
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}"
 }
 
-export type GetProjectGooglePresentationErrors = {
+export type GetProjectGoogleFileErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type GetProjectGooglePresentationError =
-  GetProjectGooglePresentationErrors[keyof GetProjectGooglePresentationErrors]
+export type GetProjectGoogleFileError =
+  GetProjectGoogleFileErrors[keyof GetProjectGoogleFileErrors]
 
-export type GetProjectGooglePresentationResponses = {
+export type GetProjectGoogleFileResponses = {
   /**
    * Successful Response
    */
-  200: GooglePresentation
+  200: GoogleFile
 }
 
-export type GetProjectGooglePresentationResponse =
-  GetProjectGooglePresentationResponses[keyof GetProjectGooglePresentationResponses]
+export type GetProjectGoogleFileResponse =
+  GetProjectGoogleFileResponses[keyof GetProjectGoogleFileResponses]
 
-export type PostProjectGooglePresentationData = {
+export type PostProjectGoogleFileData = {
   body?: never
   path: {
     /**
@@ -14146,35 +14185,35 @@ export type PostProjectGooglePresentationData = {
      */
     project_name: string
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/google/presentations/{presentation_id}"
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}"
 }
 
-export type PostProjectGooglePresentationErrors = {
+export type PostProjectGoogleFileErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type PostProjectGooglePresentationError =
-  PostProjectGooglePresentationErrors[keyof PostProjectGooglePresentationErrors]
+export type PostProjectGoogleFileError =
+  PostProjectGoogleFileErrors[keyof PostProjectGoogleFileErrors]
 
-export type PostProjectGooglePresentationResponses = {
+export type PostProjectGoogleFileResponses = {
   /**
    * Successful Response
    */
-  200: GooglePresentation
+  200: GoogleFile
 }
 
-export type PostProjectGooglePresentationResponse =
-  PostProjectGooglePresentationResponses[keyof PostProjectGooglePresentationResponses]
+export type PostProjectGoogleFileResponse =
+  PostProjectGoogleFileResponses[keyof PostProjectGoogleFileResponses]
 
-export type GetProjectGooglePresentationExportData = {
+export type GetProjectGoogleFileExportData = {
   body?: never
   path: {
     /**
@@ -14186,38 +14225,38 @@ export type GetProjectGooglePresentationExportData = {
      */
     project_name: string
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query: {
     /**
      * Format
      */
-    format: "pdf" | "pptx"
+    format: string
   }
-  url: "/projects/{owner_name}/{project_name}/google/presentations/{presentation_id}/export"
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/export"
 }
 
-export type GetProjectGooglePresentationExportErrors = {
+export type GetProjectGoogleFileExportErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type GetProjectGooglePresentationExportError =
-  GetProjectGooglePresentationExportErrors[keyof GetProjectGooglePresentationExportErrors]
+export type GetProjectGoogleFileExportError =
+  GetProjectGoogleFileExportErrors[keyof GetProjectGoogleFileExportErrors]
 
-export type GetProjectGooglePresentationExportResponses = {
+export type GetProjectGoogleFileExportResponses = {
   /**
    * Successful Response
    */
   200: unknown
 }
 
-export type PostProjectGooglePresentationFigureData = {
-  body: BodyProjectsPostProjectGooglePresentationFigure
+export type PostProjectGoogleFileFigureData = {
+  body: BodyProjectsPostProjectGoogleFileFigure
   path: {
     /**
      * Owner Name
@@ -14228,9 +14267,9 @@ export type PostProjectGooglePresentationFigureData = {
      */
     project_name: string
     /**
-     * Presentation Id
+     * File Id
      */
-    presentation_id: string
+    file_id: string
   }
   query: {
     /**
@@ -14238,28 +14277,190 @@ export type PostProjectGooglePresentationFigureData = {
      */
     path: string
   }
-  url: "/projects/{owner_name}/{project_name}/google/presentations/{presentation_id}/figures"
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/figures"
 }
 
-export type PostProjectGooglePresentationFigureErrors = {
+export type PostProjectGoogleFileFigureErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type PostProjectGooglePresentationFigureError =
-  PostProjectGooglePresentationFigureErrors[keyof PostProjectGooglePresentationFigureErrors]
+export type PostProjectGoogleFileFigureError =
+  PostProjectGoogleFileFigureErrors[keyof PostProjectGoogleFileFigureErrors]
 
-export type PostProjectGooglePresentationFigureResponses = {
+export type PostProjectGoogleFileFigureResponses = {
   /**
    * Successful Response
    */
   200: GoogleFigurePut
 }
 
-export type PostProjectGooglePresentationFigureResponse =
-  PostProjectGooglePresentationFigureResponses[keyof PostProjectGooglePresentationFigureResponses]
+export type PostProjectGoogleFileFigureResponse =
+  PostProjectGoogleFileFigureResponses[keyof PostProjectGoogleFileFigureResponses]
+
+export type GetProjectGoogleFileSlidesData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slides"
+}
+
+export type GetProjectGoogleFileSlidesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileSlidesError =
+  GetProjectGoogleFileSlidesErrors[keyof GetProjectGoogleFileSlidesErrors]
+
+export type GetProjectGoogleFileSlidesResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlides
+}
+
+export type GetProjectGoogleFileSlidesResponse =
+  GetProjectGoogleFileSlidesResponses[keyof GetProjectGoogleFileSlidesResponses]
+
+export type PostProjectGoogleFileSlideTagsData = {
+  body: GoogleSlideTagsPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slide-tags"
+}
+
+export type PostProjectGoogleFileSlideTagsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleFileSlideTagsError =
+  PostProjectGoogleFileSlideTagsErrors[keyof PostProjectGoogleFileSlideTagsErrors]
+
+export type PostProjectGoogleFileSlideTagsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlideTagsResponse
+}
+
+export type PostProjectGoogleFileSlideTagsResponse =
+  PostProjectGoogleFileSlideTagsResponses[keyof PostProjectGoogleFileSlideTagsResponses]
+
+export type GetProjectGoogleFileComponentsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+}
+
+export type GetProjectGoogleFileComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileComponentsError =
+  GetProjectGoogleFileComponentsErrors[keyof GetProjectGoogleFileComponentsErrors]
+
+export type GetProjectGoogleFileComponentsResponses = {
+  /**
+   * Response Projects-Get Project Google File Components
+   *
+   * Successful Response
+   */
+  200: Array<GoogleComponent>
+}
+
+export type GetProjectGoogleFileComponentsResponse =
+  GetProjectGoogleFileComponentsResponses[keyof GetProjectGoogleFileComponentsResponses]
+
+export type PutProjectGoogleFileComponentsData = {
+  body: GoogleComponentsPut
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+}
+
+export type PutProjectGoogleFileComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutProjectGoogleFileComponentsError =
+  PutProjectGoogleFileComponentsErrors[keyof PutProjectGoogleFileComponentsErrors]
+
+export type PutProjectGoogleFileComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleComponentsPutResponse
+}
+
+export type PutProjectGoogleFileComponentsResponse =
+  PutProjectGoogleFileComponentsResponses[keyof PutProjectGoogleFileComponentsResponses]
 
 export type PostProjectOverleafPublicationData = {
   body: BodyProjectsPostProjectOverleafPublication

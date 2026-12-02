@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, NoReturn
 
 import requests
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from requests.exceptions import JSONDecodeError
 from sqlmodel import Session, col, func, select
 
@@ -1156,11 +1156,9 @@ def get_google_scopes(session: Session, user: User) -> set[str]:
     return set(credential.scopes.split())
 
 
-def get_google_slides_client(
-    session: Session, user: User
-) -> calkit.google.Client:
-    """A client for the user's Google Slides, which needs Drive connected,
-    not just signing in with Google.
+def get_google_client(session: Session, user: User) -> calkit.google.Client:
+    """A client for the user's Google Workspace files, which needs Drive
+    connected, not just signing in with Google.
 
     Not being connected is a 403, since the CLI takes a 401 to mean its own
     login expired.
@@ -1172,6 +1170,23 @@ def get_google_slides_client(
     if GOOGLE_DRIVE_SCOPE not in get_google_scopes(session=session, user=user):
         raise HTTPException(403, calkit.google.CONNECT_ADVICE)
     return calkit.google.Client(token)
+
+
+def get_google_file_export(
+    client: calkit.google.Client, file_id: str, format: str
+) -> Response:
+    """A Google Workspace file exported to the extension ``format``, e.g.,
+    'png', which must be one its kind can be exported to.
+    """
+    try:
+        kind = client.get_file_info(file_id)["kind"]
+        mime_type = calkit.google.get_export_mime_type(kind, f"x.{format}")
+        content = client.export_file(file_id, mime_type)
+    except calkit.google.GoogleError as e:
+        raise_google_error(e)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return Response(content=content, media_type=mime_type)
 
 
 def put_google_slides_figure(

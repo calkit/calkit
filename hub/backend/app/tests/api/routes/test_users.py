@@ -2200,7 +2200,8 @@ def test_user_google_presentations(
     info = {
         "id": pid,
         "title": "Poster",
-        "url": gs.get_slides_presentation_url(pid),
+        "kind": "presentation",
+        "url": gs.get_file_url("presentation", pid),
         "modified_time": "2026-11-09T00:00:00.000Z",
     }
     calls = []
@@ -2213,8 +2214,8 @@ def test_user_google_presentations(
             calls.append(("create", title))
             return info
 
-        def get_presentation_info(self, presentation_id):
-            if presentation_id != pid:
+        def get_file_info(self, file_id):
+            if file_id != pid:
                 raise gs.GoogleError("Not found", 404)
             return info
 
@@ -2265,15 +2266,16 @@ def test_user_google_presentations(
                 "modified_time": "t3",
             }
 
-        def export_presentation(self, presentation_id, mime_type):
-            if mime_type == gs.SLIDES_EXPORT_MIME_TYPES[".pptx"]:
+        def export_file(self, file_id, mime_type):
+            pptx = gs.FILE_KINDS["presentation"].export_mime_types[".pptx"]
+            if mime_type == pptx:
                 raise gs.GoogleError("Google is down", 503)
             return b"%PDF"
 
     figures_dir = (
         f"{storage.get_storage_root()}/{storage.GOOGLE_SLIDES_FIGURES_DIR}"
     )
-    base = "/user/google/presentations"
+    base = "/user/google/files"
     r = client.get("/user", headers=normal_user_token_headers)
     user = db.get(User, uuid.UUID(r.json()["id"]))
     assert user
@@ -2315,7 +2317,9 @@ def test_user_google_presentations(
         patch("app.storage.get_object_url", get_object_url),
     ):
         r = client.post(
-            base, headers=normal_user_token_headers, json={"title": "Poster"}
+            "/user/google/presentations",
+            headers=normal_user_token_headers,
+            json={"title": "Poster"},
         )
         assert r.status_code == 200
         assert r.json() == info
@@ -2397,6 +2401,27 @@ def test_user_google_presentations(
             {"calkit:results/wake.json#u:.2f": "1.50"},
             {},
         )
+    # Google's file picker gets the user's token, the picker's key, and the
+    # Cloud project's number, once the hub has a key for it
+    r = client.get("/user/google/picker", headers=normal_user_token_headers)
+    assert r.status_code == 503
+    with (
+        patch(
+            "app.api.routes.users.settings.GOOGLE_PICKER_API_KEY", "picker-key"
+        ),
+        patch(
+            "app.api.routes.users.settings.GOOGLE_CLIENT_ID",
+            "123456-abc.apps.googleusercontent.com",
+        ),
+    ):
+        r = client.get(
+            "/user/google/picker", headers=normal_user_token_headers
+        )
+    assert r.json() == {
+        "access_token": "google-token",
+        "api_key": "picker-key",
+        "app_id": "123456",
+    }
 
 
 def test_huggingface_login_keeps_storage_account(

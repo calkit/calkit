@@ -534,36 +534,36 @@ Model class: `DockerCommandStage`
 | ----------------------- | ---- | -------- | ------- | ----------------------------------------------------- |
 | `command`               | str  | yes      |         | Full command to run, including the 'docker run' call. |
 
-### `google-slides-export`
+### `google-export`
 
-Model class: `GoogleSlidesExportStage`
+Model class: `GoogleExportStage`
 
-A Google Slides presentation exported as a PDF, or as a PowerPoint
-copy kept in the project, and its slides exported as figures, e.g., a
-diagram drawn on one.
+A Google Workspace file, e.g., a Slides presentation, a drawing, a
+document, or a spreadsheet, exported to the project, e.g., as a PDF,
+an image, or a CSV. An output of a presentation with a slide is a
+figure, a PDF or PNG cropped to what's drawn on that slide.
 
-The images among its inputs, i.e., PNG, JPEG, or GIF figures, are put
-in first: each replaces the images whose alt text title is 'calkit:'
-and its path, e.g., 'calkit:figures/rates.png', keeping their place and
-size, or, if there are none, is added to the first slide with that
-title.
+A presentation's images among its inputs, i.e., PNG, JPEG, or GIF
+figures, are put in first: each replaces the images whose alt text
+title is 'calkit:' and its path, e.g., 'calkit:figures/rates.png',
+keeping their place and size, or, if there are none, is added to the
+first slide with that title.
 
-Text boxes and tables can show values and tables from its inputs too,
-tagged with what they show: a text box whose alt text title is, e.g.,
-'calkit:results/wake.json#mean_deficit:.2f' shows that value, with
-the same path, key, and format as '\ckvalue' in LaTeX, and a table
-whose alt text title is, e.g., 'calkit:results/cases.csv' shows that
-CSV's cells.
+A presentation's text boxes and tables can show values and tables from
+its inputs too, tagged with what they show: a text box whose alt text
+title is, e.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that
+value, with the same path, key, and format as '\ckvalue' in LaTeX, and
+a table whose alt text title is, e.g., 'calkit:results/cases.csv' shows
+that CSV's cells.
 
-It goes out of date when an input changes, or when the presentation is
-edited, which 'calkit status', 'calkit run', and 'calkit pull' check
-for.
+It goes out of date when an input changes, or when the file is edited,
+which 'calkit status', 'calkit run', and 'calkit pull' check for.
 
-| Kind-specific parameter | Type           | Required | Default    | Description                                                                                                                                                  |
-| ----------------------- | -------------- | -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `environment`           | str            | no       | '\_system' | Name of the environment in which to run this stage.                                                                                                          |
-| `presentation_url`      | str            | yes      |            | URL of the Google Slides presentation.                                                                                                                       |
-| `slides`                | dict[str, str] | no       |            | Figures exported from slides, each a PDF or PNG cropped to what's drawn on its slide, by the ID of the slide, which is the end of its URL after 'slide=id.'. |
+| Kind-specific parameter | Type                      | Required | Default    | Description                                                                                                                                                     |
+| ----------------------- | ------------------------- | -------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                       | no       | '\_system' | Name of the environment in which to run this stage.                                                                                                             |
+| `outputs`               | list[str \| GoogleOutput] | no       |            | Files to export it to, by extension, e.g., a PDF, or, from a presentation, a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}. |
+| `url`                   | str                       | yes      |            | URL of the Google Slides presentation, drawing, document, or spreadsheet.                                                                                       |
 
 ### `json-to-latex`
 
@@ -1192,6 +1192,19 @@ name as its key instead.
 | `profile`       | str \| None                                                                            | no       | null    |             |
 | `search_paths`  | str \| list[str] \| None                                                               | no       | null    |             |
 | `notes`         | str \| None                                                                            | no       | null    |             |
+
+#### `GoogleOutput`
+
+A file exported from a Google Workspace file, and, from a
+presentation, which slide it shows.
+
+| Parameter           | Type                                     | Required | Default | Description                                                                                                                               |
+| ------------------- | ---------------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | str                                      | yes      |         | Path to the output file or directory.                                                                                                     |
+| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                               |
+| `delete_before_run` | bool                                     | no       | True    | Delete this output before the stage runs.                                                                                                 |
+| `ignore`            | list[str] \| None                        | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                           |
+| `slide`             | str \| None                              | no       | null    | ID of the slide it shows, cropped to what's drawn on it, which is the end of the slide's URL after 'slide=id.'; every slide if not given. |
 
 #### `NotebookCellOutput`
 

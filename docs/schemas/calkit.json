@@ -2059,9 +2059,9 @@
       "title": "GimpExportStage",
       "type": "object"
     },
-    "GoogleSlidesExportStage": {
+    "GoogleExportStage": {
       "additionalProperties": false,
-      "description": "A Google Slides presentation exported as a PDF, or as a PowerPoint\ncopy kept in the project, and its slides exported as figures, e.g., a\ndiagram drawn on one.\n\nThe images among its inputs, i.e., PNG, JPEG, or GIF figures, are put\nin first: each replaces the images whose alt text title is 'calkit:'\nand its path, e.g., 'calkit:figures/rates.png', keeping their place and\nsize, or, if there are none, is added to the first slide with that\ntitle.\n\nText boxes and tables can show values and tables from its inputs too,\ntagged with what they show: a text box whose alt text title is, e.g.,\n'calkit:results/wake.json#mean_deficit:.2f' shows that value, with\nthe same path, key, and format as '\\ckvalue' in LaTeX, and a table\nwhose alt text title is, e.g., 'calkit:results/cases.csv' shows that\nCSV's cells.\n\nIt goes out of date when an input changes, or when the presentation is\nedited, which 'calkit status', 'calkit run', and 'calkit pull' check\nfor.",
+      "description": "A Google Workspace file, e.g., a Slides presentation, a drawing, a\ndocument, or a spreadsheet, exported to the project, e.g., as a PDF,\nan image, or a CSV. An output of a presentation with a slide is a\nfigure, a PDF or PNG cropped to what's drawn on that slide.\n\nA presentation's images among its inputs, i.e., PNG, JPEG, or GIF\nfigures, are put in first: each replaces the images whose alt text\ntitle is 'calkit:' and its path, e.g., 'calkit:figures/rates.png',\nkeeping their place and size, or, if there are none, is added to the\nfirst slide with that title.\n\nA presentation's text boxes and tables can show values and tables from\nits inputs too, tagged with what they show: a text box whose alt text\ntitle is, e.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that\nvalue, with the same path, key, and format as '\\ckvalue' in LaTeX, and\na table whose alt text title is, e.g., 'calkit:results/cases.csv' shows\nthat CSV's cells.\n\nIt goes out of date when an input changes, or when the file is edited,\nwhich 'calkit status', 'calkit run', and 'calkit pull' check for.",
       "properties": {
         "always_run": {
           "default": false,
@@ -2153,8 +2153,8 @@
           "title": "Iterate Over"
         },
         "kind": {
-          "const": "google-slides-export",
-          "default": "google-slides-export",
+          "const": "google-export",
+          "default": "google-export",
           "title": "Kind",
           "type": "string"
         },
@@ -2172,32 +2172,20 @@
           "title": "Name"
         },
         "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
           "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
-        },
-        "presentation_url": {
-          "description": "URL of the Google Slides presentation.",
-          "title": "Presentation Url",
-          "type": "string"
+          "description": "Files to export it to, by extension, e.g., a PDF, or, from a presentation, a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/GoogleOutput"
+              }
+            ]
+          },
+          "title": "Outputs",
+          "type": "array"
         },
         "requirements": {
           "default": [],
@@ -2268,15 +2256,6 @@
           "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
           "title": "Setup"
         },
-        "slides": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "default": {},
-          "description": "Figures exported from slides, each a PDF or PNG cropped to what's drawn on its slide, by the ID of the slide, which is the end of its URL after 'slide=id.'.",
-          "title": "Slides",
-          "type": "object"
-        },
         "slurm": {
           "anyOf": [
             {
@@ -2289,6 +2268,11 @@
           "default": null,
           "deprecated": true,
           "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "url": {
+          "description": "URL of the Google Slides presentation, drawing, document, or spreadsheet.",
+          "title": "Url",
+          "type": "string"
         },
         "wdir": {
           "anyOf": [
@@ -2305,9 +2289,78 @@
         }
       },
       "required": [
-        "presentation_url"
+        "url"
       ],
-      "title": "GoogleSlidesExportStage",
+      "title": "GoogleExportStage",
+      "type": "object"
+    },
+    "GoogleOutput": {
+      "additionalProperties": false,
+      "description": "A file exported from a Google Workspace file, and, from a\npresentation, which slide it shows.",
+      "properties": {
+        "delete_before_run": {
+          "default": true,
+          "description": "Delete this output before the stage runs.",
+          "title": "Delete Before Run",
+          "type": "boolean"
+        },
+        "ignore": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.",
+          "title": "Ignore"
+        },
+        "path": {
+          "description": "Path to the output file or directory.",
+          "title": "Path",
+          "type": "string"
+        },
+        "slide": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ID of the slide it shows, cropped to what's drawn on it, which is the end of the slide's URL after 'slide=id.'; every slide if not given.",
+          "title": "Slide"
+        },
+        "storage": {
+          "anyOf": [
+            {
+              "enum": [
+                "git",
+                "dvc",
+                "dvc-zip"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "dvc",
+          "description": "Where to store this output. Use null to leave it untracked.",
+          "title": "Storage"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "GoogleOutput",
       "type": "object"
     },
     "GpuArchIsCondition": {
@@ -7257,7 +7310,7 @@
                 "command": "#/$defs/CommandStage",
                 "docker-command": "#/$defs/DockerCommandStage",
                 "gimp-export": "#/$defs/GimpExportStage",
-                "google-slides-export": "#/$defs/GoogleSlidesExportStage",
+                "google-export": "#/$defs/GoogleExportStage",
                 "inkscape-export": "#/$defs/InkscapeExportStage",
                 "json-to-latex": "#/$defs/JsonToLatexStage",
                 "julia-command": "#/$defs/JuliaCommandStage",
@@ -7344,7 +7397,7 @@
                 "$ref": "#/$defs/PptxExportStage"
               },
               {
-                "$ref": "#/$defs/GoogleSlidesExportStage"
+                "$ref": "#/$defs/GoogleExportStage"
               },
               {
                 "$ref": "#/$defs/JupyterNotebookStage"

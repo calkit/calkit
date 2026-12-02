@@ -2536,11 +2536,9 @@ def get_project_google_client(
     if link is None:
         if user is None:
             raise HTTPException(404, "That file isn't linked to the project")
-        return app.users.get_google_slides_client(session=session, user=user)
+        return app.users.get_google_client(session=session, user=user)
     try:
-        return app.users.get_google_slides_client(
-            session=session, user=link.user
-        )
+        return app.users.get_google_client(session=session, user=link.user)
     except HTTPException:
         raise HTTPException(
             403,
@@ -2597,7 +2595,7 @@ def share_project_google_files(
         if not others:
             continue
         try:
-            client = app.users.get_google_slides_client(
+            client = app.users.get_google_client(
                 session=session, user=link.user
             )
         except HTTPException as e:
@@ -2636,7 +2634,7 @@ def set_project_google_files_public(
     ).all()
     for link in links:
         try:
-            client = app.users.get_google_slides_client(
+            client = app.users.get_google_client(
                 session=session, user=link.user
             )
             if is_public:
@@ -2666,7 +2664,7 @@ def link_project_google_file(
         )
     elif link.user_id != user.id:
         try:
-            app.users.get_google_slides_client(session=session, user=link.user)
+            app.users.get_google_client(session=session, user=link.user)
         except HTTPException:
             link.user_id = user.id
             session.add(link)

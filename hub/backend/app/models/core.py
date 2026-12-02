@@ -2301,9 +2301,11 @@ class Presentation(_DeclaredArtifact):
     components: list[ArtifactComponent] = []
 
 
-class GooglePresentation(BaseModel):
+class GoogleFile(BaseModel):
     id: str
     title: str | None
+    # E.g., "presentation" or "drawing"
+    kind: str
     url: str
     modified_time: str
 
@@ -2311,6 +2313,56 @@ class GooglePresentation(BaseModel):
 class GoogleFigurePut(BaseModel):
     replaced: int
     added: bool
+    modified_time: str
+
+
+class GoogleSlide(BaseModel):
+    id: str
+    notes: str
+    notes_id: str | None
+    is_skipped: bool
+    bounds: list[float] | None
+
+
+class GoogleSlides(BaseModel):
+    page_size: list[float]
+    slides: list[GoogleSlide]
+
+
+class GoogleSlideTagsPost(BaseModel):
+    tags: dict[str, str]
+
+
+class GoogleSlideTagsResponse(BaseModel):
+    tagged: int
+
+
+class GoogleComponent(BaseModel):
+    """A project figure, value, or table a presentation shows, found by
+    its alt text title.
+    """
+
+    kind: Literal["figure", "value", "table"]
+    path: str
+    key: str | None = None
+    format: str | None = None
+    slide_id: str
+    element_id: str
+    tag: str
+    # What a value's text box, or each of a table's cells, says now
+    text: str | None = None
+    rows: list[list[str]] | None = None
+
+
+class GoogleComponentsPut(BaseModel):
+    # Text by tag, for values, and rows by tag, for tables
+    values: dict[str, str] = {}
+    tables: dict[str, list[list[str]]] = {}
+
+
+class GoogleComponentsPutResponse(BaseModel):
+    values: int
+    tables: int
     modified_time: str
 
 

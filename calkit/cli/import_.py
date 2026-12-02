@@ -750,17 +750,40 @@ def import_from_zenodo(
             )
 
 
-@import_app.command(name="google-slides")
-def import_google_slides(
+@import_app.command(name="google")
+def import_google(
     url: Annotated[
-        str, typer.Argument(help="URL of the Google Slides presentation.")
-    ],
-    path: Annotated[
         str,
-        typer.Option(
-            "--path", help="PDF to export it to, e.g., 'poster/poster.pdf'."
+        typer.Argument(
+            help="URL of the Google Slides presentation, drawing, document, "
+            "or spreadsheet."
         ),
     ],
+    outputs: Annotated[
+        list[str],
+        typer.Option(
+            "--output",
+            "-o",
+            help="File to export it to, by extension, e.g., "
+            "'figures/setup.png' or 'poster/poster.pdf'.",
+        ),
+    ],
+    stage_name: Annotated[
+        str | None,
+        typer.Option(
+            "--stage",
+            help="Name of the stage that exports it. Defaults to 'export-' "
+            "and the first output's name.",
+        ),
+    ] = None,
+    figures: Annotated[
+        list[str],
+        typer.Option(
+            "--figure",
+            help="Project figure to put in a presentation, a PNG, JPEG, or "
+            "GIF.",
+        ),
+    ] = [],
     kind: Annotated[
         str | None,
         typer.Option(
@@ -768,49 +791,32 @@ def import_google_slides(
             help="Kind of presentation, either 'slides' or 'poster'.",
         ),
     ] = None,
-    stage_name: Annotated[
-        str | None,
-        typer.Option(
-            "--stage",
-            help="Name of the stage that exports it. Defaults to 'export-' "
-            "and the PDF's name.",
-        ),
-    ] = None,
-    figures: Annotated[
-        list[str],
-        typer.Option(
-            "--figure",
-            help="Project figure to put in it, a PNG, JPEG, or GIF.",
-        ),
-    ] = [],
-    no_pptx: Annotated[
-        bool,
-        typer.Option(
-            "--no-pptx", help="Don't keep a PowerPoint copy in the project."
-        ),
-    ] = False,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
 ) -> None:
-    """Add a Google Slides presentation to the project, with a stage that
-    exports it.
+    """Add a Google Workspace file to the project, with a stage that exports
+    it.
+
+    A presentation's PDFs are added as presentations, and a drawing's
+    exports as figures.
     """
     import calkit.google
-    from calkit.cli.google import (
-        add_slides_presentation,
-        get_presentation_response,
-    )
+    from calkit.cli.google import add_file, get_file_response
 
     try:
-        presentation_id = calkit.google.get_slides_presentation_id(url)
-        info = get_presentation_response("get", presentation_id)
+        file_id = calkit.google.get_file_id(url)
+    except ValueError as e:
+        raise_error(str(e))
+    try:
+        info = get_file_response("get", file_id)
     except Exception as e:
-        raise_error(f"Failed to open the presentation: {e}")
-    add_slides_presentation(
+        raise_error(f"Failed to open the file: {e}")
+    if info["kind"] != "presentation" and (figures or kind is not None):
+        raise_error("Only a presentation can have figures or a kind")
+    add_file(
         info,
-        path=path,
-        kind=kind,
+        outputs=outputs,
         stage_name=stage_name,
         figures=figures,
-        pptx=not no_pptx,
+        presentation_kind=kind,
         no_commit=no_commit,
     )

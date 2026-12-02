@@ -42,6 +42,7 @@ import {
   createGoogleOAuthState,
   getGoogleAuthUrl,
   getGoogleRedirectUri,
+  openGooglePicker,
 } from "../../lib/google"
 import { startHuggingFaceAuth } from "../../lib/huggingface"
 import { getStorageLabel, getStorageUrl } from "../../lib/storage"
@@ -226,8 +227,9 @@ function ConnectedAccounts() {
       UsersService.getUserConnectedAccounts().then((response) => response.data),
     queryKey: ["user", "connected-accounts"],
   })
-  // The CLI links here to connect Google when a command needs it
-  const { connect } = useSearch({ from: "/_layout/settings" })
+  // The CLI links here to connect Google when a command needs it, and to
+  // select a file Calkit can't open yet
+  const { connect, select_google } = useSearch({ from: "/_layout/settings" })
   const startedConnecting = useRef(false)
   useEffect(() => {
     if (
@@ -238,6 +240,46 @@ function ConnectedAccounts() {
     ) {
       startedConnecting.current = true
       handleConnectGoogle()
+    }
+  })
+  const selectGoogleFilesMutation = useMutation({
+    mutationFn: async (fileId?: string) => {
+      const picker = (await UsersService.getUserGooglePicker()).data
+      await openGooglePicker({
+        accessToken: picker.access_token,
+        apiKey: picker.api_key,
+        appId: picker.app_id,
+        fileId,
+        onPicked: (files) => {
+          mixpanel.track("Selected Google files", { n: files.length })
+          showToast(
+            "Selected",
+            `Calkit can open ${files.map((f) => f.name).join(", ")}`,
+            "success",
+          )
+          navigate({
+            search: (prev) => ({ ...prev, select_google: undefined }),
+          })
+        },
+      })
+    },
+    onError: (err: AxiosError | Error) => {
+      if ("isAxiosError" in err) {
+        handleError(err as AxiosError, showToast)
+      } else {
+        showToast("Error", err.message, "error")
+      }
+    },
+  })
+  const startedSelecting = useRef(false)
+  useEffect(() => {
+    if (
+      select_google &&
+      connectedAccountsQuery.data?.google &&
+      !startedSelecting.current
+    ) {
+      startedSelecting.current = true
+      selectGoogleFilesMutation.mutate(select_google)
     }
   })
   // Which account each service is connected as, e.g., a username
@@ -488,6 +530,14 @@ function ConnectedAccounts() {
               <>
                 <Icon as={FaCheck} color="green.500" />
                 {getAccountNameText("google")}
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => selectGoogleFilesMutation.mutate(undefined)}
+                  isLoading={selectGoogleFilesMutation.isPending}
+                >
+                  Select files
+                </Button>
                 <IconButton
                   aria-label="Disconnect Google"
                   icon={<FaTrash />}

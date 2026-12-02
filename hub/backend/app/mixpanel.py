@@ -680,5 +680,5 @@ def user_used_machine(
     )
 
 
-def user_created_google_slides_presentation(user: User):
+def user_created_google_slides_presentation(user: User) -> None:
     track(user, "Created Google Slides presentation")

@@ -16,7 +16,7 @@
 | [`add`](#top-command-add)                        | Add paths to the repo.                                                                                       |
 | [`commit`](#top-command-commit)                  | Commit a change to the repo.                                                                                 |
 | [`save\|sv`](#top-command-save-sv)               | Save paths by committing and pushing.                                                                        |
-| [`pull`](#top-command-pull)                      | Pull with Git and DVC, and check whether Google Slides presentations were edited.                            |
+| [`pull`](#top-command-pull)                      | Pull with Git and DVC, and check whether Google files the pipeline exports were edited.                      |
 | [`push`](#top-command-push)                      | Push to Git, DVC, and any Docker registries.                                                                 |
 | [`ignore`](#top-command-ignore)                  | Ignore a file, i.e., keep it out of version control.                                                         |
 | [`run`](#top-command-run)                        | Check requirements and run the pipeline.                                                                     |
@@ -253,7 +253,7 @@ Options:
 
 ### `calkit pull`
 
-Pull with Git and DVC, and check whether Google Slides presentations were edited.
+Pull with Git and DVC, and check whether Google files the pipeline exports were edited.
 
 Usage:
 
@@ -263,9 +263,9 @@ calkit pull [OPTIONS] [TARGETS...]
 
 Arguments:
 
-| Argument  | Type      | Required | Default | Description                                                                                                        |
-| --------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------ |
-| `targets` | list[str] | no       |         | What to pull: 'git', 'dvc', 'google' (whether Google Slides presentations were edited), or 'all'. Defaults to all. |
+| Argument  | Type      | Required | Default | Description                                                                                                              |
+| --------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `targets` | list[str] | no       |         | What to pull: 'git', 'dvc', 'google' (whether Google files the pipeline exports were edited), or 'all'. Defaults to all. |
 
 Options:
 
@@ -3078,14 +3078,14 @@ Options:
 
 Import objects.
 
-| Command                                             | Description                                                                    |
-| --------------------------------------------------- | ------------------------------------------------------------------------------ |
-| [`dataset`](#subcommand-import-dataset)             | Import a dataset.                                                              |
-| [`path`](#subcommand-import-path)                   | Import a file from elsewhere, recording where it came from.                    |
-| [`figure`](#subcommand-import-figure)               | Import a figure from elsewhere, e.g., another Calkit project.                  |
-| [`environment`](#subcommand-import-environment)     | Import an environment from another project.                                    |
-| [`zenodo`](#subcommand-import-zenodo)               | Import files from a Zenodo record.                                             |
-| [`google-slides`](#subcommand-import-google-slides) | Add a Google Slides presentation to the project, with a stage that exports it. |
+| Command                                         | Description                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------- |
+| [`dataset`](#subcommand-import-dataset)         | Import a dataset.                                                         |
+| [`path`](#subcommand-import-path)               | Import a file from elsewhere, recording where it came from.               |
+| [`figure`](#subcommand-import-figure)           | Import a figure from elsewhere, e.g., another Calkit project.             |
+| [`environment`](#subcommand-import-environment) | Import an environment from another project.                               |
+| [`zenodo`](#subcommand-import-zenodo)           | Import files from a Zenodo record.                                        |
+| [`google`](#subcommand-import-google)           | Add a Google Workspace file to the project, with a stage that exports it. |
 
 <a id="subcommand-import-dataset"></a>
 
@@ -3239,34 +3239,35 @@ Options:
 | `--storage`       | str       | no       |         | Storage backend to use (Git or DVC). If not specified, will be chosen based on size. |
 | `--no-commit`     | boolean   | no       | False   | Do not commit changes to project.                                                    |
 
-<a id="subcommand-import-google-slides"></a>
+<a id="subcommand-import-google"></a>
 
-#### `calkit import google-slides`
+#### `calkit import google`
 
-Add a Google Slides presentation to the project, with a stage that exports it.
+Add a Google Workspace file to the project, with a stage that exports it.
+
+A presentation's PDFs are added as presentations, and a drawing's exports as figures.
 
 Usage:
 
 ```text
-calkit import google-slides [OPTIONS] URL
+calkit import google [OPTIONS] URL
 ```
 
 Arguments:
 
-| Argument | Type | Required | Default | Description                            |
-| -------- | ---- | -------- | ------- | -------------------------------------- |
-| `url`    | str  | yes      |         | URL of the Google Slides presentation. |
+| Argument | Type | Required | Default | Description                                                               |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------- |
+| `url`    | str  | yes      |         | URL of the Google Slides presentation, drawing, document, or spreadsheet. |
 
 Options:
 
-| Option        | Type      | Required | Default | Description                                                                  |
-| ------------- | --------- | -------- | ------- | ---------------------------------------------------------------------------- |
-| `--path`      | str       | yes      |         | PDF to export it to, e.g., 'poster/poster.pdf'.                              |
-| `--kind`      | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                           |
-| `--stage`     | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the PDF's name. |
-| `--figure`    | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                            |
-| `--no-pptx`   | boolean   | no       | False   | Don't keep a PowerPoint copy in the project.                                 |
-| `--no-commit` | boolean   | no       | False   |                                                                              |
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--figure`       | list[str] | no       |         | Project figure to put in a presentation, a PNG, JPEG, or GIF.                         |
+| `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
 
 <a id="command-group-office"></a>
 
@@ -3494,12 +3495,12 @@ Options:
 
 Export data and artifacts from various applications.
 
-| Command                                             | Description                                                                                                     |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| [`inkscape`](#subcommand-export-inkscape)           | Export a figure from an SVG.                                                                                    |
-| [`gimp`](#subcommand-export-gimp)                   | Export a flattened figure from an XCF file.                                                                     |
-| [`pptx`](#subcommand-export-pptx)                   | Export slides from a PowerPoint file to PDF or PNG.                                                             |
-| [`google-slides`](#subcommand-export-google-slides) | Put figures, values, and tables into a Google Slides presentation, then export it, and figures from its slides. |
+| Command                                   | Description                                                                                                                                          |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`inkscape`](#subcommand-export-inkscape) | Export a figure from an SVG.                                                                                                                         |
+| [`gimp`](#subcommand-export-gimp)         | Export a flattened figure from an XCF file.                                                                                                          |
+| [`pptx`](#subcommand-export-pptx)         | Export slides from a PowerPoint file to PDF or PNG.                                                                                                  |
+| [`google`](#subcommand-export-google)     | Export a Google Workspace file, e.g., a drawing, putting figures, values, and tables in a presentation first, and exporting figures from its slides. |
 
 <a id="subcommand-export-inkscape"></a>
 
@@ -3577,33 +3578,33 @@ Options:
 | `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several).                                                             |
 | `--env`, `-e`         | str       | no       |         | Environment whose app exports them (default the system).                                                                             |
 
-<a id="subcommand-export-google-slides"></a>
+<a id="subcommand-export-google"></a>
 
-#### `calkit export google-slides`
+#### `calkit export google`
 
-Put figures, values, and tables into a Google Slides presentation, then export it, and figures from its slides.
+Export a Google Workspace file, e.g., a drawing, putting figures, values, and tables in a presentation first, and exporting figures from its slides.
 
 Usage:
 
 ```text
-calkit export google-slides [OPTIONS] URL
+calkit export google [OPTIONS] URL
 ```
 
 Arguments:
 
-| Argument | Type | Required | Default | Description                            |
-| -------- | ---- | -------- | ------- | -------------------------------------- |
-| `url`    | str  | yes      |         | URL of the Google Slides presentation. |
+| Argument | Type | Required | Default | Description                                                               |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------- |
+| `url`    | str  | yes      |         | URL of the Google Slides presentation, drawing, document, or spreadsheet. |
 
 Options:
 
 | Option              | Type      | Required | Default | Description                                                                                                                            |
 | ------------------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `--output`, `-o`    | list[str] | no       |         | File to export to, a .pdf or .pptx.                                                                                                    |
+| `--output`, `-o`    | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv.                                                                          |
 | `--figure`          | list[str] | no       |         | Project figure to put in first, replacing the images tagged with its path, or added to the first slide.                                |
 | `--slide`           | list[str] | no       |         | Figure to export from a slide, as its path and the slide's ID, e.g., 'figures/setup.pdf=g2c3a1b9_0_12', cropped to what's drawn on it. |
 | `--input`           | list[str] | no       |         | Other input of the stage, e.g., a results file, whose values and tables the presentation may show.                                     |
-| `--edit-time-path`  | str       | no       |         | Where to record when the presentation was last edited.                                                                                 |
+| `--edit-time-path`  | str       | no       |         | Where to record when it was last edited.                                                                                               |
 | `--components-path` | str       | no       |         | Where to record the figures, values, and tables it shows.                                                                              |
 
 <a id="command-group-update"></a>

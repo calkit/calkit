@@ -508,15 +508,22 @@ def export_pptx(
         raise_error(str(e))
 
 
-@export_app.command(name="google-slides")
-def google_slides(
+@export_app.command(name="google")
+def export_google(
     url: Annotated[
-        str, typer.Argument(help="URL of the Google Slides presentation.")
+        str,
+        typer.Argument(
+            help="URL of the Google Slides presentation, drawing, document, "
+            "or spreadsheet."
+        ),
     ],
     outputs: Annotated[
         list[str],
         typer.Option(
-            "--output", "-o", help="File to export to, a .pdf or .pptx."
+            "--output",
+            "-o",
+            help="File to export to, by extension, e.g., a .pdf, .png, or "
+            ".csv.",
         ),
     ] = [],
     figures: Annotated[
@@ -554,7 +561,7 @@ def google_slides(
         str | None,
         typer.Option(
             "--edit-time-path",
-            help="Where to record when the presentation was last edited.",
+            help="Where to record when it was last edited.",
         ),
     ] = None,
     components_path: Annotated[
@@ -565,21 +572,20 @@ def google_slides(
         ),
     ] = None,
 ) -> None:
-    """Put figures, values, and tables into a Google Slides presentation,
-    then export it, and figures from its slides.
+    """Export a Google Workspace file, e.g., a drawing, putting figures,
+    values, and tables in a presentation first, and exporting figures from
+    its slides.
     """
     import posixpath
 
     import calkit.google
-    from calkit.cli.google import get_presentation_response
+    from calkit.cli.google import get_file_response
 
     exports: dict[str, bytes] = {}
 
     def ask_hub(kind: str, suffix: str, action: str, **kwargs: Any) -> Any:
         try:
-            return get_presentation_response(
-                kind, presentation_id, suffix, **kwargs
-            )
+            return get_file_response(kind, file_id, suffix, **kwargs)
         except Exception as e:
             raise_error(f"Failed to {action}: {e}")
 
@@ -588,14 +594,14 @@ def google_slides(
             exports[fmt] = ask_hub(
                 "get",
                 "/export",
-                f"export the presentation as {fmt}",
+                f"export it as {fmt}",
                 params={"format": fmt},
                 as_json=False,
             ).content
         return exports[fmt]
 
     def write(path: str, content: bytes) -> None:
-        # An unchanged presentation exports to a file that differs only in
+        # An unchanged file exports to a file that differs only in
         # its date, which would rerun everything downstream of it
         if os.path.isfile(path):
             with open(path, "rb") as existing:
@@ -609,9 +615,15 @@ def google_slides(
             out.write(content)
 
     try:
-        presentation_id = calkit.google.get_slides_presentation_id(url)
+        file_kind = calkit.google.get_file_kind(url)
+        file_id = calkit.google.get_file_id(url)
         for p in outputs:
-            calkit.google.get_slides_export_mime_type(p)
+            calkit.google.get_export_mime_type(file_kind, p)
+        if file_kind != "presentation" and (figures or slides or inputs):
+            raise ValueError(
+                "Only a presentation can show figures, values, or tables, "
+                "or have figures exported from its slides"
+            )
         figure_mime_types = [
             calkit.google.get_figure_mime_type(p) for p in figures
         ]
@@ -627,6 +639,16 @@ def google_slides(
             slide_ids[path] = slide_id
     except ValueError as e:
         raise_error(str(e))
+    if file_kind != "presentation":
+        info = ask_hub("get", "", "check when it was last edited")
+        for path in outputs:
+            typer.echo(f"Exporting {path}")
+            write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
+        calkit.google.write_edit_time(
+            edit_time_path or calkit.google.get_edit_time_path(file_id),
+            info["modified_time"],
+        )
+        return
     for figure, mime_type in zip(figures, figure_mime_types):
         if not os.path.isfile(figure):
             raise_error(f"Figure {figure} does not exist")
@@ -756,11 +778,11 @@ def google_slides(
                 ),
             )
     calkit.google.write_edit_time(
-        edit_time_path or calkit.google.get_edit_time_path(presentation_id),
+        edit_time_path or calkit.google.get_edit_time_path(file_id),
         info["modified_time"],
     )
     # What it shows, for the hub to list, in the order it shows them
     calkit.google.write_components(
-        components_path or calkit.google.get_components_path(presentation_id),
+        components_path or calkit.google.get_components_path(file_id),
         components,
     )

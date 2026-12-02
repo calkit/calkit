@@ -341,6 +341,19 @@ class SlideOutput(PathOutput):
     )
 
 
+class GoogleOutput(PathOutput):
+    """A file exported from a Google Workspace file, and, from a
+    presentation, which slide it shows.
+    """
+
+    slide: str | None = Field(
+        default=None,
+        description="ID of the slide it shows, cropped to what's drawn on "
+        "it, which is the end of the slide's URL after 'slide=id.'; every "
+        "slide if not given.",
+    )
+
+
 class DatabaseTableOutput(Model):
     kind: Literal["database-table"]
     uri: str

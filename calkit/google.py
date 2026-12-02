@@ -1,5 +1,6 @@
-"""Exporting Google Slides presentations, and putting project figures in
-them.
+"""Google Workspace files, e.g., Slides presentations and Drawings,
+exported to a project, and project figures, values, and tables put in
+presentations.
 
 The hub makes these calls with each user's Google token, so the token
 never leaves it; the CLI goes through the hub.
@@ -12,18 +13,76 @@ import os
 import posixpath
 import re
 import uuid
-from typing import Any
+from typing import Any, NamedTuple
 
 DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
 SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
-PRESENTATION_MIME_TYPE = "application/vnd.google-apps.presentation"
-SLIDES_EXPORT_MIME_TYPES = {
-    ".pdf": "application/pdf",
-    ".pptx": (
-        "application/vnd.openxmlformats-officedocument."
-        "presentationml.presentation"
+
+
+class FileKind(NamedTuple):
+    app: str
+    mime_type: str
+    # The part of its URL before '/d/' and its ID
+    url_part: str
+    # What it can be exported to, by extension
+    export_mime_types: dict[str, str]
+
+
+FILE_KINDS = {
+    "presentation": FileKind(
+        app="Google Slides",
+        mime_type="application/vnd.google-apps.presentation",
+        url_part="presentation",
+        export_mime_types={
+            ".pdf": "application/pdf",
+            ".pptx": (
+                "application/vnd.openxmlformats-officedocument."
+                "presentationml.presentation"
+            ),
+        },
+    ),
+    "drawing": FileKind(
+        app="Google Drawings",
+        mime_type="application/vnd.google-apps.drawing",
+        url_part="drawings",
+        export_mime_types={
+            ".pdf": "application/pdf",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".svg": "image/svg+xml",
+        },
+    ),
+    "document": FileKind(
+        app="Google Docs",
+        mime_type="application/vnd.google-apps.document",
+        url_part="document",
+        export_mime_types={
+            ".pdf": "application/pdf",
+            ".docx": (
+                "application/vnd.openxmlformats-officedocument."
+                "wordprocessingml.document"
+            ),
+            ".md": "text/markdown",
+            ".txt": "text/plain",
+        },
+    ),
+    "spreadsheet": FileKind(
+        app="Google Sheets",
+        mime_type="application/vnd.google-apps.spreadsheet",
+        url_part="spreadsheets",
+        export_mime_types={
+            ".xlsx": (
+                "application/vnd.openxmlformats-officedocument."
+                "spreadsheetml.sheet"
+            ),
+            ".pdf": "application/pdf",
+            ".csv": "text/csv",
+            ".tsv": "text/tab-separated-values",
+        },
     ),
 }
+APPS = "Google Slides, Drawings, Docs, or Sheets"
 # What Slides can show
 FIGURE_MIME_TYPES = {
     ".png": "image/png",
@@ -42,8 +101,8 @@ CONNECT_ADVICE = (
     "Connected accounts."
 )
 NOT_FOUND_ADVICE = (
-    "Calkit can only open presentations it created, or ones opened in "
-    "Google Drive with Calkit."
+    "Calkit can only open files it created, or ones selected for it in "
+    "Calkit's Google file picker."
 )
 
 
@@ -55,26 +114,51 @@ class GoogleError(RuntimeError):
         self.status_code = status_code
 
 
-def get_slides_presentation_id(url: str) -> str:
-    """The ID of a presentation, from its URL or the ID itself."""
+def get_file_id(url: str) -> str:
+    """The ID of a Google Workspace file, from its URL or the ID itself."""
     url = url.strip()
-    match = re.search(r"/presentation/d/([A-Za-z0-9_-]+)", url)
+    parts = "|".join(re.escape(k.url_part) for k in FILE_KINDS.values())
+    match = re.search(rf"/(?:{parts})/d/([A-Za-z0-9_-]+)", url)
     if match is not None:
         return match.group(1)
     if re.fullmatch(r"[A-Za-z0-9_-]{20,}", url):
         return url
-    raise ValueError(f"Not a Google Slides URL: {url}")
+    raise ValueError(f"Not a {APPS} URL: {url}")
 
 
-def get_slides_presentation_url(presentation_id: str) -> str:
-    return f"https://docs.google.com/presentation/d/{presentation_id}/edit"
+def get_file_kind(url: str) -> str:
+    """The kind of Google Workspace file a URL is for, e.g., 'drawing'."""
+    for name, kind in FILE_KINDS.items():
+        if re.search(rf"/{re.escape(kind.url_part)}/d/[A-Za-z0-9_-]+", url):
+            return name
+    raise ValueError(f"Not a {APPS} URL: {url}")
 
 
-def get_edit_time_path(presentation_id: str) -> str:
-    """Where the time a presentation was last edited is recorded, relative
-    to the project, which a stage exporting it depends on.
+def get_file_url(kind: str, file_id: str) -> str:
+    return (
+        f"https://docs.google.com/{FILE_KINDS[kind].url_part}/d/{file_id}/edit"
+    )
+
+
+def get_export_mime_type(kind: str, path: str) -> str:
+    """What a Google Workspace file of ``kind`` is exported as to ``path``,
+    from its extension.
     """
-    return f".calkit/google/{presentation_id}.json"
+    file_kind = FILE_KINDS[kind]
+    ext = posixpath.splitext(path)[1].lower()
+    if ext not in file_kind.export_mime_types:
+        raise ValueError(
+            f"{file_kind.app} can't export {path}; outputs must be "
+            + ", ".join(file_kind.export_mime_types)
+        )
+    return file_kind.export_mime_types[ext]
+
+
+def get_edit_time_path(file_id: str) -> str:
+    """Where the time a file was last edited is recorded, relative to the
+    project, which a stage exporting it depends on.
+    """
+    return f".calkit/google/{file_id}.json"
 
 
 def get_components_path(presentation_id: str) -> str:
@@ -99,9 +183,7 @@ def write_components(path: str, components: list[dict]) -> None:
 
 
 def write_edit_time(path: str, modified_time: str) -> bool:
-    """Record when a presentation was last edited, returning whether that
-    changed.
-    """
+    """Record when a file was last edited, returning whether that changed."""
     content = json.dumps({"modified_time": modified_time}, indent=2) + "\n"
     if os.path.isfile(path):
         with open(path) as f:
@@ -113,11 +195,88 @@ def write_edit_time(path: str, modified_time: str) -> bool:
     return True
 
 
-def get_default_slides_stage_name(path: str) -> str:
-    """The name of the stage exporting a presentation to ``path``, unless
-    another is given, e.g., 'export-poster' for 'poster/poster.pdf'.
+def get_default_stage_name(path: str) -> str:
+    """The name of the stage exporting a file to ``path``, unless another is
+    given, e.g., 'export-poster' for 'poster/poster.pdf'.
     """
     return "export-" + posixpath.splitext(posixpath.basename(path))[0]
+
+
+def add_file(
+    ck_info: dict,
+    info: dict,
+    outputs: list[str],
+    stage_name: str | None = None,
+    figures: list[str] = [],
+    presentation_kind: str | None = None,
+) -> str:
+    """Add the stage exporting a Google Workspace file to ``outputs`` to a
+    project's ``ck_info``, given what the hub says about it, e.g., its URL,
+    and return the stage's name.
+
+    A presentation's PDFs are added as presentations, and a drawing's
+    exports as figures. ``figures`` are put in a presentation, so must be
+    images Slides can show.
+
+    Raises ``ValueError`` if it can't be added, e.g., if something is
+    already at one of ``outputs``.
+    """
+    from calkit.models.pipeline import GoogleExportStage
+    from calkit.pipeline import get_stage_for_output
+
+    kind = info["kind"]
+    if presentation_kind is not None and presentation_kind not in [
+        "slides",
+        "poster",
+    ]:
+        raise ValueError(
+            "Presentation kind must be either 'slides' or 'poster'"
+        )
+    if not outputs:
+        raise ValueError("Give at least one file to export it to")
+    if stage_name is None:
+        stage_name = get_default_stage_name(outputs[0])
+    for figure in figures:
+        get_figure_mime_type(figure)
+    try:
+        stage = GoogleExportStage(
+            url=info["url"],
+            inputs=figures,  # type: ignore[arg-type]
+            outputs=outputs,  # type: ignore[arg-type]
+        )
+    except Exception as e:
+        raise ValueError(f"Invalid stage specification: {e}")
+    stages = ck_info.setdefault("pipeline", {}).setdefault("stages", {})
+    if stage_name in stages:
+        raise ValueError(f"Stage '{stage_name}' already exists")
+    for out in outputs:
+        other = get_stage_for_output(out, ck_info)
+        if other is not None:
+            raise ValueError(f"{out} is already an output of stage '{other}'")
+    if kind == "presentation":
+        presentations = ck_info.get("presentations") or []
+        for out in outputs:
+            if not out.lower().endswith(".pdf"):
+                continue
+            if any(p.get("path") == out for p in presentations):
+                raise ValueError(f"Presentation at path {out} already exists")
+            presentation = {"path": out}
+            if info.get("title"):
+                presentation["title"] = info["title"]
+            if presentation_kind is not None:
+                presentation["kind"] = presentation_kind
+            presentations = presentations + [presentation]
+        ck_info["presentations"] = presentations
+    elif kind == "drawing":
+        existing = ck_info.get("figures") or []
+        added = [
+            {"path": out, "title": info.get("title") or out}
+            for out in outputs
+            if not any(f.get("path") == out for f in existing)
+        ]
+        ck_info["figures"] = existing + added
+    stages[stage_name] = stage.to_ck_dict()
+    return stage_name
 
 
 def add_slides_presentation(
@@ -130,56 +289,27 @@ def add_slides_presentation(
     pptx: bool = True,
 ) -> None:
     """Add a Google Slides presentation to a project's ``ck_info``, with the
-    stage that exports it to ``path``, given what the hub says about it,
-    e.g., its URL.
+    stage that exports it to ``path``, a PDF, and a PowerPoint copy next to
+    it unless ``pptx`` is false.
 
     Raises ``ValueError`` if it can't be added, e.g., if something is
     already at ``path``.
     """
-    from calkit.models.pipeline import GoogleSlidesExportStage
-    from calkit.pipeline import get_stage_for_output
-
-    if kind is not None and kind not in ["slides", "poster"]:
-        raise ValueError(
-            "Presentation kind must be either 'slides' or 'poster'"
-        )
     if not path.lower().endswith(".pdf"):
         raise ValueError(
             f"The exported presentation must be a PDF, not {path}"
         )
-    if stage_name is None:
-        stage_name = get_default_slides_stage_name(path)
     outputs = [path]
     if pptx:
         outputs.append(path[:-4] + ".pptx")
-    # The figures are the stage's inputs, and must be images Slides can show
-    for figure in figures:
-        get_figure_mime_type(figure)
-    try:
-        stage = GoogleSlidesExportStage(
-            presentation_url=info["url"],
-            inputs=figures,  # type: ignore[arg-type]
-            outputs=outputs,  # type: ignore[arg-type]
-        )
-    except Exception as e:
-        raise ValueError(f"Invalid stage specification: {e}")
-    presentations = ck_info.get("presentations") or []
-    if any(p.get("path") == path for p in presentations):
-        raise ValueError(f"Presentation at path {path} already exists")
-    stages = ck_info.setdefault("pipeline", {}).setdefault("stages", {})
-    if stage_name in stages:
-        raise ValueError(f"Stage '{stage_name}' already exists")
-    for out in outputs:
-        other = get_stage_for_output(out, ck_info)
-        if other is not None:
-            raise ValueError(f"{out} is already an output of stage '{other}'")
-    presentation = {"path": path}
-    if info.get("title"):
-        presentation["title"] = info["title"]
-    if kind is not None:
-        presentation["kind"] = kind
-    ck_info["presentations"] = presentations + [presentation]
-    stages[stage_name] = stage.to_ck_dict()
+    add_file(
+        ck_info,
+        info,
+        outputs,
+        stage_name=stage_name,
+        figures=figures,
+        presentation_kind=kind,
+    )
 
 
 def get_figure_tag(path: str) -> str:
@@ -252,15 +382,6 @@ def get_figure_mime_type(path: str) -> str:
     return FIGURE_MIME_TYPES[ext]
 
 
-def get_slides_export_mime_type(path: str) -> str:
-    ext = posixpath.splitext(path)[1].lower()
-    if ext not in SLIDES_EXPORT_MIME_TYPES:
-        raise ValueError(
-            f"Google Slides can't export {path}; outputs must be .pdf or .pptx"
-        )
-    return SLIDES_EXPORT_MIME_TYPES[ext]
-
-
 def get_slide_id(url: str) -> str | None:
     """The ID of the slide a presentation URL shows, e.g., 'g2c3a1b9_0_12'
     for one ending '#slide=id.g2c3a1b9_0_12'.
@@ -280,24 +401,22 @@ def get_slide_export_format(path: str) -> str:
     return SLIDE_EXPORT_FORMATS[ext]
 
 
-def get_slides_stage_name(
-    ck_info: dict, presentation_id: str, title: str | None
+def get_export_stage_name(
+    ck_info: dict, file_id: str, title: str | None
 ) -> str:
-    """The stage that exports figures from a presentation's slides: the one
-    already exporting it, if there is one, or else a new name from its
-    title.
+    """The stage that exports a Google Workspace file: the one already
+    exporting it, if there is one, or else a new name from its title.
     """
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     for name, stage in stages.items():
         if (
             isinstance(stage, dict)
-            and stage.get("kind") == "google-slides-export"
-            and get_slides_presentation_id(stage.get("presentation_url", ""))
-            == presentation_id
+            and stage.get("kind") == "google-export"
+            and get_file_id(stage.get("url", "")) == file_id
         ):
             return str(name)
     slug = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")
-    return f"export-{slug or 'slides'}"
+    return f"export-{slug or 'google'}"
 
 
 def add_slide_figure(
@@ -314,15 +433,14 @@ def add_slide_figure(
     Raises ``ValueError`` if it can't, e.g., if another stage already makes
     the figure.
     """
-    from calkit.models.pipeline import GoogleSlidesExportStage
+    from calkit.models.pipeline import GoogleExportStage
 
     get_slide_export_format(path)
     stages = ck_info.setdefault("pipeline", {}).setdefault("stages", {})
     stage = dict(stages.get(stage_name) or {})
     if stage and (
-        stage.get("kind") != "google-slides-export"
-        or get_slides_presentation_id(stage.get("presentation_url", ""))
-        != info["id"]
+        stage.get("kind") != "google-export"
+        or get_file_id(stage.get("url", "")) != info["id"]
     ):
         raise ValueError(
             f"Stage '{stage_name}' doesn't export this presentation"
@@ -333,17 +451,19 @@ def add_slide_figure(
         outs = [
             o if isinstance(o, str) else o.get("path")
             for o in other.get("outputs") or []
-        ] + list((other.get("slides") or {}).keys())
+        ]
         if path in outs:
             raise ValueError(f"Stage '{name}' already makes {path}")
     if not stage:
-        stage = {
-            "kind": "google-slides-export",
-            "presentation_url": info["url"],
-        }
-    stage["slides"] = dict(stage.get("slides") or {}) | {path: slide_id}
+        stage = {"kind": "google-export", "url": info["url"]}
+    outputs = [
+        o
+        for o in stage.get("outputs") or []
+        if (o if isinstance(o, str) else o.get("path")) != path
+    ]
+    stage["outputs"] = outputs + [{"path": path, "slide": slide_id}]
     try:
-        GoogleSlidesExportStage.model_validate(stage)
+        GoogleExportStage.model_validate(stage)
     except Exception as e:
         raise ValueError(f"Invalid stage specification: {e}")
     stages[stage_name] = stage
@@ -420,7 +540,7 @@ def get_slide_export(
 
 
 def is_same_export(old: bytes, new: bytes, path: str) -> bool:
-    """Whether two exports of a presentation differ only in what an export
+    """Whether two exports of a file differ only in what an export
     stamps on its own, e.g., the date, so keeping the old file avoids
     rerunning everything downstream of it.
 
@@ -442,7 +562,7 @@ def is_same_export(old: bytes, new: bytes, path: str) -> bool:
             data = re.sub(pattern, b"", data)
         return data
 
-    def get_pptx_content(data: bytes) -> dict[str, bytes] | None:
+    def get_zip_content(data: bytes) -> dict[str, bytes] | None:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 content = {name: z.read(name) for name in z.namelist()}
@@ -462,10 +582,35 @@ def is_same_export(old: bytes, new: bytes, path: str) -> bool:
     ext = posixpath.splitext(path)[1].lower()
     if ext == ".pdf":
         return get_pdf_content(old) == get_pdf_content(new)
-    if ext == ".pptx":
-        old_content = get_pptx_content(old)
-        return old_content is not None and old_content == get_pptx_content(new)
+    if ext in (".pptx", ".docx", ".xlsx"):
+        old_content = get_zip_content(old)
+        return old_content is not None and old_content == get_zip_content(new)
     return False
+
+
+def get_info(file: dict) -> dict:
+    """What Calkit uses about a Google Workspace file, from Drive's
+    metadata for it.
+
+    Raises ``GoogleError`` for a file that isn't one Calkit can export.
+    """
+    kind = next(
+        (
+            n
+            for n, k in FILE_KINDS.items()
+            if k.mime_type == file.get("mimeType")
+        ),
+        None,
+    )
+    if kind is None:
+        raise GoogleError(f"That file isn't from {APPS}", 422)
+    return {
+        "id": file["id"],
+        "title": file.get("name"),
+        "kind": kind,
+        "url": get_file_url(kind, file["id"]),
+        "modified_time": file["modifiedTime"],
+    }
 
 
 class Client:
@@ -503,7 +648,7 @@ class Client:
             )
         if resp.status_code == 404:
             raise GoogleError(
-                f"Google couldn't find the presentation to {action}. "
+                f"Google couldn't find the file to {action}. "
                 + NOT_FOUND_ADVICE,
                 404,
             )
@@ -514,51 +659,38 @@ class Client:
             resp.status_code,
         )
 
-    def get_presentation_info(self, presentation_id: str) -> dict:
-        """The presentation's ID, title, URL, and when it was last edited."""
+    def get_file_info(self, file_id: str) -> dict:
+        """A Google Workspace file's ID, title, kind, e.g., 'drawing', URL,
+        and when it was last edited.
+        """
         resp = self.http.get(
-            f"{DRIVE_API_URL}/{presentation_id}",
+            f"{DRIVE_API_URL}/{file_id}",
             params={"fields": "id,name,mimeType,modifiedTime"},
             timeout=30,
         )
-        self._check(resp, "open the presentation")
-        file = resp.json()
-        if file.get("mimeType") != PRESENTATION_MIME_TYPE:
-            raise GoogleError(
-                "That file isn't a Google Slides presentation", 422
-            )
-        return {
-            "id": file["id"],
-            "title": file.get("name"),
-            "url": get_slides_presentation_url(file["id"]),
-            "modified_time": file["modifiedTime"],
-        }
+        self._check(resp, "open the file")
+        return get_info(resp.json())
 
     def create_presentation(self, title: str) -> dict:
-        """Create a blank presentation, returning what
-        ``get_presentation_info`` does.
+        """Create a blank presentation, returning what ``get_file_info``
+        does.
         """
         resp = self.http.post(
             DRIVE_API_URL,
             params={"fields": "id,name,mimeType,modifiedTime"},
-            json={"name": title, "mimeType": PRESENTATION_MIME_TYPE},
+            json={
+                "name": title,
+                "mimeType": FILE_KINDS["presentation"].mime_type,
+            },
             timeout=30,
         )
         self._check(resp, "create a presentation")
-        file = resp.json()
-        return {
-            "id": file["id"],
-            "title": file.get("name"),
-            "url": get_slides_presentation_url(file["id"]),
-            "modified_time": file["modifiedTime"],
-        }
+        return get_info(resp.json())
 
-    def export_presentation(
-        self, presentation_id: str, mime_type: str
-    ) -> bytes:
-        """The presentation exported as a PDF or PowerPoint file."""
+    def export_file(self, file_id: str, mime_type: str) -> bytes:
+        """A Google Workspace file exported as ``mime_type``, e.g., a PDF."""
         resp = self.http.get(
-            f"{DRIVE_API_URL}/{presentation_id}/export",
+            f"{DRIVE_API_URL}/{file_id}/export",
             params={"mimeType": mime_type},
             timeout=300,
         )
@@ -566,15 +698,15 @@ class Client:
         # but the file's own export link doesn't
         if resp.status_code == 403 and "exportSizeLimitExceeded" in resp.text:
             links = self.http.get(
-                f"{DRIVE_API_URL}/{presentation_id}",
+                f"{DRIVE_API_URL}/{file_id}",
                 params={"fields": "exportLinks"},
                 timeout=30,
             )
-            self._check(links, "export the presentation")
+            self._check(links, "export the file")
             link = links.json().get("exportLinks", {}).get(mime_type)
             if link is not None:
                 resp = self.http.get(link, timeout=300)
-        self._check(resp, "export the presentation")
+        self._check(resp, "export the file")
         content: bytes = resp.content
         return content
 
@@ -653,7 +785,7 @@ class Client:
             timeout=120,
         )
         self._check(resp, "put the figure in the presentation")
-        info = self.get_presentation_info(presentation_id)
+        info = self.get_file_info(presentation_id)
         return {
             "replaced": len(image_ids),
             "added": not image_ids,
@@ -1009,7 +1141,7 @@ class Client:
                 timeout=120,
             )
             self._check(resp, "put values and tables in the presentation")
-        info = self.get_presentation_info(presentation_id)
+        info = self.get_file_info(presentation_id)
         return {
             "values": n_values,
             "tables": n_tables,

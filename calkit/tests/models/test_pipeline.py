@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from calkit.models.io import PathOutput
 from calkit.models.pipeline import (
     GimpExportStage,
-    GoogleSlidesExportStage,
+    GoogleExportStage,
     InkscapeExportStage,
     JsonToLatexStage,
     JuliaCommandStage,
@@ -198,11 +198,11 @@ def test_wordtopdfstage():
     )
 
 
-def test_googleslidesexportstage():
+def test_googleexportstage():
     url = "https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUv/edit"
-    s = GoogleSlidesExportStage(
+    s = GoogleExportStage(
         name="export-poster",
-        presentation_url=url,
+        url=url,
         inputs=["figures/rates.png", "data/rates.csv"],
         outputs=["poster/poster.pdf", "poster/poster.pptx"],
     )
@@ -210,7 +210,7 @@ def test_googleslidesexportstage():
     # Only the images among its inputs are put in it, and the rest may hold
     # values or tables it shows
     assert sd["cmd"] == (
-        f"calkit export google-slides {url} -o poster/poster.pdf "
+        f"calkit export google {url} -o poster/poster.pdf "
         "-o poster/poster.pptx --figure figures/rates.png "
         "--input data/rates.csv"
     )
@@ -228,65 +228,85 @@ def test_googleslidesexportstage():
         {"poster/poster.pptx": {"persist": True}},
         {components_path: {"cache": False, "persist": True}},
     ]
-    s2 = GoogleSlidesExportStage(
-        presentation_url=url,
-        outputs=[{"path": "poster.pdf", "storage": "git"}],
+    s2 = GoogleExportStage(
+        url=url, outputs=[{"path": "poster.pdf", "storage": "git"}]
     )
     assert s2.dvc_outs[0] == {"poster.pdf": {"cache": False, "persist": True}}
     assert s.to_ck_dict() == {
-        "kind": "google-slides-export",
+        "kind": "google-export",
         "name": "export-poster",
-        "presentation_url": url,
+        "url": url,
         "inputs": ["figures/rates.png", "data/rates.csv"],
         "outputs": ["poster/poster.pdf", "poster/poster.pptx"],
     }
     # Run from a wdir, it still records the edit under the project
-    s = GoogleSlidesExportStage(
-        presentation_url=url, outputs=["poster.pdf"], wdir="poster"
-    )
+    s = GoogleExportStage(url=url, outputs=["poster.pdf"], wdir="poster")
     edit_time_path = "../.calkit/google/1AbCdEfGhIjKlMnOpQrStUv.json"
     assert s.dvc_deps == [edit_time_path]
     assert s.dvc_cmd.endswith(
         f"--edit-time-path {edit_time_path} --components-path "
         "../.calkit/google/1AbCdEfGhIjKlMnOpQrStUv-components.json"
     )
-    # Slides exported as figures are outputs too, and all are kept while it
-    # runs, so an unchanged export can be left alone
-    s = GoogleSlidesExportStage(
+    # Slides exported as figures are outputs with their slides
+    s = GoogleExportStage(
         name="export-figures",
-        presentation_url=url,
+        url=url,
         inputs=["figures/rates.png"],
-        slides={"figures/setup.pdf": "g2c3_0_12", "figures/setup.png": "p"},
+        outputs=[
+            {"path": "figures/setup.pdf", "slide": "g2c3_0_12"},
+            {"path": "figures/setup.png", "slide": "p"},
+        ],
     )
     sd = s.to_dvc()
     assert sd["outs"] == [
-        {"figures/setup.pdf": {"persist": True}},
-        {"figures/setup.png": {"persist": True}},
+        {"figures/setup.pdf": {"cache": True, "persist": True}},
+        {"figures/setup.png": {"cache": True, "persist": True}},
         {components_path: {"cache": False, "persist": True}},
     ]
-    assert sd["cmd"].endswith(
-        "--figure figures/rates.png --slide figures/setup.pdf=g2c3_0_12 "
-        "--slide figures/setup.png=p"
+    assert sd["cmd"] == (
+        f"calkit export google {url} --slide figures/setup.pdf=g2c3_0_12 "
+        "--slide figures/setup.png=p --figure figures/rates.png"
     )
+    # A drawing, document, or spreadsheet is only exported, and records no
+    # components
+    drawing_url = (
+        "https://docs.google.com/drawings/d/1DrAwInGiDdDdDdDdDdDdD/edit"
+    )
+    s = GoogleExportStage(
+        url=drawing_url,
+        inputs=["figures/rates.png"],
+        outputs=["docs/img/overview.png", "docs/img/overview.svg"],
+    )
+    assert s.dvc_cmd == (
+        f"calkit export google {drawing_url} -o docs/img/overview.png "
+        "-o docs/img/overview.svg"
+    )
+    assert s.dvc_deps == [
+        "figures/rates.png",
+        ".calkit/google/1DrAwInGiDdDdDdDdDdDdD.json",
+    ]
+    assert len(s.dvc_outs) == 2
+    sheet_url = (
+        "https://docs.google.com/spreadsheets/d/1ShEeTsSsSsSsSsSsSsSsS/edit"
+    )
+    assert GoogleExportStage(url=sheet_url, outputs=["data/cases.csv"])
     for kwargs, match in [
-        (dict(presentation_url="https://example.com"), "Google Slides URL"),
+        (dict(url="https://example.com"), "Not a Google Slides"),
+        (dict(outputs=[{"path": "f.svg", "slide": "p"}]), ".pdf or .png"),
         (
-            dict(presentation_url=url, slides={"f.svg": "p"}),
-            ".pdf or .png",
-        ),
-        (
-            dict(
-                presentation_url=url,
-                inputs=["f.png"],
-                slides={"f.png": "p"},
-            ),
+            dict(inputs=["f.png"], outputs=[{"path": "f.png", "slide": "p"}]),
             "both put in",
         ),
-        (dict(presentation_url=url, outputs=[]), "needs an output"),
-        (dict(presentation_url=url, outputs=["p.docx"]), ".pdf or .pptx"),
+        (dict(outputs=[]), "needs an output"),
+        (dict(outputs=["p.docx"]), "outputs must be .pdf, .pptx"),
+        (dict(url=drawing_url, outputs=["d.csv"]), "Google Drawings can't"),
+        (
+            dict(url=drawing_url, outputs=[{"path": "f.png", "slide": "p"}]),
+            "Only a presentation has slides",
+        ),
     ]:
         with pytest.raises(ValidationError, match=match):
-            GoogleSlidesExportStage(**({"outputs": ["p.pdf"]} | kwargs))
+            GoogleExportStage(**({"url": url, "outputs": ["p.pdf"]} | kwargs))
 
 
 def test_manualstage():

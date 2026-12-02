@@ -958,16 +958,16 @@ def get_status(
             # reporting status
             step("Syncing zip files")
             calkit.dvc.zip.sync_all(direction="to-zip")
-            if _has_google_slides_stages(ck_info):
+            if _has_google_stages(ck_info):
                 from calkit.cli.google import record_edit_times
 
-                step("Checking Google Slides")
+                step("Checking Google files")
                 try:
                     record_edit_times(ck_info, quick=True)
                 except Exception as e:
                     warn(
-                        f"Failed to check Google Slides for edits ({e}), so "
-                        "edited presentations may not show as out of date",
+                        f"Failed to check Google files for edits ({e}), so "
+                        "edited ones may not show as out of date",
                         err=as_json,
                     )
             pipeline_status = get_pipeline_status()
@@ -2602,8 +2602,8 @@ def pull(
         Optional[list[str]],
         typer.Argument(
             help=(
-                "What to pull: 'git', 'dvc', 'google' (whether Google Slides "
-                "presentations were edited), or 'all'. Defaults to all."
+                "What to pull: 'git', 'dvc', 'google' (whether Google files "
+                "the pipeline exports were edited), or 'all'. Defaults to all."
             ),
         ),
     ] = None,
@@ -2637,8 +2637,8 @@ def pull(
         ),
     ] = False,
 ) -> None:
-    """Pull with Git and DVC, and check whether Google Slides presentations
-    were edited.
+    """Pull with Git and DVC, and check whether Google files the pipeline
+    exports were edited.
     """
     selected = set(PULL_TARGETS)
     if targets:
@@ -2745,33 +2745,33 @@ def pull(
             "<path>' to bring one in"
         )
 
-    # Presentations edited in Google Slides since they were exported
+    # Google files edited since they were exported
     ck_info = calkit.load_calkit_info()
-    if "google" in selected and _has_google_slides_stages(ck_info):
+    if "google" in selected and _has_google_stages(ck_info):
         from calkit.cli.google import record_edit_times
 
-        typer.echo("Checking Google Slides")
+        typer.echo("Checking Google files")
         try:
             edited = record_edit_times(ck_info)
         except Exception as e:
             # Only a failure of what was asked for by name fails the pull
-            msg = f"Failed to check whether Google Slides were edited: {e}"
+            msg = f"Failed to check whether Google files were edited: {e}"
             if targets and "google" in targets:
                 raise_error(msg)
             warn(msg)
         else:
             typer.echo(
-                "Edited in Google Slides, so out of date: " + ", ".join(edited)
+                "Edited in Google, so out of date: " + ", ".join(edited)
                 if edited
-                else "No Google Slides presentations were edited"
+                else "No Google files were edited"
             )
     elif targets and "google" in targets:
-        typer.echo("The project exports no Google Slides presentations")
+        typer.echo("The project exports no Google files")
 
 
-def _has_google_slides_stages(ck_info: dict) -> bool:
+def _has_google_stages(ck_info: dict) -> bool:
     return any(
-        isinstance(s, dict) and s.get("kind") == "google-slides-export"
+        isinstance(s, dict) and s.get("kind") == "google-export"
         for _, info in calkit.iter_projects(ck_info=ck_info)
         for s in ((info.get("pipeline") or {}).get("stages") or {}).values()
     )
@@ -4856,16 +4856,16 @@ def run(
                     allow_stale=True,
                     no_build=True,
                 )
-        # Each Google Slides presentation's last edit, so one edited since
+        # Each Google file's last edit, so one edited since
         # it was exported reruns. Asking takes too long for every status.
-        if _has_google_slides_stages(ck_info):
+        if _has_google_stages(ck_info):
             from calkit.cli.google import record_edit_times
 
-            step("Checking Google Slides", "📽️")
+            step("Checking Google files", "📽️")
             try:
                 record_edit_times(ck_info)
             except Exception as e:
-                warn(f"Failed to check whether Google Slides were edited: {e}")
+                warn(f"Failed to check whether Google files were edited: {e}")
         # The ignore files compiling and running change are staged with what
         # they decide, unless they had changes already, which aren't ours to
         # commit

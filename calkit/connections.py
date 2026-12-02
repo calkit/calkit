@@ -20,10 +20,16 @@ DOCUMENT_STAGE_KINDS = (
 # The app a stage's source is edited in, for stage kinds that have one
 STAGE_KIND_SYSTEMS = {
     "pptx-export": "powerpoint",
-    "google-slides-export": "google-slides",
     "inkscape-export": "inkscape",
     "gimp-export": "gimp",
     "word-to-pdf": "word",
+}
+# The app a Google Workspace file is edited in, by its kind
+GOOGLE_FILE_KIND_SYSTEMS = {
+    "presentation": "google-slides",
+    "drawing": "google-drawings",
+    "document": "google-docs",
+    "spreadsheet": "google-sheets",
 }
 # calkit.yaml's lists whose entries say what kind of thing a path is
 ARTIFACT_LIST_KINDS = {
@@ -109,6 +115,7 @@ def get_graph(
     ``calkit.reproducibility.find_literals_in_project`` found.
     """
     import calkit
+    import calkit.google
     from calkit.detect import DATASET_EXTENSIONS
     from calkit.dvc import detect_calkit_remote_type
     from calkit.latex import _GRAPHICS_EXTS
@@ -299,8 +306,14 @@ def get_graph(
                 if get_path_kind(out) in ("publication", "presentation"):
                     kind = get_path_kind(out)
         system, url = STAGE_KIND_SYSTEMS.get(stage_kind), None
-        if isinstance(stage.get("presentation_url"), str):
-            url = stage["presentation_url"]
+        if stage_kind == "google-export" and isinstance(stage.get("url"), str):
+            url = stage["url"]
+            try:
+                system = GOOGLE_FILE_KIND_SYSTEMS[
+                    calkit.google.get_file_kind(url)
+                ]
+            except ValueError:
+                pass
         component_ids[name] = add_node(
             f"stage:{name}",
             role="component",

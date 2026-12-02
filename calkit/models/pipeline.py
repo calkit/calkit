@@ -31,6 +31,7 @@ import calkit.latex
 from calkit.models.base import Model
 from calkit.models.io import (
     EnvVarInput,
+    GoogleOutput,
     InputsFromStageOutputs,
     PathInput,
     PathOutput,
@@ -491,7 +492,7 @@ class Stage(Model):
         "inkscape-export",
         "gimp-export",
         "pptx-export",
-        "google-slides-export",
+        "google-export",
         "map-paths",
         "marimo-html-wasm",
         "markdown",
@@ -3720,77 +3721,104 @@ class PptxExportStage(AppExportStage):
         }
 
 
-class GoogleSlidesExportStage(Stage):
-    """A Google Slides presentation exported as a PDF, or as a PowerPoint
-    copy kept in the project, and its slides exported as figures, e.g., a
-    diagram drawn on one.
+class GoogleExportStage(Stage):
+    """A Google Workspace file, e.g., a Slides presentation, a drawing, a
+    document, or a spreadsheet, exported to the project, e.g., as a PDF,
+    an image, or a CSV. An output of a presentation with a slide is a
+    figure, a PDF or PNG cropped to what's drawn on that slide.
 
-    The images among its inputs, i.e., PNG, JPEG, or GIF figures, are put
-    in first: each replaces the images whose alt text title is 'calkit:'
-    and its path, e.g., 'calkit:figures/rates.png', keeping their place and
-    size, or, if there are none, is added to the first slide with that
-    title.
+    A presentation's images among its inputs, i.e., PNG, JPEG, or GIF
+    figures, are put in first: each replaces the images whose alt text
+    title is 'calkit:' and its path, e.g., 'calkit:figures/rates.png',
+    keeping their place and size, or, if there are none, is added to the
+    first slide with that title.
 
-    Text boxes and tables can show values and tables from its inputs too,
-    tagged with what they show: a text box whose alt text title is, e.g.,
-    'calkit:results/wake.json#mean_deficit:.2f' shows that value, with
-    the same path, key, and format as '\\ckvalue' in LaTeX, and a table
-    whose alt text title is, e.g., 'calkit:results/cases.csv' shows that
-    CSV's cells.
+    A presentation's text boxes and tables can show values and tables from
+    its inputs too, tagged with what they show: a text box whose alt text
+    title is, e.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that
+    value, with the same path, key, and format as '\\ckvalue' in LaTeX, and
+    a table whose alt text title is, e.g., 'calkit:results/cases.csv' shows
+    that CSV's cells.
 
-    It goes out of date when an input changes, or when the presentation is
-    edited, which 'calkit status', 'calkit run', and 'calkit pull' check
-    for.
+    It goes out of date when an input changes, or when the file is edited,
+    which 'calkit status', 'calkit run', and 'calkit pull' check for.
     """
 
-    kind: Literal["google-slides-export"] = "google-slides-export"
-    presentation_url: str = Field(
-        description="URL of the Google Slides presentation."
+    kind: Literal["google-export"] = "google-export"
+    url: str = Field(
+        description="URL of the Google Slides presentation, drawing, "
+        "document, or spreadsheet."
     )
-    slides: dict[RelativeChildPathString, str] = Field(
-        default={},
-        description=(
-            "Figures exported from slides, each a PDF or PNG cropped to "
-            "what's drawn on its slide, by the ID of the slide, which is "
-            "the end of its URL after 'slide=id.'."
-        ),
+    outputs: list[str | GoogleOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Files to export it to, by extension, e.g., a PDF, or, "
+        "from a presentation, a figure made from one slide, e.g., "
+        "{path: figures/setup.pdf, slide: g2c3a1b9_0_12}.",
     )
     environment: str = "_system"
 
     @model_validator(mode="after")
-    def _check_paths(self) -> "GoogleSlidesExportStage":
+    def _check_paths(self) -> "GoogleExportStage":
         from calkit.google import (
+            get_export_mime_type,
+            get_file_kind,
             get_slide_export_format,
-            get_slides_export_mime_type,
-            get_slides_presentation_id,
         )
 
-        get_slides_presentation_id(self.presentation_url)
-        if not self.outputs and not self.slides:
+        kind = get_file_kind(self.url)
+        if not self.outputs:
             raise ValueError(
-                "A Google Slides export needs an output, e.g., a PDF, or a "
-                "slide to export"
+                "A Google export needs an output, e.g., a PDF, to export to"
             )
         for out in self.outputs:
-            get_slides_export_mime_type(
-                out if isinstance(out, str) else out.path
-            )
-        for path in self.slides:
-            get_slide_export_format(path)
-            # A figure put in can't also be one exported, or it would
-            # depend on itself
-            if path in self.input_paths:
-                raise ValueError(
-                    f"{path} can't be both put in the presentation and "
-                    "exported from it"
+            if isinstance(out, GoogleOutput) and out.slide is not None:
+                if kind != "presentation":
+                    raise ValueError(
+                        f"Only a presentation has slides, so {out.path} "
+                        "can't be exported from one"
+                    )
+                get_slide_export_format(out.path)
+                # A figure put in can't also be one exported, or it would
+                # depend on itself
+                if out.path in self.input_paths:
+                    raise ValueError(
+                        f"{out.path} can't be both put in the presentation "
+                        "and exported from it"
+                    )
+            else:
+                get_export_mime_type(
+                    kind, out if isinstance(out, str) else out.path
                 )
         return self
 
     @property
+    def file_id(self) -> str:
+        from calkit.google import get_file_id
+
+        return get_file_id(self.url)
+
+    @property
+    def file_kind(self) -> str:
+        from calkit.google import get_file_kind
+
+        return get_file_kind(self.url)
+
+    @property
+    def slide_outputs(self) -> dict[str, str]:
+        """The figures exported from slides, with their slides' IDs."""
+        return {
+            out.path: out.slide
+            for out in self.outputs
+            if isinstance(out, GoogleOutput) and out.slide is not None
+        }
+
+    @property
     def figure_paths(self) -> list[str]:
-        """The inputs put in the presentation, which are its images."""
+        """The inputs put in a presentation, which are its images."""
         from calkit.google import FIGURE_MIME_TYPES
 
+        if self.file_kind != "presentation":
+            return []
         return [
             path
             for path in self.input_paths
@@ -3798,19 +3826,11 @@ class GoogleSlidesExportStage(Stage):
         ]
 
     @property
-    def presentation_id(self) -> str:
-        from calkit.google import get_slides_presentation_id
-
-        return get_slides_presentation_id(self.presentation_url)
-
-    @property
     def dvc_deps(self) -> list[str]:
         from calkit.google import get_edit_time_path
 
         deps = super().dvc_deps
-        edit_time_path = self.path_from_wdir(
-            get_edit_time_path(self.presentation_id)
-        )
+        edit_time_path = self.path_from_wdir(get_edit_time_path(self.file_id))
         if edit_time_path not in deps:
             deps.append(edit_time_path)
         return deps
@@ -3830,47 +3850,51 @@ class GoogleSlidesExportStage(Stage):
                         for path, opts in out.items()
                     }
                 )
-        for path in self.slides:
-            if not any(isinstance(o, dict) and path in o for o in outs):
-                outs.append({path: dict(persist=True)})
-        # What it shows, kept in Git for the hub to list
-        outs.append({self.components_path: dict(cache=False, persist=True)})
+        # What a presentation shows, kept in Git for the hub to list
+        if self.file_kind == "presentation":
+            outs.append(
+                {self.components_path: dict(cache=False, persist=True)}
+            )
         return outs
 
     @property
     def components_path(self) -> str:
-        """Where the figures, values, and tables the presentation shows are
+        """Where the figures, values, and tables a presentation shows are
         recorded, relative to the stage's wdir.
         """
         from calkit.google import get_components_path
 
-        return self.path_from_wdir(get_components_path(self.presentation_id))
+        return self.path_from_wdir(get_components_path(self.file_id))
 
     @property
     def dvc_cmd(self) -> str:
         from calkit.google import get_edit_time_path
 
-        cmd = (
-            f"calkit export google-slides {shlex.quote(self.presentation_url)}"
-        )
+        cmd = f"calkit export google {shlex.quote(self.url)}"
+        slides = self.slide_outputs
         for out in self.outputs:
             path = out if isinstance(out, str) else out.path
-            cmd += f" -o {shlex.quote(path)}"
+            if path in slides:
+                cmd += f" --slide {shlex.quote(path + '=' + slides[path])}"
+            else:
+                cmd += f" -o {shlex.quote(path)}"
         for figure in self.figure_paths:
             cmd += f" --figure {shlex.quote(figure)}"
-        # Others, e.g., results files, whose values it may show
-        for path in self.input_paths:
-            if path not in self.figure_paths:
-                cmd += f" --input {shlex.quote(path)}"
-        for path, slide_id in self.slides.items():
-            cmd += f" --slide {shlex.quote(path + '=' + slide_id)}"
+        # Others, e.g., results files, whose values a presentation may show
+        if self.file_kind == "presentation":
+            for path in self.input_paths:
+                if path not in self.figure_paths:
+                    cmd += f" --input {shlex.quote(path)}"
         # It runs in the wdir, but records the edit under the project
         if self.wdir is not None:
             edit_time_path = self.path_from_wdir(
-                get_edit_time_path(self.presentation_id)
+                get_edit_time_path(self.file_id)
             )
             cmd += f" --edit-time-path {shlex.quote(edit_time_path)}"
-            cmd += f" --components-path {shlex.quote(self.components_path)}"
+            if self.file_kind == "presentation":
+                cmd += (
+                    f" --components-path {shlex.quote(self.components_path)}"
+                )
         return cmd
 
 
@@ -4316,7 +4340,7 @@ class Pipeline(Model):
                 | InkscapeExportStage
                 | GimpExportStage
                 | PptxExportStage
-                | GoogleSlidesExportStage
+                | GoogleExportStage
                 | JupyterNotebookStage
                 | JuliaScriptStage
                 | JuliaCommandStage

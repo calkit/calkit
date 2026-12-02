@@ -56,8 +56,14 @@ from app.messaging import (
 from app.models import (
     Account,
     DiscountCode,
+    GoogleComponent,
+    GoogleComponentsPut,
+    GoogleComponentsPutResponse,
     GoogleFigurePut,
-    GooglePresentation,
+    GoogleFile,
+    GoogleSlides,
+    GoogleSlideTagsPost,
+    GoogleSlideTagsResponse,
     Message,
     OnboardingFlagPost,
     OnboardingFlags,
@@ -1381,35 +1387,63 @@ def post_user_google_presentation(
     req: GooglePresentationPost,
     session: SessionDep,
     current_user: CurrentUser,
-) -> GooglePresentation:
+) -> GoogleFile:
     """Create a Google Slides presentation in the user's Google Drive."""
-    client = users.get_google_slides_client(session=session, user=current_user)
+    client = users.get_google_client(session=session, user=current_user)
     try:
         info = client.create_presentation(req.title)
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     mixpanel.user_created_google_slides_presentation(current_user)
-    return GooglePresentation.model_validate(info)
+    return GoogleFile.model_validate(info)
 
 
-@router.get("/user/google/presentations/{presentation_id}")
-def get_user_google_presentation(
-    presentation_id: str, session: SessionDep, current_user: CurrentUser
-) -> GooglePresentation:
-    """Get a Google Slides presentation's title, and when it was last
+class GooglePicker(BaseModel):
+    # The user's token, which only reaches files Calkit made or that were
+    # selected for it, so the picker can show their Drive
+    access_token: str
+    api_key: str
+    app_id: str
+
+
+@router.get("/user/google/picker")
+def get_user_google_picker(
+    session: SessionDep, current_user: CurrentUser
+) -> GooglePicker:
+    """Get what Google's file picker needs to let the user select files in
+    their Drive for Calkit to open.
+    """
+    if not settings.GOOGLE_PICKER_API_KEY:
+        raise HTTPException(503, "Google's file picker isn't set up")
+    users.get_google_client(session=session, user=current_user)
+    return GooglePicker(
+        access_token=users.get_google_token(
+            session=session, user=current_user
+        ),
+        api_key=settings.GOOGLE_PICKER_API_KEY,
+        # The Cloud project's number, which starts its OAuth client ID
+        app_id=settings.GOOGLE_CLIENT_ID.split("-")[0],
+    )
+
+
+@router.get("/user/google/files/{file_id}")
+def get_user_google_file(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> GoogleFile:
+    """Get a Google Workspace file's title and kind, and when it was last
     edited.
     """
-    client = users.get_google_slides_client(session=session, user=current_user)
+    client = users.get_google_client(session=session, user=current_user)
     try:
-        info = client.get_presentation_info(presentation_id)
+        info = client.get_file_info(file_id)
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
-    return GooglePresentation.model_validate(info)
+    return GoogleFile.model_validate(info)
 
 
-@router.post("/user/google/presentations/{presentation_id}/figures")
+@router.post("/user/google/files/{file_id}/figures")
 def post_user_google_presentation_figure(
-    presentation_id: str,
+    file_id: str,
     path: str,
     file: Annotated[UploadFile, File()],
     session: SessionDep,
@@ -1419,55 +1453,32 @@ def post_user_google_presentation_figure(
     presentation, replacing the images tagged with its path.
     """
     resp = users.put_google_slides_figure(
-        lambda: users.get_google_slides_client(
-            session=session, user=current_user
-        ),
-        presentation_id,
+        lambda: users.get_google_client(session=session, user=current_user),
+        file_id,
         path,
         file.file.read(),
     )
     return GoogleFigurePut.model_validate(resp)
 
 
-class GoogleSlide(BaseModel):
-    id: str
-    notes: str
-    notes_id: str | None
-    is_skipped: bool
-    bounds: list[float] | None
-
-
-class GoogleSlides(BaseModel):
-    page_size: list[float]
-    slides: list[GoogleSlide]
-
-
-class GoogleSlideTagsPost(BaseModel):
-    tags: dict[str, str]
-
-
-class GoogleSlideTagsResponse(BaseModel):
-    tagged: int
-
-
-@router.get("/user/google/presentations/{presentation_id}/slides")
+@router.get("/user/google/files/{file_id}/slides")
 def get_user_google_presentation_slides(
-    presentation_id: str, session: SessionDep, current_user: CurrentUser
+    file_id: str, session: SessionDep, current_user: CurrentUser
 ) -> GoogleSlides:
     """Get a Google Slides presentation's slides, in order, with what's
     drawn on each, for exporting them as figures.
     """
-    client = users.get_google_slides_client(session=session, user=current_user)
+    client = users.get_google_client(session=session, user=current_user)
     try:
-        slides = client.get_slides(presentation_id)
+        slides = client.get_slides(file_id)
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     return GoogleSlides.model_validate(slides)
 
 
-@router.post("/user/google/presentations/{presentation_id}/slide-tags")
+@router.post("/user/google/files/{file_id}/slide-tags")
 def post_user_google_presentation_slide_tags(
-    presentation_id: str,
+    file_id: str,
     req: GoogleSlideTagsPost,
     session: SessionDep,
     current_user: CurrentUser,
@@ -1475,61 +1486,32 @@ def post_user_google_presentation_slide_tags(
     """Say in slides' speaker notes which figures they're exported to,
     given slide IDs by figure path.
     """
-    client = users.get_google_slides_client(session=session, user=current_user)
+    client = users.get_google_client(session=session, user=current_user)
     try:
-        tagged = client.tag_slides(presentation_id, req.tags)
+        tagged = client.tag_slides(file_id, req.tags)
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     return GoogleSlideTagsResponse(tagged=tagged)
 
 
-class GoogleComponent(BaseModel):
-    """A project figure, value, or table a presentation shows, found by
-    its alt text title.
-    """
-
-    kind: Literal["figure", "value", "table"]
-    path: str
-    key: str | None = None
-    format: str | None = None
-    slide_id: str
-    element_id: str
-    tag: str
-    # What a value's text box, or each of a table's cells, says now
-    text: str | None = None
-    rows: list[list[str]] | None = None
-
-
-class GoogleComponentsPut(BaseModel):
-    # Text by tag, for values, and rows by tag, for tables
-    values: dict[str, str] = {}
-    tables: dict[str, list[list[str]]] = {}
-
-
-class GoogleComponentsPutResponse(BaseModel):
-    values: int
-    tables: int
-    modified_time: str
-
-
-@router.get("/user/google/presentations/{presentation_id}/components")
+@router.get("/user/google/files/{file_id}/components")
 def get_user_google_presentation_components(
-    presentation_id: str, session: SessionDep, current_user: CurrentUser
+    file_id: str, session: SessionDep, current_user: CurrentUser
 ) -> list[GoogleComponent]:
     """Get the project figures, values, and tables a Google Slides
     presentation shows.
     """
-    client = users.get_google_slides_client(session=session, user=current_user)
+    client = users.get_google_client(session=session, user=current_user)
     try:
-        components = client.get_components(presentation_id)
+        components = client.get_components(file_id)
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     return [GoogleComponent.model_validate(c) for c in components]
 
 
-@router.put("/user/google/presentations/{presentation_id}/components")
+@router.put("/user/google/files/{file_id}/components")
 def put_user_google_presentation_components(
-    presentation_id: str,
+    file_id: str,
     req: GoogleComponentsPut,
     session: SessionDep,
     current_user: CurrentUser,
@@ -1537,31 +1519,28 @@ def put_user_google_presentation_components(
     """Put the latest values and tables in the text boxes and tables of a
     Google Slides presentation tagged with them.
     """
-    client = users.get_google_slides_client(session=session, user=current_user)
+    client = users.get_google_client(session=session, user=current_user)
     try:
         resp = client.put_components(
-            presentation_id, values=req.values, tables=req.tables
+            file_id, values=req.values, tables=req.tables
         )
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     return GoogleComponentsPutResponse.model_validate(resp)
 
 
-@router.get("/user/google/presentations/{presentation_id}/export")
-def get_user_google_presentation_export(
-    presentation_id: str,
-    format: Literal["pdf", "pptx"],
+@router.get("/user/google/files/{file_id}/export")
+def get_user_google_file_export(
+    file_id: str,
+    format: str,
     session: SessionDep,
     current_user: CurrentUser,
 ) -> Response:
-    """Export a Google Slides presentation as a PDF or PowerPoint file."""
-    mime_type = calkit.google.get_slides_export_mime_type(f"x.{format}")
-    client = users.get_google_slides_client(session=session, user=current_user)
-    try:
-        content = client.export_presentation(presentation_id, mime_type)
-    except calkit.google.GoogleError as e:
-        users.raise_google_error(e)
-    return Response(content=content, media_type=mime_type)
+    """Export a Google Workspace file, e.g., a drawing as a PNG, given the
+    extension to export it to.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    return users.get_google_file_export(client, file_id, format)
 
 
 @router.post("/user/google-auth")

@@ -1,5 +1,5 @@
-"""CLI helpers for working with Google files, e.g., Slides, through the
-hub.
+"""CLI helpers for working with Google Workspace files, e.g., Slides
+presentations and Drawings, through the hub.
 """
 
 from __future__ import annotations
@@ -56,24 +56,31 @@ def get_hub_response(kind: str, path: str, **kwargs: Any) -> Any:
     return request(path, **kwargs)
 
 
-def get_presentation_response(
+def get_file_response(
     kind: str,
-    presentation_id: str,
+    file_id: str,
     suffix: str = "",
     wdir: str | None = None,
     connect: bool = True,
     **kwargs: Any,
 ) -> Any:
-    """Return the hub's response to a request about a Google Slides
-    presentation, e.g., ``suffix="/export"``, made of the project's route,
-    which reaches it through the Google account of whoever linked it to the
+    """Return the hub's response to a request about a Google Workspace
+    file, e.g., ``suffix="/export"``, made of the project's route, which
+    reaches it through the Google account of whoever linked it to the
     project, or otherwise of the user's own.
 
-    The user's own route is for a project the hub doesn't know, or a
-    presentation nobody linked to it, and ``connect`` offers to connect
-    their Google account there if it isn't.
+    The user's own route is for a project the hub doesn't know, or a file
+    nobody linked to it. With ``connect``, someone here is asked to connect
+    their Google account if it isn't, and to select the file in Calkit's
+    Google file picker if Calkit can't open it yet, e.g., one they made in
+    Google Drive.
     """
+    import time
+    import webbrowser
+
     import requests
+
+    from calkit.core import is_tty
 
     try:
         project = calkit.detect_project_name(wdir=wdir)
@@ -83,23 +90,51 @@ def get_presentation_response(
     if project is not None:
         try:
             return request(
-                f"/projects/{project}/google/presentations/"
-                f"{presentation_id}{suffix}",
+                f"/projects/{project}/google/files/{file_id}{suffix}",
                 **kwargs,
             )
         except requests.HTTPError as e:
             if e.response is None or e.response.status_code not in (403, 404):
                 raise
-    path = f"/user/google/presentations/{presentation_id}{suffix}"
-    if connect:
+    path = f"/user/google/files/{file_id}{suffix}"
+    if not connect:
+        return request(path, **kwargs)
+    try:
         return get_hub_response(kind, path, **kwargs)
+    except requests.HTTPError as e:
+        if e.response is None or e.response.status_code != 404 or not is_tty():
+            raise
+    # Calkit can only open files it made or that were selected for it
+    url = (
+        calkit.hub.get_hub_url().rstrip("/")
+        + f"/settings?tab=connected-accounts&select_google={file_id}"
+    )
+    typer.echo("Select the file for Calkit by opening this URL:")
+    typer.echo(url)
+    typer.echo("Waiting for it to be selected (Ctrl+C to stop)")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    deadline = time.monotonic() + 600
+    while True:
+        try:
+            calkit.hub.get(f"/user/google/files/{file_id}")
+            break
+        except requests.HTTPError as e:
+            if e.response is None or e.response.status_code != 404:
+                raise
+        if time.monotonic() > deadline:
+            raise RuntimeError("The file wasn't selected within 10 minutes")
+        time.sleep(2)
+    typer.echo("The file is selected")
     return request(path, **kwargs)
 
 
-def link_presentation(presentation_id: str) -> None:
-    """Link a Google Slides presentation to the project on the hub, so
-    everyone with access to the project reaches it through the user's
-    Google account, and it's shared with them in Google.
+def link_file(file_id: str) -> None:
+    """Link a Google Workspace file to the project on the hub, so everyone
+    with access to the project reaches it through the user's Google
+    account, and it's shared with them in Google.
 
     A project the hub doesn't know is left alone.
     """
@@ -110,24 +145,22 @@ def link_presentation(presentation_id: str) -> None:
     except Exception:
         return
     try:
-        calkit.hub.post(
-            f"/projects/{project}/google/presentations/{presentation_id}"
-        )
+        calkit.hub.post(f"/projects/{project}/google/files/{file_id}")
     except requests.HTTPError as e:
         if e.response is not None and e.response.status_code == 404:
             return
-        warn(f"Failed to link the presentation to {project} on the hub: {e}")
+        warn(f"Failed to link the file to {project} on the hub: {e}")
     except Exception as e:
-        warn(f"Failed to link the presentation to {project} on the hub: {e}")
+        warn(f"Failed to link the file to {project} on the hub: {e}")
 
 
 def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
-    """Record when each Google Slides presentation the pipeline, or a
+    """Record when each Google Workspace file the pipeline, or a
     subproject's, exports was last edited, asking the hub, and return the
     stages an edit put out of date, e.g., 'sub/dvc.yaml:export-poster' in a
     subproject.
 
-    ``quick`` makes one short attempt per presentation, for checks that must
+    ``quick`` makes one short attempt per file, for checks that must
     not hold things up, e.g., in ``calkit status``. Times that could be
     fetched are recorded even if others couldn't, which are then raised as
     a ``RuntimeError``.
@@ -138,14 +171,14 @@ def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
 
     from calkit.google import (
         get_edit_time_path,
-        get_slides_presentation_id,
+        get_file_id,
         write_edit_time,
     )
 
-    def get_modified_time(presentation_id: str, wdir: str) -> str:
-        info = get_presentation_response(
+    def get_modified_time(file_id: str, wdir: str) -> str:
+        info = get_file_response(
             "get",
-            presentation_id,
+            file_id,
             wdir=wdir,
             connect=False,
             allow_login=False,
@@ -154,44 +187,40 @@ def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
         )
         return str(info["modified_time"])
 
-    # Each presentation's exporting stages, by project directory
+    # Each file's exporting stages, by project directory
     exporters: dict[str, dict[str, list[str]]] = {}
     for wdir, info in calkit.iter_projects(ck_info=ck_info):
         stages = (info.get("pipeline") or {}).get("stages") or {}
         for name, stage in stages.items():
             if not (
                 isinstance(stage, dict)
-                and stage.get("kind") == "google-slides-export"
+                and stage.get("kind") == "google-export"
             ):
                 continue
-            presentation_id = get_slides_presentation_id(
-                stage["presentation_url"]
-            )
+            file_id = get_file_id(stage["url"])
             label = name if wdir == "." else f"{wdir}/dvc.yaml:{name}"
-            exporters.setdefault(presentation_id, {}).setdefault(
-                wdir, []
-            ).append(label)
+            exporters.setdefault(file_id, {}).setdefault(wdir, []).append(
+                label
+            )
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {
-            presentation_id: pool.submit(
-                get_modified_time, presentation_id, next(iter(wdirs))
-            )
-            for presentation_id, wdirs in exporters.items()
+            file_id: pool.submit(get_modified_time, file_id, next(iter(wdirs)))
+            for file_id, wdirs in exporters.items()
         }
     edited = []
     failures = []
     unreachable = False
-    for presentation_id, future in futures.items():
+    for file_id, future in futures.items():
         try:
             modified_time = future.result()
         except (requests.ConnectionError, requests.Timeout):
             unreachable = True
             continue
         except Exception as e:
-            failures.append(f"{presentation_id}: {e}")
+            failures.append(f"{file_id}: {e}")
             continue
-        for wdir, labels in exporters[presentation_id].items():
-            path = os.path.join(wdir, get_edit_time_path(presentation_id))
+        for wdir, labels in exporters[file_id].items():
+            path = os.path.join(wdir, get_edit_time_path(file_id))
             if write_edit_time(path, modified_time):
                 edited += labels
     if unreachable:
@@ -201,33 +230,29 @@ def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
     return edited
 
 
-def add_slides_presentation(
+def add_file(
     info: dict,
-    path: str,
-    kind: str | None,
+    outputs: list[str],
     stage_name: str | None,
     figures: list[str],
-    pptx: bool,
+    presentation_kind: str | None,
     no_commit: bool,
 ) -> None:
-    """Add a Google Slides presentation to the project, with the stage
-    that exports it to ``path``, given what the hub said about it.
+    """Add a Google Workspace file to the project, with the stage that
+    exports it to ``outputs``, given what the hub said about it.
     """
     import calkit.google
     from calkit.core import ryaml
 
-    if stage_name is None:
-        stage_name = calkit.google.get_default_slides_stage_name(path)
     ck_info = calkit.load_calkit_info()
     try:
-        calkit.google.add_slides_presentation(
+        stage_name = calkit.google.add_file(
             ck_info,
             info,
-            path=path,
-            kind=kind,
+            outputs,
             stage_name=stage_name,
             figures=figures,
-            pptx=pptx,
+            presentation_kind=presentation_kind,
         )
     except ValueError as e:
         raise_error(str(e))
@@ -236,14 +261,21 @@ def add_slides_presentation(
     edit_time_path = calkit.google.get_edit_time_path(info["id"])
     calkit.google.write_edit_time(edit_time_path, info["modified_time"])
     typer.echo(
-        f"Added {info['url']} as {path}, exported by stage '{stage_name}'"
+        f"Added {info['url']}, exported to {', '.join(outputs)} by stage "
+        f"'{stage_name}'"
     )
-    link_presentation(info["id"])
+    link_file(info["id"])
     if not no_commit:
         repo = calkit.git.get_repo()
         repo.git.add(["calkit.yaml", edit_time_path])
+        app = calkit.google.FILE_KINDS[info["kind"]].app
         repo.git.commit(
-            ["calkit.yaml", edit_time_path, "-m", f"Add presentation {path}"]
+            [
+                "calkit.yaml",
+                edit_time_path,
+                "-m",
+                f"Add {outputs[0]} from {app}",
+            ]
         )
 
 
@@ -257,7 +289,9 @@ def add_slide_figure(
     import calkit.google
 
     try:
-        presentation_id = calkit.google.get_slides_presentation_id(url)
+        if calkit.google.get_file_kind(url) != "presentation":
+            raise ValueError(f"Not a Google Slides URL: {url}")
+        presentation_id = calkit.google.get_file_id(url)
         calkit.google.get_slide_export_format(path)
     except ValueError as e:
         raise_error(str(e))
@@ -268,15 +302,15 @@ def add_slide_figure(
             "Slides and copy the URL, which ends with '#slide=id.' and its ID"
         )
     try:
-        info = get_presentation_response("get", presentation_id)
-        layout = get_presentation_response("get", presentation_id, "/slides")
+        info = get_file_response("get", presentation_id)
+        layout = get_file_response("get", presentation_id, "/slides")
     except Exception as e:
         raise_error(f"Failed to open the presentation: {e}")
     slide = next((s for s in layout["slides"] if s["id"] == slide_id), None)
     if slide is None:
         raise_error(f"The presentation has no slide '{slide_id}'")
     if stage_name is None:
-        stage_name = calkit.google.get_slides_stage_name(
+        stage_name = calkit.google.get_export_stage_name(
             ck_info, presentation_id, info.get("title")
         )
     try:
@@ -290,7 +324,7 @@ def add_slide_figure(
         info["modified_time"],
     )
     typer.echo(f"Stage '{stage_name}' exports slide {slide_id} to {path}")
-    link_presentation(presentation_id)
+    link_file(presentation_id)
     if slide["bounds"] is None:
         typer.echo("Nothing is drawn on the slide yet")
     return stage_name

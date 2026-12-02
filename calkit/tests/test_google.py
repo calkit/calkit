@@ -42,26 +42,35 @@ class FakeHttp:
 
 def test_paths_and_ids(tmp_path):
     pid = "1AbCdEfGhIjKlMnOpQrStUvWxYz_-012"
-    assert (
-        gs.get_slides_presentation_id(
-            f"https://docs.google.com/presentation/d/{pid}/edit#slide=id.p"
-        )
-        == pid
-    )
-    assert gs.get_slides_presentation_id(pid) == pid
-    with pytest.raises(ValueError):
-        gs.get_slides_presentation_id(
-            "https://docs.google.com/document/d/x/edit"
-        )
-    assert gs.get_slides_presentation_url(pid).endswith(f"/d/{pid}/edit")
+    for kind, url_part in [
+        ("presentation", "presentation"),
+        ("drawing", "drawings"),
+        ("document", "document"),
+        ("spreadsheet", "spreadsheets"),
+    ]:
+        url = f"https://docs.google.com/{url_part}/d/{pid}/edit#slide=id.p"
+        assert gs.get_file_id(url) == pid
+        assert gs.get_file_kind(url) == kind
+        assert gs.get_file_url(kind, pid).endswith(f"/{url_part}/d/{pid}/edit")
+    assert gs.get_file_id(pid) == pid
+    for bad in ["https://docs.google.com/forms/d/x/edit", "short"]:
+        with pytest.raises(ValueError, match="Not a Google Slides"):
+            gs.get_file_id(bad)
+    with pytest.raises(ValueError, match="Not a Google Slides"):
+        gs.get_file_kind(pid)
     assert gs.get_edit_time_path(pid) == f".calkit/google/{pid}.json"
     assert gs.get_figure_tag("figures/./a.png") == "calkit:figures/a.png"
     assert gs.get_figure_mime_type("a.JPG") == "image/jpeg"
     with pytest.raises(ValueError, match="PNG, JPEG, or GIF"):
         gs.get_figure_mime_type("a.pdf")
-    assert gs.get_slides_export_mime_type("p.pdf") == "application/pdf"
-    with pytest.raises(ValueError, match=".pdf or .pptx"):
-        gs.get_slides_export_mime_type("p.png")
+    assert gs.get_export_mime_type("presentation", "p.PDF") == (
+        "application/pdf"
+    )
+    assert gs.get_export_mime_type("drawing", "d.svg") == "image/svg+xml"
+    assert gs.get_export_mime_type("document", "d.md") == "text/markdown"
+    assert gs.get_export_mime_type("spreadsheet", "s.csv") == "text/csv"
+    with pytest.raises(ValueError, match="Google Slides can't export p.png"):
+        gs.get_export_mime_type("presentation", "p.png")
     # Writing the same edit time again changes nothing, so DVC sees no
     # change either
     path = str(tmp_path / "sub" / "edit.json")
@@ -72,6 +81,63 @@ def test_paths_and_ids(tmp_path):
         assert json.load(f) == {"modified_time": "2026-11-09T01:00:00Z"}
 
 
+def test_add_file():
+    pid = "1AbCdEfGhIjKlMnOpQrStUv"
+    # A presentation's PDF is a presentation, and its PowerPoint copy is
+    # exported next to it
+    deck = {
+        "id": pid,
+        "title": "Poster",
+        "kind": "presentation",
+        "url": gs.get_file_url("presentation", pid),
+    }
+    ck_info: dict = {}
+    gs.add_slides_presentation(
+        ck_info, deck, "poster/poster.pdf", kind="poster", figures=["a.png"]
+    )
+    assert ck_info["presentations"] == [
+        {"path": "poster/poster.pdf", "title": "Poster", "kind": "poster"}
+    ]
+    assert ck_info["pipeline"]["stages"]["export-poster"] == {
+        "kind": "google-export",
+        "url": deck["url"],
+        "inputs": ["a.png"],
+        "outputs": ["poster/poster.pdf", "poster/poster.pptx"],
+    }
+    # A drawing's exports are figures
+    drawing = {
+        "id": "1DrAwInGiDdDdDdDdDdDdD",
+        "title": "Overview",
+        "kind": "drawing",
+        "url": gs.get_file_url("drawing", "1DrAwInGiDdDdDdDdDdDdD"),
+    }
+    name = gs.add_file(ck_info, drawing, ["docs/img/overview.png"])
+    assert name == "export-overview"
+    assert ck_info["figures"] == [
+        {"path": "docs/img/overview.png", "title": "Overview"}
+    ]
+    # A spreadsheet's are only the stage's outputs
+    sheet = drawing | {
+        "kind": "spreadsheet",
+        "url": gs.get_file_url("spreadsheet", "1DrAwInGiDdDdDdDdDdDdD"),
+    }
+    gs.add_file(ck_info, sheet, ["data/cases.csv"], stage_name="get-cases")
+    assert len(ck_info["figures"]) == 1
+    assert ck_info["pipeline"]["stages"]["get-cases"]["outputs"] == [
+        "data/cases.csv"
+    ]
+    for args, kwargs, match in [
+        ((drawing, ["docs/img/overview.png"]), {}, "already exists"),
+        ((drawing, ["other.png"]), {"stage_name": "get-cases"}, "exists"),
+        ((drawing, ["data/cases.csv"]), {}, "can't export"),
+        ((drawing, []), {}, "at least one"),
+        ((deck, ["poster/poster.pdf"]), {"stage_name": "x"}, "already an"),
+        ((deck, ["p.pdf"]), {"presentation_kind": "talk"}, "slides' or"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            gs.add_file(ck_info, *args, **kwargs)
+
+
 def test_client():
     pid = "deck"
     file_url = f"{gs.DRIVE_API_URL}/{pid}"
@@ -80,7 +146,7 @@ def test_client():
         body={
             "id": pid,
             "name": "Poster",
-            "mimeType": gs.PRESENTATION_MIME_TYPE,
+            "mimeType": gs.FILE_KINDS["presentation"].mime_type,
             "modifiedTime": "t1",
         }
     )
@@ -132,10 +198,11 @@ def test_client():
     expected = {
         "id": pid,
         "title": "Poster",
-        "url": gs.get_slides_presentation_url(pid),
+        "kind": "presentation",
+        "url": gs.get_file_url("presentation", pid),
         "modified_time": "t1",
     }
-    assert client.get_presentation_info(pid) == expected
+    assert client.get_file_info(pid) == expected
     assert client.create_presentation("Poster") == expected
     # A tagged image is replaced where it is
     resp = client.put_figure(pid, "figures/a.png", "https://signed/a.png")
@@ -173,24 +240,24 @@ def test_client():
         body={"exportLinks": {"application/pdf": "https://export/pdf"}}
     )
     routes[("get", "https://export/pdf")] = FakeResponse(content=b"%PDF")
-    assert client.export_presentation(pid, "application/pdf") == b"%PDF"
+    assert client.export_file(pid, "application/pdf") == b"%PDF"
     # What Google refuses says what to do about it
     routes[("get", file_url)] = FakeResponse(
         403,
         {"error": {"errors": [{"reason": "insufficientPermissions"}]}},
     )
     with pytest.raises(gs.GoogleError, match="Connect Google Drive") as e:
-        client.get_presentation_info(pid)
+        client.get_file_info(pid)
     assert e.value.status_code == 401
     routes[("get", file_url)] = FakeResponse(404, {"error": {}})
     with pytest.raises(gs.GoogleError, match="it created") as e:
-        client.get_presentation_info(pid)
+        client.get_file_info(pid)
     assert e.value.status_code == 404
     routes[("get", file_url)] = FakeResponse(
         body={"id": pid, "mimeType": "application/pdf", "modifiedTime": "t"}
     )
-    with pytest.raises(gs.GoogleError, match="isn't a Google Slides"):
-        client.get_presentation_info(pid)
+    with pytest.raises(gs.GoogleError, match="isn't from Google Slides"):
+        client.get_file_info(pid)
     # Sharing lets a collaborator edit it, without emailing them, or anyone
     # with the link view it, which can be undone
     permissions_url = f"{file_url}/permissions"
@@ -275,7 +342,7 @@ def test_slide_figures(tmp_path):
     import pypdfium2 as pdfium
 
     pid = "1AbCdEfGhIjKlMnOpQrStUv"
-    url = gs.get_slides_presentation_url(pid)
+    url = gs.get_file_url("presentation", pid)
     assert gs.get_slide_id(f"{url}#slide=id.g2c3a1b9_0_12") == "g2c3a1b9_0_12"
     assert gs.get_slide_id(f"{url}?usp=sharing#slide=id.p") == "p"
     assert gs.get_slide_id(url) is None
@@ -287,29 +354,37 @@ def test_slide_figures(tmp_path):
         "pipeline": {
             "stages": {
                 "export-poster": {
-                    "kind": "google-slides-export",
-                    "presentation_url": url,
+                    "kind": "google-export",
+                    "url": url,
                     "outputs": ["poster.pdf"],
                 },
                 "plot": {"kind": "python-script", "outputs": ["fig.pdf"]},
             }
         }
     }
-    assert gs.get_slides_stage_name(ck_info, pid, "Poster") == "export-poster"
+    assert gs.get_export_stage_name(ck_info, pid, "Poster") == "export-poster"
     assert (
-        gs.get_slides_stage_name({}, pid, "My Diagrams!")
+        gs.get_export_stage_name({}, pid, "My Diagrams!")
         == "export-my-diagrams"
     )
     info = {"id": pid, "url": url}
     gs.add_slide_figure(ck_info, info, "s1", "figures/a.pdf", "export-poster")
     gs.add_slide_figure(ck_info, info, "s2", "figures/b.png", "new-stage")
     stages = ck_info["pipeline"]["stages"]
-    assert stages["export-poster"]["slides"] == {"figures/a.pdf": "s1"}
+    assert stages["export-poster"]["outputs"] == [
+        "poster.pdf",
+        {"path": "figures/a.pdf", "slide": "s1"},
+    ]
     assert stages["new-stage"] == {
-        "kind": "google-slides-export",
-        "presentation_url": url,
-        "slides": {"figures/b.png": "s2"},
+        "kind": "google-export",
+        "url": url,
+        "outputs": [{"path": "figures/b.png", "slide": "s2"}],
     }
+    # Linking it to another slide replaces its slide
+    gs.add_slide_figure(ck_info, info, "s9", "figures/b.png", "new-stage")
+    assert stages["new-stage"]["outputs"] == [
+        {"path": "figures/b.png", "slide": "s9"}
+    ]
     for path, stage_name, match in [
         ("fig.pdf", "export-poster", "Stage 'plot' already makes"),
         ("figures/c.pdf", "plot", "doesn't export this presentation"),
@@ -610,7 +685,7 @@ def test_components(tmp_path, monkeypatch):
                 body={
                     "id": pid,
                     "name": "Deck",
-                    "mimeType": gs.PRESENTATION_MIME_TYPE,
+                    "mimeType": gs.FILE_KINDS["presentation"].mime_type,
                     "modifiedTime": "t2",
                 }
             ),

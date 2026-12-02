@@ -154,7 +154,8 @@ export async function signOut(): Promise<AuthState> {
 
 /**
  * Tell every surface that the signed-in state changed, including which
- * Overleaf credentials the hub holds.
+ * Overleaf credentials the hub holds, or that this machine was connected or
+ * disconnected.
  *
  * The surface that asked hears back anyway, but the popup closes as soon as
  * the sign-in tab opens, and a panel in another tab has no idea it happened.

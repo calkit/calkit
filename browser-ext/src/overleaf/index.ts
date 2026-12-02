@@ -921,7 +921,7 @@ export function renderOpenLocally(
         el("button", {
           class: "action secondary",
           text: "Connect",
-          onClick: () => void send({ type: "local.openOptions" }),
+          onClick: () => void send({ type: "local.openConnect" }),
         }),
       );
       return;
@@ -987,7 +987,7 @@ function renderLocalChanges(
           el("button", {
             class: "action secondary",
             text: "Connect",
-            onClick: () => void send({ type: "local.openOptions" }),
+            onClick: () => void send({ type: "local.openConnect" }),
           }),
         ]),
       );
@@ -3364,8 +3364,10 @@ runContentScript({
       return;
     }
     const overleafProjectId = currentProjectId;
-    // What the last session found says nothing about this one
+    // What the last session found says nothing about this one, including
+    // whether this machine's connected
     loadGeneration++;
+    localStatus = null;
     lastSyncNeeded = false;
     lastTokenProblem = false;
     lastUnlinked = false;

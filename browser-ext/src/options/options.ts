@@ -243,25 +243,54 @@ async function renderActiveProjectSection(
 /**
  * Whether the extension can reach Calkit on this machine, which lets it
  * work with projects here, e.g., open a figure's script in an editor,
- * without going through a hub.
+ * without going through a hub. On the page for only that, i.e., opened from
+ * a panel's Connect, connecting ends with closing it rather than offering
+ * to disconnect.
  */
-async function renderLocalSection(container: HTMLElement): Promise<void> {
+async function renderLocalSection(
+  container: HTMLElement,
+  connectOnly = false,
+): Promise<void> {
   clear(container).append(loading("Looking for Calkit on this machine"));
   const status = await send({ type: "local.status" });
   clear(container);
   if (status.permitted && status.version) {
+    const action = connectOnly
+      ? el("button", {
+          class: "action",
+          text: "Done",
+          onClick: async () => {
+            const tab = await chrome.tabs.getCurrent();
+            if (tab?.id !== undefined) {
+              await chrome.tabs.remove(tab.id);
+            }
+          },
+        })
+      : el("button", {
+          class: "action secondary",
+          text: "Disconnect",
+          onClick: async () => {
+            await chrome.permissions.remove({
+              permissions: ["nativeMessaging"],
+            });
+            void renderLocalSection(container, connectOnly);
+          },
+        });
     container.append(
-      el("div", {
-        class: "small",
-        text: `Connected to Calkit ${status.version} on this machine.`,
-      }),
+      el("div", { class: "row" }, [
+        el("div", {
+          class: "small grow",
+          text: `Connected to Calkit ${status.version} on this machine.`,
+        }),
+        action,
+      ]),
     );
     return;
   }
   if (status.needsReload) {
     // Chrome gives the background the API only once it restarts, which
     // closes this page, so it's opened again afterwards
-    await chrome.storage.local.set({ reopenOptions: true });
+    await chrome.storage.local.set({ reopenOptions: location.hash || true });
     chrome.runtime.reload();
     return;
   }
@@ -280,7 +309,7 @@ async function renderLocalSection(container: HTMLElement): Promise<void> {
       permissions: ["nativeMessaging"],
     });
     if (granted) {
-      void renderLocalSection(container);
+      void renderLocalSection(container, connectOnly);
     }
   });
   container.append(
@@ -298,6 +327,15 @@ async function renderLocalSection(container: HTMLElement): Promise<void> {
 }
 
 async function render(): Promise<void> {
+  if (location.hash === "#connect") {
+    const localContainer = el("div", { class: "stack" });
+    clear(app).append(
+      el("header", {}, [el("span", { text: "Connect this machine" })]),
+      el("main", { class: "stack" }, [localContainer]),
+    );
+    await renderLocalSection(localContainer, true);
+    return;
+  }
   clear(app).append(
     el("header", {}, [el("span", { text: "Calkit options" })]),
     el("main", {}, [loading()]),

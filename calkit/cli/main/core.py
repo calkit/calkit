@@ -2770,11 +2770,22 @@ def pull(
 
 
 def _has_google_stages(ck_info: dict) -> bool:
-    return any(
-        isinstance(s, dict) and s.get("kind") == "google-export"
-        for _, info in calkit.iter_projects(ck_info=ck_info)
-        for s in ((info.get("pipeline") or {}).get("stages") or {}).values()
-    )
+    import calkit.markdown
+
+    for wdir, info in calkit.iter_projects(ck_info=ck_info):
+        stages = (info.get("pipeline") or {}).get("stages") or {}
+        if any(
+            isinstance(s, dict) and s.get("kind") == "google-export"
+            for s in stages.values()
+        ):
+            return True
+        # A Markdown file that can't be read is reported by compiling it
+        try:
+            if calkit.markdown.get_image_source_stages(info, wdir=wdir):
+                return True
+        except ValueError:
+            pass
+    return False
 
 
 # What ``calkit push`` can send, in the order it sends them

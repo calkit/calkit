@@ -630,6 +630,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     import calkit.git
     import calkit.hub
     import calkit.latex
+    import calkit.markdown
     import calkit.pipeline
     import calkit.provenance
     import calkit.questions
@@ -644,6 +645,19 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
             return calkit.ryaml.load(f) or {}
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    # With the stages exporting images Markdown files show from Google
+    try:
+        source_stages = calkit.markdown.get_image_source_stages(
+            ck_info, wdir=wdir
+        )
+    except ValueError:
+        source_stages = {}
+    if source_stages:
+        pipeline = ck_info.get("pipeline") or {}
+        ck_info = ck_info | {
+            "pipeline": pipeline
+            | {"stages": (pipeline.get("stages") or {}) | source_stages}
+        }
     dvc_yaml, dvc_lock = read_yaml("dvc.yaml"), read_yaml("dvc.lock")
     # dvc.lock keeps entries for stages since removed or renamed
     dvc_lock = {
@@ -664,6 +678,16 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
             continue
         shown[name] = []
         target = stage.get("target_path")
+        if stage.get("kind") == "markdown":
+            shown[name] = [
+                {"path": out["path"]}
+                for source_name, source in source_stages.items()
+                if source_name.startswith(
+                    name + calkit.markdown.STAGE_NAME_SEPARATOR
+                )
+                for out in source["outputs"]
+            ]
+            continue
         if stage.get("kind") != "latex" or not isinstance(target, str):
             continue
         document = posixpath.join(stage.get("wdir") or "", target)

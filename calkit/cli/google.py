@@ -169,6 +169,7 @@ def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
 
     import requests
 
+    import calkit.markdown
     from calkit.google import (
         get_edit_time_path,
         get_file_id,
@@ -191,6 +192,9 @@ def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
     exporters: dict[str, dict[str, list[str]]] = {}
     for wdir, info in calkit.iter_projects(ck_info=ck_info):
         stages = (info.get("pipeline") or {}).get("stages") or {}
+        stages = stages | calkit.markdown.get_image_source_stages(
+            info, wdir=wdir
+        )
         for name, stage in stages.items():
             if not (
                 isinstance(stage, dict)

@@ -1923,3 +1923,101 @@ def test_refval_markers(tmp_path):
             "doc.md",
             wdir=str(tmp_path),
         )
+
+
+def test_image_sources(tmp_path, monkeypatch):
+    from calkit.markdown import (
+        MarkdownParseError,
+        expand_ck_info,
+        get_image_source_stages,
+        get_stage_names,
+        parse_markdown,
+    )
+    from calkit.models.pipeline import Pipeline
+
+    monkeypatch.chdir(tmp_path)
+    url = "https://docs.google.com/drawings/d/abc123/edit"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit include url={url} -->\n"
+        "![Setup](img/setup.png)\n\n"
+        "The same drawing, as a linked SVG kept with DVC:\n\n"
+        f"<!-- calkit include url={url} storage=dvc -->\n"
+        f'[![Setup](img/setup.svg "Setup")]({url})\n\n'
+        "<!-- calkit include "
+        "url=https://docs.google.com/spreadsheets/d/s1/edit name=table -->\n"
+        '<img src="../data/table.pdf" width="50%">\n\n'
+        # Examples in code blocks aren't declarations
+        "```markdown\n"
+        "<!-- calkit include url=https://docs.google.com/drawings/d/x/edit -->\n"
+        "![Example](example.png)\n"
+        "```\n"
+    )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "docs": {"kind": "markdown", "target_path": "docs/guide.md"}
+            }
+        }
+    }
+    # Each Google file is exported by one stage, named for its first image
+    stages = expand_ck_info(ck_info).ck_info["pipeline"]["stages"]
+    assert stages == {
+        "docs/setup": {
+            "kind": "google-export",
+            "url": url,
+            "outputs": [
+                {"path": "docs/img/setup.png", "storage": "git"},
+                {"path": "docs/img/setup.svg", "storage": "dvc"},
+            ],
+        },
+        "docs/table": {
+            "kind": "google-export",
+            "url": "https://docs.google.com/spreadsheets/d/s1/edit",
+            "outputs": [{"path": "data/table.pdf", "storage": "git"}],
+        },
+    }
+    assert get_image_source_stages(ck_info) == stages
+    assert get_stage_names("docs/guide.md", "docs") == [
+        "docs/setup",
+        "docs/table",
+    ]
+    # Editing the drawing puts its stage out of date
+    stage = Pipeline.model_validate({"stages": stages}).stages["docs/setup"]
+    assert stage.dvc_deps == [".calkit/google/abc123.json"]
+    assert stage.dvc_cmd == (
+        f"calkit export google {url} -o docs/img/setup.png "
+        "-o docs/img/setup.svg"
+    )
+    # Mistakes are reported where they're written
+    for text, match in [
+        (f"<!-- calkit include url={url} -->\nSome text\n", "followed by"),
+        (f"<!-- calkit include url={url} -->\n", "followed by"),
+        (
+            f"<!-- calkit include url={url} -->\n```python\npass\n```\n",
+            "not a code block",
+        ),
+    ]:
+        with pytest.raises(MarkdownParseError, match=match):
+            parse_markdown(text, path="doc.md")
+    for image, attrs, match in [
+        ("a.png", "", "needs the URL"),
+        ("a.png", "url=https://example.com/a.png", "Only Google"),
+        ("a.docx", f"url={url}", "can't export"),
+        ("../../a.png", f"url={url}", "a file in the project"),
+        ("a.png", f"url={url} storage=s3", "storage"),
+        ("a.png", f"url={url} width=3", "doesn't take width"),
+    ]:
+        (tmp_path / "docs" / "guide.md").write_text(
+            f"<!-- calkit include {attrs} -->\n![A]({image})\n"
+        )
+        with pytest.raises(MarkdownParseError, match=match):
+            expand_ck_info(ck_info)
+    # Two files can't export to stages of the same name
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit include url={url} -->\n![A](a.png)\n\n"
+        "<!-- calkit include url=https://docs.google.com/drawings/d/b/edit"
+        " -->\n![A](other/a.png)\n"
+    )
+    with pytest.raises(MarkdownParseError, match="both named 'a'"):
+        expand_ck_info(ck_info)

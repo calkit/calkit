@@ -85,6 +85,20 @@ You can also select files there yourself, from
 **Connected accounts** in your
 [Calkit account settings](https://calkit.io/settings?tab=connected-accounts).
 
+### Showing one in a Markdown file
+
+An image in a Markdown file can come straight from a Google file,
+with no stage to write, by naming the file's URL in a comment above it:
+
+```markdown
+<!-- calkit include url=https://docs.google.com/drawings/d/.../edit -->
+
+![Setup](img/setup.png)
+```
+
+The file needs a `markdown` stage, which Calkit uses to add the export.
+See [Runnable Markdown](pipeline/markdown.md#images-from-google-workspace).
+
 ## What's added to the project
 
 The file itself stays in Google Drive.

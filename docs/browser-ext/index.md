@@ -1,6 +1,6 @@
 # Browser extension
 
-The Calkit browser extension, compatible with Chrome, Edge, and more,
+The Calkit browser extension, compatible with Chrome, Firefox, Edge, and more,
 allows you to interact with your project from other tools:
 Overleaf for syncing figures, results, and text,
 GitHub for viewing artifacts stored with DVC and viewing LaTeX diffs
@@ -12,7 +12,9 @@ optionally syncing with Zotero.
 ## Installation
 
 The extension is available in the
-[Chrome Web Store](https://chromewebstore.google.com/detail/idhdomgapfolnpffanajdckdaojencal).
+[Chrome Web Store](https://chromewebstore.google.com/detail/idhdomgapfolnpffanajdckdaojencal),
+for Chrome, Edge, and other Chromium browsers,
+and on [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/calkit/).
 
 ## Signing in
 

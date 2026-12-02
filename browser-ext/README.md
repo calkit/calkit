@@ -107,8 +107,9 @@ background script for Firefox, and each ignores the other's key.
 
 `make browser-ext` builds one ZIP for both stores, plus the source archive
 Firefox Add-ons asks for, since the build bundles and minifies the code.
-To rebuild from that archive, run `npm ci && npm run build` in
-`browser-ext`.
+To rebuild from that archive, run
+`npm ci && npm run build && node scripts/package-manifest.mjs dist/manifest.json`
+in `browser-ext`, which matches the package apart from source maps.
 
 ## Signing in
 

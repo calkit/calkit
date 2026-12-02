@@ -71,6 +71,9 @@ jobs:
           cd "$GITHUB_WORKSPACE" && git archive --format=zip \
             -o "browser-ext/calkit-browser-ext-${VERSION}-source.zip" \
             HEAD browser-ext vscode-ext/src/latex hub/frontend/src/lib
+          # With the version set from the tag, as the package was built
+          zip "browser-ext/calkit-browser-ext-${VERSION}-source.zip" \
+            browser-ext/public/manifest.json browser-ext/package.json
       - name: Attach the packages to the release
         env:
           GH_TOKEN: ${{ github.token }}

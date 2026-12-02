@@ -149,6 +149,20 @@ def test_import_zenodo(tmp_dir: str, monkeypatch: pytest.MonkeyPatch) -> None:
     assert res.exit_code != 0
     assert "no public files" in res.output
     record["files"] = files
+    # A symlink can't be rolled back, so it's refused before anything is
+    # downloaded
+    os.makedirs("data/real")
+    os.symlink("real", "data/link")
+    n_downloads = len(download_kwargs)
+    res = runner.invoke(
+        app, ["import", "zenodo", "10.5281/zenodo.123", "data/link"]
+    )
+    assert res.exit_code != 0
+    assert "symbolic link" in res.output
+    assert len(download_kwargs) == n_downloads
+    assert os.listdir("data/real") == []
+    os.remove("data/link")
+    os.rmdir("data/real")
     # Large enough downloads go in DVC, even with a trailing slash, and
     # without committing, everything is still staged
     monkeypatch.setattr(calkit, "DVC_SIZE_THRESH_BYTES", 0)
@@ -176,6 +190,55 @@ def test_import_zenodo(tmp_dir: str, monkeypatch: pytest.MonkeyPatch) -> None:
         ".calkit/imports.json",
     }
     assert calkit.provenance.read_import_locks()["data/c"]["storage"] == "dvc"
+    # Changes a parent .gitignore already had aren't swept into the
+    # import's commit, which warns about them instead
+    import git as gitpy
+
+    repo.index.commit(
+        "Import data/c",
+        author=gitpy.Actor("Tester", "t@example.com"),
+        committer=gitpy.Actor("Tester", "t@example.com"),
+    )
+    with open("data/.gitignore", "a") as f:
+        f.write("# mine\n")
+    res = runner.invoke(
+        app,
+        [
+            "import",
+            "zenodo",
+            "10.5281/zenodo.123",
+            "data/g",
+            "--name-like",
+            "a.csv",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert "data/.gitignore" in res.output
+    assert "already had changes" in res.output
+    committed = repo.git.show("--stat", "--format=", "HEAD")
+    assert "data/g.dvc" in committed
+    assert "data/.gitignore" not in committed
+    with open("data/.gitignore") as f:
+        assert "# mine" in f.read()
+    # DVC writes nothing when the root .gitignore already ignores the
+    # destination, so only an existing parent .gitignore is staged
+    with open(".gitignore", "a") as f:
+        f.write("/other/h\n")
+    res = runner.invoke(
+        app,
+        [
+            "import",
+            "zenodo",
+            "10.5281/zenodo.123",
+            "other/h",
+            "--name-like",
+            "a.csv",
+            "--no-commit",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert not os.path.exists("other/.gitignore")
+    assert "other/h.dvc" in repo.git.diff("--staged", "--name-only")
 
 
 def test_import_and_update_a_path(tmp_dir):

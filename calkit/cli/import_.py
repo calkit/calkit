@@ -15,7 +15,7 @@ from typing import Annotated
 import typer
 
 import calkit
-from calkit.cli import raise_error
+from calkit.cli import raise_error, warn
 
 import_app = typer.Typer(no_args_is_help=True)
 
@@ -614,6 +614,10 @@ def import_from_zenodo(
     problem = calkit.provenance.check_project_path(dest_dir)
     if problem:
         raise_error(problem[0].upper() + problem[1:])
+    # A symlink can't be removed on a failed download, so its target would
+    # keep the partial files
+    if os.path.islink(dest_dir):
+        raise_error(f"Destination {dest_dir} can't be a symbolic link")
     # Ensure destination directory either doesn't exist or is empty
     if os.path.isdir(dest_dir):
         if os.listdir(dest_dir):
@@ -711,13 +715,23 @@ def import_from_zenodo(
         storage = "dvc" if too_big else "git"
     repo = calkit.git.get_repo()
     if storage == "dvc":
+        # What the .gitignore files already had, so DVC's rule for this
+        # folder can be staged without committing unrelated changes
+        gitignores = calkit.git.get_dirty_gitignores(repo)
         if run_dvc_command(["add", dest_dir]) != 0:
             raise_error("Failed to DVC add")
-        # DVC ignores the folder in its parent's .gitignore
-        commit_paths = [
-            dest_dir + ".dvc",
-            os.path.join(os.path.dirname(dest_dir), ".gitignore"),
-        ]
+        for message in calkit.git.stage_gitignores(repo, gitignores):
+            warn(message)
+        commit_paths = [dest_dir + ".dvc"]
+        # DVC ignores the folder in its parent's .gitignore, unless the
+        # folder was already ignored, in which case it writes nothing
+        gitignore_path = os.path.join(os.path.dirname(dest_dir), ".gitignore")
+        if (
+            os.path.isfile(gitignore_path)
+            and os.path.normpath(gitignore_path).replace(os.sep, "/")
+            not in gitignores
+        ):
+            commit_paths.append(gitignore_path)
     else:
         commit_paths = [dest_dir]
     # Determine if we should put this in one of the calkit.yaml categories

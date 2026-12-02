@@ -234,7 +234,10 @@ export function watchRail(): void {
         },
       });
       // Inline, so it takes the tab's color: white while ours is open
-      tab.innerHTML = calkitLogo;
+      tab.append(
+        new DOMParser().parseFromString(calkitLogo, "image/svg+xml")
+          .documentElement,
+      );
       tab.addEventListener("click", () => setRail(!railOpen));
       const separated = tabs.querySelector(".separated-rail-tab");
       if (separated) {

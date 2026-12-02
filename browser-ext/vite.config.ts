@@ -10,7 +10,7 @@ export default defineConfig({
     outDir: resolve(__dirname, "dist"),
     emptyOutDir: true,
     sourcemap: true,
-    target: "chrome114",
+    target: ["chrome121", "firefox140"],
     // No <link rel="modulepreload"> hints. The viewer page is loaded in a
     // frame on a host page, where Chrome refuses to use a preload fetched
     // in the page's world for a module the extension's world imports --

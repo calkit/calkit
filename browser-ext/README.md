@@ -1,8 +1,8 @@
 # Calkit browser extension
 
-A Chrome extension (Manifest V3) for working with Calkit projects from the
-sites where the work actually happens: GitHub, Overleaf, and journal and
-preprint pages.
+A Chrome and Firefox extension (Manifest V3) for working with Calkit
+projects from the sites where the work actually happens: GitHub, Overleaf,
+and journal and preprint pages.
 
 ## What it does
 
@@ -95,6 +95,20 @@ npm run build
 
 Then, in Chrome, open `chrome://extensions`, turn on **Developer mode**, click
 **Load unpacked**, and select the `dist` directory.
+
+<!-- TODO: needs human review -->
+
+In Firefox (140 or later), open `about:debugging#/runtime/this-firefox`,
+click **Load Temporary Add-on**, and select `dist/manifest.json`. Firefox
+removes a temporary add-on when it quits. The same `dist` loads in both,
+since the manifest lists the worker as a service worker for Chrome and as a
+background script for Firefox, and each ignores the other's key.
+`npm run lint:firefox` runs the checks Firefox Add-ons runs on an upload.
+
+`make browser-ext` builds one ZIP for both stores, plus the source archive
+Firefox Add-ons asks for, since the build bundles and minifies the code.
+To rebuild from that archive, run `npm ci && npm run build` in
+`browser-ext`.
 
 ## Signing in
 

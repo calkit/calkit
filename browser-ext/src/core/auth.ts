@@ -54,9 +54,13 @@ export async function signIn(hub?: Hub): Promise<AuthState> {
 
 async function runSignIn(requested?: Hub): Promise<AuthState> {
   const hub = requested ?? (await getCurrentHub());
+  // Named for the browser, so the hub's list of sign-ins tells them apart
+  const browserName = /Firefox\//.test(navigator.userAgent)
+    ? "Firefox"
+    : "Chrome";
   const auth = await request<DeviceAuthResponse>("/login/device", {
     method: "POST",
-    body: { hostname: "Chrome extension" },
+    body: { hostname: `${browserName} extension` },
     anonymous: true,
     hub,
   });

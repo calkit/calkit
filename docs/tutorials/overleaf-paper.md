@@ -40,31 +40,6 @@ img/overleaf-paper/.
 <!-- TODO: needs human review: the whole page, rewritten for the
 laptop-first flow -->
 
-Most papers on Overleaf are put together by hand. You run a notebook in
-VS Code, it saves a figure, and when enough figures have changed, you drag
-the whole figures folder into the Overleaf project. A diagram gets drawn in
-PowerPoint, exported as a PDF, and uploaded. A number gets copied out of a
-notebook's output and typed into the text. It works until the data or the
-analysis changes, and then nobody is quite sure which figures are current,
-which numbers came from which run, or how to make any of them again.
-
-In this tutorial you'll keep your analysis on your laptop, in VS Code, and
-keep writing on Overleaf, and connect the two. By the end, one command runs
-whatever is out of date and puts the results in your paper, everything the
-paper shows leads back to the notebook or script that made it, and a figure
-on Overleaf opens the code behind it in VS Code. That loop is faster than
-running notebooks and uploading by hand, which is the point: the faster it
-is, the more often you go around it.
-
-Unlike tools that put your code inside the paper, e.g., Quarto or
-R Markdown, Calkit keeps the two separate but connected. When you're
-writing, you're on Overleaf, and when you're analyzing, you're in your
-notebooks, with only what that work needs in front of you. Calkit connects
-them, so switching is cheap: a change to the analysis shows up in the
-paper, and anything in the paper leads back to what made it.
-
-You don't need to have used Calkit before, or Git, or Docker.
-
 ## What you need
 
 - An [Overleaf](https://overleaf.com) account.

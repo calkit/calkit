@@ -457,7 +457,7 @@ function renderAddScript(
         await showDefined(container, link, citation);
         // Its run syncs after, which brings the \ckfigure into the editor
         if (runAfter.checked) {
-          void startRun(link);
+          void startRun(link, link.local_path ? "local" : "github-actions");
         }
         container.append(renderRunIt(saved, link, runAfter.checked));
       } catch (e) {
@@ -472,7 +472,11 @@ function renderAddScript(
           save,
           el("label", { class: "check" }, [
             runAfter,
-            document.createTextNode("Run and sync"),
+            document.createTextNode(
+              link.local_path
+                ? "Run locally and sync"
+                : "Run with GitHub Actions",
+            ),
           ]),
         ]),
       );
@@ -915,9 +919,8 @@ function renderRunIt(
     el("div", {
       class: "small",
       text:
-        `Added stage ${saved.stage_name}. It hasn't run yet. Run it on ` +
-        "GitHub Actions, and its results come into this paper when it " +
-        "finishes:",
+        `Added stage ${saved.stage_name}. It hasn't run yet. Run it, and ` +
+        "its results come into this paper when it finishes:",
     }),
     renderRuns(link, true),
     el("div", {

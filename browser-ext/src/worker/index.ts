@@ -543,7 +543,18 @@ async function handle(
       });
     case "project.startPipelineRun": {
       const project = `${message.owner}/${message.project}`;
-      if ((await getLocalCheckout(project)).path) {
+      const checkout = await getLocalCheckout(project);
+      if (message.location === "local" && !checkout.path) {
+        throw new Error(
+          checkout.connected
+            ? "Not on this machine; clone it from the Calkit panel first"
+            : "Connect this machine first",
+        );
+      }
+      if (
+        message.location === "local" ||
+        (!message.location && checkout.path)
+      ) {
         return toPipelineRun(
           await askLocal<LocalJob>({
             type: "job.start",

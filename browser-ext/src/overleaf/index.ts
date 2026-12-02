@@ -555,7 +555,10 @@ export function syncNow(
  * Start the pipeline on this machine, saving and syncing after if chosen,
  * or else on GitHub Actions, which syncs here when it's done.
  */
-export async function startRun(link: OverleafLinkPublic): Promise<void> {
+export async function startRun(
+  link: OverleafLinkPublic,
+  location?: "local" | "github-actions",
+): Promise<void> {
   const key = linkKey(link);
   starting = { key, busy: true };
   drawRuns();
@@ -565,6 +568,7 @@ export async function startRun(link: OverleafLinkPublic): Promise<void> {
       owner: link.project_owner_name,
       project: link.project_name,
       sync: true,
+      location,
     });
     starting = null;
     // Listed as soon as it's recorded, before GitHub lists it
@@ -587,6 +591,87 @@ export async function startRun(link: OverleafLinkPublic): Promise<void> {
     await runsRequest?.promise;
     await refreshRuns(link);
   }
+}
+
+/**
+ * Run pipeline and sync, on this machine or on GitHub Actions, as two
+ * buttons so it's clear where it runs, for an actions row. Running here
+ * asks to connect this machine first when the extension isn't connected.
+ * The runs listed, if known, say whether one can start where they ran.
+ */
+export function renderRunButtons(
+  link: OverleafLinkPublic,
+  options: { runs?: PipelineRuns; detail?: string; disabled?: boolean } = {},
+): HTMLElement {
+  const local = Boolean(link.local_path);
+  const writable = canWrite(link);
+  const off =
+    !writable ||
+    Boolean(options.disabled) ||
+    Boolean(starting?.key === linkKey(link) && starting.busy);
+  const blocked =
+    options.runs && !options.runs.can_start
+      ? options.runs.cannot_start_reason ?? "Can't start a run now"
+      : null;
+  const titled = (text: string) =>
+    !writable
+      ? "You need write access to this project to run it"
+      : options.detail
+      ? `${text}. ${options.detail}`
+      : text;
+  const message = el("div", { class: "small line-message" });
+  const runLocally = el("button", {
+    class: "action",
+    text: "Run locally and sync",
+    disabled: off || Boolean(local && blocked),
+    title:
+      (local && blocked) ||
+      titled("Run pipeline on this machine, save, and sync"),
+    onClick: async () => {
+      if (!local) {
+        const status = await send({ type: "local.status" }).catch(
+          (): LocalStatus => ({ permitted: false }),
+        );
+        if (!status.version) {
+          clear(message).append(
+            el("span", {
+              text: status.permitted
+                ? `${status.error ?? "Calkit on this machine didn't answer"}. `
+                : "Connect this machine to run here. ",
+            }),
+            el("button", {
+              class: "action secondary",
+              text: "Connect",
+              onClick: () => void send({ type: "local.openConnect" }),
+            }),
+          );
+          return;
+        }
+      }
+      clear(message);
+      void startRun(link, "local");
+    },
+  });
+  const runOnGithub = el("button", {
+    class: "action secondary",
+    text: "Run with GitHub Actions",
+    disabled: off || Boolean(!local && blocked),
+    title:
+      (!local && blocked) ||
+      titled(
+        "Run pipeline on GitHub Actions from what's pushed, and sync its " +
+          "outputs here",
+      ),
+    onClick: () => {
+      clear(message);
+      void startRun(link, "github-actions");
+    },
+  });
+  return el("div", { style: { display: "contents" } }, [
+    runLocally,
+    runOnGithub,
+    message,
+  ]);
 }
 
 /** Bring what a finished run made into this paper. */
@@ -729,20 +814,8 @@ export function drawRuns(): void {
       continue;
     }
     const mine = starting?.key === linkKey(link) ? starting : null;
-    const start = el("button", {
-      class: "action",
-      text: "Run and sync",
-      disabled: !canWrite(link) || !runs.can_start || Boolean(mine?.busy),
-      title: !canWrite(link)
-        ? "You need write access to this project to run it"
-        : runs.cannot_start_reason ??
-          (link.local_path
-            ? "Run pipeline on this machine, save, and sync"
-            : "Run pipeline on GitHub Actions and sync its outputs here"),
-      onClick: () => void startRun(link),
-    });
     box.append(
-      el("div", { class: "actions" }, [start]),
+      el("div", { class: "actions" }, [renderRunButtons(link, { runs })]),
       mine?.busy
         ? loading("Starting")
         : mine?.error
@@ -1971,13 +2044,7 @@ function renderStatus(
             ])
           : null,
         status.in_sync && staleStages.length
-          ? el("button", {
-              class: "action",
-              text: "Run and sync",
-              title: `Run pipeline, save, and sync. ${stagesText}`,
-              disabled: !canWrite(link) || running,
-              onClick: () => void startRun(link),
-            })
+          ? renderRunButtons(link, { detail: stagesText, disabled: running })
           : null,
         // Its button in this row, and anything it says below it
         openLocally,

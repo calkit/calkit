@@ -176,6 +176,8 @@ export type Request =
       project: string;
       /** Whether to save and sync with Overleaf after, when run here. */
       sync?: boolean;
+      /** Where, or else here when it's checked out here. */
+      location?: "local" | "github-actions";
     }
   | {
       type: "project.updateImport";

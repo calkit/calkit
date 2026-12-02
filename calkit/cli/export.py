@@ -201,15 +201,16 @@ def google_slides(
     """
     import posixpath
 
-    import calkit
     import calkit.google
-    from calkit.cli.google import get_hub_response
+    from calkit.cli.google import get_presentation_response
 
     exports: dict[str, bytes] = {}
 
-    def ask_hub(kind: str, path: str, action: str, **kwargs: Any) -> Any:
+    def ask_hub(kind: str, suffix: str, action: str, **kwargs: Any) -> Any:
         try:
-            return get_hub_response(kind, path, **kwargs)
+            return get_presentation_response(
+                kind, presentation_id, suffix, **kwargs
+            )
         except Exception as e:
             raise_error(f"Failed to {action}: {e}")
 
@@ -217,7 +218,7 @@ def google_slides(
         if fmt not in exports:
             exports[fmt] = ask_hub(
                 "get",
-                f"{api_path}/export",
+                "/export",
                 f"export the presentation as {fmt}",
                 params={"format": fmt},
                 as_json=False,
@@ -257,7 +258,6 @@ def google_slides(
             slide_ids[path] = slide_id
     except ValueError as e:
         raise_error(str(e))
-    api_path = f"/user/google/presentations/{presentation_id}"
     for figure, mime_type in zip(figures, figure_mime_types):
         if not os.path.isfile(figure):
             raise_error(f"Figure {figure} does not exist")
@@ -265,7 +265,7 @@ def google_slides(
             content = f.read()
         resp = ask_hub(
             "post",
-            f"{api_path}/figures",
+            "/figures",
             f"put {figure} in the presentation",
             params={"path": figure},
             files={"file": (posixpath.basename(figure), content, mime_type)},
@@ -280,7 +280,7 @@ def google_slides(
     # Values and tables shown in text boxes and tables tagged with them,
     # e.g., 'calkit:results/wake.json#mean_deficit:.2f'
     components = ask_hub(
-        "get", f"{api_path}/components", "find what the presentation shows"
+        "get", "/components", "find what the presentation shows"
     )
     values: dict[str, str] = {}
     tables: dict[str, list[list[str]]] = {}
@@ -310,7 +310,7 @@ def google_slides(
     if values or tables:
         resp = ask_hub(
             "put",
-            f"{api_path}/components",
+            "/components",
             "put values and tables in the presentation",
             json={"values": values, "tables": tables},
         )
@@ -321,12 +321,12 @@ def google_slides(
             )
     # Taken before exporting, since putting things in edited it, and so an
     # edit made while exporting is seen as one next time
-    info = ask_hub("get", api_path, "check when it was last edited")
+    info = ask_hub("get", "", "check when it was last edited")
     for path in outputs:
         typer.echo(f"Exporting {path}")
         write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
     if slide_ids:
-        layout = ask_hub("get", f"{api_path}/slides", "read the slides")
+        layout = ask_hub("get", "/slides", "read the slides")
         by_id = {s["id"]: s for s in layout["slides"]}
         for path, slide_id in slide_ids.items():
             if slide_id in by_id:
@@ -353,7 +353,7 @@ def google_slides(
         # editing the presentation can tell
         ask_hub(
             "post",
-            f"{api_path}/slide-tags",
+            "/slide-tags",
             "tag the slides",
             json={"tags": slide_ids},
         )

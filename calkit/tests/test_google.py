@@ -53,9 +53,22 @@ def test_paths_and_ids(tmp_path):
         assert gs.get_file_kind(url) == kind
         assert gs.get_file_url(kind, pid).endswith(f"/{url_part}/d/{pid}/edit")
     assert gs.get_file_id(pid) == pid
-    for bad in ["https://docs.google.com/forms/d/x/edit", "short"]:
+    # From someone signed in to more than one account
+    url = f"https://docs.google.com/document/u/1/d/{pid}/edit"
+    assert gs.get_file_id(url) == pid
+    assert gs.get_file_kind(url) == "document"
+    for bad in [
+        "https://docs.google.com/forms/d/x/edit",
+        f"https://drive.google.com/file/d/{pid}/view",
+        f"https://example.com/drawings/d/{pid}/edit",
+        "short",
+    ]:
         with pytest.raises(ValueError, match="Not a Google Slides"):
             gs.get_file_id(bad)
+    # A published copy isn't the file, though its URL looks like one's
+    for get in [gs.get_file_id, gs.get_file_kind]:
+        with pytest.raises(ValueError, match="published copy"):
+            get("https://docs.google.com/drawings/d/e/2PACX-1vT/pub?w=960")
     with pytest.raises(ValueError, match="Not a Google Slides"):
         gs.get_file_kind(pid)
     assert gs.get_edit_time_path(pid) == f".calkit/google/{pid}.json"

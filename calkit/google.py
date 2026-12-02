@@ -114,23 +114,43 @@ class GoogleError(RuntimeError):
         self.status_code = status_code
 
 
+def _match_url(url: str) -> re.Match | None:
+    """Match a Google Workspace file's URL, including one with an account
+    number, e.g., '.../document/u/1/d/<id>/edit', from someone signed in to
+    more than one, raising for a published copy's, which isn't the file.
+    """
+    parts = "|".join(re.escape(k.url_part) for k in FILE_KINDS.values())
+    match = re.match(
+        rf"(?:https?://)?docs\.google\.com/(?P<part>{parts})/(?:u/\d+/)?"
+        r"d/(?P<id>[A-Za-z0-9_-]+)",
+        url.strip(),
+    )
+    # Published to the web, i.e., '.../d/e/2PACX-.../pub'
+    if match is not None and match.group("id") == "e":
+        raise ValueError(
+            f"{url} is a published copy, not the file; use the file's own "
+            "link, e.g., from Share > Copy link"
+        )
+    return match
+
+
 def get_file_id(url: str) -> str:
     """The ID of a Google Workspace file, from its URL or the ID itself."""
-    url = url.strip()
-    parts = "|".join(re.escape(k.url_part) for k in FILE_KINDS.values())
-    match = re.search(rf"/(?:{parts})/d/([A-Za-z0-9_-]+)", url)
+    match = _match_url(url)
     if match is not None:
-        return match.group(1)
-    if re.fullmatch(r"[A-Za-z0-9_-]{20,}", url):
-        return url
+        return match.group("id")
+    if re.fullmatch(r"[A-Za-z0-9_-]{20,}", url.strip()):
+        return url.strip()
     raise ValueError(f"Not a {APPS} URL: {url}")
 
 
 def get_file_kind(url: str) -> str:
     """The kind of Google Workspace file a URL is for, e.g., 'drawing'."""
-    for name, kind in FILE_KINDS.items():
-        if re.search(rf"/{re.escape(kind.url_part)}/d/[A-Za-z0-9_-]+", url):
-            return name
+    match = _match_url(url)
+    if match is not None:
+        for name, kind in FILE_KINDS.items():
+            if kind.url_part == match.group("part"):
+                return name
     raise ValueError(f"Not a {APPS} URL: {url}")
 
 

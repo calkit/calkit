@@ -829,11 +829,8 @@ def extract_image_sources(
         try:
             kind = calkit.google.get_file_kind(url)
             file_id = calkit.google.get_file_id(url)
-        except ValueError:
-            raise fail(
-                "Only Google Slides, Drawings, Docs, and Sheets files can be "
-                f"included, not {url}"
-            )
+        except ValueError as e:
+            raise fail(str(e))
         image = block.content
         out_path = posixpath.normpath(posixpath.join(md_dir, image))
         if (

@@ -2026,7 +2026,17 @@ def test_image_sources(tmp_path, monkeypatch):
             parse_markdown(text, path="doc.md")
     for image, attrs, match in [
         ("a.png", "", "needs the URL"),
-        ("a.png", "url=https://example.com/a.png", "Only Google"),
+        ("a.png", "url=https://example.com/a.png", "Not a Google"),
+        (
+            "a.png",
+            "url=https://example.com/drawings/d/abc123/edit",
+            "Not a Google",
+        ),
+        (
+            "a.png",
+            "url=https://docs.google.com/drawings/d/e/2PACX-1vT/pub",
+            "published copy",
+        ),
         ("a.docx", f"url={url}", "can't export"),
         ("../../a.png", f"url={url}", "a file in the project"),
         ("a.png", f"url={url} storage=s3", "storage"),

@@ -252,8 +252,10 @@ const IMAGE_SOURCE_RE = new RegExp(
 // An image, which may be a link, e.g., to its source, or an HTML <img>
 const SOURCED_IMAGE_RE =
   /^\s*\[?!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+["'(].*)?\)|^\s*<img\b[^>]*\bsrc=["']([^"']+)["']/i;
+// Like calkit.google's, including a URL with an account number, e.g.,
+// ".../document/u/1/d/<id>/edit", but not a published copy's, ".../d/e/..."
 const GOOGLE_URL_RE =
-  /^https:\/\/docs\.google\.com\/(presentation|drawings|document|spreadsheets)\/d\/([A-Za-z0-9_-]+)/;
+  /^(?:https?:\/\/)?docs\.google\.com\/(presentation|drawings|document|spreadsheets)\/(?:u\/\d+\/)?d\/(?!e\/)([A-Za-z0-9_-]+)/;
 const GOOGLE_APPS: Record<string, string> = {
   presentation: "Google Slides",
   drawings: "Google Drawings",

@@ -1350,6 +1350,7 @@ def test_google_slides_presentations(
             return {
                 "id": pid,
                 "title": title,
+                "kind": "presentation",
                 "url": url,
                 "modified_time": "2026-11-09T00:00:00.000Z",
             }

@@ -370,6 +370,11 @@ def test_to_dvc_calkit_commands_exist(
             "output_dir": "site",
         },
         "proc": {"kind": "procedure", "procedure_name": "prep"},
+        "google": {
+            "kind": "google-export",
+            "url": "https://docs.google.com/drawings/d/1AbCdEfGhIjKlMnOpQrStUv",
+            "outputs": ["drawing.png"],
+        },
         "mdpdf": {
             "kind": "markdown-pdf",
             "environment": "tex",

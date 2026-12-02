@@ -83,6 +83,7 @@ import {
   extractFilePaths,
   findStageLineRange,
 } from "../../../../../lib/pipelineYaml"
+import { getCalkitStageName } from "../../../../../lib/provenance"
 import { formatTimestamp } from "../../../../../lib/strings"
 
 SyntaxHighlighter.registerLanguage("yaml", yaml)
@@ -217,7 +218,9 @@ function makeRenderer(
     }
 
     return (
-      <code>
+      // As wide as its longest line, so a highlight reaches past the fold
+      // when scrolled sideways
+      <code style={{ display: "inline-block", minWidth: "100%" }}>
         {rows.map((row, i) => {
           const highlighted =
             highlightRange != null &&
@@ -328,13 +331,18 @@ function LinkedYaml({
     [paths, filesTo, envRefs, envNames, envTo, highlightRange, linkTo],
   )
 
+  // Up or down to the stage only: scrolling it into view moved the code
+  // sideways too, cutting off the start of every line
   useEffect(() => {
-    if (highlightRange && firstHighlightRef.current) {
-      firstHighlightRef.current.scrollIntoView({
-        block: "center",
-        behavior: "smooth",
-      })
-    }
+    const line = firstHighlightRef.current
+    // The highlighter's own pre is what scrolls
+    const box = line?.closest("pre")
+    if (!highlightRange || !box || !line) return
+    const top =
+      line.getBoundingClientRect().top -
+      box.getBoundingClientRect().top +
+      box.scrollTop
+    box.scrollTo({ top: top - box.clientHeight / 2, behavior: "smooth" })
   }, [highlightRange])
 
   return (
@@ -780,6 +788,13 @@ function ProjectPipeline() {
     () => new Set(pipelineQuery.data?.ck_stages ?? []),
     [pipelineQuery.data?.ck_stages],
   )
+  // A stage calkit.yaml generates, e.g., `name/pdf`, or a matrix item,
+  // `name@item`, is found in calkit.yaml and edited as the one it's from
+  const stageBase = stage ? getCalkitStageName(stage) : undefined
+  const ckStage =
+    stage && !stageNames.has(stage) && stageBase && stageNames.has(stageBase)
+      ? stageBase
+      : stage
   // Editing writes to calkit.yaml, so it's only offered for projects that
   // define their pipeline there, and never while viewing an older revision.
   const canEditStages =
@@ -988,14 +1003,14 @@ function ProjectPipeline() {
                           onClick={openPipelineEditor}
                         />
                       )}
-                      {stage && canEditStages && stageNames.has(stage) && (
+                      {ckStage && canEditStages && stageNames.has(ckStage) && (
                         <Button
                           size="xs"
                           ml="auto"
                           leftIcon={<MdEdit />}
-                          onClick={() => openStageEditor(stage)}
+                          onClick={() => openStageEditor(ckStage)}
                         >
-                          Edit {stage}
+                          Edit {ckStage}
                         </Button>
                       )}
                     </Flex>
@@ -1004,7 +1019,7 @@ function ProjectPipeline() {
                       filesTo={filesTo}
                       envNames={envNames}
                       envTo={envTo}
-                      highlightStage={stage}
+                      highlightStage={ckStage}
                       isFullShown={show_full_yaml}
                       setIsFullShown={setIsFullYamlShown}
                     />
@@ -1061,13 +1076,13 @@ function ProjectPipeline() {
           content={pipelineDoc}
         />
       )}
-      {stage_editor_open && stage && canEditStages && (
+      {stage_editor_open && ckStage && canEditStages && (
         <StageEditorModal
           isOpen={Boolean(stage_editor_open)}
           onClose={closeStageEditor}
           ownerName={accountName}
           projectName={projectName}
-          stageName={stage}
+          stageName={ckStage}
         />
       )}
     </>

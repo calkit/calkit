@@ -191,6 +191,7 @@ function NewProjectForm({
         is_public: data.is_public,
         git_repo_url: data.git_repo_url,
         git_repo_exists: isExisting,
+        path: isExisting && data.path ? data.path : null,
         // An existing repo is imported as it stands; generating it from a
         // template would overwrite the work the user came here to clean up.
         template: fromTemplate ? data.template || null : null,
@@ -489,6 +490,20 @@ function NewProjectForm({
           <FormErrorMessage>{errors.git_repo_url.message}</FormErrorMessage>
         ) : null}
       </FormControl>
+      {isExisting && !fromUpload ? (
+        <FormControl mb={4}>
+          <FormLabel htmlFor="path">Folder</FormLabel>
+          <Input
+            id="path"
+            {...register("path")}
+            placeholder="examples/demo"
+            autoComplete="off"
+          />
+          <FormHelperText>
+            Folder with the project's calkit.yaml, if not the repo root
+          </FormHelperText>
+        </FormControl>
+      ) : null}
       {isOrgRepo ? (
         <Box
           mb={4}

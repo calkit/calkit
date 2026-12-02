@@ -176,6 +176,8 @@ export type Request =
       project: string;
       /** Whether to save and sync with Overleaf after, when run here. */
       sync?: boolean;
+      /** Where, or else here when it's checked out here. */
+      location?: "local" | "github-actions";
     }
   | {
       type: "project.updateImport";
@@ -225,6 +227,7 @@ export type Request =
   | { type: "overleaf.sync"; owner: string; project: string; path: string }
   | { type: "overleaf.setToken"; token: string }
   | { type: "overleaf.connectSession" }
+  | { type: "overleaf.giveLocalSession" }
   | { type: "overleaf.openTokenSettings" }
   | { type: "overleaf.tokenTab" }
   | { type: "overleaf.returnFromTokenTab" }
@@ -363,7 +366,7 @@ export type Request =
       cell_id: string;
       variable_name: string;
     }
-  | { type: "local.openOptions" }
+  | { type: "local.openConnect" }
   /** Install the editor projects open in, i.e., VS Code. */
   | { type: "local.installEditor"; project: string }
   | {
@@ -420,6 +423,7 @@ export interface ResponseMap {
   "overleaf.sync": OverleafSyncResponse;
   "overleaf.setToken": { message: string };
   "overleaf.connectSession": { message: string };
+  "overleaf.giveLocalSession": { saved: boolean };
   "overleaf.openTokenSettings": null;
   "overleaf.tokenTab": { requested: boolean };
   "overleaf.returnFromTokenTab": { returned: boolean };
@@ -451,7 +455,7 @@ export interface ResponseMap {
     warning: string | null;
   };
   "local.createProject": { path: string; project: string };
-  "local.openOptions": null;
+  "local.openConnect": null;
   "local.installEditor": null;
   /**
    * The checkout used for a project here, and the others, or none when the

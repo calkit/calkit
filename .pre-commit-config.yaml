@@ -18,14 +18,14 @@ repos:
       - id: check-merge-conflict
         exclude: ^docs/overleaf\.md$
       - id: check-toml
-      # The example projects' results files are stage outputs: a stage
-      # writes them, and a formatted copy is a changed output that makes
-      # the stage stale, so they are left exactly as written. Likewise
+      # The example projects' results files and figures are stage outputs:
+      # a stage writes them, and a formatted copy is a changed output that
+      # makes the stage stale, so they are left exactly as written. Likewise
       # .calkit/env-locks, which calkit writes and compares byte for byte.
       - id: end-of-file-fixer
-        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/results/|(^|/)\.calkit/env-locks/
+        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures)/|(^|/)\.calkit/env-locks/
       - id: trailing-whitespace
-        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/results/|(^|/)\.calkit/env-locks/
+        exclude: ^hub/frontend/src/client/|(^|/)renv/activate\.R$|^examples/.*/(results|figures)/|(^|/)\.calkit/env-locks/
       - id: check-yaml
         args: ["--unsafe"]
       - id: check-json
@@ -55,11 +55,11 @@ repos:
   - repo: local
     hooks:
       - id: generate-schema
-        name: generate calkit.yaml schema
+        name: generate calkit.yaml and kit schemas
         language: system
-        entry: bash -c 'uv run calkit describe schema -o docs/schemas/calkit.json && cp docs/schemas/calkit.json vscode-ext/schemas/calkit.json'
+        entry: bash -c 'uv run calkit describe schema -o docs/schemas/calkit.json && cp docs/schemas/calkit.json vscode-ext/schemas/calkit.json && uv run calkit describe schema --kit -o docs/schemas/calkit-kit.json'
         pass_filenames: false
-        files: ^calkit/models/.*\.py$
+        files: ^calkit/(models/.*|kits)\.py$
       - id: generate-docs-references
         name: generate docs references
         language: system

@@ -799,7 +799,7 @@ def check_environment(
         env_path = env.get("path")
         if env_path is None:
             raise_error("renv environments require a path to DESCRIPTION")
-        check_renv(env_path=env_path, verbose=verbose)
+        check_renv(env_path=env_path, verbose=verbose, r_version=env.get("r"))
     elif env["kind"] == "matlab":
         check_matlab_env(
             env_name=env_name,
@@ -1151,7 +1151,9 @@ def check_environments(
         )
 
 
-def _renv_snapshot_from_description(env_dir: str, verbose: bool) -> None:
+def _renv_snapshot_from_description(
+    env_dir: str, verbose: bool, rscript: str
+) -> None:
     """Install packages from DESCRIPTION and (re)write renv.lock.
 
     Used to create the initial lock, to add newly declared packages, and as a
@@ -1159,7 +1161,7 @@ def _renv_snapshot_from_description(env_dir: str, verbose: bool) -> None:
     build against the installed R version).
     """
     hydrate_cmd = [
-        "Rscript",
+        rscript,
         "--vanilla",
         "-e",
         "renv::load(); renv::hydrate()",
@@ -1173,7 +1175,7 @@ def _renv_snapshot_from_description(env_dir: str, verbose: bool) -> None:
         if verbose:
             typer.echo("Warning: hydrate had issues, continuing to snapshot")
     snapshot_cmd = [
-        "Rscript",
+        rscript,
         "--vanilla",
         "-e",
         "renv::load(); renv::snapshot(type='explicit', prompt=FALSE)",
@@ -1197,8 +1199,16 @@ def check_renv(
     verbose: Annotated[
         bool, typer.Option("--verbose", help="Print verbose output.")
     ] = False,
+    r_version: Annotated[
+        str | None,
+        typer.Option(
+            "--r-version", help="R version; defaults to the lock file's."
+        ),
+    ] = None,
 ) -> None:
     """Check an renv R environment, initializing if needed."""
+    from calkit.environments import renv
+
     # Get the directory containing the DESCRIPTION file
     if env_path.endswith("DESCRIPTION"):
         env_dir = os.path.dirname(env_path)
@@ -1209,12 +1219,18 @@ def check_renv(
         env_dir = "."
     if verbose:
         typer.echo(f"Checking renv environment in: {env_dir}")
-    # First, ensure renv is installed in system R
+    # Use the R the environment needs, installing it if possible
+    rscript = renv.find_rscript(env_dir, r_version, install=True)
+    if rscript is None:
+        raise_error(renv.describe_missing_r(env_dir, r_version))
+    used_version = renv.get_r_version(rscript)
+    locked_version = renv.get_locked_r_version(env_dir)
+    # First, ensure renv is installed in that R
     # Use --vanilla to avoid loading .Rprofile which would activate renv
     if verbose:
         typer.echo("Ensuring renv is installed")
     install_cmd = [
-        "Rscript",
+        rscript,
         "--vanilla",
         "-e",
         (
@@ -1242,7 +1258,7 @@ def check_renv(
         if verbose:
             typer.echo("Initializing renv environment")
         # Initialize renv with bare=TRUE to set up directory structure
-        init_cmd = ["Rscript", "--vanilla", "-e", "renv::init(bare=TRUE)"]
+        init_cmd = [rscript, "--vanilla", "-e", "renv::init(bare=TRUE)"]
         if verbose:
             typer.echo(f"Running: {' '.join(init_cmd)}")
         try:
@@ -1252,15 +1268,23 @@ def check_renv(
         # Install packages from DESCRIPTION and write the lock file
         if verbose:
             typer.echo("Setting up environment from DESCRIPTION")
-        _renv_snapshot_from_description(env_dir, verbose=verbose)
+        _renv_snapshot_from_description(
+            env_dir, verbose=verbose, rscript=rscript
+        )
     else:
         # A lock file exists, so treat it as the source of truth: restore the
         # library to the exact recorded versions rather than re-resolving from
         # DESCRIPTION (which would bump packages and overwrite the lock).
         if verbose:
             typer.echo("Restoring library from lockfile")
+        # Restoring rewrites this for whichever version of renv is installed
+        activate_path = os.path.join(env_dir, "renv", "activate.R")
+        activate_content = None
+        if os.path.isfile(activate_path):
+            with open(activate_path, "rb") as fb:
+                activate_content = fb.read()
         restore_cmd = [
-            "Rscript",
+            rscript,
             "--vanilla",
             "-e",
             "renv::load(); renv::restore(prompt=FALSE)",
@@ -1272,6 +1296,15 @@ def check_renv(
             restored = True
         except subprocess.CalledProcessError:
             restored = False
+        # What's locked was for another version of R than the one declared
+        new_r = (
+            r_version is not None
+            and locked_version is not None
+            and not renv.satisfies(locked_version, r_version)
+        )
+        if restored and not new_r and activate_content is not None:
+            with open(activate_path, "wb") as fb:
+                fb.write(activate_content)
         if not restored:
             # The locked versions couldn't be installed (e.g. they don't build
             # against the installed R version). Fall back to re-resolving from
@@ -1282,7 +1315,9 @@ def check_renv(
                 "installed R version. Re-resolving from DESCRIPTION and "
                 "updating renv.lock."
             )
-            _renv_snapshot_from_description(env_dir, verbose=verbose)
+            _renv_snapshot_from_description(
+                env_dir, verbose=verbose, rscript=rscript
+            )
         else:
             # Only update the lock if DESCRIPTION declares dependencies the
             # lock doesn't cover (e.g. the user added a package). After the
@@ -1291,30 +1326,37 @@ def check_renv(
             # because packages were missing on a fresh checkout.
             if verbose:
                 typer.echo("Checking if DESCRIPTION matches lockfile")
+            in_sync = not new_r and not renv.get_missing_packages(env_dir)
             status_cmd = [
-                "Rscript",
+                rscript,
                 "--vanilla",
                 "-e",
                 "renv::load(); cat(renv::status()$synchronized)",
             ]
-            try:
-                result = subprocess.run(
-                    status_cmd,
-                    cwd=env_dir,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                in_sync = "TRUE" in result.stdout
-            except subprocess.CalledProcessError:
-                # If status fails, keep the lock rather than risk clobbering it
-                in_sync = True
-                if verbose:
-                    typer.echo("Warning: status check failed, keeping lock")
+            # renv also calls a project out of sync if R's version differs, e.g.,
+            # in its patch, which is no reason to lock it again
+            if in_sync and used_version == locked_version:
+                try:
+                    result = subprocess.run(
+                        status_cmd,
+                        cwd=env_dir,
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                    in_sync = "TRUE" in result.stdout
+                except subprocess.CalledProcessError:
+                    # Keep the lock rather than risk clobbering it
+                    if verbose:
+                        typer.echo(
+                            "Warning: status check failed, keeping lock"
+                        )
             if not in_sync:
                 if verbose:
                     typer.echo("DESCRIPTION changed; updating lockfile")
-                _renv_snapshot_from_description(env_dir, verbose=verbose)
+                _renv_snapshot_from_description(
+                    env_dir, verbose=verbose, rscript=rscript
+                )
             elif verbose:
                 typer.echo("Lockfile is already in sync with DESCRIPTION")
 
@@ -2714,3 +2756,173 @@ def check_references(
         calkit.echo(format_check(check, verbose=verbose))
     if not check.ok:
         raise typer.Exit(1)
+
+
+@check_app.command(name="kit")
+def check_kit(
+    path: Annotated[str, typer.Argument(help="Path of a file with a calkit.")],
+    dest_dir: Annotated[
+        str | None,
+        typer.Argument(
+            help=(
+                "Directory to unpack it into, or where it was unpacked "
+                "before; defaults to a temporary one, removed if the file "
+                "is reproduced."
+            )
+        ),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes", "-y", help="Run without asking first what it runs."
+        ),
+    ] = False,
+) -> None:
+    """Unpack the kit embedded in a file, rerun its pipeline, and check
+    the file comes out the same.
+
+    Inputs left out of the kit are pulled from the original project's
+    storage first, which needs access to it. The pipeline is code, so look
+    at what it runs before running a kit from someone you don't trust.
+    """
+    import hashlib
+    import subprocess
+    import sys
+    import tempfile
+
+    import calkit
+    import calkit.kits
+    import calkit.pipeline
+    from calkit.core import is_tty
+
+    def fail(message: str) -> None:
+        # Keep what ran, to look at why
+        if is_temp:
+            typer.echo(f"Left in {dest_dir}")
+        raise_error(message)
+
+    def get_printable(text: object) -> str:
+        # What a kit says comes from whoever made it, so escapes, e.g., to
+        # overwrite a line, are shown rather than sent to the terminal
+        return "".join(
+            c if c.isprintable() else repr(c)[1:-1] for c in str(text)
+        )
+
+    try:
+        kit = calkit.kits.get_embedded_kit(path)
+    except ValueError as e:
+        raise_error(str(e))
+    is_temp = dest_dir is None
+    if dest_dir is None:
+        dest_dir = tempfile.mkdtemp(
+            prefix=calkit.kits.get_project_dir_name(path, kit) + "-"
+        )
+    # Only reuse a folder this kit was unpacked into, since a pipeline
+    # run in any other could be someone's own project
+    if calkit.kits.unpacked_in(kit, dest_dir):
+        typer.echo(f"Using kit unpacked in {dest_dir}")
+    else:
+        try:
+            kit = calkit.kits.unpack(path, dest_dir)
+        except ValueError as e:
+            raise_error(str(e))
+        typer.echo(f"Unpacked into {dest_dir}")
+    if not kit.artifact_unchanged:
+        warn(
+            f"{kit.manifest.artifact.path} was modified since kit was created"
+        )
+    # The pipeline is someone else's code, so say what it runs before pulling
+    # or running anything. Compile calkit.yaml into dvc.yaml as 'calkit run'
+    # does, and list what DVC will then run: every stage in every dvc.yaml,
+    # since compiling keeps stages it didn't make.
+    ck_info = (
+        calkit.load_calkit_info(wdir=dest_dir)
+        if os.path.isfile(os.path.join(dest_dir, "calkit.yaml"))
+        else {}
+    )
+    if (ck_info.get("pipeline") or {}).get("stages"):
+        try:
+            calkit.pipeline.to_dvc(
+                ck_info=ck_info,
+                wdir=dest_dir,
+                write=True,
+                manage_gitignore=False,
+            )
+        except Exception as e:
+            raise_error(f"Can't read kit's pipeline: {e}")
+    dvc_stages = {}
+    for root, dirs, files in os.walk(dest_dir):
+        dirs[:] = sorted(d for d in dirs if d not in (".git", ".dvc"))
+        if "dvc.yaml" not in files:
+            continue
+        with open(os.path.join(root, "dvc.yaml")) as f:
+            stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+        rel_dir = os.path.relpath(root, dest_dir).replace(os.sep, "/")
+        for name, stage in stages.items():
+            key = name if rel_dir == "." else f"{rel_dir}/dvc.yaml:{name}"
+            dvc_stages[key] = stage if isinstance(stage, dict) else {}
+    if not dvc_stages:
+        raise_error("Kit has no pipeline to run")
+    envs = ck_info.get("environments") or {}
+    if envs:
+        typer.echo(
+            "Environments: " + ", ".join(get_printable(e) for e in envs)
+        )
+    typer.echo("Stages to run:")
+    for name, stage in dvc_stages.items():
+        cmd = stage.get("cmd") or (stage.get("do") or {}).get("cmd")
+        typer.echo(f"  {get_printable(name)}: {get_printable(cmd)}")
+    missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+    if missing:
+        typer.echo(
+            f"Inputs to pull ({calkit.kits.get_n_files_text(len(missing))}): "
+            + ", ".join(get_printable(p) for p in missing)
+        )
+    if not yes and (
+        not is_tty() or not typer.confirm("Run them?", default=False)
+    ):
+        # Nothing ran, so there's nothing to look at
+        if is_temp:
+            calkit.git.rmtree(dest_dir)
+        if not is_tty():
+            raise_error("Rerun with --yes to run these")
+        raise typer.Exit(1)
+    # Rerunning needs every input that no stage makes
+    if missing:
+        typer.echo(
+            f"Pulling {calkit.kits.get_n_files_text(len(missing))} left out"
+        )
+        subprocess.run(
+            [sys.executable, "-m", "calkit", "pull", "--no-git"],
+            cwd=dest_dir,
+            check=False,
+        )
+        missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+        if missing:
+            fail(
+                "Missing inputs: "
+                + ", ".join(get_printable(p) for p in missing)
+                + "; pull them, or create kit with a larger --max-size"
+            )
+    typer.echo("Rerunning pipeline")
+    res = subprocess.run(
+        [sys.executable, "-m", "calkit", "run", "--force"], cwd=dest_dir
+    )
+    if res.returncode != 0:
+        fail("Pipeline failed")
+    artifact_path = os.path.join(dest_dir, kit.manifest.artifact.path)
+    with open(artifact_path, "rb") as artifact_file:
+        sha256 = hashlib.sha256(artifact_file.read()).hexdigest()
+    if sha256 != kit.manifest.artifact.sha256:
+        fail(
+            f"Reran, but {kit.manifest.artifact.path} differs from the "
+            "shared file"
+        )
+    if not kit.artifact_unchanged:
+        fail(
+            f"Reproduced {kit.manifest.artifact.path} as kit was created, "
+            f"but {path} was modified since"
+        )
+    typer.echo(f"Reproduced {kit.manifest.artifact.path}: identical")
+    if is_temp:
+        calkit.git.rmtree(dest_dir)

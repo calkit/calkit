@@ -1853,7 +1853,10 @@ def get_user_onboarding_flags(
     # needs to know which that is rather than guessing from a count.
     first_project = session.exec(
         select(Project)
-        .where(Project.owner_account_id == current_user.account.id)
+        .where(
+            Project.owner_account_id == current_user.account.id,
+            app.projects.top_level_clause(),
+        )
         .order_by(col(Project.created))
         .limit(1)
     ).first()
@@ -1880,7 +1883,7 @@ def put_user_onboarding_flag(
         app.projects.get_project(
             session=session,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=current_user,
             min_access_level="read",
         )

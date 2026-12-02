@@ -182,7 +182,7 @@ def test_retrieve_users(
             Project(
                 name=f"proj-{uuid.uuid4().hex[:8]}",
                 title="Project",
-                git_repo_url="https://github.com/someone/proj",
+                git_repo_url=f"https://github.com/someone/proj-{uuid.uuid4().hex[:8]}",
                 owner_account_id=owner.account.id,
                 is_public=is_public,
             )
@@ -1383,7 +1383,7 @@ def test_onboarding_flags_round_trip(
     project = Project(
         name=f"onboarding-{uuid.uuid4().hex[:8]}",
         title="Onboarding flags project",
-        git_repo_url="https://github.com/someone/onboarding",
+        git_repo_url=f"https://github.com/someone/onboarding-{uuid.uuid4().hex[:8]}",
         owner_account_id=owner.account.id,
         owner_account=owner.account,
         is_public=True,
@@ -1460,7 +1460,7 @@ def test_onboarding_flags_round_trip(
     private = Project(
         name=f"private-{uuid.uuid4().hex[:8]}",
         title="Private project",
-        git_repo_url="https://github.com/someone/private",
+        git_repo_url=f"https://github.com/someone/private-{uuid.uuid4().hex[:8]}",
         owner_account_id=owner.account.id,
         owner_account=owner.account,
         is_public=False,
@@ -2318,7 +2318,7 @@ def test_disconnect_huggingface_with_storage(
         project = Project(
             name=f"hf-{uuid.uuid4().hex[:8]}",
             title="HF project",
-            git_repo_url="https://github.com/someone/hf",
+            git_repo_url=f"https://github.com/someone/hf-{uuid.uuid4().hex[:8]}",
             owner_account_id=user.account.id,
             owner_account=user.account,
         )

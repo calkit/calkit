@@ -1292,6 +1292,11 @@ def test_get_path_provenance():
                         }
                     ],
                 },
+                "notes": {
+                    "kind": "markdown",
+                    "target_path": "docs/notes.md",
+                    "pdf": {"environment": "tex"},
+                },
             }
         },
     }
@@ -1321,6 +1326,12 @@ def test_get_path_provenance():
                 "cmd": "calkit map-paths",
                 "deps": ["figures/plot.png"],
                 "outs": ["paper/figures/plot.png"],
+            },
+            # What the Markdown stage generates for its PDF
+            "notes/pdf": {
+                "cmd": "calkit latex from-markdown docs/notes.md",
+                "deps": ["docs/notes.md"],
+                "outs": ["docs/notes.pdf"],
             },
             "fit": {
                 "cmd": "calkit nb execute nbs/fit.ipynb",
@@ -1409,6 +1420,17 @@ def test_get_path_provenance():
     assert imported["origin_url"] == "https://x.org/d"
     assert imported["origin_path"] == "data/downloaded"
     assert imported["input_to_stages"] == ["analyze"]
+    # What the stages reading it make, e.g., a figure from this data
+    assert imported["used_in"] == [
+        {"path": "results/metrics.json", "stage": "analyze"},
+        {"path": "figures/plot.png", "stage": "analyze"},
+    ]
+    assert get("results/plot.json")["used_in"] == []
+    # A generated stage's output is described by the stage it's from
+    notes = get("docs/notes.pdf")
+    assert notes["stage"] == "notes/pdf"
+    assert notes["stage_kind"] == "markdown"
+    assert notes["source"] == "docs/notes.md"
     # Something nothing makes or records is a gap itself
     assert [g["path"] for g in get("data/raw.csv")["gaps"]] == ["data/raw.csv"]
     assert not get("missing.png")["exists"]

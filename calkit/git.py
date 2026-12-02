@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import stat
+import sys
 import warnings
 from os import PathLike
 from pathlib import Path
+from typing import Any, Callable
 
 import git
 from git.exc import InvalidGitRepositoryError
@@ -18,6 +22,21 @@ __all__ = ["InvalidGitRepositoryError", "get_repo"]
 CALKIT_ATTRIBUTES_COMMENT = (
     "# Added by Calkit: pipeline outputs must be committed unfiltered"
 )
+
+
+def rmtree(path: str) -> None:
+    """Remove a directory, including Git's and DVC's read-only files, which
+    Windows won't delete otherwise.
+    """
+
+    def make_writable(func: Callable, p: str, _: Any) -> None:
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=make_writable)
+    else:
+        shutil.rmtree(path, onerror=make_writable)
 
 
 def get_repo(path: str | None = None) -> git.Repo:
@@ -240,12 +259,13 @@ def get_staged_files(
     """
     if repo is None:
         repo = get_repo(path)
-    cmd = ["--staged", "--name-only"]
+    # Null-separated, since Git quotes other alphabets otherwise
+    cmd = ["--staged", "--name-only", "-z"]
     if path is not None:
         # A staged deletion's path is gone, so Git would read it as a ref
         cmd += ["--", path]
     diff = repo.git.diff(cmd)
-    paths = diff.split("\n")
+    paths = diff.split("\0")
     return [p for p in paths if p]
 
 
@@ -262,6 +282,25 @@ def get_changed_files(
     ]
 
 
+def get_paths_in_dir(
+    repo: git.Repo, paths: list[str], dir_path: str
+) -> list[str]:
+    """Those of ``paths``, which Git lists from the top of the repo, in a
+    folder of it, e.g., a project's, relative to the working directory.
+    """
+    top_dir = os.path.realpath(str(repo.working_tree_dir))
+    dir_path = os.path.realpath(dir_path)
+    cwd = os.path.realpath(".")
+    prefix = os.path.normcase(os.path.join(dir_path, ""))
+    in_dir = []
+    for path in paths:
+        # Git lists them with forward slashes on every OS
+        full_path = os.path.normpath(os.path.join(top_dir, path))
+        if os.path.normcase(full_path).startswith(prefix):
+            in_dir.append(os.path.relpath(full_path, cwd).replace(os.sep, "/"))
+    return in_dir
+
+
 def get_untracked_files(
     path: str | None = None, repo: git.Repo | None = None
 ) -> list[str]:
@@ -276,21 +315,21 @@ def get_staged_files_with_status(
 ) -> list[dict]:
     if repo is None:
         repo = get_repo(path)
-    cmd = ["--staged", "--name-status"]
+    cmd = ["--staged", "--name-status", "-z"]
     if path is not None:
         # A staged deletion's path is gone, so Git would read it as a ref
         cmd += ["--", path]
-    diff = repo.git.diff(cmd)
-    paths = diff.split("\n")
+    fields = iter(repo.git.diff(cmd).split("\0"))
     res = []
-    for pathi in paths:
-        # Make sure line is not empty, e.g., a trailing newline
-        if pathi:
-            # A rename or copy is reported as 'R100\told\tnew', so the path
-            # the commit is about is the last field, not the second
-            fields = pathi.split("\t")
-            status = fields[0]
-            res.append({"status": status, "path": fields[-1]})
+    for status in fields:
+        # Make sure it's not empty, e.g., after the last null
+        if status:
+            path = next(fields)
+            # A rename or copy is reported as the old path and then the new
+            # one, and the commit is about the new one
+            if status[0] in "RC":
+                path = next(fields)
+            res.append({"status": status, "path": path})
     return res
 
 
@@ -960,3 +999,49 @@ def resolve_ref(repo: git.Repo, ref: str) -> str | None:
         warnings.warn(f"Failed to fetch history: {e}")
         return None
     return parse()
+
+
+# A remote written scp-style, e.g., git@github.com:owner/repo.git
+_SCP_REMOTE_RE = re.compile(
+    r"^(?:[\w.-]+@)?(?P<host>[\w.-]+):(?!//)(?P<path>.+)$"
+)
+
+
+def get_web_file_url(
+    remote_url: str, commit_sha: str, path: str
+) -> str | None:
+    """A link to a file at a commit on the host a Git remote is on, for
+    GitHub and GitLab, which lay their links out differently, or None for
+    any other, e.g., a folder on this machine.
+
+    The host is the remote's own, so a self-hosted GitLab works too, and
+    credentials in the URL are dropped. ``path`` is relative to the repo.
+    """
+    from urllib.parse import quote, urlsplit
+
+    remote_url = remote_url.strip()
+    m = _SCP_REMOTE_RE.match(remote_url)
+    # Over HTTPS, unless the remote is plain HTTP, e.g., a host on a
+    # private network
+    scheme = "https"
+    if m is not None and "/" not in m.group("host"):
+        host, repo_path = m.group("host"), m.group("path")
+    else:
+        parts = urlsplit(remote_url)
+        if parts.scheme not in ("https", "http", "ssh", "git"):
+            return None
+        host, repo_path = parts.hostname or "", parts.path
+        if parts.scheme == "http":
+            scheme = "http"
+        # A web server's port, but not SSH's
+        if parts.scheme in ("https", "http") and host and parts.port:
+            host += f":{parts.port}"
+    repo_path = repo_path.strip("/").removesuffix(".git")
+    if not host or not repo_path or not commit_sha:
+        return None
+    file_path = quote(Path(path).as_posix().lstrip("/"))
+    if "github" in host.lower():
+        return f"{scheme}://{host}/{repo_path}/blob/{commit_sha}/{file_path}"
+    if "gitlab" in host.lower():
+        return f"{scheme}://{host}/{repo_path}/-/blob/{commit_sha}/{file_path}"
+    return None

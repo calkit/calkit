@@ -7,6 +7,7 @@ import csv
 import json
 import logging
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -27,6 +28,7 @@ import typer
 from typing_extensions import Annotated, Optional
 
 import calkit
+import calkit.file_parts
 import calkit.merge
 import calkit.progress
 from calkit import (
@@ -57,7 +59,6 @@ from calkit.cli.config import config_app
 from calkit.cli.delete import delete_app
 from calkit.cli.describe import describe_app
 from calkit.cli.dev import dev_app
-from calkit.cli.doc import doc_app
 from calkit.cli.export import export_app
 from calkit.cli.fix import (
     OursOpt,
@@ -70,6 +71,7 @@ from calkit.cli.hub import hub_app
 from calkit.cli.import_ import import_app
 from calkit.cli.latex import latex_app
 from calkit.cli.list import list_app
+from calkit.cli.myst import myst_app
 from calkit.cli.new import new_app
 from calkit.cli.notebooks import notebooks_app
 from calkit.cli.office import office_app
@@ -115,17 +117,11 @@ app.add_typer(
 app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
-app.add_typer(
-    doc_app,
-    name="doc|document",
-    help="Work with documents.",
-)
-# Kept hidden for existing dvc.yaml stages, scripts, and editor configs;
-# visible under 'calkit doc'
-app.add_typer(
-    latex_app, name="latex|tex", help="Work with LaTeX.", hidden=True
-)
+app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
+# What Quarto and MyST stages run, rather than something for people to use;
+# see docs/dev/cli.md
 app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
+app.add_typer(myst_app, name="myst", help="Work with MyST.", hidden=True)
 app.add_typer(overleaf_app, name="overleaf|ol", help="Interact with Overleaf.")
 app.add_typer(hub_app, name="hub|cloud", help="Interact with a Calkit hub.")
 app.add_typer(
@@ -135,6 +131,11 @@ app.add_typer(
 )
 app.add_typer(dev_app, name="dev", help="Developer tools.", hidden=True)
 app.add_typer(sync_app, name="sync", help="Sync with external systems.")
+
+
+# Where a running pipeline tells its stages about the run: its log, and the
+# commit it started from and whether that was all there was
+RUN_INFO_ENV_VAR = "CALKIT_RUN_INFO"
 
 
 def _to_shell_cmd(cmd: list[str]) -> str:
@@ -182,6 +183,29 @@ APP_OPTIONS_WITH_VALUES = {
     "directory": ("-C", "--directory"),
     "use_version": ("--use-version",),
 }
+
+
+def find_command_index(args: list[str]) -> int:
+    """Index of the command in ``args``, i.e., what's after the top level's
+    options, or the length of ``args`` if there's no command.
+    """
+    takes_value = {
+        flag for flags in APP_OPTIONS_WITH_VALUES.values() for flag in flags
+    }
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in takes_value else 1
+    return min(i, len(args))
+
+
+def get_passthrough_args(depth: int = 1) -> list[str]:
+    """Arguments after a command that passes them to another program, which
+    Typer would otherwise take ``--`` and ``--help`` out of.
+
+    ``depth`` is how many words the command is, e.g., 2 for 'dev python'.
+    """
+    args = sys.argv[1:]
+    return args[find_command_index(args) + depth :]
 
 
 @app.callback()
@@ -1287,7 +1311,10 @@ def get_status(
                 # Show modified inputs making the stage stale
                 if stale_stage.modified_inputs:
                     typer.echo("          modified inputs:")
-                    for input_path in stale_stage.modified_inputs:
+                    # Parts of a file are shown as the file, naming them
+                    for input_path in calkit.file_parts.describe(
+                        stale_stage.modified_inputs
+                    ):
                         ignored = stale_stage.ignored_files_in_inputs.get(
                             input_path
                         )
@@ -1313,8 +1340,8 @@ def get_status(
         # hashes its input differently there and looks stale, e.g., in CI
         if pipeline_status and pipeline_status.ignored_files_in_inputs:
             warn(
-                "Stage inputs contain Git-ignored files, which can make "
-                "stages stale on other machines, e.g., in CI:"
+                "Git-ignored files in stage inputs, so these stages will be "
+                "stale on other machines, e.g., in CI:"
             )
             for (
                 stage_name,
@@ -1453,6 +1480,67 @@ def add(
             reason = reason.removeprefix("stderr: ").strip("'")
             warn(f"Failed to add {', '.join(paths_to_add)} to Git: {reason}")
 
+    def dvc_add(path: str) -> None:
+        # A project below this one's data goes in its own DVC repo, since
+        # this one's isn't pushed or pulled there. A link is added as itself,
+        # so only the folder it's in is resolved.
+        folder, fname = os.path.split(os.path.abspath(path))
+        folder = os.path.realpath(folder)
+        full_path = os.path.join(folder, fname)
+        is_dir = os.path.isdir(full_path) and not os.path.islink(full_path)
+        search_dir = full_path if is_dir else folder
+        top_dir = os.path.realpath(str(repo.working_tree_dir))
+        own_dir = os.path.realpath(dvc_repo.root_dir)
+        owner_dir = own_dir
+        if Path(search_dir).is_relative_to(top_dir):
+            needs_repo_dir = calkit.dvc.find_project_needing_repo(search_dir)
+            if needs_repo_dir is not None:
+                warn(
+                    f"Not adding {path}, since it's in another project; run "
+                    f"'calkit -C {os.path.relpath(needs_repo_dir)} save -a'"
+                )
+                return
+            # Git runs from the top of the repo
+            calkit.git.ensure_dvc_pointer_is_not_ignored(
+                repo, os.path.relpath(full_path, top_dir)
+            )
+            try:
+                owner_dir = os.path.realpath(
+                    dvc.repo.Repo.find_root(search_dir)
+                )
+            except NotDvcRepoError:
+                # DVC says what's wrong
+                pass
+        # A whole project can't be added to its own DVC repo
+        if owner_dir in (own_dir, full_path):
+            calkit.dvc.run_dvc_command(["add", path])
+            return
+        result = calkit.dvc.run_dvc_command(
+            ["add", os.path.relpath(full_path, owner_dir)], cwd=owner_dir
+        )
+        if result != 0:
+            return
+        # DVC only stages these if that project has it set to
+        repo.git.add(
+            *[
+                p
+                for p in [
+                    full_path + ".dvc",
+                    os.path.join(folder, ".gitignore"),
+                ]
+                if os.path.isfile(p)
+            ]
+        )
+        pushed_dirs = [
+            os.path.realpath(p)
+            for p in calkit.dvc.get_isolated_subproject_paths()
+        ]
+        if owner_dir not in pushed_dirs:
+            warn(
+                f"{path} is in another project; push its data with "
+                f"'calkit -C {os.path.relpath(owner_dir)} push dvc'"
+            )
+
     # Absolute and posix, found once DVC's repo is open
     git_out_paths: list[str] = []
     if dry_run:
@@ -1488,8 +1576,12 @@ def add(
         else:
             raise_error("Not currently in a Git repo; run `calkit init` first")
         repo = calkit.git.get_repo()
+    needs_repo_dir = None
     try:
         dvc_repo = calkit.dvc.get_dvc_repo()
+        needs_repo_dir = calkit.dvc.find_project_needing_repo()
+        if needs_repo_dir is not None:
+            raise NotDvcRepoError("Found another project's DVC repo")
     except NotDvcRepoError:
         if dry_run:
             dvc_repo = None
@@ -1497,7 +1589,8 @@ def add(
                 "This is not a DVC repository; would initialize DVC here"
             )
         elif (
-            calkit.dvc.dvc_init_needs_subdir()
+            needs_repo_dir is None
+            and calkit.dvc.dvc_init_needs_subdir()
             and not os.path.isfile("calkit.yaml")
             and not os.path.isfile("dvc.yaml")
         ):
@@ -1514,12 +1607,16 @@ def add(
         else:
             warn("DVC not initialized yet; initializing")
             dvc_repo = dvc.repo.Repo.init(
-                subdir=calkit.dvc.dvc_init_needs_subdir()
+                needs_repo_dir or os.curdir,
+                subdir=calkit.dvc.dvc_init_needs_subdir(needs_repo_dir),
             )
     if not dry_run:
         calkit.dvc.configure_autostage()
-        # Git runs from the repo root, which may be above the project
-        repo.git.add(os.path.join(dvc_repo.root_dir, ".dvc", "config"))
+        # A superproject's is left for a save of that. Git runs from the repo
+        # root, which may be above the project.
+        dvc_dir = os.path.realpath(dvc_repo.root_dir)
+        if Path(dvc_dir).is_relative_to(calkit.core.find_project_dir()):
+            repo.git.add(os.path.join(dvc_dir, ".dvc", "config"))
     dvc_paths = [] if dvc_repo is None else calkit.dvc.list_paths()
     pipeline_output_storage = calkit.pipeline.get_output_storage_map()
     # An ignore rule left on an output stored in Git, e.g., by an older
@@ -1604,7 +1701,12 @@ def add(
                     [Path(os.path.relpath(f)).as_posix() for f in too_large]
                 )
             )
-    untracked_git_files = repo.untracked_files
+    # Here, which can be in a folder of the repo
+    here = os.path.realpath(".")
+    project_dir = calkit.core.find_project_dir()
+    untracked_git_files = calkit.git.get_paths_in_dir(
+        repo, repo.untracked_files, here
+    )
     if existing_only:
         # Swap each path for the changed files Git tracks within it, so an
         # untracked file in a directory doesn't come along with it
@@ -1618,8 +1720,10 @@ def add(
                 continue
             # Git runs from the repo root and lists paths relative to it
             for changed in repo.git.ls_files(
-                "--modified", "--", os.path.abspath(path)
-            ).splitlines():
+                "--modified", "-z", "--", os.path.abspath(path)
+            ).split("\0"):
+                if not changed:
+                    continue
                 changed = os.path.relpath(
                     os.path.join(str(repo.working_tree_dir), changed)
                 )
@@ -1631,7 +1735,9 @@ def add(
             return
     if auto_commit_message:
         # See if this path is in the repo already
-        if paths[0] in dvc_paths or repo.git.ls_files(paths[0]):
+        if paths[0] in dvc_paths or repo.git.ls_files(
+            "--", os.path.abspath(paths[0])
+        ):
             commit_message = f"Update {paths[0]}"
         else:
             commit_message = f"Add {paths[0]}"
@@ -1643,8 +1749,7 @@ def add(
             git_add(*paths)
         elif to == "dvc":
             for path in paths:
-                calkit.git.ensure_dvc_pointer_is_not_ignored(repo, path)
-            calkit.dvc.run_dvc_command(["add"] + paths)
+                dvc_add(path)
         elif to == "dvc-zip":
             for path in paths:
                 typer.echo(f"Adding {path} as a DVC zip")
@@ -1654,13 +1759,50 @@ def add(
     else:
         if "." in paths:
             paths.remove(".")
-            if dvc_repo is not None:
-                dvc_status = dvc_repo.data_status()
+            status_dirs = [] if dvc_repo is None else [dvc_repo.root_dir]
+            # Subprojects can have DVC repos of their own, and a submodule is
+            # saved on its own
+            status_dirs += [
+                p
+                for p in calkit.dvc.get_isolated_subproject_paths()
+                if not os.path.exists(os.path.join(p, ".git"))
+            ]
+            for i, status_dir in enumerate(status_dirs):
+                try:
+                    status_repo = (
+                        dvc_repo
+                        if dvc_repo is not None and i == 0
+                        else calkit.dvc.get_dvc_repo(status_dir)
+                    )
+                    dvc_status = status_repo.data_status()
+                except Exception as e:
+                    if i == 0:
+                        raise
+                    warn(f"Can't check data in {status_dir}: {e}")
+                    continue
                 uncommitted = dvc_status["uncommitted"]
-                dvc_not_in_cache = set(dvc_status.get("not_in_cache", []))
-                dvc_uncommitted_all = uncommitted.get(
-                    "modified", []
-                ) + uncommitted.get("deleted", [])
+                root_dir = os.path.realpath(status_dir)
+
+                # Those in this folder, as named from it, without following
+                # any that are links
+                def from_here(dvc_paths: list[str]) -> list[str]:
+                    full_paths = [
+                        os.path.normpath(os.path.join(root_dir, p))
+                        for p in dvc_paths
+                    ]
+                    return [
+                        os.path.relpath(p, here).replace(os.sep, "/")
+                        for p in full_paths
+                        if p.startswith(os.path.join(here, ""))
+                    ]
+
+                dvc_not_in_cache = set(
+                    from_here(dvc_status.get("not_in_cache", []))
+                )
+                dvc_uncommitted_all = from_here(
+                    uncommitted.get("modified", [])
+                    + uncommitted.get("deleted", [])
+                )
                 missing_from_cache = []
                 for dvc_uncommitted in dvc_uncommitted_all:
                     if os.path.exists(dvc_uncommitted):
@@ -1670,7 +1812,9 @@ def add(
                             )
                         else:
                             typer.echo(f"Adding {dvc_uncommitted} to DVC")
-                            calkit.dvc.commit_path(dvc_repo, dvc_uncommitted)
+                            calkit.dvc.commit_path(
+                                status_repo, dvc_uncommitted
+                            )
                     elif dvc_uncommitted in dvc_not_in_cache:
                         # The data isn't on this machine at all, so this isn't
                         # a real deletion and there's nothing to commit
@@ -1684,7 +1828,9 @@ def add(
                             typer.echo(
                                 f"Committing deleted {dvc_uncommitted} to DVC"
                             )
-                            calkit.dvc.commit_path(dvc_repo, dvc_uncommitted)
+                            calkit.dvc.commit_path(
+                                status_repo, dvc_uncommitted
+                            )
                 if missing_from_cache:
                     n_shown = 5
                     paths_txt = ", ".join(missing_from_cache[:n_shown])
@@ -1701,7 +1847,12 @@ def add(
             if not disable_auto_ignore and not existing_only:
                 auto_ignored = set()
                 for untracked_file in untracked_git_files:
-                    ignore_path = calkit.get_auto_ignore_path(untracked_file)
+                    # As written in the project's .gitignore
+                    ignore_path = calkit.get_auto_ignore_path(
+                        os.path.relpath(
+                            os.path.join(here, untracked_file), project_dir
+                        )
+                    )
                     if ignore_path is None or ignore_path in auto_ignored:
                         continue
                     auto_ignored.add(ignore_path)
@@ -1709,19 +1860,23 @@ def add(
                         typer.echo(f"Would ignore {ignore_path}")
                     else:
                         typer.echo(f"Automatically ignoring {ignore_path}")
-                        with open(".gitignore", "a") as f:
+                        gitignore_path = os.path.relpath(
+                            os.path.join(project_dir, ".gitignore")
+                        )
+                        with open(gitignore_path, "a") as f:
                             f.write("\n" + ignore_path + "\n")
-                        if ".gitignore" not in paths:
-                            paths.append(".gitignore")
+                        if gitignore_path not in paths:
+                            paths.append(gitignore_path)
             # TODO: Figure out if we should group large folders for dvc
             # Now add untracked files automatically
             if not existing_only:
-                paths += repo.untracked_files
+                paths += calkit.git.get_paths_in_dir(
+                    repo, repo.untracked_files, here
+                )
             # Now add changed files
-            for changed_file in [
-                d.a_path for d in repo.index.diff(None) if d.a_path is not None
-            ]:
-                paths.append(changed_file)
+            paths += calkit.git.get_paths_in_dir(
+                repo, calkit.git.get_changed_files(repo=repo), here
+            )
         zip_path_map = calkit.dvc.zip.get_zip_path_map()
         lock_out_paths = calkit.dvc.get_lock_out_paths()
         cached_out_paths: set[str] | None = None
@@ -1757,7 +1912,7 @@ def add(
                 continue
             # Detect if this file should be tracked with Git or DVC
             # First see if it's in Git
-            if repo.git.ls_files(path):
+            if repo.git.ls_files("--", os.path.abspath(path)):
                 if dry_run:
                     typer.echo(
                         f"Would add {path} to Git (already tracked in repo)"
@@ -1777,8 +1932,7 @@ def add(
                         f"Adding {path} to DVC since it's already tracked "
                         "with DVC"
                     )
-                    calkit.git.ensure_dvc_pointer_is_not_ignored(repo, path)
-                    calkit.dvc.run_dvc_command(["add", path])
+                    dvc_add(path)
             elif output_storage is not None:
                 # Respect storage explicitly set in the pipeline definition
                 if output_storage == "git":
@@ -1837,14 +1991,13 @@ def add(
                     gitignore = dvc_scm.ignore(os.path.abspath(locked_out))
                     if gitignore:
                         repo.git.add(gitignore)
-                    repo.git.add("dvc.lock")
+                    repo.git.add(os.path.abspath("dvc.lock"))
             elif os.path.splitext(path)[-1] in DVC_EXTENSIONS:
                 if dry_run:
                     typer.echo(f"Would add {path} to DVC (per extension)")
                 else:
                     typer.echo(f"Adding {path} to DVC per its extension")
-                    calkit.git.ensure_dvc_pointer_is_not_ignored(repo, path)
-                    calkit.dvc.run_dvc_command(["add", path])
+                    dvc_add(path)
             elif calkit.dvc.zip.is_zip_candidate(path):
                 if dry_run:
                     typer.echo(
@@ -1866,8 +2019,7 @@ def add(
                         f"Adding {path} to DVC since it's greater than "
                         f"{limit_mb:g} MB"
                     )
-                    calkit.git.ensure_dvc_pointer_is_not_ignored(repo, path)
-                    calkit.dvc.run_dvc_command(["add", path])
+                    dvc_add(path)
             else:
                 if dry_run:
                     typer.echo(f"Would add {path} to Git")
@@ -1877,13 +2029,12 @@ def add(
     if not dry_run:
         if commit_message is not None:
             try:
-                repo.git.commit("-m", commit_message)
-            except GitCommandError as e:
+                commit(message=commit_message)
+            except typer.Exit as e:
                 # Nothing staged is a normal outcome here, e.g., when what
                 # was asked for was already committed
-                output = f"{e.stdout or ''}{e.stderr or ''}"
-                if "nothing to commit" not in output:
-                    warn(f"Failed to commit: {output.strip() or e}")
+                if e.exit_code != 0:
+                    raise
         if push_commit:
             push()
     else:
@@ -1932,11 +2083,26 @@ def commit(
     ] = False,
 ) -> bool:
     """Commit a change to the repo."""
+    import posixpath
+
     from git.exc import GitCommandError
 
     repo = calkit.git.get_repo()
+    # This project's folder, as Git lists paths, from the top of the repo,
+    # which can hold other projects
+    project_dir = calkit.core.find_project_dir()
+    project_path = Path(
+        os.path.relpath(
+            project_dir, os.path.realpath(str(repo.working_tree_dir))
+        )
+    ).as_posix()
+    project_pathspec = f":(top,literal){project_path}"
     if all_changed:
-        repo.git.add(["-u"])
+        if project_path == ".":
+            repo.git.add("-u")
+        # Git refuses a path it has no files in
+        elif repo.git.ls_files("--", project_pathspec):
+            repo.git.add("-u", "--", project_pathspec)
     staged_status = calkit.git.get_staged_files_with_status(repo=repo)
     staged_paths = [f["path"] for f in staged_status]
     if not staged_paths:
@@ -1957,6 +2123,22 @@ def commit(
     )
     if requested_paths and merging:
         warn("Committing all staged changes since a merge is in progress")
+    # All of a project in a folder of the repo, leaving whatever else is
+    # staged, e.g., by a run in another project
+    whole_project = not paths and project_path != "." and not merging
+
+    def get_all_staged(*pathspecs: str) -> list[str]:
+        # Both names of a renamed file
+        listed: str = repo.git.diff(
+            "--staged", "--name-only", "--no-renames", "-z", "--", *pathspecs
+        )
+        return [p for p in listed.split("\0") if p]
+
+    if whole_project:
+        staged_paths = get_all_staged(project_pathspec)
+        if not staged_paths:
+            typer.echo("No changes to commit; exiting")
+            raise typer.Exit(0)
     restrict = bool(requested_paths) and not merging
     if restrict:
         zip_path_map = calkit.dvc.zip.get_zip_path_map()
@@ -1972,7 +2154,10 @@ def commit(
                 candidates.add(zip_path_map[path] + ".dvc")
             # These are shared bookkeeping files Calkit writes on behalf of
             # whatever is being added, so they ride along if they're staged
-            candidates.update(["dvc.lock", calkit.dvc.zip.PATH_MAP_PATH])
+            candidates.update(
+                posixpath.normpath(posixpath.join(project_path, p))
+                for p in ["dvc.lock", calkit.dvc.zip.PATH_MAP_PATH]
+            )
             # What .dvcignore excludes decides the hashes in dvc.lock
             for parent in [Path(path)] + list(Path(path).parents):
                 candidates.add((parent / ".gitignore").as_posix())
@@ -1990,7 +2175,10 @@ def commit(
     else:
         commit_paths = staged_paths
     if auto_commit_message and message is None:
-        message_paths = requested_paths if requested_paths else staged_paths
+        # A renamed file is one change
+        message_paths = requested_paths or [
+            f["path"] for f in staged_status if f["path"] in staged_paths
+        ]
         if verbose:
             typer.echo(f"Generating commit message for: {message_paths}")
         if len(message_paths) != 1:
@@ -2026,7 +2214,8 @@ def commit(
     # Figure out if we have any DVC files in this commit, and if not, we can
     # skip pushing to DVC
     any_dvc = any(
-        [path == "dvc.lock" or path.endswith(".dvc") for path in commit_paths]
+        os.path.basename(path) == "dvc.lock" or path.endswith(".dvc")
+        for path in commit_paths
     )
     cmd = ["-m", message]
     modified: list[str] = []
@@ -2053,25 +2242,48 @@ def commit(
         and os.path.lexists(repo_root / f["path"])
     ]
     try:
-        if kept_removals and repo.head.is_valid():
+        if kept_removals or whole_project:
             import shutil
             import tempfile
 
             if modified:
                 repo.git.add("--", *modified)
-            others = [p for p in staged_paths if p not in commit_paths]
+            others = set(get_all_staged()) - set(commit_paths)
+
+            def reset(to_reset: list[str]) -> None:
+                # In chunks to stay under command line length limits
+                for i in range(0, len(to_reset), 100):
+                    repo.git.reset(
+                        "-q",
+                        "--",
+                        *[f":(top,literal){p}" for p in to_reset[i : i + 100]],
+                    )
+
+            git_index_path = os.path.join(
+                repo.working_dir, repo.git.rev_parse("--git-path", "index")
+            )
             with tempfile.TemporaryDirectory() as tmp_dir:
                 index_path = os.path.join(tmp_dir, "index")
-                shutil.copy(os.path.join(repo.git_dir, "index"), index_path)
+                shutil.copy(git_index_path, index_path)
                 with repo.git.custom_environment(GIT_INDEX_FILE=index_path):
-                    # Chunked to stay under command line length limits
-                    for i in range(0, len(others), 100):
-                        repo.git.reset(
-                            "-q",
-                            "--",
-                            *[f":(literal){p}" for p in others[i : i + 100]],
-                        )
-                    output = repo.git.commit(cmd)
+                    reset(sorted(others))
+                    # Cleaning up after the commit would take what's only
+                    # staged in the other index to be unused
+                    output = repo.git(
+                        c=["maintenance.auto=false", "gc.auto=0"]
+                    ).commit(cmd)
+            # Hooks can change what's committed, which this index would undo
+            committed = repo.git.diff_tree(
+                "--root",
+                "--no-commit-id",
+                "--name-only",
+                "--no-renames",
+                "-r",
+                "-z",
+                "HEAD",
+            ).split("\0")
+            own = set(commit_paths) | (set(committed) - others)
+            reset([p for p in get_all_staged() if p in own])
         else:
             if restrict:
                 cmd += ["--"] + commit_paths
@@ -2180,6 +2392,30 @@ def save(
     """
     if not paths and not save_all:
         raise_error("Paths must be provided if not using --all")
+    # All of the project is saved from its own folder, which its paths are
+    # relative to
+    project_dir = calkit.core.find_project_dir()
+    if (
+        save_all
+        and not paths
+        and os.path.realpath(".") != project_dir
+        and os.path.isfile(os.path.join(project_dir, "calkit.yaml"))
+    ):
+        with calkit.in_project(project_dir):
+            return save(
+                save_all=True,
+                existing_only=existing_only,
+                message=message,
+                auto_commit_message=auto_commit_message,
+                to=to,
+                no_push=no_push,
+                git_push_args=git_push_args,
+                dvc_push_args=dvc_push_args,
+                no_recursive=no_recursive,
+                sync_overleaf=sync_overleaf,
+                verbose=verbose,
+                dry_run=dry_run,
+            )
     # Asked before anything else runs: the Git and DVC commands below read
     # from the terminal too, and would take an answer typed ahead
     connected = False
@@ -2408,7 +2644,8 @@ def pull(
 
     try:
         dvc.repo.Repo.find_root()
-        has_dvc = True
+        # One that shares a repo with this project isn't its own
+        has_dvc = calkit.dvc.find_project_needing_repo() is None
     except NotDvcRepoError:
         # E.g., a project that keeps everything in Git
         has_dvc = False
@@ -2416,7 +2653,8 @@ def pull(
         typer.echo("DVC pulling")
         if not no_check_auth:
             # Check that our dvc remotes all have our DVC token set for them
-            remotes = calkit.dvc.get_remotes()
+            # Those a superproject has are set up there
+            remotes = calkit.dvc.get_remotes(include_implied=False)
             for name, url in remotes.items():
                 if calkit.dvc.detect_calkit_remote_type(name, url) == "http":
                     typer.echo(
@@ -2438,13 +2676,7 @@ def pull(
         calkit.dvc.zip.sync_all(direction="to-workspace")
     if not no_dvc and not no_recursive:
         # Pull DVC in isolated subprojects (those with their own .dvc folder)
-        ck_info = calkit.load_calkit_info()
-        for sp in ck_info.get("subprojects", []):
-            if not isinstance(sp, dict) or not sp.get("path"):
-                continue
-            sp_path = sp["path"]
-            if not os.path.isdir(os.path.join(sp_path, ".dvc")):
-                continue
+        for sp_path in calkit.dvc.get_isolated_subproject_paths():
             typer.echo(f"DVC pulling subproject: {sp_path}")
             sp_result = calkit.dvc.run_dvc_command(
                 ["pull"] + dvc_args,
@@ -2471,10 +2703,6 @@ def pull(
 
 # What ``calkit push`` can send, in the order it sends them
 PUSH_TARGETS = ["dvc", "docker", "git"]
-# Where it's noted that data stays on this machine, so a push doesn't ask
-DECLINED_DVC_STORAGE_PATH = os.path.join(
-    calkit.core.LOCAL_DIR, "declined-dvc-storage"
-)
 
 
 @app.command(name="push")
@@ -2545,7 +2773,7 @@ def push(
         if answer.strip().lower() not in ("", "y", "yes"):
             # Keeping data local is a fine choice, so it's asked about once
             ensure_local_dir()
-            Path(DECLINED_DVC_STORAGE_PATH).touch()
+            Path(calkit.dvc.DECLINED_STORAGE_PATH).touch()
             warn(
                 "Skipping DVC push, and not asking again on this machine; "
                 "run 'calkit update hub' to store data on a hub, or "
@@ -2587,7 +2815,9 @@ def push(
     if selected & {"git", "dvc"} and not _has_somewhere_to_push():
         if not _offer_to_connect():
             return
-    elif "dvc" in selected and not os.path.isfile(DECLINED_DVC_STORAGE_PATH):
+    elif "dvc" in selected and not os.path.isfile(
+        calkit.dvc.DECLINED_STORAGE_PATH
+    ):
         try:
             dvc_remotes = calkit.dvc.get_remotes()
             # Only outputs that exist here have anything to push
@@ -2599,11 +2829,30 @@ def push(
             has_data = False
         if has_data and not offer_dvc_remote():
             selected.discard("dvc")
+    # The hub has to exist before its storage can take the data
+    if selected & {"git", "dvc"} and not _ensure_on_declared_hub():
+        try:
+            on_hub_storage = any(
+                calkit.dvc.detect_calkit_remote_type(name, url) is not None
+                for name, url in calkit.dvc.get_remotes().items()
+            )
+        except Exception:
+            on_hub_storage = False
+        if on_hub_storage:
+            selected.discard("dvc")
+    # A project with no DVC repo of its own has nothing to push, and finds
+    # that of another it shares the repo with
+    if "dvc" in selected and calkit.dvc.find_project_needing_repo():
+        selected.discard("dvc")
+    # Reported once everything else is pushed
+    failed_subprojects: list[str] = []
     if "dvc" in selected:
         remotes = dvc_remotes or calkit.dvc.get_remotes()
         if not no_check_auth:
-            # Check that our dvc remotes all have our DVC token set for them
-            for name, url in remotes.items():
+            # Check that our dvc remotes all have our DVC token set for them,
+            # except those a superproject has, which are set up there
+            configured = calkit.dvc.get_remotes(include_implied=False)
+            for name, url in configured.items():
                 if calkit.dvc.detect_calkit_remote_type(name, url) == "http":
                     typer.echo(
                         f"Checking authentication for DVC remote: {name}"
@@ -2619,6 +2868,59 @@ def push(
                 raise_error("DVC push failed")
         else:
             warn("No DVC remotes configured; skipping DVC push")
+        # Args naming targets or a remote mean this project's
+        named_args = [
+            a
+            for i, a in enumerate(dvc_args)
+            if a.startswith(("-r", "--remote"))
+            or not (
+                a.startswith("-")
+                or (i > 0 and dvc_args[i - 1] in ("-j", "--jobs"))
+            )
+        ]
+        if not no_recursive and not named_args:
+            # Subprojects with their own DVC repos have their own data
+            for sp_path in calkit.dvc.get_isolated_subproject_paths():
+                try:
+                    # Nothing here to push, e.g., someone else's submodule
+                    if not any(
+                        os.path.exists(os.path.join(sp_path, p))
+                        for p in calkit.dvc.get_cached_out_paths(wdir=sp_path)
+                    ):
+                        continue
+                    if not calkit.dvc.get_remotes(wdir=sp_path):
+                        warn(
+                            f"No DVC remotes for subproject {sp_path}; "
+                            "skipping DVC push"
+                        )
+                        continue
+                    configured = calkit.dvc.get_remotes(
+                        wdir=sp_path, include_implied=False
+                    )
+                    for name, url in configured.items():
+                        remote_type = calkit.dvc.detect_calkit_remote_type(
+                            name, url
+                        )
+                        if remote_type == "http" and not no_check_auth:
+                            calkit.dvc.set_remote_auth(
+                                remote_name=name, wdir=sp_path
+                            )
+                    typer.echo(f"DVC pushing subproject: {sp_path}")
+                    result = calkit.dvc.run_dvc_command(
+                        ["push"] + dvc_args,
+                        cwd=sp_path,
+                        lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
+                    )
+                    if result == 0:
+                        continue
+                    warn(f"DVC push failed in subproject: {sp_path}")
+                except Exception as e:
+                    # E.g., its pipeline can't be read, and Git's push
+                    # shouldn't wait on that
+                    warn(f"DVC push failed in subproject: {sp_path}: {e}")
+                # A submodule is a repo of its own, perhaps someone else's
+                if not os.path.exists(os.path.join(sp_path, ".git")):
+                    failed_subprojects.append(sp_path)
     if "docker" in selected:
         from calkit.environments import docker as env_docker
 
@@ -2718,6 +3020,10 @@ def push(
         if process.returncode != 0:
             raise_error("Git push failed")
     _tell_hub_we_pushed(sorted(selected), git_args)
+    if failed_subprojects:
+        raise_error(
+            "DVC push failed in subprojects: " + ", ".join(failed_subprojects)
+        )
 
 
 def merge_remote_changes(commit_first: bool = False) -> bool:
@@ -2773,20 +3079,150 @@ def _offer_to_connect() -> bool:
     from calkit.cli.update import update_hub
     from calkit.core import is_tty
 
+    # Not remembered when declined: running 'calkit push' is asking to push
+    skipping = (
+        "Skipping push; run 'calkit update hub' to connect, "
+        "or add a Git or DVC remote of your own"
+    )
     typer.echo(
         "This project isn't connected to a hub, so there's nowhere to "
         "push its code and data."
     )
     if not is_tty():
-        warn("Skipping push; run 'calkit update hub' to connect")
+        warn(skipping)
         return False
     answer = typer.prompt(
         "Connect it now? [Y/n]", default="y", show_default=False
     )
     if answer.strip().lower() not in ("", "y", "yes"):
-        warn("Skipping push; run 'calkit update hub' when you want to")
+        warn(skipping)
         return False
     update_hub()
+    return True
+
+
+def _ensure_on_declared_hub() -> bool:
+    """Put a project that names a hub in ``calkit.yaml`` on it, if missing.
+
+    Naming the hub is the consent, so a project that was never there is
+    created without asking. One that stores data on the hub but is gone
+    was likely deleted on purpose, so recreating it is asked first. False
+    if the project should be on its hub but isn't, so the hub's storage
+    can't be pushed to.
+    """
+    import calkit.hub
+    from calkit.cli.update import (
+        find_hub_project,
+        get_repo_url_and_path,
+        hub_project_is_here,
+        update_hub,
+    )
+    from calkit.core import is_tty
+
+    def say_yes(question: str) -> bool:
+        answer = typer.prompt(question, default="y", show_default=False)
+        return answer.strip().lower() in ("", "y", "yes")
+
+    def names_project(url: str) -> bool:
+        # A remote for this project's storage, not one whose name only
+        # starts the same, e.g., 'o/paper' for 'o/paper-figs'
+        url = url.rstrip("/")
+        return (
+            url.endswith(f"/{project}")
+            or f"/{project}/" in url
+            or url == f"ck://{project}"
+        )
+
+    try:
+        ck_info = calkit.load_calkit_info()
+        declared = ck_info.get("hub")
+        project = calkit.hub.get_project_name()
+    except Exception:
+        return True
+    if not declared or not isinstance(declared, str):
+        return True
+    try:
+        git_repo_url, project_path = get_repo_url_and_path(ck_info)
+    except ValueError:
+        git_repo_url, project_path = None, None
+    # A subproject goes on the hub when its superproject is pushed, unless
+    # it was made a project of its own there
+    if "~" in project:
+        on_hub = find_hub_project(git_repo_url, project_path)
+        if on_hub is None or "~" in str(on_hub.get("name", "~")):
+            return True
+        project = f"{on_hub['owner_account_name']}/{on_hub['name']}"
+    hub_url = calkit.hub.get_hub_url()
+    # Logged out is asked about once, then the lookup is tried again
+    for attempt in range(2):
+        try:
+            info = calkit.hub.get(
+                f"/projects/{project}", allow_login=False, max_retries=0
+            )
+        except Exception as e:
+            status_code = getattr(
+                getattr(e, "response", None), "status_code", 0
+            )
+            if status_code == 404:
+                break
+            # No token raises ValueError; a rejected one, 401 or 403
+            if not isinstance(e, ValueError) and status_code not in (
+                401,
+                403,
+            ):
+                warn(f"Failed to reach {hub_url}: {e}")
+                return False
+            not_logged_in = f"Not logged in to {hub_url}"
+            if (
+                attempt
+                or not is_tty()
+                or not calkit.hub.is_interactive_login_allowed()
+            ):
+                warn(f"{not_logged_in}; run 'calkit hub login'")
+                return False
+            typer.echo(not_logged_in)
+            if not say_yes("Log in now? [Y/n]"):
+                warn(f"{not_logged_in}; run 'calkit hub login'")
+                return False
+            try:
+                calkit.hub.run_device_flow()
+            except Exception as e:
+                warn(f"Failed to log in to {hub_url}: {e}")
+                return False
+            continue
+        # Found, but the same name on another repo or folder is another
+        # project, e.g., the one this was forked from, and pushing as this
+        # one would mix them up, so the push stops
+        if git_repo_url is not None and not hub_project_is_here(
+            info, git_repo_url, project_path
+        ):
+            raise_error(
+                f"'{project}' on {hub_url} is another project; give this "
+                "one a different 'name' in calkit.yaml"
+            )
+        return True
+    # Data on this project's storage on the hub means it was there before
+    try:
+        was_there = any(
+            calkit.dvc.detect_calkit_remote_type(name, url) is not None
+            and names_project(url)
+            for name, url in calkit.dvc.get_remotes(
+                include_implied=False
+            ).items()
+        )
+    except Exception:
+        was_there = False
+    if was_there:
+        typer.echo(f"{project} isn't on {hub_url}; it may have been deleted")
+        not_recreating = (
+            "Not recreating it; run 'calkit update hub' to recreate it, or "
+            "remove 'hub' from calkit.yaml to disconnect"
+        )
+        if not is_tty() or not say_yes("Recreate it? [Y/n]"):
+            warn(not_recreating)
+            return False
+    # Failing to, e.g., since another project has its name, stops the push
+    update_hub(hub=declared)
     return True
 
 
@@ -2850,7 +3286,7 @@ def _tell_hub_we_pushed(targets: list[str], git_args: list[str]) -> None:
     if not _is_connected_to_a_hub():
         return
     try:
-        project = calkit.detect_project_name()
+        project = calkit.hub.get_project_name()
     except Exception:
         return
     # What was pushed and where. The hub reads the repo itself to find the
@@ -3915,16 +4351,23 @@ def run(
         """Skip the stages that can't run here, of these or all of them."""
         expanded = calkit.markdown.expand_ck_info(ck_info).ck_info
         try:
-            gated, errors = calkit.pipeline.get_gated_stages(
-                expanded,
-                stage_names=stage_names,
-                system_info=system_info,
-                interactive=False if spinner else None,
-                manual=can_ask,
-                requirements_by_stage=unmet_requirements,
-                blocked_by=blocked_by,
-                checked=gate_checked,
-            )
+            # What's missing is said once it's known whether anything that
+            # would run needs it, rather than through the spinner
+            with (
+                calkit.progress.discard_output()
+                if spinner
+                else (contextlib.nullcontext())
+            ):
+                gated, errors = calkit.pipeline.get_gated_stages(
+                    expanded,
+                    stage_names=stage_names,
+                    system_info=system_info,
+                    interactive=False if spinner else None,
+                    manual=can_ask,
+                    requirements_by_stage=unmet_requirements,
+                    blocked_by=blocked_by,
+                    checked=gate_checked,
+                )
             # A machine that couldn't be reached may only need asking about,
             # e.g., for its host
             if errors and spinner and can_ask:
@@ -4186,7 +4629,12 @@ def run(
             force_terminal=mintty or None,
             legacy_windows=False if mintty else None,
         ).status("Getting ready to run")
-    with spinner or contextlib.nullcontext():
+    with (
+        spinner or contextlib.nullcontext(),
+        calkit.dvc.hide_progress_bars()
+        if spinner
+        else contextlib.nullcontext(),
+    ):
         step("Getting system information", "💻")
         # Only the stages this run can reach are checked, so nothing else
         # is probed. Running downstream stages or other pipelines reaches
@@ -4370,12 +4818,16 @@ def run(
         nothing_for_dvc = not (dvc_yaml_stages or ck_info.get("subprojects"))
         try:
             calkit.dvc.get_dvc_repo()
+            if calkit.dvc.find_project_needing_repo() is not None:
+                raise NotDvcRepoError("Found another project's DVC repo")
         except NotDvcRepoError:
             if not nothing_for_dvc:
                 step("Initializing DVC repo")
                 # DVC says what it's done, and what to do next
                 with paused():
-                    result = calkit.dvc.init()
+                    result = calkit.dvc.init(
+                        wdir=calkit.dvc.find_project_needing_repo()
+                    )
                 if result != 0:
                     raise_error("Failed to initialize DVC repo")
         except Exception as e:
@@ -4811,6 +5263,21 @@ def run(
         else set()
     )
     force_only_thawed = bool(thawed) and thawed == targeted_names
+    # What a stage can say about this run while it's going, e.g., a
+    # document showing when the stages it's made from last ran, before
+    # their runs are recorded at the end
+    os.environ[RUN_INFO_ENV_VAR] = json.dumps(
+        {
+            "log_path": os.path.abspath(log_fpath),
+            "project_dir": os.path.realpath(os.getcwd()),
+            "git_rev": git_rev,
+            "git_dirty": bool(
+                git_changed_files_before
+                or git_staged_files_before
+                or git_untracked_files_before
+            ),
+        }
+    )
     try:
         # Wait generously for the repo lock instead of failing after DVC's 3s
         # default. Brief contention is common and benign: a background
@@ -4827,6 +5294,7 @@ def run(
             res = _run_dvc_repro(["repro"] + args)
     finally:
         os.environ.pop("CALKIT_FORCE", None)
+        os.environ.pop(RUN_INFO_ENV_VAR, None)
         dvc.stage.run._run = orig_run
     # Parse log to get timing and which stages ran
     with open(log_fpath, encoding="utf-8", errors="replace") as f:
@@ -5446,9 +5914,7 @@ def manual_step(
     typer.echo("Done")
 
 
-def _env_prefix_exists(
-    env: dict, envs: dict, env_name: str, wdir: str | None
-) -> bool:
+def _env_prefix_exists(env: dict, envs: dict, env_name: str) -> bool:
     """Check that a venv-like environment's prefix exists on disk.
 
     The environment check cache only hashes a prefix that's pinned in
@@ -5463,7 +5929,7 @@ def _env_prefix_exists(
     prefix = calkit.environments.get_default_venv_prefix(
         envs, env["path"], env_name
     )
-    return os.path.isdir(os.path.join(wdir or ".", prefix))
+    return os.path.isdir(prefix)
 
 
 @app.command(
@@ -5503,8 +5969,8 @@ def run_in_env(
         typer.Option(
             "--wdir",
             help=(
-                "Working directory. "
-                "By default will run current working directory."
+                "Directory to run the command in (default: current). The "
+                "environment is always the nearest calkit.yaml's."
             ),
         ),
     ] = None,
@@ -5569,6 +6035,49 @@ def run_in_env(
         get_env_lock_fpath,
     )
 
+    # From a directory inside a project, e.g., a stage's wdir, which DVC
+    # runs its command from, the environment is the nearest calkit.yaml's,
+    # so it's resolved and checked from the project's directory, and the
+    # command runs here
+    orig_dir = os.getcwd()
+    project_dir = orig_dir
+    while not os.path.isfile(os.path.join(project_dir, "calkit.yaml")):
+        parent_dir = os.path.dirname(project_dir)
+        if parent_dir == project_dir:
+            project_dir = orig_dir
+            break
+        project_dir = parent_dir
+    if project_dir != orig_dir:
+        # Paths given relative to here, relative to the project instead
+        rel_path = os.path.relpath(orig_dir, project_dir)
+        os.chdir(project_dir)
+        try:
+            run_in_env(
+                cmd=cmd,
+                env_name=env_name,
+                env_path=(
+                    None
+                    if env_path is None
+                    else os.path.normpath(os.path.join(rel_path, env_path))
+                ),
+                # POSIX, since Docker and remote workspaces join it so
+                wdir=Path(
+                    os.path.normpath(os.path.join(rel_path, wdir or "."))
+                ).as_posix(),
+                no_check=no_check,
+                relaxed_check=relaxed_check,
+                setup_cmds=setup_cmds,
+                setup_file=(
+                    None
+                    if setup_file is None
+                    else os.path.normpath(os.path.join(rel_path, setup_file))
+                ),
+                env_var=env_var,
+                verbose=verbose,
+            )
+        finally:
+            os.chdir(orig_dir)
+        return
     dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
     ck_info = calkit.load_calkit_info()
     calkit.set_env_vars(ck_info=ck_info)
@@ -5693,11 +6202,15 @@ def run_in_env(
             chained,
         ]
 
+    # Detected by now, which mypy loses track of through the call above
+    assert env_name is not None
+    detected_env_name = env_name
+
     def save_env_check_cache() -> None:
         """Record a successful check so repeat calls can skip it."""
         try:
             calkit.environments.save_cache(
-                env_name=env_name, env=env, wdir=wdir, success=True
+                env_name=detected_env_name, env=env, success=True
             )
         except Exception as e:
             if verbose:
@@ -5712,12 +6225,8 @@ def run_in_env(
         not no_check
         and env["kind"] not in calkit.environments.KINDS_NO_CHECK
         and calkit.environments.cacheable(env)
-        and calkit.environments.check_cache(
-            env_name=env_name, env=env, wdir=wdir
-        )
-        and _env_prefix_exists(
-            env=env, envs=envs, env_name=env_name, wdir=wdir
-        )
+        and calkit.environments.check_cache(env_name=env_name, env=env)
+        and _env_prefix_exists(env=env, envs=envs, env_name=env_name)
     ):
         if verbose:
             typer.echo(
@@ -5818,7 +6327,8 @@ def run_in_env(
         if "name" in env:
             env_cmd += ["--environment", env["name"]]
         env_path = env.get("path")
-        if env_path and os.path.dirname(env_path):
+        # Named whenever it doesn't run beside it, so Pixi finds it
+        if env_path and (os.path.dirname(env_path) or wdir):
             env_cmd += ["--manifest-path", os.path.abspath(env_path)]
         cmd = ["pixi", "run"] + env_cmd + cmd
         if verbose:
@@ -5857,7 +6367,10 @@ def run_in_env(
                 envs, path, env_name
             )
         shell_cmd = _to_shell_cmd(cmd)
-        activate_cmd = calkit.environments.get_venv_activate_cmd(prefix)
+        # Found from wherever it runs
+        activate_cmd = calkit.environments.get_venv_activate_cmd(
+            os.path.abspath(prefix) if wdir else prefix
+        )
         if verbose:
             typer.echo(f"Raw command: {cmd}")
             typer.echo(f"Shell command: {shell_cmd}")
@@ -5872,7 +6385,6 @@ def run_in_env(
                     lock_fpath=get_env_lock_fpath(
                         env=env, env_name=env_name, as_posix=False
                     ),
-                    wdir=wdir,
                     quiet=True,
                     verbose=verbose,
                 )
@@ -5916,7 +6428,7 @@ def run_in_env(
         julia_cmd = [
             calkit.julia.get_julia_exe(),
             f"+{julia_version}",
-            "--project=" + env_dir,
+            "--project=" + (os.path.abspath(env_dir) if wdir else env_dir),
         ] + cmd
         try:
             julia_cmd = calkit.julia.check_version_in_command(julia_cmd)
@@ -6011,6 +6523,10 @@ def run_in_env(
             raise_error(str(e))
     elif env["kind"] == "renv":
         from calkit.cli.check import check_renv
+        from calkit.environments.renv import (
+            describe_missing_r,
+            find_rscript,
+        )
 
         env_path = env.get("path")
         if env_path is None:
@@ -6018,7 +6534,9 @@ def run_in_env(
         assert isinstance(env_path, str)
         if not no_check:
             with checking():
-                check_renv(env_path=env_path, verbose=verbose)
+                check_renv(
+                    env_path=env_path, verbose=verbose, r_version=env.get("r")
+                )
                 save_env_check_cache()
         # For renv, we need to run from the renv project directory so renv
         # properly initializes the library, but the script needs to run
@@ -6032,6 +6550,14 @@ def run_in_env(
         abs_wdir = os.path.abspath(wdir) if wdir else os.getcwd()
         env_vars = run_env_vars or os.environ.copy()
         env_vars["RENV_PROJECT"] = env_dir
+        # Run with the R the environment needs, including what it runs
+        rscript = find_rscript(env_dir, env.get("r"))
+        if rscript is None:
+            raise_error(describe_missing_r(env_dir, env.get("r")))
+        if rscript != shutil.which("Rscript"):
+            env_vars["PATH"] = os.pathsep.join(
+                [os.path.dirname(rscript), env_vars.get("PATH", "")]
+            )
         # Check if the first argument is an R script, rather than an option,
         # e.g., -e
         if (
@@ -6056,6 +6582,9 @@ def run_in_env(
                 f'setwd("{escaped_wdir}"); source("{escaped_script}")'
             )
             cmd = ["Rscript", "-e", wrapper_cmd] + cmd[2:]
+        # Windows looks programs up on this process's PATH, not the one given
+        if cmd and cmd[0] == "Rscript":
+            cmd[0] = rscript
         if verbose:
             typer.echo(f"Setting RENV_PROJECT={env_dir}")
         try:
@@ -6137,6 +6666,11 @@ def run_in_env(
             raise_error(
                 "MATLAB_LICENSE_SERVER environment variable must be set"
             )
+        # The project's mounted, so MATLAB starts in the command's directory
+        # inside it
+        matlab_wdir = (
+            posixpath.join("/work", Path(wdir).as_posix()) if wdir else "/work"
+        )
         docker_cmd = [
             "docker",
             "run",
@@ -6154,14 +6688,14 @@ def run_in_env(
             else "-i",
             "--rm",
             "-w",
-            "/work",
+            matlab_wdir,
             "-v",
             f"{os.getcwd()}:/work",
             "-e",
             f"MLM_LICENSE_FILE={license_server}",
             image_name,
             "-sd",
-            "/work",
+            matlab_wdir,
             "-noFigureWindows",
             "-batch",
             " ".join(cmd),
@@ -6329,9 +6863,7 @@ def open_env_shell(
         and not (
             calkit.environments.cacheable(env)
             and calkit.environments.check_cache(env_name=env_name, env=env)
-            and _env_prefix_exists(
-                env=env, envs=envs, env_name=env_name, wdir=None
-            )
+            and _env_prefix_exists(env=env, envs=envs, env_name=env_name)
         )
     ):
         # On a terminal, what the tools print is only shown if it fails
@@ -6955,8 +7487,16 @@ def call_dvc(
     Useful if Calkit is installed as a tool, e.g., with `uv tool` or `pipx`,
     and DVC is not installed.
     """
-    result = calkit.dvc.run_dvc_command(sys.argv[2:])
-    if result != 0 and len(sys.argv) > 2 and sys.argv[2] == "add":
+    args = get_passthrough_args()
+    if args[:1] and args[0] in ("add", "commit", "fetch", "pull", "push"):
+        needs_repo_dir = calkit.dvc.find_project_needing_repo()
+        if needs_repo_dir is not None:
+            raise_error(
+                f"{os.path.relpath(needs_repo_dir)} has no DVC repo of its "
+                "own; run 'calkit init' there"
+            )
+    result = calkit.dvc.run_dvc_command(args)
+    if result != 0 and args[:1] == ["add"]:
         typer.secho(
             "Hint: If DVC failed because a .dvc pointer file is git-ignored, "
             "use `calkit add --to=dvc <path>` instead so Calkit can "
@@ -6980,7 +7520,7 @@ def run_jupyter(
     help: Annotated[bool, typer.Option("-h", "--help")] = False,
 ) -> None:
     """Run a command with the Jupyter CLI."""
-    args = sys.argv[2:]
+    args = get_passthrough_args()
     # Starting a server, not a subcommand like `server list`, in a scheduler
     # job is an interactive session worth tracking
     if (

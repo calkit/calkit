@@ -13,6 +13,7 @@ import pytest
 import typer
 
 import calkit
+import calkit.file_parts
 import calkit.git
 import calkit.pipeline
 import calkit.resources
@@ -1011,6 +1012,63 @@ def test_build_as_stage(
         cli_latex.build("../elsewhere/a.tex", as_stage=True)
 
 
+def test_to_docx(tmp_dir: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from calkit.cli.main.core import app
+
+    root = os.getcwd()
+    calkit.save_calkit_info(
+        {
+            "name": "test",
+            "pipeline": {
+                "stages": {
+                    "paper": {
+                        "kind": "latex",
+                        "environment": "tex",
+                        "target_path": "paper/main.tex",
+                        "output_dir": "build",
+                    },
+                    "thesis": {
+                        "kind": "latex",
+                        "environment": "tex",
+                        "wdir": "thesis",
+                        "target_path": "main.tex",
+                    },
+                }
+            },
+        }
+    )
+    for tex_path in ["paper.tex", "paper/main.tex", "thesis/main.tex"]:
+        os.makedirs(os.path.dirname(tex_path) or ".", exist_ok=True)
+        with open(tex_path, "w") as f:
+            f.write("\\documentclass{article}\n")
+    # A PDF a stage builds, under its output_dir or wdir, is made current
+    # by running the stage from the project, from anywhere, and otherwise
+    # has to exist. Nothing builds the PDFs here, so it stops before
+    # exporting.
+    runs: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kwargs: runs.append((cmd[-1], kwargs.get("cwd") or ".")),
+    )
+    for cwd, pdf_path, stage, expected in [
+        (".", "build/main.pdf", "paper", "build/main.pdf"),
+        ("paper", "../build/main.pdf", "paper", "build/main.pdf"),
+        (".", "thesis/main.pdf", "thesis", "thesis/"),
+        (".", "paper.pdf", None, "paper.pdf does not"),
+    ]:
+        monkeypatch.chdir(os.path.join(root, cwd))
+        runs.clear()
+        result = CliRunner().invoke(app, ["latex", "to-docx", pdf_path])
+        assert result.exit_code != 0, pdf_path
+        assert expected in result.output, (pdf_path, result.output)
+        assert [r[0] for r in runs] == ([stage] if stage else []), pdf_path
+        for _, ran_in in runs:
+            assert os.path.samefile(ran_in, root), pdf_path
+
+
 def _commit(message: str) -> None:
     subprocess.check_call(["git", "add", "-A"])
     subprocess.check_call(
@@ -1731,6 +1789,21 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
         "ecrm1000.pfb",
         "texgyretermes-regular.otf",
     ]
+    # A font that can't be expanded is the EC font the build read, where
+    # it recorded what it read, and nothing where it read none
+    log = (
+        "! pdfTeX error (font expansion): auto expansion is only possible "
+        "with scalable \nfonts.\n"
+    )
+    fls = (
+        "INPUT /tl/texmf-dist/fonts/tfm/public/cm/cmr10.tfm\n"
+        "INPUT /tl/texmf-dist/fonts/tfm/jknappen/ec/ecss1000.tfm\n"
+        "INPUT /tl/texmf-dist/fonts/tfm/jknappen/ec/ecrm1000.tfm\n"
+    )
+    assert find_missing_tex_files(log, fls) == ["ecss1000.pfb"]
+    assert find_missing_tex_files(log) == ["ecrm1000.pfb"]
+    assert find_missing_tex_files(log, "INPUT /tl/bbm10.tfm\n") == []
+    assert find_missing_tex_files("Output written", fls) == []
     assert find_missing_tex_files("Output written on main.pdf") == []
     os.makedirs("paper")
     log_path = os.path.join("paper", "main.log")
@@ -1887,12 +1960,14 @@ def test_from_questions(tmp_dir):
     }
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
-    # The compiled stage reads calkit.yaml and the evidence
+    # The compiled stage reads its part of calkit.yaml and the evidence
     stage = calkit.pipeline.to_dvc()["qa"]
     assert stage["cmd"] == (
         "calkit latex from-questions --output paper/qa.tex --command qa"
     )
-    assert set(stage["deps"]) >= {"calkit.yaml", "results.json"}
+    part = ".calkit/local/file-parts/calkit.yaml/questions/staging.json"
+    assert set(stage["deps"]) >= {part, "results.json"}
+    assert "calkit.yaml" not in stage["deps"]
     subprocess.check_call(["calkit", "run"])
     with open("paper/qa.tex") as f:
         tex = f.read()
@@ -1907,6 +1982,26 @@ def test_from_questions(tmp_dir):
     with open("paper/qa.tex") as f:
         # json2latex braces a hyphen so it can't form a ligature
         assert "Yes, by {-}0.10" in f.read()
+    # Editing another part of calkit.yaml leaves it up to date, but editing
+    # a question doesn't, which shows as calkit.yaml, since that's what was
+    # edited
+    ck_info["description"] = "Edited"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    status = calkit.pipeline.get_status(check_environments=False)
+    assert "qa" not in status.stale_stages
+    ck_info["questions"][0]["notes"] = "Checked twice."
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    status = calkit.pipeline.get_status(check_environments=False)
+    modified = status.stale_stages["qa"].modified_inputs
+    assert modified == [part]
+    assert calkit.file_parts.describe(modified) == [
+        "calkit.yaml (questions: staging)"
+    ]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "calkit.yaml (questions: staging)" in out
+    subprocess.check_call(["calkit", "run"])
     # A template that can't render fails rather than writing a placeholder
     ck_info["questions"][0]["answer"] = "Up {missing}."
     with open("calkit.yaml", "w") as f:

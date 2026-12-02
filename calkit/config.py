@@ -127,9 +127,11 @@ _project_hub_cache: dict[tuple[str, int, int], str | None] = {}
 
 def _get_project_hub(wdir: str | None = None) -> str | None:
     """Read the declared ``hub`` of the project in ``wdir``, or the working
-    directory.
+    directory, or its superproject's if it's a subproject with none.
     """
     import yaml
+
+    import calkit.core
 
     fpath = os.path.abspath(os.path.join(wdir or os.getcwd(), "calkit.yaml"))
     try:
@@ -137,16 +139,24 @@ def _get_project_hub(wdir: str | None = None) -> str | None:
     except OSError:
         return None
     key = (fpath, st.st_mtime_ns, st.st_size)
-    if key in _project_hub_cache:
-        return _project_hub_cache[key]
-    try:
-        with open(fpath) as f:
-            data = yaml.safe_load(f) or {}
-        val = data.get("hub")
-    except Exception:
-        val = None
-    hub = val if isinstance(val, str) and val else None
-    _project_hub_cache[key] = hub
+    if key not in _project_hub_cache:
+        try:
+            with open(fpath) as f:
+                data = yaml.safe_load(f) or {}
+            val = data.get("hub")
+        except Exception:
+            val = None
+        _project_hub_cache[key] = val if isinstance(val, str) and val else None
+    hub = _project_hub_cache[key]
+    if hub is None:
+        try:
+            superproject_dir = calkit.core.get_superproject_dir(
+                os.path.dirname(fpath)
+            )
+        except Exception:
+            superproject_dir = None
+        if superproject_dir is not None:
+            return _get_project_hub(superproject_dir)
     return hub
 
 
@@ -573,6 +583,13 @@ def get_secret(key: str) -> str | None:
         password = password.decode("utf-8")
     _secret_cache[cache_key] = password
     return password
+
+
+def forget_secret(key: str) -> None:
+    """Read a secret from the keyring again the next time it's asked for,
+    e.g., while waiting for another process to store it.
+    """
+    _secret_cache.pop((get_app_name(), _keyring_username(key)), None)
 
 
 def delete_secret(key: str) -> None:

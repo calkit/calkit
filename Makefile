@@ -75,10 +75,11 @@ test-docs: sync-docs ## Test if documentation can be built without warnings or e
 	@uv run mkdocs build -s
 
 .PHONY: schema
-schema: ## Generate the published JSON schema for calkit.yaml.
+schema: ## Generate the published JSON schemas for calkit.yaml and kits.
 	@echo "🚀 Generating calkit.yaml JSON schema"
 	@uv run calkit describe schema -o docs/schemas/calkit.json
 	@cp docs/schemas/calkit.json vscode-ext/schemas/calkit.json
+	@uv run calkit describe schema --kit -o docs/schemas/calkit-kit.json
 
 .PHONY: sync-docs
 sync-docs: schema ## Sync documentation content from docs/*.md into README.md.
@@ -136,7 +137,7 @@ test-jlab-ui: ## Run the JupyterLab UI integration tests.
 	@uv run --directory=jupyterlab-ext/ui-tests jlpm playwright test -u --reporter=list
 
 .PHONY: browser-ext
-browser-ext: ## Build the browser extension and package it as a ZIP.
+browser-ext: ## Build and package the browser extension for Chrome and Firefox.
 	@echo "🚀 Building the browser extension"
 	@cd browser-ext && npm ci --no-audit --no-fund && npm run build
 	@echo "📦 Packaging the browser extension ZIP"
@@ -158,6 +159,10 @@ browser-ext: ## Build the browser extension and package it as a ZIP.
 		"../calkit-browser-ext.zip" . \
 		-x '.*' '*/.*' '*.map'
 	@rm -rf browser-ext/zip/stage
+# Firefox Add-ons reviews bundled code against its source, which includes
+# the files it imports from the VS Code extension and the hub's frontend.
+	@git archive --format=zip -o browser-ext/zip/calkit-browser-ext-source.zip \
+		HEAD browser-ext vscode-ext/src/latex hub/frontend/src/lib
 
 .PHONY: browser-ext-dev
 browser-ext-dev: ## Rebuild the browser extension on every change.

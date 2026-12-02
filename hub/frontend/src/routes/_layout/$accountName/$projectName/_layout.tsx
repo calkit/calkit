@@ -1,4 +1,8 @@
-import { ExternalLinkIcon } from "@chakra-ui/icons"
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  ExternalLinkIcon,
+} from "@chakra-ui/icons"
 import {
   Badge,
   Box,
@@ -37,6 +41,7 @@ import {
 import { useQuery } from "@tanstack/react-query"
 import {
   Outlet,
+  Link as RouterLink,
   createFileRoute,
   notFound,
   useNavigate,
@@ -509,6 +514,7 @@ function ProjectLayout() {
   }
   const projectStatusModal = useDisclosure()
   const projectPublicModal = useDisclosure()
+  const subprojectsMenu = useDisclosure()
 
   return (
     <>
@@ -544,8 +550,33 @@ function ProjectLayout() {
                 <Box maxW="100%" mr={2}>
                   <Heading size={titleSize}>{project?.title}</Heading>
                 </Box>
+                {/* Only a superproject's calkit.yaml makes this a part of
+                    it; sharing a repo with it doesn't */}
+                {project?.superproject && (
+                  <Box mr={2} display="flex" alignItems="center">
+                    <Text fontSize="sm" lineHeight={1}>
+                      Part of{" "}
+                      <Link as={RouterLink} to={`/${project.superproject}`}>
+                        {project.superproject}
+                      </Link>
+                    </Text>
+                  </Box>
+                )}
+                {/* A project in a folder of a repo whose root project is on
+                    the hub, unless that's what it's part of already */}
+                {project?.repo_project &&
+                  project.repo_project !== project.superproject && (
+                    <Box mr={2} display="flex" alignItems="center">
+                      <Text fontSize="sm" lineHeight={1}>
+                        In{" "}
+                        <Link as={RouterLink} to={`/${project.repo_project}`}>
+                          {project.repo_project}
+                        </Link>
+                      </Text>
+                    </Box>
+                  )}
                 {currentRef && currentRef !== defaultBranch?.name && (
-                  <Box mr={2} pb={0.5} alignSelf="center">
+                  <Box mr={2} display="flex" alignItems="center">
                     <Code
                       fontSize="xs"
                       cursor="pointer"
@@ -561,7 +592,7 @@ function ProjectLayout() {
                   </Box>
                 )}
                 {/* Public/private badge */}
-                <Box mr={2} pb={0.5}>
+                <Box mr={2} display="flex" alignItems="center">
                   <Badge
                     color={project?.is_public ? "green.500" : "yellow.500"}
                     onClick={() => {
@@ -582,8 +613,8 @@ function ProjectLayout() {
                   )}
                 </Box>
                 {/* Status badge */}
-                <Box mr={2} pb={0.5}>
-                  <Link>
+                <Box mr={2} display="flex" alignItems="center">
+                  <Link display="flex">
                     <Badge
                       color={
                         project?.status === "in-progress"
@@ -609,20 +640,81 @@ function ProjectLayout() {
                     ""
                   )}
                 </Box>
-                {/* GitHub link */}
+                {/* Subprojects, in a menu of links to their pages */}
+                {project?.subprojects?.length ? (
+                  <Box mr={2} display="flex" alignItems="center">
+                    <Menu
+                      isOpen={subprojectsMenu.isOpen}
+                      onOpen={subprojectsMenu.onOpen}
+                      onClose={subprojectsMenu.onClose}
+                    >
+                      <MenuButton
+                        as={Badge}
+                        color="purple.400"
+                        cursor="pointer"
+                      >
+                        <Flex alignItems="center" gap={1}>
+                          {project.subprojects.length}{" "}
+                          {project.subprojects.length === 1
+                            ? "subproject"
+                            : "subprojects"}
+                          {subprojectsMenu.isOpen ? (
+                            <ChevronUpIcon />
+                          ) : (
+                            <ChevronDownIcon />
+                          )}
+                        </Flex>
+                      </MenuButton>
+                      <Portal>
+                        <MenuList maxW="lg" zIndex="dropdown">
+                          {/* "as" before "key": after it, the router plugin's
+                              code splitting renames "as" to "project" */}
+                          {project.subprojects.map((sub) => (
+                            <MenuItem
+                              as={RouterLink}
+                              key={sub.project}
+                              to={`/${sub.project}`}
+                            >
+                              <Box minW={0}>
+                                <Text fontSize="sm">{sub.title}</Text>
+                                {sub.description ? (
+                                  <Text
+                                    fontSize="xs"
+                                    color="gray.500"
+                                    noOfLines={2}
+                                  >
+                                    {sub.description}
+                                  </Text>
+                                ) : null}
+                              </Box>
+                            </MenuItem>
+                          ))}
+                        </MenuList>
+                      </Portal>
+                    </Menu>
+                  </Box>
+                ) : null}
+                {/* GitHub link, to the project's folder when it's in one */}
                 {project?.git_repo_url ? (
-                  <Box mr={2}>
-                    <Link href={safeHref(project?.git_repo_url)} isExternal>
-                      <Flex alignItems="center">
-                        <Icon as={FaGithub} pt={0.5} />
-                        <Icon as={ExternalLinkIcon} />
+                  <Box mr={2} display="flex" alignItems="center">
+                    <Link
+                      href={safeHref(
+                        project.path
+                          ? `${project.git_repo_url}/tree/HEAD/${project.path}`
+                          : project.git_repo_url,
+                      )}
+                      isExternal
+                    >
+                      <Flex alignItems="center" gap={1}>
+                        <Icon as={FaGithub} />
+                        <Icon as={ExternalLinkIcon} boxSize={3} />
                       </Flex>
                     </Link>
                   </Box>
                 ) : (
                   ""
                 )}
-                <Box mr={2}>
+                <Box mr={2} display="flex" alignItems="center">
                   <Flex>
                     {project ? (
                       <ProjectMenu

@@ -475,6 +475,7 @@ class Stage(Model):
         "python-script",
         "latex",
         "quarto",
+        "myst",
         "matlab-script",
         "matlab-command",
         "command",
@@ -601,6 +602,9 @@ class Stage(Model):
     # environment depends on their values, resolved when the pipeline is
     # compiled
     _item_environments: list[str] = PrivateAttr(default_factory=list)
+    # The parts of files the stage reads, which it depends on rather than the
+    # whole files, set when the pipeline is compiled; see calkit.file_parts
+    _file_parts: list[str] = PrivateAttr(default_factory=list)
     # Declared so the published schema accepts what the validator below
     # already migrates; without it an editor flags a ``slurm:`` stage that
     # runs fine.
@@ -788,6 +792,15 @@ class Stage(Model):
         )
         return rel_path
 
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        """The parts of files the stage reads, as their paths, which it
+        depends on rather than the whole files, so it goes out of date when
+        what it reads changes and not when, e.g., the project's description
+        does. None for most kinds."""
+        return []
+
     @property
     def env_var_file_path(self) -> str | None:
         """Where hashes of the env vars this stage depends on are written.
@@ -883,6 +896,8 @@ class Stage(Model):
         env_var_file = self.env_var_file_path
         if env_var_file is not None:
             deps.append(self.path_from_wdir(env_var_file))
+        for part in self._file_parts:
+            deps.append(self.path_from_wdir(part))
         for i in self.inputs:
             if isinstance(i, ScheduleInput):
                 period_file = self.path_from_wdir(i.period_file_path)
@@ -1964,8 +1979,10 @@ class QuartoStage(Stage):
         default=[], description="Extra arguments passed to 'quarto render'."
     )
 
-    # The results files the document's ckvalue shortcodes read, relative to
-    # the project, set by preprocess
+    # The results files the document's ckvalue shortcodes read, and the
+    # files its ckfigure, cktable, and ckinclude divs show, relative to the
+    # project, set by
+    # preprocess
     _value_paths: list[str] = PrivateAttr(default_factory=list)
     # The documents it embeds cells' outputs from, and outputs of the stages
     # that execute them, so it renders after them, relative to the project
@@ -2054,17 +2071,46 @@ class QuartoStage(Stage):
                 )
                 if exists(p) or is_output(p)
             ]
-        if "ckvalue" not in text and "ckrefval" not in text:
-            return
-        try:
-            ck_info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
-            values = calkit.quarto.extract_values(
-                text,
-                self.project_target_path,
-                results=results_by_name(ck_info),
+        # The files its components show, which it renders after
+        divs = (
+            calkit.quarto.extract_components(text)
+            if calkit.quarto.has_components(text)
+            else []
+        )
+        # Except what it makes itself, e.g., a figure its code draws
+        own_paths = [
+            posixpath.normpath(posixpath.join(self.wdir or "", p))
+            for p in self.dvc_out_paths
+        ]
+        self._value_paths = list(
+            dict.fromkeys(
+                d.path
+                for d in divs
+                if d.path
+                and not any(
+                    d.path == p or d.path.startswith(p.rstrip("/") + "/")
+                    for p in own_paths
+                )
+                and (
+                    exists(d.path)
+                    or exists(d.path + ".dvc")
+                    or is_output(d.path)
+                )
             )
-        except (MarkdownParseError, ValueError):
-            values = []
+        )
+        values = []
+        if "ckvalue" in text or "ckrefval" in text:
+            try:
+                ck_info = calkit.load_calkit_info(
+                    wdir=project_dir, read_only=True
+                )
+                values = calkit.quarto.extract_values(
+                    text,
+                    self.project_target_path,
+                    results=results_by_name(ck_info),
+                )
+            except (MarkdownParseError, ValueError):
+                values = []
         for value in values:
             if (
                 exists(value.path)
@@ -2072,7 +2118,7 @@ class QuartoStage(Stage):
                 or is_output(value.path)
             ) and value.path not in self._value_paths:
                 self._value_paths.append(value.path)
-        if write_files and values:
+        if write_files and (values or divs):
             calkit.quarto.write_components(
                 self.project_target_path, wdir=project_dir
             )
@@ -2120,6 +2166,239 @@ class QuartoStage(Stage):
         )
         deps = [document] + super().dvc_deps
         for path in self._value_paths + self._embedded_paths:
+            path = self.path_from_wdir(path)
+            if path not in deps:
+                deps.append(path)
+        return deps
+
+
+class MystStage(Stage):
+    """A stage that builds a MyST project, or one document in it.
+
+    Its target is the project's folder, i.e., where its ``myst.yml`` is,
+    the ``myst.yml`` itself, or a document in the project, which builds
+    only that document's exports, as ``myst build`` does given a file.
+    It builds with ``calkit myst build``, which checks MyST comes from the
+    stage's environment, or is a declared requirement, and works out the
+    values its documents show and where what they show came from first.
+    Its documents, their ``myst.yml``, and the files they show or include
+    are found when the pipeline compiles, so they're inputs without being
+    listed, and Calkit's MyST plugin is written then too.
+
+    Its outputs are what ``myst build`` writes with its arguments, e.g.,
+    ``_build/site`` for a site, and its exports where ``myst.yml`` or a
+    document's front matter puts them, or ``_build/exports``, stored as
+    ``output_storage`` says, unless ``outputs`` lists others.
+    """
+
+    kind: Literal["myst"] = "myst"
+    target_path: str = Field(
+        description="Path to the MyST project's folder, its myst.yml, or a "
+        "document in it to build alone."
+    )
+    args: list[str] = Field(
+        default=[],
+        description="Extra arguments passed to 'myst build', e.g., "
+        "['--site'].",
+    )
+    output_storage: Literal["git", "dvc"] | None = Field(
+        default="dvc",
+        description="Where to store what it builds, unless outputs lists "
+        "what it builds, or nowhere, as no output, if null.",
+    )
+
+    # The documents, their myst.yml, and the files they show or include,
+    # and what it builds, unless outputs says, relative to the project, set
+    # by preprocess
+    _document_paths: list[str] = PrivateAttr(default_factory=list)
+    _built_paths: list[str] = PrivateAttr(default_factory=list)
+    # The project's documents, found with what it builds, and the project
+    # both were just worked out for, which preprocessing then uses once
+    _documents: list[str] | None = PrivateAttr(default=None)
+    _built_for: str | None = PrivateAttr(default=None)
+
+    @property
+    def project_target_path(self) -> str:
+        """The target's path relative to the project."""
+        return posixpath.normpath(
+            posixpath.join(self.wdir or "", self.target_path)
+        )
+
+    @property
+    def allows_machine_myst(self) -> bool:
+        """Whether MyST from this machine is expected, as it is if the stage
+        requires it, or the project does, which ``calkit myst build`` reads
+        itself.
+        """
+        import calkit.environments
+
+        requirements = [
+            r.model_dump(exclude_none=True) if isinstance(r, BaseModel) else r
+            for r in self.requirements
+        ]
+        return calkit.environments.is_app_required(
+            "myst", {}, stage={"requirements": requirements}
+        )
+
+    def set_built_paths(self, project_dir: str | None) -> None:
+        """Set what it builds, from its arguments and its project's
+        ``myst.yml`` and documents, unless ``outputs`` lists it, so other
+        stages see these as outputs before preprocessing.
+        """
+        import calkit.myst
+
+        self._built_for = os.path.abspath(project_dir or ".")
+        self._documents = None
+        self._built_paths = []
+        myst_dir, document = calkit.myst.get_target_paths(
+            self.project_target_path, wdir=project_dir
+        )
+        if myst_dir is None:
+            return
+        if document is None:
+            self._documents = calkit.myst.find_documents(
+                myst_dir, wdir=project_dir
+            )
+        if not self.outputs:
+            self._built_paths = list(
+                calkit.myst.get_build_outputs(
+                    myst_dir,
+                    document,
+                    self.args,
+                    wdir=project_dir,
+                    documents=self._documents,
+                )
+            )
+
+    @property
+    def build_outputs(self) -> list[PathOutput]:
+        """What it builds, so its storage can be respected."""
+        return [
+            PathOutput(path=p, storage=self.output_storage)
+            for p in self._built_paths
+        ]
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Find the documents the project builds and the files they show or
+        include, since they're as much inputs as its ``myst.yml``, and with
+        ``write_files``, write Calkit's MyST plugin that shows them.
+
+        A malformed directive or role is left for ``calkit myst build`` to
+        report when the stage runs, rather than stopping the pipeline from
+        compiling.
+        """
+        import calkit
+        import calkit.myst
+        import calkit.quarto
+        from calkit.markdown import MarkdownParseError, results_by_name
+
+        def exists(p: str) -> bool:
+            return os.path.exists(os.path.join(project_dir or "", p))
+
+        def read_text(p: str) -> str | None:
+            return calkit.quarto.read_document_text(
+                os.path.join(project_dir or "", p)
+            )
+
+        self._document_paths = []
+        # Unless the pipeline just did, before collecting outputs
+        if self._built_for != os.path.abspath(project_dir or "."):
+            self.set_built_paths(project_dir)
+        self._built_for = None
+        myst_dir, document = calkit.myst.get_target_paths(
+            self.project_target_path, wdir=project_dir
+        )
+        if myst_dir is None:
+            return
+        config_path = posixpath.normpath(posixpath.join(myst_dir, "myst.yml"))
+        # Except what it makes itself, e.g., its build folder
+        own_paths = [
+            posixpath.normpath(posixpath.join(self.wdir or "", p))
+            for p in self.dvc_out_paths
+        ]
+        paths = [config_path]
+        shows = False
+        try:
+            documents = (
+                [document] if document is not None else self._documents or []
+            )
+            results = None
+            for document in documents:
+                paths.append(document)
+                text = read_text(document)
+                if text is None:
+                    continue
+                if results is None:
+                    ck_info = calkit.load_calkit_info(
+                        wdir=project_dir, read_only=True
+                    )
+                    results = results_by_name(ck_info)
+                components, roles, included = calkit.myst.extract_document(
+                    text, document, read_text=read_text, results=results
+                )
+                shows = shows or bool(components or roles)
+                paths += [c.path for c in components if c.path]
+                paths += [v.path for _, _, v in roles if not v.ref]
+                paths += included
+        except (MarkdownParseError, ValueError, OSError):
+            pass
+        self._document_paths = [
+            p
+            for p in dict.fromkeys(paths)
+            if not any(
+                p == o or p.startswith(o.rstrip("/") + "/") for o in own_paths
+            )
+            and (exists(p) or exists(p + ".dvc") or is_output(p))
+        ]
+        if write_files and shows:
+            calkit.myst.write_plugin(myst_dir, wdir=project_dir)
+
+    @property
+    def dvc_cmd(self) -> str:
+        # Dispatched to a job scheduler or another machine as other stages
+        # are, with 'calkit myst build' taking the place of the inner xenv;
+        # with no runtime to activate there, it builds as is
+        inner_xenv = f"calkit xenv -n {self.inner_environment} --no-check --"
+        prefix = self.xenv_cmd
+        environment = self.inner_environment
+        if prefix == inner_xenv:
+            prefix = ""
+        elif prefix.endswith(inner_xenv):
+            prefix = prefix[: -len(inner_xenv)].strip()
+        elif prefix:
+            environment = "_system"
+        args = ["-e", environment, "--no-check"]
+        if self.allows_machine_myst:
+            args.append("--allow-machine-myst")
+        args.append(self.target_path)
+        if self.args:
+            args += ["--"] + self.args
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd = "calkit myst build " + " ".join(quote_arg(a) for a in args)
+        return f"{prefix} {cmd}".strip()
+
+    @property
+    def dvc_outs(self) -> list[str | dict]:
+        # Not an output at all without storage, as for a marimo app
+        built: list[str | dict] = [
+            self.path_from_wdir(p)
+            if self.output_storage == "dvc"
+            else {self.path_from_wdir(p): {"cache": False}}
+            for p in self._built_paths
+            if self.output_storage is not None
+        ]
+        return built + super().dvc_outs
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = super().dvc_deps
+        for path in self._document_paths:
             path = self.path_from_wdir(path)
             if path not in deps:
                 deps.append(path)
@@ -2211,9 +2490,9 @@ class JsonToLatexStage(Stage):
 class QuestionsToLatexStage(Stage):
     """The project's questions and answers, rendered for a LaTeX document.
 
-    Its inputs are ``calkit.yaml`` and every file the questions cite as
-    evidence, added when the pipeline is compiled, so the output reruns
-    when an answer or a value it reads changes.
+    Its inputs are the questions from ``calkit.yaml`` and every file they
+    cite as evidence, added when the pipeline is compiled, so the output
+    reruns when an answer or a value it reads changes.
     """
 
     kind: Literal["questions-to-latex"] = "questions-to-latex"
@@ -2238,6 +2517,20 @@ class QuestionsToLatexStage(Stage):
             out_path = out if isinstance(out, str) else out.path
             cmd += f" --output {shlex.quote(out_path)}"
         return cmd + f" --command {shlex.quote(self.command_name)}"
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts as file_parts
+
+        return [
+            file_parts.get_path(
+                file_parts.CALKIT_YAML,
+                "questions",
+                file_parts.get_question_item(n, q),
+            )
+            for n, q in enumerate(ck_info.get("questions") or [], start=1)
+        ]
 
     @property
     def dvc_outs(self) -> list[str | dict]:
@@ -2367,11 +2660,25 @@ class ReferencesCheckStage(Stage):
         # Empty for _system, but dispatches to a remote or scheduler env
         return f"{self.xenv_cmd} {cmd}".strip()
 
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts as file_parts
+
+        # Only a document naming no bibliography reads calkit.yaml, for the
+        # collections it declares
+        if "calkit.yaml" not in self._found_paths:
+            return []
+        return [
+            file_parts.get_path(
+                file_parts.CALKIT_YAML, "reference-collections"
+            )
+        ]
+
     @property
     def dvc_deps(self) -> list[str]:
-        return _unique_paths(
-            [self.target_path] + super().dvc_deps + self._found_paths
-        )
+        found = [p for p in self._found_paths if p != "calkit.yaml"]
+        return _unique_paths([self.target_path] + super().dvc_deps + found)
 
     @property
     def dvc_outs(self) -> list[str | dict]:
@@ -3610,11 +3917,22 @@ class ProcedureStage(Stage):
             cmd += " --no-commit"
         return cmd
 
-    @property
-    def dvc_deps(self) -> list[str]:
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts as file_parts
+
         # A change to what the person is asked to do means it is a
         # different procedure, and the old run no longer stands for it
-        deps = ["calkit.yaml"]
+        return [
+            file_parts.get_path(
+                file_parts.CALKIT_YAML, "procedures", self.procedure_name
+            )
+        ]
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = []
         if self._procedure_path is not None:
             deps.append(self._procedure_path)
         return deps + super().dvc_deps
@@ -3713,6 +4031,23 @@ class _MarkdownPdfStage(Stage):
             cmd += f" --pandoc-arg={q(arg)}"
         return cmd
 
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.markdown
+
+        # Its inputs are from its wdir, as DVC takes them
+        fpath = os.path.join(
+            project_dir or ".", self.wdir or "", self.target_path
+        )
+        return calkit.markdown.get_pdf_file_parts(
+            fpath,
+            self.target_path,
+            ck_info,
+            project_dir,
+            uses_template=self.template_path is not None,
+        )
+
     @property
     def dvc_deps(self) -> list[str]:
         deps = [self.target_path, *self.filters] + super().dvc_deps
@@ -3810,6 +4145,7 @@ class Pipeline(Model):
                 PythonScriptStage
                 | LatexStage
                 | QuartoStage
+                | MystStage
                 | JsonToLatexStage
                 | QuestionsToLatexStage
                 | ReferencesCheckStage
@@ -4184,6 +4520,9 @@ class Pipeline(Model):
         outputs: set[str] = set()
         patterns: list[re.Pattern[str]] = []
         for stage in self.stages.values():
+            # What a MyST stage builds is worked out from its project
+            if isinstance(stage, MystStage):
+                stage.set_built_paths(project_dir)
             try:
                 dvc_outs = stage.dvc_outs
             except Exception:
@@ -4216,22 +4555,42 @@ class Pipeline(Model):
             )
         # A Quarto document embedding a notebook another stage executes waits
         # for that stage, which writes outputs into it without declaring it
-        # as an output, through one it does declare
-        executed: dict[str, str] = {}
+        # as an output, through one it does declare, and depends on the
+        # notebook without them, since Git can strip them
+        executed: dict[str, list[str]] = {}
         for stage in self.stages.values():
             if isinstance(stage, QuartoStage) and stage.executes_notebook:
                 for out in stage.outputs:
                     path = out if isinstance(out, str) else out.path
-                    executed[stage.project_target_path] = posixpath.normpath(
-                        posixpath.join(stage.wdir or "", path)
-                    )
+                    executed[stage.project_target_path] = [
+                        stage.cleaned_notebook_path,
+                        posixpath.normpath(
+                            posixpath.join(stage.wdir or "", path)
+                        ),
+                    ]
                     break
         for stage in self.stages.values():
             if isinstance(stage, QuartoStage):
-                for path in list(stage._embedded_paths):
-                    out = executed.get(path)
-                    if out is not None and out not in stage._embedded_paths:
-                        stage._embedded_paths.append(out)
+                stage._embedded_paths = list(
+                    dict.fromkeys(
+                        p
+                        for path in stage._embedded_paths
+                        for p in executed.get(path, [path])
+                    )
+                )
+
+    def set_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        """Work out the parts of files each stage reads, returning them
+        all, each once."""
+        parts: list[str] = []
+        for stage in self.stages.values():
+            stage._file_parts = stage.get_file_parts(
+                ck_info, project_dir=project_dir
+            )
+            parts += [p for p in stage._file_parts if p not in parts]
+        return parts
 
     def resolve_procedure_paths(self, procedures: dict) -> None:
         """Tell procedure stages where their procedure is written down.

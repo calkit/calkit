@@ -8,15 +8,22 @@ stages:
       md5: ca605297a62a9f6c2f9232ea84bbadc6.dir
       size: 2658
       nfiles: 2
-    - path: paper/figures
+    - path: figures/wake-deficit.pdf
       hash: md5
-      md5: 91b2ffbfd60097650380e5f4a70d903a.dir
-      size: 10835
-      nfiles: 2
+      md5: 938e2df5371ae9809964d153e20b5def
+      size: 10811
+    - path: paper/_calkit/values.tex
+      hash: md5
+      md5: 590d1b844efe45c89ae7dcecb6cae591
+      size: 240
+    - path: paper/calkit.sty
+      hash: md5
+      md5: 10ffef22e49fe27299faf1b4b7fe4b13
+      size: 12674
     - path: paper/main.tex
       hash: md5
-      md5: fa6f785b02bab9d2dcff0280cc820be9
-      size: 1523
+      md5: 31462cf694274d0cecbc2c3feebb6f27
+      size: 1703
     - path: paper/methods.tex
       hash: md5
       md5: df067d760f63b56b1339b7db03ef92f6
@@ -25,39 +32,47 @@ stages:
       hash: md5
       md5: e0dc4acc6b79fa352cbc5fbc4de8e0af
       size: 879
+    - path: results/wake-model.json
+      hash: md5
+      md5: 844ac5001f795a4f39e227eed92056fc
+      size: 55
     outs:
     - path: paper/main.pdf
       hash: md5
-      md5: e48a512f0045a03e7e6205f213528b4e
-      size: 173961
+      md5: 50aa5ee4777cc90446f42421d8bc326a
+      size: 173909
   plot-wake:
     cmd: calkit xenv -n py --no-check -- python scripts/plot-wake.py
     deps:
     - path: .calkit/env-locks/py
       hash: md5
-      md5: 399b8b8c9af3162242d15f5feee3462b.dir
-      size: 378
-      nfiles: 2
+      md5: 99c0c0dd0a3ce7203f8346540fec9cf9.dir
+      size: 945
+      nfiles: 5
     - path: scripts/plot-wake.py
       hash: md5
-      md5: d408073e0b7d015b98bc37327afd10e2
-      size: 500
+      md5: 8fb766acf3e64254c1fb7c4c8470b585
+      size: 748
     outs:
     - path: figures/wake-deficit.pdf
       hash: md5
-      md5: 7438113f235a5958f0be20182249cd78
-      size: 10817
+      md5: 938e2df5371ae9809964d153e20b5def
+      size: 10811
+    - path: results/wake-model.json
+      hash: md5
+      md5: 844ac5001f795a4f39e227eed92056fc
+      size: 55
   figs-to-paper:
     cmd: calkit map-paths --dir-to-dir-replace "figures->paper/figures"
     deps:
     - path: figures
       hash: md5
-      md5: 91b2ffbfd60097650380e5f4a70d903a.dir
-      size: 10835
+      md5: a6a0234f41ea4e8a36c7ee191004d378.dir
+      size: 10827
       nfiles: 2
     outs:
     - path: paper/figures
       hash: md5
-      md5: 91b2ffbfd60097650380e5f4a70d903a.dir
-      size: 10835
+      md5: a6a0234f41ea4e8a36c7ee191004d378.dir
+      size: 10827
       nfiles: 2

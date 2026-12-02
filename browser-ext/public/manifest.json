@@ -3,7 +3,16 @@
   "name": "Calkit",
   "description": "Work with your Calkit projects from GitHub and Overleaf.",
   "version": "0.1.0",
-  "minimum_chrome_version": "114",
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "browser-ext@calkit.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["authenticationInfo", "browsingActivity", "websiteContent"]
+      }
+    }
+  },
   "icons": {
     "16": "icons/calkit-16.png",
     "32": "icons/calkit-32.png",
@@ -20,9 +29,13 @@
       "128": "icons/calkit-128.png"
     }
   },
-  "options_page": "options.html",
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "background": {
     "service_worker": "worker.js",
+    "scripts": ["worker.js"],
     "type": "module"
   },
   "permissions": ["storage", "tabs", "scripting", "activeTab", "cookies"],

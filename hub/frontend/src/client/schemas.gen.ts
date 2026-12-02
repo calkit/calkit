@@ -7954,6 +7954,18 @@ export const ProjectOptionalExtendedSchema = {
       maxLength: 2048,
       title: "Git Repo Url",
     },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
     latest_git_rev: {
       anyOf: [
         {
@@ -8037,6 +8049,29 @@ export const ProjectOptionalExtendedSchema = {
       ],
       title: "Current User Access",
     },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
+    },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
+    },
     calkit_info_keys: {
       anyOf: [
         {
@@ -8061,6 +8096,42 @@ export const ProjectOptionalExtendedSchema = {
         },
       ],
       title: "Readme Content",
+    },
+    superproject: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject",
+    },
+    subprojects: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/SubprojectPublic",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subprojects",
+    },
+    repo_project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Repo Project",
     },
   },
   type: "object",
@@ -8191,6 +8262,18 @@ export const ProjectPostSchema = {
         },
       ],
       title: "Git Repo Url",
+    },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
     },
     latest_git_rev: {
       anyOf: [
@@ -8352,6 +8435,18 @@ export const ProjectPublicSchema = {
       maxLength: 2048,
       title: "Git Repo Url",
     },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
     latest_git_rev: {
       anyOf: [
         {
@@ -8434,6 +8529,29 @@ export const ProjectPublicSchema = {
         },
       ],
       title: "Current User Access",
+    },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
+    },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
     },
   },
   type: "object",
@@ -8816,6 +8934,13 @@ export const ProvenanceSchema = {
       type: "array",
       title: "Input To Stages",
     },
+    used_in: {
+      items: {
+        $ref: "#/components/schemas/ProvenanceUse",
+      },
+      type: "array",
+      title: "Used In",
+    },
     stage_status: {
       anyOf: [
         {
@@ -8972,6 +9097,53 @@ export const ProvenanceStepSchema = {
   title: "ProvenanceStep",
   description:
     "A path on the way back from an artifact, and the stage producing it.",
+} as const
+
+export const ProvenanceUseSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    stage: {
+      type: "string",
+      title: "Stage",
+    },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "figure",
+            "publication",
+            "document",
+            "table",
+            "result",
+            "dataset",
+          ],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+  },
+  type: "object",
+  required: ["path", "stage"],
+  title: "ProvenanceUse",
+  description: "Something a stage makes from a path, e.g., a figure from data.",
 } as const
 
 export const PublicKeySchema = {
@@ -12797,6 +12969,54 @@ export const StorageUsageSchema = {
   type: "object",
   required: ["limit_gb", "used_gb"],
   title: "StorageUsage",
+} as const
+
+export const SubprojectPublicSchema = {
+  properties: {
+    path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    project: {
+      type: "string",
+      title: "Project",
+    },
+    nested: {
+      type: "boolean",
+      title: "Nested",
+    },
+  },
+  type: "object",
+  required: ["name", "title", "project", "nested"],
+  title: "SubprojectPublic",
+  description:
+    "A project's subproject, nested under it or a project of its own.",
 } as const
 
 export const SubscriptionPlanSchema = {

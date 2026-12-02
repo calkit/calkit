@@ -364,6 +364,25 @@ def test_lock(tmp_dir):
     other.release()
 
 
+def test_sync_paths_under_folder():
+    def get_paths(folder):
+        sync = calkit.overleaf.OverleafSyncPaths(None, None, folder, {})  # type: ignore[arg-type]
+        return sync._rel_under_folder(
+            ["main.tex", "data/raw.csv", "paper/main.tex", "paper/figs/a.png"]
+        )
+
+    # A folder's files are named from inside it
+    assert get_paths("paper") == {"main.tex", "figs/a.png"}
+    # The project's own folder holds all of them, however it's written
+    for root in (".", "./", ""):
+        assert get_paths(root) == {
+            "main.tex",
+            "data/raw.csv",
+            "paper/main.tex",
+            "paper/figs/a.png",
+        }
+
+
 def test_web_client():
     import io
     import zipfile
@@ -413,6 +432,22 @@ def test_web_client():
     )
     with pytest.raises(calkit.overleaf.AuthError):
         client.csrf_token
+    # A new project is created with the CSRF token, and named
+    client = calkit.overleaf.WebClient("abc")
+    client.http = Http(
+        {
+            ("POST", "/project/new"): response(json={"project_id": "p9"}),
+            ("GET", "/project"): response(page),
+        }
+    )
+    assert client.create_project("My paper") == "p9"
+    method, url, kwargs = client.http.requests[-1]
+    assert url == "https://www.overleaf.com/project/new"
+    assert kwargs["json"]["projectName"] == "My paper"
+    assert kwargs["headers"] == {"X-CSRF-Token": "tok123"}
+    client.http.responses[("POST", "/project/new")] = response(json={})
+    with pytest.raises(RuntimeError):
+        client.create_project("My paper")
     # Downloads must actually be zip archives
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:

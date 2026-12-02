@@ -4,9 +4,11 @@ import { inferKindFromPath } from "./SelectedItemInfo"
 
 describe("inferKindFromPath", () => {
   it("detects results as the Results page does", () => {
-    // Data-like files under a results folder, at any depth
+    // Object-like files under a results folder, at any depth
     expect(inferKindFromPath("results/sup.json")).toBe("result")
-    expect(inferKindFromPath("analysis/results/fit.csv")).toBe("result")
+    expect(inferKindFromPath("analysis/results/fit.yml")).toBe("result")
+    // Rows are a table, not a result
+    expect(inferKindFromPath("analysis/results/fit.csv")).toBeUndefined()
     expect(inferKindFromPath("result/summary.yaml")).toBe("result")
     // Or named results anywhere
     expect(inferKindFromPath("results.json")).toBe("result")

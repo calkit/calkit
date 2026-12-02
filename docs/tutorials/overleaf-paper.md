@@ -4,8 +4,8 @@ Research projects involve a huge amount of information,
 which often gets disconnected and fragmented into different systems
 related to different stages of research.
 For example, figures, tables, and results are manually copied from
-the place where analysis is done to where the writing is done,
-and the connection only lives in the researcher's head.
+the place where analysis is done (a laptop) to where the writing is done
+(Overleaf), and the connection only lives in the researcher's head.
 This can cause multiple problems:
 
 - After time has passed, e.g., waiting for a journal article review,

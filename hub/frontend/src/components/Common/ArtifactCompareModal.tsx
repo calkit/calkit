@@ -69,8 +69,11 @@ import { handleError } from "../../lib/errors"
 import {
   canBeCreatedByPerson,
   declaredInputs,
+  getCalkitStageName,
   matchDepsToDatasets,
 } from "../../lib/provenance"
+import { safeHref } from "../../lib/strings"
+import DatasetViewer, { type ViewedData } from "../Datasets/DatasetViewer"
 import {
   IMPORTED_FROM_DEFAULTS,
   type ImportSource,
@@ -94,7 +97,6 @@ import InputsRow, { type InputLink } from "./InputsRow"
 import Markdown from "./Markdown"
 import PdfCanvas from "./PdfCanvas"
 import PdfDocumentViewer from "./PdfDocumentViewer"
-import { safeHref } from "../../lib/strings"
 const IpynbRenderer = lazy(() =>
   import("react-ipynb-renderer").then(async (m) => {
     await import("react-ipynb-renderer/dist/styles/monokai.css")
@@ -420,6 +422,8 @@ function FigureInfo({
   const exportedFrom = exportApp ? provenanceQuery.data?.source : null
   const manualStep =
     stageKind === "manual-step" ? provenanceQuery.data?.message : null
+  // Data opens over the figure, with what else is made from it
+  const [viewedData, setViewedData] = useState<ViewedData | null>(null)
   const dataLinks: InputLink[] = []
   if (figure.stage && pipelineQuery.data && datasetsQuery.data) {
     const deps = declaredInputs(
@@ -437,6 +441,7 @@ function FigureInfo({
         label: dataset.title || dataset.path,
         tooltipPath: dataset.title ? dataset.path : undefined,
         code: !dataset.title,
+        onClick: () => setViewedData(dataset),
       })
     }
     for (const path of inputs.other) {
@@ -446,6 +451,7 @@ function FigureInfo({
         search: { path, ref: gitRef },
         label: path,
         code: true,
+        onClick: () => setViewedData({ path }),
       })
     }
   }
@@ -501,10 +507,10 @@ function FigureInfo({
             <Link
               as={RouterLink}
               to={pipelineTo}
-              search={{ stage, ref: gitRef } as any}
+              search={{ stage: getCalkitStageName(stage), ref: gitRef } as any}
             >
               <Code fontSize="xs" cursor="pointer">
-                {stage}
+                {getCalkitStageName(stage)}
               </Code>
             </Link>
             {exportedFrom ? (
@@ -545,6 +551,16 @@ function FigureInfo({
         />
       ) : null}
       <InputsRow label="Data" items={dataLinks} />
+      {viewedData ? (
+        <DatasetViewer
+          isOpen
+          onClose={() => setViewedData(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          dataset={viewedData}
+          gitRef={gitRef}
+        />
+      ) : null}
       {/* Back into the code that made it, when there is some: last, after
           the facts, and set off from them */}
       <FigureEditLauncher
@@ -959,7 +975,7 @@ function StageFromScriptForm({
               <Box key={external} mt={1}>
                 <Text color={chosen && rewritten ? "gray.500" : "orange.400"}>
                   {!chosen
-                    ? `Reads ${external}, which is outside the project, so it will only run on the computer it came from. Upload it to read it from the project instead:`
+                    ? `Reads ${external}, which is outside the project, so it will only run on the machine it came from. Upload it to read it from the project instead:`
                     : rewritten
                       ? `Reads ${external}, outside the project. ${files} will be uploaded to ${chosen.path}, and the script will read them from there.`
                       : `${files} will be uploaded to ${chosen.path}, but Calkit couldn't find where the script names ${external}; change it to read ${chosen.path}.`}

@@ -64,13 +64,16 @@ def update_devcontainer(
 @update_app.command(name="license")
 def update_license(
     copyright_holder: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--copyright-holder",
             "-c",
-            help="Copyright holder, e.g., your full name.",
+            help=(
+                "Copyright holder, e.g., your full name. "
+                "Defaults to Git's user.name config."
+            ),
         ),
-    ],
+    ] = None,
     no_commit: Annotated[
         bool,
         typer.Option(
@@ -82,6 +85,24 @@ def update_license(
     """Update license with a reasonable default
     (MIT for code, CC-BY-4.0 for other files).
     """
+    if copyright_holder is None:
+        # Git's user.name is the name it already knows them by
+        from git.exc import InvalidGitRepositoryError
+
+        try:
+            user_name = (
+                calkit.git.get_repo()
+                .config_reader()
+                .get_value("user", "name", default=None)
+            )
+        except InvalidGitRepositoryError:
+            user_name = None
+        copyright_holder = str(user_name) if user_name else None
+        if copyright_holder is None:
+            raise_error(
+                "No copyright holder given and Git's user.name is not "
+                "set; pass --copyright-holder"
+            )
     with open("LICENSE", "w") as f:
         f.write(
             calkit.licenses.LICENSE_TEMPLATE_DUAL.format(
@@ -300,28 +321,9 @@ def update_release(
                     service=publisher.lower(),  # type: ignore
                     as_json=False,  # We only get a 204 back
                 )
-            typer.echo(f"Uploading {filename}")
-            fpath = os.path.join(release_files_dir, filename)
-            # First, initiate the file upload
-            calkit.invenio.post(
-                f"/records/{record_id}/draft/files",
-                json=[{"key": filename}],
-                service=publisher.lower(),  # type: ignore
-            )
-            # Then upload the file content
-            with open(fpath, "rb") as f:
-                file_data = f.read()
-                resp = calkit.invenio.put(
-                    f"/records/{record_id}/draft/files/{filename}/content",
-                    headers={"Content-Type": "application/octet-stream"},
-                    as_json=False,
-                    service=publisher.lower(),  # type: ignore
-                    data=file_data,
-                )
-                typer.echo(f"Status code: {resp.status_code}")
-            # Commit the file
-            calkit.invenio.post(
-                f"/records/{record_id}/draft/files/{filename}/commit",
+            calkit.invenio.upload_file_with_progress(
+                record_id,
+                os.path.join(release_files_dir, filename),
                 service=publisher.lower(),  # type: ignore
             )
     # TODO: Add ability to update metadata
@@ -358,8 +360,12 @@ def update_vscode_config(
     for fname in calkit_resources.VSCODE_FNAMES:
         out_fpath = os.path.join(out_dir, fname)
         typer.echo(f"Writing to {out_fpath}")
+        if fname == "settings.json":
+            txt = calkit_resources.make_vscode_settings(wdir=wdir)
+        else:
+            txt = calkit_resources.read_text("vscode", fname)
         with open(out_fpath, "w", encoding="utf-8") as f:
-            f.write(calkit_resources.read_text("vscode", fname))
+            f.write(txt)
         repo.git.add(os.path.join(".vscode", fname))
     if not no_commit and repo.git.diff(["--staged", "--", ".vscode"]):
         repo.git.commit([".vscode", "-m", "Update VS Code config"])
@@ -399,41 +405,63 @@ def update_github_actions(
     """Update a project's GitHub Actions to match this version of Calkit's
     recommendations.
 
-    An existing workflow that runs the Calkit action is updated in place,
+    Every existing workflow that uses a Calkit action is updated in place,
     pinning the action to this version of Calkit, so this is safe to rerun
     after upgrading.
+    A project without one that runs the pipeline gets one.
     """
     from calkit import resources as calkit_resources
 
-    # First look for an existing workflow that runs the Calkit action, so
-    # rerunning this updates a project's workflow instead of writing a
-    # second one beside it
-    fname_out = "run-calkit.yml"
-    txt_out = None
+    # Each workflow using a Calkit action is updated in place, rather than
+    # writing another beside it, but only the pipeline's gets new triggers
     out_dir = os.path.join(wdir or ".", ".github", "workflows")
+    found = calkit_resources.find_workflows(wdir)
+    run_fnames = [
+        fname for fname, txt in found if calkit_resources.uses_run_action(txt)
+    ]
+    workflows: list[tuple[str, str | None]] = list(found)
+    if not run_fnames:
+        fname = calkit_resources.RUN_WORKFLOW_FNAME
+        if os.path.lexists(os.path.join(out_dir, fname)):
+            raise_error(f"{fname} doesn't run the Calkit action")
+        workflows.append((fname, None))
+        run_fnames = [fname]
+    on_fname = calkit_resources.get_pipeline_workflow_fname(run_fnames)
+    if on is not None and on_fname is None:
+        raise_error(
+            calkit_resources.get_ambiguous_workflows_message(run_fnames)
+        )
     os.makedirs(out_dir, exist_ok=True)
-    existing = calkit_resources.find_run_workflows(wdir)
-    if existing:
-        fname_out, txt = existing[0]
-        # A workflow that's still the example gets replaced outright, picking
-        # up any other improvements to it, but one that's been customized
-        # only has its action ref updated
-        if not calkit_resources.is_default_github_actions_workflow(txt):
+    rel_paths = []
+    for fname, txt in workflows:
+        on_this = on if fname == on_fname else None
+        # A workflow that's still the example gets replaced outright,
+        # picking up any other improvements to it, but one that's been
+        # customized only has its action refs updated
+        if txt is None or calkit_resources.is_default_github_actions_workflow(
+            txt
+        ):
+            txt_out = calkit_resources.render_github_actions_workflow(
+                on=on_this
+            )
+        else:
             txt_out = calkit_resources.set_action_ref(txt)
-    if txt_out is None:
-        txt_out = calkit_resources.render_github_actions_workflow(on=on)
-    elif on is not None:
-        txt_out = calkit_resources.set_workflow_triggers(txt_out, on)
-    out_fpath = os.path.join(out_dir, fname_out)
-    typer.echo(f"Writing to {out_fpath}")
-    with open(out_fpath, "w", encoding="utf-8") as f:
-        f.write(txt_out)
+            if on_this is not None:
+                txt_out = calkit_resources.set_workflow_triggers(
+                    txt_out, on_this
+                )
+        out_fpath = os.path.join(out_dir, fname)
+        typer.echo(f"Writing to {out_fpath}")
+        with open(out_fpath, "w", encoding="utf-8") as f:
+            f.write(txt_out)
+        rel_paths.append(os.path.join(".github", "workflows", fname))
     if not no_commit:
-        rel_path = os.path.join(".github", "workflows", fname_out)
         repo = calkit.git.get_repo(wdir)
-        repo.git.add(rel_path)
-        if repo.git.diff(["--staged", "--", rel_path]):
-            repo.git.commit([rel_path, "-m", "Update GitHub Actions workflow"])
+        repo.git.add(rel_paths)
+        if repo.git.diff(["--staged", "--"] + rel_paths):
+            repo.git.commit(
+                rel_paths + ["-m", "Update GitHub Actions workflows"]
+            )
 
 
 @update_app.command(name="notebook")
@@ -573,6 +601,13 @@ def update_markdown(
             "No Markdown files given, and none are declared as markdown stages"
         )
     results = calkit.markdown.results_by_name(ck_info)
+    # Values quoted from references come from calkit.yaml, so a check needs
+    # no file, and the file Calkit writes them to is brought up to date
+    import calkit.references.values
+
+    refvals = calkit.references.values.get_values_data(ck_info)
+    if not check:
+        calkit.references.values.write_values_file(ck_info)
     stale = []
     problems = []
     for path in paths:
@@ -599,7 +634,7 @@ def update_markdown(
                 )
         try:
             new_text, changed = calkit.markdown.set_values(
-                text, path, results=results
+                text, path, results=results, data=refvals
             )
         except calkit.markdown.MarkdownParseError as e:
             raise_error(str(e))
@@ -623,6 +658,16 @@ def update_markdown(
 
 @update_app.command(name="agent-skills")
 def update_agent_skills(
+    copy: Annotated[
+        bool,
+        typer.Option(
+            "--copy",
+            help=(
+                "Copy the skills to `~/.agents/skills` instead, for agents "
+                "without Calkit's plugin."
+            ),
+        ),
+    ] = False,
     quiet: Annotated[
         bool,
         typer.Option(
@@ -631,8 +676,33 @@ def update_agent_skills(
             help="Suppress non-essential output.",
         ),
     ] = False,
-):
-    """Copy packaged Calkit agent skills to `~/.agents/skills`."""
+) -> None:
+    """Update Calkit's plugin in each coding agent on this machine.
+
+    Copies of the skills in `~/.agents/skills` are removed, since they
+    shadow or duplicate the plugin's.
+    """
+    import re
+
+    from calkit import install
+
+    def fix_skill_name(dest_dir: str, prefixed_name: str) -> None:
+        skill_md = os.path.join(dest_dir, "SKILL.md")
+        if not os.path.isfile(skill_md):
+            return
+        with open(skill_md) as f:
+            content = f.read()
+        content = re.sub(
+            r"^(name:\s*)(.+)$",
+            f"\\g<1>{prefixed_name}",
+            content,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        with open(skill_md, "w") as f:
+            f.write(content)
+
+    # Find the skills, packaged or, in a dev install, in the repo
     source = resources.files("calkit").joinpath("agent_skills")
     source_repo = os.path.abspath(
         os.path.join(
@@ -646,50 +716,72 @@ def update_agent_skills(
     use_packaged = source.is_dir()
     if not use_packaged and not os.path.isdir(source_repo):
         raise_error("Bundled agent skills are missing from this installation")
-    dest_root = os.path.join(os.path.expanduser("~"), ".agents", "skills")
-    os.makedirs(dest_root, exist_ok=True)
-
-    def _fix_skill_name(dest_dir: str, prefixed_name: str) -> None:
-        skill_md = os.path.join(dest_dir, "SKILL.md")
-        if not os.path.isfile(skill_md):
-            return
-        with open(skill_md) as f:
-            content = f.read()
-        import re
-
-        content = re.sub(
-            r"^(name:\s*)(.+)$",
-            f"\\g<1>{prefixed_name}",
-            content,
-            count=1,
-            flags=re.MULTILINE,
-        )
-        with open(skill_md, "w") as f:
-            f.write(content)
-
-    copied = 0
     if use_packaged:
-        for entry in source.iterdir():
-            if not entry.is_dir():
-                continue
-            prefixed = f"calkit-{entry.name}"
-            dest = os.path.join(dest_root, prefixed)
-            with resources.as_file(entry) as source_dir:
-                shutil.copytree(source_dir, dest, dirs_exist_ok=True)
-            _fix_skill_name(dest, prefixed)
-            copied += 1
+        skill_names = [e.name for e in source.iterdir() if e.is_dir()]
     else:
-        for name in os.listdir(source_repo):
-            source_dir = os.path.join(source_repo, name)
-            if not os.path.isdir(source_dir):
-                continue
+        skill_names = [
+            name
+            for name in os.listdir(source_repo)
+            if os.path.isdir(os.path.join(source_repo, name))
+        ]
+    dest_root = os.path.join(os.path.expanduser("~"), ".agents", "skills")
+    # Copy for agents without the plugin
+    if copy:
+        os.makedirs(dest_root, exist_ok=True)
+        for name in skill_names:
             prefixed = f"calkit-{name}"
             dest = os.path.join(dest_root, prefixed)
-            shutil.copytree(source_dir, dest, dirs_exist_ok=True)
-            _fix_skill_name(dest, prefixed)
-            copied += 1
-    if not quiet:
-        typer.echo(f"Updated {copied} skills in {dest_root}")
+            if use_packaged:
+                with resources.as_file(source.joinpath(name)) as source_dir:
+                    shutil.copytree(source_dir, dest, dirs_exist_ok=True)
+            else:
+                shutil.copytree(
+                    os.path.join(source_repo, name), dest, dirs_exist_ok=True
+                )
+            fix_skill_name(dest, prefixed)
+        if not quiet:
+            typer.echo(f"Updated {len(skill_names)} skills in {dest_root}")
+        return
+    # Update the plugin in each agent found
+    n_found = 0
+    updated = []
+    for agent in install.AGENT_PLUGIN_CMDS:
+        binary_path = install.find(agent)
+        if binary_path is None:
+            continue
+        n_found += 1
+        if not install.is_agent_logged_in(agent, binary_path):
+            warn(
+                f"'{agent}' not logged in, so its Calkit plugin can't be "
+                f"updated; run '{agent} auth login'"
+            )
+            continue
+        if not quiet:
+            typer.echo(f"Updating Calkit plugin in '{agent}'")
+        if install.update_agent_plugin(agent, binary_path):
+            updated.append(agent)
+        else:
+            warn(f"Failed to update Calkit plugin in '{agent}'")
+    if n_found and not updated:
+        raise_error("Failed to update Calkit plugin in any coding agent")
+    if not updated:
+        warn(
+            "No coding agents updated; install one with, e.g., "
+            "'calkit install claude', or use '--copy' for other agents"
+        )
+        return
+    # Remove copies, which only now have a plugin to stand in for them, in
+    # an agent that reads them
+    if not set(updated) & set(install.AGENTS_READING_SKILL_COPIES):
+        return
+    n_removed = 0
+    for name in skill_names:
+        copy_path = os.path.join(dest_root, f"calkit-{name}")
+        if os.path.isdir(copy_path):
+            shutil.rmtree(copy_path)
+            n_removed += 1
+    if n_removed and not quiet:
+        typer.echo(f"Removed {n_removed} copied skills from {dest_root}")
 
 
 def _load_env(env_name: str) -> tuple[dict, dict]:
@@ -1562,14 +1654,60 @@ def update_figure(
             help="Name of the pipeline stage that produces this figure.",
         ),
     ] = None,
+    created_by_email: Annotated[
+        str | None,
+        typer.Option(
+            "--created-by-email",
+            help="Email of whoever made this figure, for one drawn by hand rather than produced by a stage.",
+        ),
+    ] = None,
+    created_by_name: Annotated[
+        str | None,
+        typer.Option(
+            "--created-by-name", help="Name of whoever made this figure."
+        ),
+    ] = None,
+    created_by_orcid: Annotated[
+        str | None,
+        typer.Option(
+            "--created-by-orcid", help="ORCID of whoever made this figure."
+        ),
+    ] = None,
+    created_with_ai: Annotated[
+        list[str],
+        typer.Option(
+            "--created-with-ai",
+            help=(
+                "Generative AI tool they used, e.g. 'Claude Opus 5'. "
+                "Repeat for several."
+            ),
+        ),
+    ] = [],
 ) -> None:
     """Update a figure entry in calkit.yaml."""
+    from pydantic import ValidationError
+
+    from calkit.cli.new import _person_from_options
+    from calkit.models.core import Figure
+
     if imported_from is not None and imported_from_url is not None:
         raise_error(
             "--imported-from says where this came from on its own, so it "
             "can't be combined with --imported-from-url."
         )
-    if imported_from is None and imported_from_url is None and stage is None:
+    created_by = _person_from_options(
+        "created-by",
+        created_by_email,
+        created_by_orcid,
+        created_with_ai,
+        name=created_by_name,
+    )
+    if (
+        imported_from is None
+        and imported_from_url is None
+        and stage is None
+        and created_by is None
+    ):
         raise_error("No updates specified.")
     source_dict = None
     if imported_from is not None:
@@ -1580,19 +1718,24 @@ def update_figure(
     figures = ck_info.get("figures", [])
     for fig in figures:
         if fig.get("path") == path:
-            if source_dict is not None:
-                fig["imported_from"] = source_dict
-            if stage is not None:
-                fig["stage"] = stage
             break
     else:
-        entry: dict = {"path": path}
-        if source_dict is not None:
-            entry["imported_from"] = source_dict
-        if stage is not None:
-            entry["stage"] = stage
-        figures.append(entry)
+        fig = {"path": path}
+        figures.append(fig)
         ck_info["figures"] = figures
+    if source_dict is not None:
+        fig["imported_from"] = source_dict
+    if stage is not None:
+        fig["stage"] = stage
+    if created_by is not None:
+        fig["created_by"] = created_by
+    try:
+        Figure.model_validate(fig)
+    except ValidationError as e:
+        raise_error(
+            "Invalid figure: "
+            + "; ".join(str(err["msg"]) for err in e.errors())
+        )
     calkit.save_calkit_info(ck_info)
 
 
@@ -1803,6 +1946,9 @@ def update_path_storage(
             if isinstance(out, dict) and out.get("storage") == "dvc-zip":
                 raise_error(f"{path} is stored zipped, which can't move yet")
             return f"outputs.{n}"
+        for n, out in enumerate(stage.get("cell_outputs") or []):
+            if out.get("output_path") and here(out["output_path"]) == path:
+                return f"cell_outputs.{n}"
         try:
             model = Pipeline.model_validate(
                 {"stages": {stage_name: stage}}
@@ -1833,6 +1979,9 @@ def update_path_storage(
         return None
 
     def set_storage(stage_name: str, stage: dict, key: str) -> None:
+        if key.startswith("cell_outputs."):
+            stage["cell_outputs"][int(key.split(".")[1])]["storage"] = to
+            return
         # Back to the default rather than spelled out where it can be
         if key.startswith("outputs."):
             n = int(key.split(".")[1])
@@ -2076,10 +2225,40 @@ def update_dataset(
             help="Name of the pipeline stage that produces this dataset.",
         ),
     ] = None,
+    created_by_email: Annotated[
+        str | None,
+        typer.Option(
+            "--created-by-email",
+            help="Email of whoever collected this data, for one collected for the project rather than imported or computed.",
+        ),
+    ] = None,
+    created_by_name: Annotated[
+        str | None,
+        typer.Option(
+            "--created-by-name", help="Name of whoever collected this data."
+        ),
+    ] = None,
+    created_by_orcid: Annotated[
+        str | None,
+        typer.Option(
+            "--created-by-orcid", help="ORCID of whoever collected this data."
+        ),
+    ] = None,
+    created_with_ai: Annotated[
+        list[str],
+        typer.Option(
+            "--created-with-ai",
+            help=(
+                "Generative AI tool they used, e.g. 'Claude Opus 5'. "
+                "Repeat for several."
+            ),
+        ),
+    ] = [],
 ) -> None:
     """Update a dataset entry in calkit.yaml."""
     from pydantic import ValidationError
 
+    from calkit.cli.new import _person_from_options
     from calkit.models.core import (
         Dataset,
         _ImportedFromDoi,
@@ -2122,7 +2301,14 @@ def update_dataset(
             "recorded in .calkit/imports.json by 'calkit sync import'. Use "
             "--imported-from-git-ref to say what to follow."
         )
-    if not sources_given and stage is None:
+    created_by = _person_from_options(
+        "created-by",
+        created_by_email,
+        created_by_orcid,
+        created_with_ai,
+        name=created_by_name,
+    )
+    if not sources_given and stage is None and created_by is None:
         raise_error("No updates specified.")
     source_dict: dict | None = None
     if sources_given:
@@ -2169,6 +2355,8 @@ def update_dataset(
         ds["imported_from"] = source_dict
     if stage is not None:
         ds["stage"] = stage
+    if created_by is not None:
+        ds["created_by"] = created_by
     # Checked as a whole, so an import added to a dataset someone collected
     # is refused here rather than left for the next validation to find
     try:
@@ -2227,19 +2415,118 @@ def is_connected_to_hub() -> bool:
     import calkit.dvc
 
     try:
-        repo = calkit.git.get_repo()
-        has_git_remote = "origin" in [r.name for r in repo.remotes]
+        has_git_remote = bool(calkit.git.get_repo().remotes)
     except Exception:
         return False
     if not has_git_remote:
         return False
     try:
-        remotes = calkit.dvc.get_remotes()
+        remotes = calkit.dvc.get_remotes(include_implied=False)
     except Exception:
         return False
     return any(
         calkit.dvc.detect_calkit_remote_type(name, url) is not None
         for name, url in remotes.items()
+    )
+
+
+def get_repo_url_and_path(
+    ck_info: dict,
+) -> tuple[str | None, str | None]:
+    """Return the Git repo URL the hub knows this project by, and its
+    folder in that repo, None at the repo root.
+
+    The URL is whatever the project already pushes to, so the hub adopts
+    that repo instead of creating a second one for the same work. Raises
+    ``ValueError`` if that's ambiguous.
+    """
+    from pathlib import Path
+
+    try:
+        repo = calkit.git.get_repo()
+        top_dir = repo.working_tree_dir
+        remotes = list(repo.remotes)
+    except Exception:
+        top_dir = None
+        remotes = []
+    repo_path = (
+        Path(os.getcwd()).resolve().relative_to(Path(top_dir).resolve())
+        if top_dir is not None
+        else Path(".")
+    ).as_posix()
+    project_path = None if repo_path == "." else repo_path
+    git_repo_url = ck_info.get("git_repo_url")
+    if git_repo_url is None:
+        # A project with one remote pushes there, whatever it's called
+        remote = next((r for r in remotes if r.name == "origin"), None)
+        if remote is None and len(remotes) == 1:
+            remote = remotes[0]
+        if remote is None and remotes:
+            raise ValueError(
+                "This project has several Git remotes and none named "
+                "'origin'; set 'git_repo_url' in calkit.yaml to the one to "
+                "connect"
+            )
+        if remote is not None:
+            # The hub identifies repos by their https URL, without any
+            # credentials a remote carries
+            git_repo_url = calkit.normalize_git_url(remote.url)
+            git_repo_url = git_repo_url.removesuffix(".git")
+    return git_repo_url, project_path
+
+
+def hub_project_is_here(
+    info: dict, git_repo_url: str | None, project_path: str | None
+) -> bool:
+    """Whether a project on the hub is this one, i.e., the same repo and
+    folder, rather than another that has the same owner and name.
+    """
+
+    import re
+
+    def normalize(url: object) -> str:
+        # A local path on Windows, e.g., in tests, can come back from Git's
+        # config with its backslashes doubled, and URLs have none
+        url = re.sub(r"\\+", "/", str(url or ""))
+        url = calkit.normalize_git_url(url)
+        return url.lower().rstrip("/").removesuffix(".git")
+
+    return (
+        normalize(info.get("git_repo_url")) == normalize(git_repo_url)
+        and (info.get("path") or None) == project_path
+    )
+
+
+def find_hub_project(
+    git_repo_url: str | None, project_path: str | None
+) -> dict | None:
+    """Return the project the hub has for this repo and folder, or None if
+    it has none, or it couldn't be asked, e.g., offline.
+    """
+    import calkit.hub
+
+    if git_repo_url is None or not git_repo_url.startswith(
+        "https://github.com/"
+    ):
+        return None
+    try:
+        found = calkit.hub.get(
+            "/projects",
+            params=dict(
+                github_repo=git_repo_url.removeprefix("https://github.com/")
+            ),
+            max_retries=1,
+        )
+    except Exception:
+        return None
+    # A repo can hold a project in each of its folders
+    return next(
+        (
+            p
+            for p in found.get("data") or []
+            if (p.get("path") or None) == project_path
+        ),
+        None,
     )
 
 
@@ -2286,8 +2573,10 @@ def update_hub(
     A project that already has a Git remote keeps it: the hub adopts that
     repository rather than creating a second one for the same work. One
     with no remote is offered a new repository, since otherwise there is
-    nowhere to push code.
+    nowhere to push code, unless it's in a folder of a larger repo, which
+    has to get a remote of its own first.
     """
+    import posixpath
     import subprocess
 
     from git.exc import InvalidGitRepositoryError
@@ -2296,6 +2585,22 @@ def update_hub(
     from calkit.dvc import configure_remote, set_remote_auth
 
     ck_info = calkit.load_calkit_info()
+    # A subproject is on the hub as part of its superproject, unless it was
+    # made a project of its own there
+    try:
+        hub_name = calkit.hub.get_project_name()
+    except Exception:
+        hub_name = ""
+    if "~" in hub_name:
+        try:
+            on_hub = find_hub_project(*get_repo_url_and_path(ck_info))
+        except ValueError:
+            on_hub = None
+        if on_hub is None or "~" in str(on_hub.get("name", "~")):
+            raise_error(
+                "This is a subproject, so it's on the hub with its "
+                "superproject; connect that one instead"
+            )
     # Connecting a project that is already connected is nothing to do, so
     # running this a second time costs no requests and changes no files.
     # Naming a hub is how someone asks to move, which is a real change.
@@ -2310,18 +2615,18 @@ def update_hub(
     name = ck_info.get("name") or os.path.basename(
         os.path.abspath(os.getcwd())
     )
-    # Whatever the project already pushes to, so the hub adopts that
-    # repository instead of creating a second one for the same work
-    git_repo_url = ck_info.get("git_repo_url")
-    if git_repo_url is None:
-        try:
-            url = calkit.git.get_repo().remotes.origin.url
-            # The hub identifies repos by their https URL
-            if url.startswith("git@github.com:"):
-                url = "https://github.com/" + url.split(":", 1)[1]
-            git_repo_url = url.removesuffix(".git")
-        except Exception:
-            git_repo_url = None
+    try:
+        git_repo_url, project_path = get_repo_url_and_path(ck_info)
+    except ValueError as e:
+        raise_error(str(e))
+    # A new repo would hold only this folder, cut off from the rest
+    if git_repo_url is None and project_path is not None:
+        raise_error(
+            f"This project is in '{project_path}' of a Git repo with no "
+            "remote; add one to the repo and the hub will use it"
+        )
+    # Only a repo the hub creates can hold commits of its own to join
+    hub_makes_repo = git_repo_url is None
     if git_repo_url is None and not create_repo:
         from calkit.core import is_tty
 
@@ -2347,12 +2652,32 @@ def update_hub(
         ck_info["hub"] = hub
     hub_url = calkit.hub.get_hub_url()
     typer.echo(f"Connecting '{name}' to {hub_url}")
+    # Logging in is asked about here, not started by the lookup itself, so
+    # someone can decline it
     try:
-        user = calkit.hub.get_current_user()
+        user = calkit.hub.get("/user", allow_login=False)
     except Exception as e:
-        raise_error(
-            f"Not logged in to {hub_url}; run 'calkit hub login' ({e})"
+        from calkit.core import is_tty
+
+        # No token raises ValueError; a rejected one, 401 or 403
+        status_code = getattr(getattr(e, "response", None), "status_code", 0)
+        if not isinstance(e, ValueError) and status_code not in (401, 403):
+            raise_error(f"Failed to reach {hub_url}: {e}")
+        if not is_tty() or not calkit.hub.is_interactive_login_allowed():
+            raise_error(
+                f"Not logged in to {hub_url}; run 'calkit hub login' ({e})"
+            )
+        typer.echo(f"Not logged in to {hub_url}")
+        answer = typer.prompt(
+            "Log in now? [Y/n]", default="y", show_default=False
         )
+        if answer.strip().lower() not in ("", "y", "yes"):
+            raise_error("Not logged in; run 'calkit hub login' first")
+        try:
+            calkit.hub.run_device_flow()
+            user = calkit.hub.get("/user", allow_login=False)
+        except Exception as e:
+            raise_error(f"Failed to log in to {hub_url}: {e}")
     owner = ck_info.get("owner") or user.get("github_username")
     # A project that already exists on the hub, e.g., one created there
     # for this repo, is connected to rather than created again, which the
@@ -2361,17 +2686,7 @@ def update_hub(
     if git_repo_url is not None and git_repo_url.startswith(
         "https://github.com/"
     ):
-        github_repo = git_repo_url.removeprefix("https://github.com/")
-        try:
-            found = calkit.hub.get(
-                "/projects",
-                params=dict(github_repo=github_repo),
-                max_retries=1,
-            )
-            if found.get("data"):
-                project = found["data"][0]
-        except Exception:
-            pass
+        project = find_hub_project(git_repo_url, project_path)
     elif owner is not None:
         try:
             project = calkit.hub.get(
@@ -2379,6 +2694,15 @@ def update_hub(
             )
         except Exception:
             pass
+        # Found by name, the same name on another repo or folder is another
+        # project, whose storage this one's data must not go to
+        if project is not None and not hub_project_is_here(
+            project, git_repo_url, project_path
+        ):
+            raise_error(
+                f"'{owner}/{name}' on {hub_url} is another project; give "
+                "this one a different 'name' in calkit.yaml"
+            )
     # Creating it is the step that can already be done, so a project that
     # exists is not an error: the point is to end up connected
     resp = None
@@ -2397,20 +2721,34 @@ def update_hub(
                 # This project already has its own history to push, which
                 # a repo the hub scaffolded would reject
                 empty_repo=git_repo_url is None,
-            ),
+            )
+            | ({"path": project_path} if project_path is not None else {}),
         )
         typer.echo("Created project on the hub")
     except Exception as e:
-        if "already exists" in str(e).lower():
-            typer.echo("Project already exists on the hub")
-        else:
+        if "already used" in str(e).lower():
+            raise_error(
+                f"'{owner}/{name}' on {hub_url} is another project; give "
+                "this one a different 'name' in calkit.yaml"
+            )
+        if "already exists" not in str(e).lower():
             raise_error(f"Failed to create the project on the hub: {e}")
+        # Its folder of the repo already has a project, e.g., one a push
+        # added, which this connects to only if it's the same
+        if project is None:
+            project = find_hub_project(git_repo_url, project_path)
+            if project is None:
+                raise_error(
+                    f"{hub_url} already has a project for this folder of "
+                    "the repo, but it couldn't be found"
+                )
+        typer.echo("Project already exists on the hub")
     # A repository the hub made for us is no use until the project points
     # at it, and this is the only moment we know its URL
     if isinstance(resp, dict) and resp.get("git_repo_url"):
         git_repo_url = resp["git_repo_url"]
         repo = calkit.git.get_repo()
-        if "origin" not in [r.name for r in repo.remotes]:
+        if not repo.remotes:
             typer.echo(f"Adding Git remote: {git_repo_url}")
             repo.git.remote(["add", "origin", git_repo_url])
         ck_info["git_repo_url"] = git_repo_url
@@ -2453,13 +2791,18 @@ def update_hub(
         paths.append("README.md")
     if not no_commit:
         repo = calkit.git.get_repo()
+        # Git takes paths from the top of the repo, not this folder
+        paths = [posixpath.join(project_path or "", p) for p in paths]
         repo.git.add(paths)
         staged = calkit.git.get_staged_files()
         to_commit = [p for p in paths if p in staged]
         if to_commit:
             typer.echo("Committing changes")
             repo.git.commit(to_commit + ["-m", f"Connect to {hub_url}"])
-        _adopt_hub_history(repo)
+        # Joining an existing repo's history this way would drop whatever
+        # was pushed to it that this clone doesn't have yet
+        if hub_makes_repo and resp is not None:
+            _adopt_hub_history(repo)
     calkit.echo(f"✅ Connected; project is at {hub_url}/{owner}/{name}")
 
 

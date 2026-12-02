@@ -127,7 +127,181 @@ def test_make_devcontainer_spec(tmp_path):
     assert json.loads(txt) == spec
 
 
-def test_github_actions_workflow(tmp_path):
+def test_get_latex_workshop_settings(tmp_path):
+    settings = calkit.resources.load_json("vscode", "settings.json")
+    get = calkit.resources.get_latex_workshop_settings
+    tex = {"kind": "texlive", "release": 2025}
+    docker = {"kind": "docker", "image": "ghcr.io/calkit/latex:0.1.8"}
+
+    def make_info(envs: dict, stages: dict) -> dict:
+        return {"environments": envs, "pipeline": {"stages": stages}}
+
+    def paper(env: str, **kwargs) -> dict:
+        return (
+            {"kind": "latex", "target_path": "paper/main.tex"}
+            | {"environment": env}
+            | kwargs
+        )
+
+    # Docker, or no LaTeX at all, keeps the bundled settings
+    for ck_info in [
+        {},
+        make_info({"py": {"kind": "uv"}}, {}),
+        make_info({"tex": docker}, {"build-paper": paper("tex")}),
+        # Two TeX Live environments and no stage to say which
+        make_info({"a": tex, "b": tex}, {}),
+        # A stage that isn't valid is skipped
+        make_info({"a": tex, "b": tex}, {"build-paper": {"kind": "latex"}}),
+    ]:
+        assert get(settings, [(".", ck_info)]) == settings
+    assert settings["latex-workshop.docker.enabled"] is True
+    # A TeX Live stage builds the way its pipeline does, natively, through
+    # one recipe that finds the stage from the document, so LaTeX Workshop
+    # can't pick another document's on save, and a magic comment can't
+    # bypass it
+    ck_info = make_info(
+        {"tex": tex, "py": {"kind": "uv"}}, {"build-paper": paper("tex")}
+    )
+    got = get(settings, [(".", ck_info)])
+    assert got["latex-workshop.docker.enabled"] is False
+    assert "latex-workshop.docker.image.latex" not in got
+    assert "latex-workshop.latex.outDir" not in got
+    assert got["latex-workshop.latex.build.enableMagicComments"] is False
+    assert got["latex-workshop.latex.recipe.default"] == "first"
+    tools = [
+        {
+            "name": "Calkit",
+            "command": "calkit",
+            "args": [
+                "latex",
+                "build",
+                "--as-stage",
+                "--verbose",
+                "--latexmk-arg",
+                "-file-line-error",
+                "%DOC_EXT%",
+            ],
+            "cwd": "%WORKSPACE_FOLDER%",
+        }
+    ]
+    recipes = [{"name": "Calkit", "tools": ["Calkit"]}]
+    assert got["latex-workshop.latex.tools"] == tools
+    assert got["latex-workshop.latex.recipes"] == recipes
+    # Everything else is kept, and the input isn't changed
+    for key, value in settings.items():
+        if not key.startswith("latex-workshop.docker."):
+            assert got[key] == value
+    assert settings["latex-workshop.docker.enabled"] is True
+    # Stages in other environments, working directories, or Docker, and
+    # without a LaTeX stage, the only TeX Live environment, all build
+    # through the same recipe, with the PDF looked for where they all put
+    # it, if they do
+    for stages, out_dir in [
+        (
+            {
+                "paper": paper("tex", output_dir="build", verbose=True),
+                "slides": paper(
+                    "tex2",
+                    target_path="slides/main.tex",
+                    output_dir="build",
+                    latexmk_args=["-lualatex"],
+                ),
+            },
+            "%WORKSPACE_FOLDER%/build",
+        ),
+        (
+            {
+                "paper": paper("tex", output_dir="build"),
+                "thesis": paper("tex2", wdir="thesis", synctex=False),
+                "poster": paper("docker-tex", target_path="poster/main.tex"),
+            },
+            None,
+        ),
+        ({"paper": paper("tex", output_dir=".")}, "%WORKSPACE_FOLDER%"),
+        (
+            {"paper": paper("tex", wdir="pubs", output_dir="out")},
+            "%WORKSPACE_FOLDER%/pubs/out",
+        ),
+        ({}, None),
+        # A switch that can pick TeX Live, by name or defined in place
+        (
+            {
+                "paper": paper("pick"),
+                "slides": paper("pick-inline", target_path="slides/a.tex"),
+            },
+            None,
+        ),
+    ]:
+        envs = {
+            "tex": tex,
+            "tex2": tex,
+            "docker-tex": docker,
+            "pick": {
+                "kind": "switch",
+                "switch": [{"when": [{"os_is": "linux"}], "use": "docker-tex"}]
+                + [{"use": "tex"}],
+            },
+            "pick-inline": {"kind": "switch", "switch": [{"use": tex}]},
+        }
+        if not stages:
+            envs = {"tex": tex, "py": {"kind": "uv"}}
+        got = get(settings, [(".", make_info(envs, stages))])
+        assert got["latex-workshop.latex.tools"] == tools, stages
+        assert got["latex-workshop.latex.recipes"] == recipes, stages
+        assert got.get("latex-workshop.latex.outDir") == out_dir, stages
+    # Both commands write them, read from the project when not given
+    assert calkit.resources.make_vscode_settings(
+        {}
+    ) == calkit.resources.read_text("vscode", "settings.json")
+    ck_info = make_info({"tex": tex}, {"build-paper": paper("tex")})
+    with open(tmp_path / "calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    expected = get(settings, [(".", ck_info)])
+    txt = calkit.resources.make_vscode_settings(wdir=str(tmp_path))
+    assert txt.endswith("}\n")
+    assert json.loads(txt) == expected
+    spec = json.loads(
+        calkit.resources.make_devcontainer_spec(wdir=str(tmp_path))
+    )
+    in_container = spec["customizations"]["vscode"]["settings"]
+    for key, value in expected.items():
+        assert in_container[key] == value
+    assert "latex-workshop.docker.image.latex" not in in_container
+    # A switch that only picks Docker keeps the bundled settings, but one
+    # in a subproject that picks TeX Live doesn't, with its PDF looked for
+    # where it puts it, under the subproject
+    switch = {"kind": "switch", "switch": [{"use": "docker-tex"}]}
+    ck_info = make_info(
+        {"pick": switch, "docker-tex": docker}, {"paper": paper("pick")}
+    )
+    assert get(settings, [(".", ck_info)]) == settings
+    sub_info = make_info(
+        {"tex": tex}, {"paper": paper("tex", output_dir="build")}
+    )
+    got = get(settings, [(".", ck_info), ("sub", sub_info)])
+    assert got["latex-workshop.latex.tools"] == tools
+    assert "latex-workshop.latex.outDir" not in got
+    got = get(settings, [(".", {}), ("sub", sub_info)])
+    assert got["latex-workshop.latex.outDir"] == "%WORKSPACE_FOLDER%/sub/build"
+    os.makedirs(tmp_path / "sub")
+    with open(tmp_path / "calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"subprojects": [{"path": "sub"}]}, f)
+    with open(tmp_path / "sub" / "calkit.yaml", "w") as f:
+        calkit.ryaml.dump(sub_info, f)
+    for txt in [
+        calkit.resources.make_vscode_settings(wdir=str(tmp_path)),
+        json.dumps(
+            json.loads(
+                calkit.resources.make_devcontainer_spec(wdir=str(tmp_path))
+            )["customizations"]["vscode"]["settings"]
+        ),
+    ]:
+        got = json.loads(txt)
+        assert got["latex-workshop.latex.tools"] == tools
+        assert got["latex-workshop.docker.enabled"] is False
+
+
+def test_github_actions_workflow(tmp_path, monkeypatch):
     workflow = calkit.ryaml.load(
         calkit.resources.read_text(
             "github-actions", calkit.resources.GITHUB_ACTIONS_FNAME
@@ -141,15 +315,32 @@ def test_github_actions_workflow(tmp_path):
     # for a Calkit one
     assert workflow["permissions"]["contents"] == "write"
     assert workflow["permissions"]["id-token"] == "write"
-    # Released versions get pinned to a tag that exists in this repo; dev
-    # versions have no tag to point at, so they stay on main
+    # Released versions get pinned to a tag that exists in this repo
     pinned = calkit.resources.render_github_actions_workflow(version="1.2.3")
     assert "uses: calkit/calkit/actions/run@v1.2.3" in pinned
     assert calkit.resources.ACTION_REF not in pinned
+    # Development builds get pinned to the release they're based on, and
+    # versions with no release to point at stay on main
+    for version, ref in [
+        ("1.2.4.dev0+g21c9bb93", "v1.2.3"),
+        ("0.51.1.dev19+gc4093debd", "v0.51.0"),
+        ("0.51.1.dev0+gc4093debd.d20261115", "v0.51.0"),
+        ("1.2.4.dev3", "v1.2.3"),
+        ("1.0.0.dev3", "main"),
+        ("0.1.dev1+g21c9bb93", "main"),
+        ("0+unknown", "main"),
+        ("1.2.3rc1", "main"),
+    ]:
+        expected = f"{calkit.resources.ACTION_PATH}@{ref}"
+        assert calkit.resources.get_action_ref(version) == expected
     unpinned = calkit.resources.render_github_actions_workflow(
-        version="1.2.3.dev0+g21c9bb93"
+        version="0+unknown"
     )
     assert calkit.resources.ACTION_REF in unpinned
+    repinned = calkit.resources.set_action_ref(
+        pinned, version="1.2.5.dev2+g21c9bb93"
+    )
+    assert "uses: calkit/calkit/actions/run@v1.2.4" in repinned
     # A project's workflow can be repinned in place, at whatever ref and in
     # whatever style it was written, including the action's previous home,
     # without touching anything else in it
@@ -170,6 +361,22 @@ def test_github_actions_workflow(tmp_path):
     other = "      - uses: actions/checkout@v4\n# calkit/run-action@v2\n"
     assert not calkit.resources.uses_run_action(other)
     assert calkit.resources.set_action_ref(other, version="1.2.3") == other
+    # Calkit's other actions are only repinned if this version has them,
+    # since its release wouldn't otherwise, and they don't run the pipeline
+    check = "      - uses: calkit/calkit/actions/check@v0.1.0\n"
+    assert calkit.resources.set_action_ref(check, version="1.2.3") == check
+    monkeypatch.setattr(calkit.resources, "ACTION_NAMES", ["run", "check"])
+    assert not calkit.resources.uses_run_action(check)
+    assert calkit.resources.set_action_ref(
+        check, version="1.2.3"
+    ) == check.replace("v0.1.0", "v1.2.3")
+    # Refs pinned to a commit are left as they are
+    sha_pinned = "      - uses: calkit/calkit/actions/run@" + "a1" * 20 + "\n"
+    assert calkit.resources.uses_run_action(sha_pinned)
+    assert (
+        calkit.resources.set_action_ref(sha_pinned, version="1.2.3")
+        == sha_pinned
+    )
     # Whether a project's workflow is still the example is what decides if
     # it gets replaced wholesale or only repinned, so the pin itself, and
     # line endings Git may have translated, can't affect that
@@ -239,10 +446,30 @@ def test_github_actions_workflow(tmp_path):
     (workflows_dir / "huge.yml").write_text(
         pinned + "#" * calkit.resources.MAX_WORKFLOW_BYTES
     )
+    (workflows_dir / "check.yml").write_text(check)
     assert calkit.resources.find_run_workflows(str(tmp_path)) == [
         ("on-demand.yml", on_demand),
         ("run.yaml", pinned),
     ]
+    # Workflows that use any of Calkit's actions are found for repinning
+    assert [f for f, _ in calkit.resources.find_workflows(str(tmp_path))] == [
+        "check.yml",
+        "on-demand.yml",
+        "run.yaml",
+    ]
+    # The one that runs the pipeline is the one Calkit writes, else the
+    # only one, since another might, e.g., deploy a website
+    for fnames, pipeline_fname in [
+        ([], None),
+        (["pages.yml"], "pages.yml"),
+        (["pages.yml", "run-calkit.yml"], "run-calkit.yml"),
+        (["pages.yml", "run-calkit.yaml"], "run-calkit.yaml"),
+        (["pages.yml", "run.yml"], None),
+    ]:
+        assert (
+            calkit.resources.get_pipeline_workflow_fname(fnames)
+            == pipeline_fname
+        ), fnames
     # A workflows folder that's a symlink out of the project is skipped too
     other_project = tmp_path / "other"
     (other_project / ".github").mkdir(parents=True)

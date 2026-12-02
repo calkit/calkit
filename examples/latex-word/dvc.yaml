@@ -6,17 +6,10 @@ stages:
       - .calkit/env-locks/py
     outs:
       - figures/wake-deficit.pdf
-    desc: Automatically generated from the 'plot-wake' stage in calkit.yaml.
-      Changes made here will be overwritten.
-  figs-to-paper:
-    cmd: calkit map-paths --dir-to-dir-replace "figures->paper/figures"
-    deps:
-      - figures
-    outs:
-      - paper/figures:
+      - results/wake-model.json:
           cache: false
-          persist: true
-    desc: Automatically generated from the 'figs-to-paper' stage in calkit.yaml.
+          persist: false
+    desc: Automatically generated from the 'plot-wake' stage in calkit.yaml.
       Changes made here will be overwritten.
   build-paper:
     cmd: calkit latex build -e tex --no-check paper/main.tex
@@ -25,7 +18,10 @@ stages:
       - paper/methods.tex
       - paper/refs.bib
       - .calkit/env-locks/tex
-      - paper/figures
+      - figures/wake-deficit.pdf
+      - results/wake-model.json
+      - paper/calkit.sty
+      - paper/_calkit/values.tex
     outs:
       - paper/main.pdf
     desc: Automatically generated from the 'build-paper' stage in calkit.yaml.

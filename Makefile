@@ -28,6 +28,10 @@ format: ## Automatically format files and regenerate what's generated.
 	@echo "🚀 Linting code with pre-commit"
 	@uv run pre-commit run -a
 
+# Collect data once a day; update-data.yml runs them, so a pull request
+# doesn't carry their results
+DATA_STAGES := find-calkit-projects find-calkit-papers traction
+
 .PHONY: pr
 pr: ## Get a pull request ready to pass: format, and run the pipeline.
 	@echo "🚀 Formatting, then checking it's done"
@@ -35,14 +39,16 @@ pr: ## Get a pull request ready to pass: format, and run the pipeline.
 	@echo "🚀 Pulling the pipeline's outputs, so only what changed reruns"
 	@uv run calkit dvc pull || true
 	@echo "🚀 Running the pipeline"
-	@uv run calkit run
+	@uv run calkit run $(addprefix --skip ,$(DATA_STAGES))
 	@echo "🚀 Pushing the pipeline's outputs"
 	@uv run calkit dvc push
 	@echo "🚀 Checking the run left nothing to format or rerun"
 	@files="$$(git diff --name-only)"; \
 		[ -z "$$files" ] || uv run pre-commit run --files $$files
 	@uv run calkit status --json | uv run python -c \
-		"import json, sys; sys.exit(json.load(sys.stdin)['pipeline']['is_stale'])" \
+		"import json, sys; p = json.load(sys.stdin)['pipeline']; \
+		sys.exit(bool(set(p['stale_stage_names']) - set(sys.argv[1:])))" \
+		$(DATA_STAGES) \
 		|| (echo "The pipeline is stale; see 'calkit status'" && exit 1)
 
 .PHONY: check
@@ -69,10 +75,11 @@ test-docs: sync-docs ## Test if documentation can be built without warnings or e
 	@uv run mkdocs build -s
 
 .PHONY: schema
-schema: ## Generate the published JSON schema for calkit.yaml.
+schema: ## Generate the published JSON schemas for calkit.yaml and kits.
 	@echo "🚀 Generating calkit.yaml JSON schema"
 	@uv run calkit describe schema -o docs/schemas/calkit.json
 	@cp docs/schemas/calkit.json vscode-ext/schemas/calkit.json
+	@uv run calkit describe schema --kit -o docs/schemas/calkit-kit.json
 
 .PHONY: sync-docs
 sync-docs: schema ## Sync documentation content from docs/*.md into README.md.
@@ -130,9 +137,9 @@ test-jlab-ui: ## Run the JupyterLab UI integration tests.
 	@uv run --directory=jupyterlab-ext/ui-tests jlpm playwright test -u --reporter=list
 
 .PHONY: browser-ext
-browser-ext: ## Build the browser extension and package it as a ZIP.
+browser-ext: ## Build and package the browser extension for Chrome and Firefox.
 	@echo "🚀 Building the browser extension"
-	@cd browser-ext && npm ci && npm run build
+	@cd browser-ext && npm ci --no-audit --no-fund && npm run build
 	@echo "📦 Packaging the browser extension ZIP"
 	@mkdir -p browser-ext/zip
 # Packaged from a staged copy, never from dist: dist is what gets loaded
@@ -152,6 +159,10 @@ browser-ext: ## Build the browser extension and package it as a ZIP.
 		"../calkit-browser-ext.zip" . \
 		-x '.*' '*/.*' '*.map'
 	@rm -rf browser-ext/zip/stage
+# Firefox Add-ons reviews bundled code against its source, which includes
+# the files it imports from the VS Code extension and the hub's frontend.
+	@git archive --format=zip -o browser-ext/zip/calkit-browser-ext-source.zip \
+		HEAD browser-ext vscode-ext/src/latex hub/frontend/src/lib
 
 .PHONY: browser-ext-dev
 browser-ext-dev: ## Rebuild the browser extension on every change.

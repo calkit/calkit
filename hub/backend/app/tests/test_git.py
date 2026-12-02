@@ -264,6 +264,82 @@ def test_get_ck_info_from_repo_valid(tmp_path):
     assert ck_info["name"] == "proj"
 
 
+def test_project_in_repo_subfolder(tmp_path):
+    from unittest.mock import patch
+
+    repo, _ = _init_repo(tmp_path / "repo")
+    (tmp_path / "repo" / "calkit.yaml").write_text("name: root\n")
+    sub = tmp_path / "repo" / "examples" / "demo"
+    sub.mkdir(parents=True)
+    (sub / "calkit.yaml").write_text("name: demo\n")
+    (sub / "dvc.yaml").write_text("stages:\n  plot:\n    cmd: echo\n")
+    repo.git.add(["calkit.yaml", "examples"])
+    repo.git.commit(["-m", "Add projects"])
+    sha = repo.head.commit.hexsha
+    path = "examples/demo"
+    # Reads come from the project's folder, in the checkout and at a ref
+    assert app.git.get_ck_info_from_repo(repo)["name"] == "root"
+    assert app.git.get_ck_info_from_repo(repo, path=path)["name"] == "demo"
+    assert (
+        "plot" in app.git.get_dvc_pipeline_from_repo(repo, path=path)["stages"]
+    )
+    assert app.git.get_dvc_pipeline_from_repo(repo) == {}
+    for ref in [None, sha]:
+        tree = app.git.get_repo_tree_for_ref(repo, ref, path=path)
+        assert sorted(tree.listdir(None)) == ["calkit.yaml", "dvc.yaml"]
+        assert tree.read_text("calkit.yaml") == "name: demo\n"
+        assert not tree.exists("notes.txt")
+    with pytest.raises(HTTPException) as e:
+        app.git.get_repo_tree_for_ref(repo, sha, path="missing")
+    assert e.value.status_code == 404
+    # A folder that's a symlink, committed by whoever pushed, could point
+    # anywhere on the server, e.g., another project's checkout, so it isn't
+    # read through, nor is one inside it
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "calkit.yaml").write_text("name: secret\n")
+    links = tmp_path / "repo" / "links"
+    links.mkdir()
+    (links / "out").symlink_to(outside)
+    (links / "in").symlink_to(sub)
+    for link in ["links/out", "links/in", "links/out/sub"]:
+        with pytest.raises(HTTPException) as e:
+            app.git.get_project_dir(repo, link)
+        assert e.value.status_code == 404
+        with pytest.raises(HTTPException) as e:
+            app.git.get_repo_tree_for_ref(repo, None, path=link)
+        assert e.value.status_code == 404
+    assert app.git.get_project_dir(repo, path) == str(sub)
+    # Writes aren't scoped to the folder yet, so they're refused, and a
+    # commit made for one is dropped rather than left in the checkout
+    origin_dir = tmp_path / "origin.git"
+    git.Repo.init(str(origin_dir), bare=True)
+    writer = git.Repo.clone_from(str(origin_dir), str(tmp_path / "writer"))
+    _identify(writer)
+    _commit(writer, "notes.txt", "one")
+    writer.git.push(["-u", "origin", writer.active_branch.name])
+    before = writer.head.commit.hexsha
+    _commit(writer, "calkit.yaml", "name: oops\n")
+    project = _StubProject("ck-subfolder")
+    project.path = path
+    with patch("app.git.cache.set_json"):
+        with pytest.raises(HTTPException) as e:
+            app.git.push_and_expire(project, writer)
+        assert e.value.status_code == 409
+        assert writer.head.commit.hexsha == before
+        with pytest.raises(HTTPException) as e:
+            app.git.commit_to_branch(
+                project,
+                writer,
+                base=before,
+                files={"calkit.yaml": "name: oops\n"},
+                message="Edit",
+                author=("CI Test", "ci-test@example.com"),
+                branch="edit",
+            )
+        assert e.value.status_code == 409
+
+
 def test_get_ck_info_from_repo_malformed_yaml(tmp_path):
     """A malformed calkit.yaml degrades to an empty dict rather than raising.
 
@@ -277,6 +353,32 @@ def test_get_ck_info_from_repo_malformed_yaml(tmp_path):
         "owner: someone\n---\nname: proj\n"
     )
     assert app.git.get_ck_info_from_repo(repo) == {}
+
+
+def test_iter_blobs(tmp_path):
+    repo_dir = tmp_path / "repo"
+    repo, ref_v1 = _init_repo(repo_dir)
+    (repo_dir / "sub" / "results").mkdir(parents=True)
+    (repo_dir / "sub" / "results" / "fit.json").write_text("{}")
+    (repo_dir / "sub-other.txt").write_text("x")
+    repo.git.add(["sub", "sub-other.txt"])
+    repo.git.commit(["-m", "Add folder project"])
+    # The whole repo, with paths from its root
+    paths = {path for path, _ in app.git.iter_blobs(repo, None)}
+    assert paths == {
+        "notes.txt",
+        "new-file.txt",
+        "sub/results/fit.json",
+        "sub-other.txt",
+    }
+    # A folder, with paths relative to it, and nothing from a sibling whose
+    # name starts the same
+    blobs = dict(app.git.iter_blobs(repo, None, "sub"))
+    assert list(blobs) == ["results/fit.json"]
+    assert blobs["results/fit.json"].data_stream.read() == b"{}"
+    # A folder that isn't there at a ref, or is a file, has nothing in it
+    assert list(app.git.iter_blobs(repo, ref_v1, "sub")) == []
+    assert list(app.git.iter_blobs(repo, None, "notes.txt")) == []
 
 
 def test_git_tree_is_thread_safe(tmp_path):
@@ -327,10 +429,12 @@ class _StubProject:
     def __init__(self, name: str) -> None:
         self.owner_github_name = "ck-test-owner"
         self.name = name
+        self.address = name
         self.git_repo_url = "https://github.com/ck-test-owner/" + name
         self.github_repo = "ck-test-owner/" + name
         self.is_public = True
         self.id = None
+        self.path: str | None = None
 
 
 def test_get_repo_requires_a_completed_clone(tmp_path, monkeypatch):
@@ -1570,7 +1674,9 @@ def test_expire_shared_read_clone_records_a_known_head(tmp_path) -> None:
     from app.git import expire_shared_read_clone
 
     project = SimpleNamespace(
+        path=None,
         owner_github_name="o",
+        address="p",
         name="p",
         git_repo_url="https://github.com/o/p",
     )

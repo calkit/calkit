@@ -17,7 +17,13 @@ if TYPE_CHECKING:
     # forward reference in Project.releases for type checkers without creating
     # a runtime circular import.
     from app.models.releases import Release
-from pydantic import BaseModel, EmailStr, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    EmailStr,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 from sqlmodel import Field, Relationship, SQLModel
 
 from app.subscriptions import (
@@ -819,6 +825,9 @@ class ProjectBase(SQLModel):
     created: datetime | None = Field(default_factory=utcnow)
     updated: datetime | None = Field(default_factory=utcnow)
     git_repo_url: str = Field(max_length=2048)
+    # The folder in the repo holding the project's calkit.yaml, as a POSIX
+    # path, or None for the repo root
+    path: str | None = Field(default=None, max_length=512)
     latest_git_rev: str | None = Field(
         max_length=40, nullable=True, default=None
     )
@@ -827,18 +836,95 @@ class ProjectBase(SQLModel):
     status_message: str | None = Field(default=None, max_length=2048)
 
 
+# Joins the names along a subproject's chain in its address, e.g.,
+# 'paper~figs', which the API takes wherever it takes a project's name. Not
+# allowed in a name, so an address can't be read two ways. Never stored.
+SUBPROJECT_SEP = "~"
+
+
 class Project(ProjectBase, table=True):
+    # A top-level project has a name unique to its owner, and a subproject a
+    # name unique within its superproject, so a lookup by owner and name
+    # can't match a subproject (see docs/dev/hub/subprojects.md)
+    __table_args__ = (
+        sqlalchemy.CheckConstraint(
+            "(superproject_id IS NULL AND name IS NOT NULL"
+            " AND subproject_name IS NULL)"
+            " OR (superproject_id IS NOT NULL AND name IS NULL"
+            " AND subproject_name IS NOT NULL)",
+            name="ck_project_name_or_subproject_name",
+        ),
+        sqlalchemy.Index(
+            "uq_project_owner_name",
+            "owner_account_id",
+            sqlalchemy.text("lower(name)"),
+            unique=True,
+        ),
+        sqlalchemy.Index(
+            "uq_project_subproject_name",
+            "superproject_id",
+            sqlalchemy.text("lower(subproject_name)"),
+            unique=True,
+        ),
+        # One project per folder of a repo, except submodules nested under
+        # projects, of which each superproject has its own
+        sqlalchemy.Index(
+            "uq_project_repo_path",
+            sqlalchemy.text(
+                r"regexp_replace(lower(git_repo_url), '\.git$', '')"
+            ),
+            sqlalchemy.text("coalesce(path, '')"),
+            unique=True,
+            postgresql_where=sqlalchemy.text(
+                "superproject_id IS NULL OR path IS NOT NULL"
+            ),
+        ),
+    )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    # None for a subproject, which has a subproject_name instead
+    name: str | None = Field(  # type: ignore[assignment]
+        default=None, min_length=3, max_length=255
+    )
+    subproject_name: str | None = Field(
+        default=None, min_length=3, max_length=255
+    )
     owner_account_id: uuid.UUID = Field(foreign_key="account.id")
     # When this project's Overleaf links were last read out of its
     # calkit.yaml. Set even when nothing was found, so a project without
     # any links isn't re-read on every lookup.
     overleaf_scanned: datetime | None = Field(default=None)
-    parent_project_id: uuid.UUID | None = Field(
-        foreign_key="project.id", default=None
+    # The project this one was made from, e.g., a template, which it doesn't
+    # stay part of
+    derived_from_project_id: uuid.UUID | None = Field(
+        foreign_key="project.id", default=None, ondelete="SET NULL"
+    )
+    # The project whose calkit.yaml lists this one under 'subprojects', as a
+    # folder of its repo, or as a Git submodule whose repo isn't a project
+    # of its own, with that repo's URL and no path. Set from that file,
+    # never from this project's path: a project in a subfolder of the same
+    # repo can just as well be an unrelated neighbor.
+    superproject_id: uuid.UUID | None = Field(
+        foreign_key="project.id", default=None, ondelete="CASCADE"
+    )
+    # Where DVC objects go; null means the hub's own object storage
+    dvc_storage_id: uuid.UUID | None = Field(
+        foreign_key="storageresource.id", default=None, ondelete="SET NULL"
     )
     # Relationships
     owner_account: Account = Relationship(back_populates="owned_projects")
+    superproject: Union["Project", None] = Relationship(
+        sa_relationship_kwargs={
+            "remote_side": "Project.id",
+            "foreign_keys": "[Project.superproject_id]",
+        }
+    )
+    # Storage dedicated to a project points back at it, so the key is named
+    dvc_storage: Union["StorageResource", None] = Relationship(
+        sa_relationship_kwargs={"foreign_keys": "[Project.dvc_storage_id]"}
+    )
+    storage_history: list["ProjectStorageHistory"] = Relationship(
+        back_populates="project", cascade_delete=True
+    )
     user_access_records: list["UserProjectAccess"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -846,8 +932,6 @@ class Project(ProjectBase, table=True):
     invitations: list["ProjectInvitation"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    # TODO: Figure out how to do self-referential relationships with parent
-    # and children projects
     questions: list["Question"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -887,6 +971,28 @@ class Project(ProjectBase, table=True):
     def owner_account_name(self) -> str:
         return self.owner_account.name
 
+    @property
+    def address(self) -> str:
+        """The name the API takes for this project, its own for a top-level
+        one and its chain's joined, e.g., 'paper~figs', for a subproject.
+        """
+        if self.superproject_id is None:
+            assert self.name is not None
+            return self.name
+        assert self.superproject is not None
+        assert self.subproject_name is not None
+        return (
+            self.superproject.address + SUBPROJECT_SEP + self.subproject_name
+        )
+
+    @property
+    def root(self) -> "Project":
+        """The top-level project this one is nested in, or itself."""
+        project = self
+        while project.superproject is not None:
+            project = project.superproject
+        return project
+
     @computed_field
     @property
     def owner_account_display_name(self) -> str:
@@ -921,7 +1027,7 @@ class Project(ProjectBase, table=True):
 
     @current_user_access.setter
     def current_user_access(
-        self, val: Literal["read", "write", "admin", "owner"]
+        self, val: Literal["read", "write", "admin", "owner"] | None
     ):
         self._current_user_access = val
 
@@ -943,6 +1049,22 @@ class ProjectPublic(ProjectBase):
     current_user_access: Literal["read", "write", "admin", "owner"] | None = (
         None
     )
+    superproject_id: uuid.UUID | None = None
+    subproject_name: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def use_address_as_name(cls, data: Any) -> Any:
+        # A subproject has no name of its own, so it goes by its address.
+        # Only these fields, since a subclass's may be named like a
+        # relationship, e.g., 'superproject', and are filled in separately.
+        if isinstance(data, Project):
+            return {
+                field: getattr(data, field)
+                for field in ProjectPublic.model_fields
+                if hasattr(data, field)
+            } | {"name": data.address}
+        return data
 
 
 class ProjectsPublic(SQLModel):
@@ -1112,6 +1234,81 @@ class ProjectDvcPush(SQLModel, table=True):
     # Relationships
     project: "Project" = Relationship(back_populates="dvc_pushes")
     user: User = Relationship(back_populates="dvc_pushes")
+
+
+class StorageResource(SQLModel, table=True):
+    """External storage connected to an account, e.g., an HF bucket.
+
+    Storage dedicated to one project, e.g., an HF bucket of its own, has a
+    ``project_id``, and holds that project's DVC objects at its root.
+    Otherwise, it's a namespace that projects owned by the account can use,
+    each under its own ``{owner}/{project}`` folder. The credential used to reach
+    it is the external credential of the user who connected it, so it's
+    deleted with that user, since it can't be reached without them.
+    """
+
+    __table_args__ = (
+        sqlalchemy.UniqueConstraint(
+            "owner_account_id",
+            "name",
+            name="uq_storageresource_owner_account_name",
+        ),
+    )
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    owner_account_id: uuid.UUID = Field(
+        foreign_key="account.id", index=True, ondelete="CASCADE"
+    )
+    project_id: uuid.UUID | None = Field(
+        default=None, foreign_key="project.id", index=True, ondelete="CASCADE"
+    )
+    # Only namespace storage has a name, which projects select it by
+    name: str | None = Field(default=None, min_length=2, max_length=64)
+    # "hf-bucket", "box-folder", or "s3-bucket"
+    kind: str = Field(max_length=32)
+    # For HF buckets, the bucket ID, i.e., ``{namespace}/{bucket_name}``,
+    # for Box, the ID of the ``Calkit`` folder, and for S3, the bucket and
+    # any prefix in it, e.g., ``{bucket}/{prefix}``
+    bucket: str = Field(max_length=255)
+    credential_user_id: uuid.UUID = Field(
+        foreign_key="user.id", ondelete="CASCADE"
+    )
+    # For services a user can connect more than once, e.g., S3 with
+    # different keys, which of their credentials reaches it
+    credential_id: uuid.UUID | None = Field(
+        default=None,
+        foreign_key="userexternalcredential.id",
+        index=True,
+        ondelete="CASCADE",
+    )
+    # E.g., an S3 bucket's region, which presigned URLs are signed for
+    region: str | None = Field(default=None, max_length=64)
+    # Read-only storage is only read from, never written to, e.g., an S3
+    # bucket shared with read-only keys
+    read_only: bool = Field(default=False)
+    created: datetime = Field(default_factory=utcnow)
+    # Relationships
+    owner_account: Account = Relationship()
+    credential_user: User = Relationship()
+    credential: UserExternalCredential | None = Relationship()
+
+
+class ProjectStorageHistory(SQLModel, table=True):
+    """Every storage resource a project has used for DVC objects.
+
+    Objects aren't moved when a project switches storage, so reads fall
+    back through these (and the hub's own storage) to find older objects.
+    """
+
+    project_id: uuid.UUID = Field(
+        foreign_key="project.id", primary_key=True, ondelete="CASCADE"
+    )
+    storage_resource_id: uuid.UUID = Field(
+        foreign_key="storageresource.id", primary_key=True, ondelete="CASCADE"
+    )
+    first_used: datetime = Field(default_factory=utcnow)
+    # Relationships
+    project: "Project" = Relationship(back_populates="storage_history")
+    storage_resource: StorageResource = Relationship()
 
 
 class ProjectPipelineRun(SQLModel, table=True):
@@ -1400,6 +1597,22 @@ class ProvenanceGap(SQLModel):
     unchecked: bool = False
 
 
+class ProvenanceUse(SQLModel):
+    """Something a stage makes from a path, e.g., a figure from data."""
+
+    path: str
+    stage: str
+    # What it is, if declared or it looks like one, e.g., "figure", or a
+    # document a stage builds, e.g., a PDF from Markdown
+    kind: (
+        Literal[
+            "figure", "publication", "document", "table", "result", "dataset"
+        ]
+        | None
+    ) = None
+    title: str | None = None
+
+
 class Provenance(SQLModel):
     """Where an artifact, or one value inside a results file, came from."""
 
@@ -1421,6 +1634,8 @@ class Provenance(SQLModel):
     inputs: list[str] = Field(default_factory=list)
     # The stages that use it as an input or DVC dep
     input_to_stages: list[str] = Field(default_factory=list)
+    # What those stages make from it
+    used_in: list[ProvenanceUse] = Field(default_factory=list)
     stage_status: StageStatus | None = None
     stale_reason: Literal["pipeline", "frozen"] | None = None
     # Where a copy, e.g., one a map-paths stage put beside a document, came
@@ -1433,6 +1648,10 @@ class Provenance(SQLModel):
     origin: str | None = None
     origin_url: str | None = None
     origin_path: str | None = None
+    # Imported from a Git repo or another project, so it can be updated
+    # from there, and whether there's anything newer, if that's known
+    updatable: bool = False
+    update_available: bool | None = None
     # Data behind it that nothing records the origin of, however far back
     gaps: list[ProvenanceGap] = Field(default_factory=list)
 
@@ -1906,6 +2125,12 @@ class MiscArtifact(BaseModel):
     description: str | None = None
     created_by: list[dict[str, Any]] | None = None
     imported_from: dict[str, Any] | None = None
+
+    @field_validator("created_by", mode="before")
+    @classmethod
+    def get_creator_list(cls, value: Any) -> Any:
+        # calkit.yaml writes a single creator as one person, not a list
+        return [value] if isinstance(value, dict) else value
 
 
 # Question evidence models live here (after Figure, Result, and Publication) so

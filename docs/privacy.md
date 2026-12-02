@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-09-29
+Last updated: 2026-12-02
 
 This covers the Calkit hub at [calkit.io](https://calkit.io), the Calkit
 command line tool and Python package, and the Calkit browser extension.
@@ -207,6 +207,31 @@ Two other requests do not involve your data:
 - Artifacts are downloaded from the object storage your hub uses (Amazon S3
   or Google Cloud Storage), using a short-lived signed link the hub issued.
 
+### Calkit on your computer
+
+<!-- TODO: needs human review -->
+
+If you connect the extension to Calkit on your computer, from its options,
+the browser starts Calkit there and passes it the extension's requests
+directly, without the network: which project, by owner and name, and which
+file in it to open, e.g., the script that makes a figure. Calkit answers
+with its version, the editor projects open in, where the project is on
+your computer, and which of its files there aren't saved or synced with
+Overleaf. None of it goes to a hub.
+
+<!-- TODO: needs human review -->
+
+On Overleaf, the extension also asks Calkit there which of your projects
+syncs with the Overleaf project you're on, and to run, save, sync, or
+clone a project, and to send the PDF it built. Calkit keeps a list of
+your projects' Overleaf projects, the checkout to use for each project,
+and a record of each run, sync, and clone in `~/.calkit/browser-link`.
+Running, saving, and syncing reach GitHub, Overleaf, and your hub, as
+the same commands do from a terminal.
+
+You can disconnect it with **Disconnect** under **This machine** in the
+extension's options, or with `calkit browser-link uninstall`.
+
 ### What is never collected
 
 Browsing history, cookies (other than Overleaf's login cookie, when you
@@ -217,7 +242,7 @@ sites unless you grant it, which it asks for only when you configure a
 self-hosted hub.
 
 Your credentials never reach a web page: every request to a hub is made
-from the extension's own service worker.
+from the extension's own background script.
 
 ### Your control over the extension
 

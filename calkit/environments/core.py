@@ -11,6 +11,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -217,6 +218,30 @@ COMPOSITE_ENV_SEP = ":"
 VALID_OUTER_ENV_KINDS = ["slurm", "pbs", "system"]
 # A switch can be an outer env too, when every option it picks from is one
 SWITCH_KIND = "switch"
+# Kinds that run a command on this machine with the environmental variables
+# they're given, so another environment's programs can be put on PATH for
+# it with ``with``
+COMPOSABLE_HOST_KINDS = [
+    "conda",
+    "julia",
+    "pixi",
+    "renv",
+    "uv",
+    "uv-venv",
+    "venv",
+]
+# Kinds that add programs without an interpreter to compete with a host's
+COMPOSABLE_GUEST_KINDS = ["texlive"]
+# What Matplotlib's usetex needs from TeX beyond the basics, whatever font
+# it's set to: the packages its preamble loads and the program it makes
+# PNGs with
+MATPLOTLIB_TEX_PACKAGES = [
+    "cm-super",
+    "dvipng",
+    "geometry",
+    "type1cm",
+    "underscore",
+]
 
 
 def host_is_local(host: str | None) -> bool:
@@ -404,6 +429,8 @@ def language_from_env(env: dict) -> str | None:
     if kind in ["conda", "pixi", "uv", "uv-venv", "venv"]:
         return "python"
     if kind == "docker" and "texlive" in env.get("image", "").lower():
+        return "latex"
+    if kind == "texlive":
         return "latex"
     return None
 
@@ -682,7 +709,9 @@ def get_env_lock_fpath(
             )
             if for_dvc:
                 lock_fpath = os.path.dirname(lock_fpath)
-    elif env_kind == "matlab":
+    elif env_kind in ("matlab", "texlive"):
+        # A TeX Live lock covers every platform it was locked for, so
+        # there's one
         lock_fpath += ".json"
     elif env_kind == "julia":
         env_path = env.get("path")
@@ -837,6 +866,232 @@ def env_can_be_outer(env_name: str, envs: dict) -> bool:
     return kind in VALID_OUTER_ENV_KINDS
 
 
+def get_guest_envs(
+    env_name: str, env: dict, envs: dict
+) -> list[tuple[str, dict]]:
+    """Return the environments composed into one with ``with``, in order.
+
+    Raises ``ValueError`` if the environment's kind can't have others
+    composed into it, or one it names doesn't exist or can't be composed.
+    """
+    names = env.get("with")
+    if not names:
+        return []
+    if not isinstance(names, list) or not all(
+        isinstance(n, str) for n in names
+    ):
+        raise ValueError(
+            f"Environment '{env_name}' has 'with: {names}'; write it as a "
+            "list of environment names"
+        )
+    kind = env.get("kind")
+    if kind not in COMPOSABLE_HOST_KINDS:
+        raise ValueError(
+            f"Environment '{env_name}' is of kind '{kind}', which can't have "
+            "others composed into it with 'with'; only "
+            f"{', '.join(COMPOSABLE_HOST_KINDS)} environments can"
+        )
+    guests = []
+    for name in dict.fromkeys(names):
+        guest = envs.get(name)
+        if guest is None:
+            raise ValueError(
+                f"Environment '{env_name}' has '{name}' in 'with', which "
+                "isn't defined"
+            )
+        if guest.get("kind") not in COMPOSABLE_GUEST_KINDS:
+            raise ValueError(
+                f"Environment '{env_name}' has '{name}' in 'with', which is "
+                f"of kind '{guest.get('kind')}'; only "
+                f"{', '.join(COMPOSABLE_GUEST_KINDS)} environments can be "
+                "composed into another"
+            )
+        if guest.get("with"):
+            raise ValueError(
+                f"Environment '{name}' is composed into '{env_name}', so it "
+                "can't have a 'with' of its own"
+            )
+        guests.append((name, guest))
+    # Each sets the fonts fontconfig finds, which only one can do
+    if sum(g["kind"] == "texlive" for _, g in guests) > 1:
+        raise ValueError(
+            f"Environment '{env_name}' has more than one TeX Live "
+            "environment in 'with'; put their packages in one"
+        )
+    return guests
+
+
+def add_host_tex_packages(
+    env_name: str, env: dict, guest_name: str, guest: dict
+) -> list[str]:
+    """Add what the programs in an environment need from a TeX Live one
+    composed into it to the TeX Live environment's lock, and return the
+    packages added.
+
+    Those programs only write their TeX when they run, so it can't be read
+    beforehand like a document's. Matplotlib's needs are mostly the same
+    whatever a script does, so they're added if the host's spec or lock
+    names it. The guest must be locked already.
+    """
+    from calkit.environments import texlive
+
+    fpaths = [env.get("path"), get_env_lock_fpath(env, env_name)]
+    uses_matplotlib = False
+    for fpath in fpaths:
+        if not fpath or not os.path.isfile(fpath):
+            continue
+        with open(fpath, encoding="utf-8", errors="replace") as f:
+            # Not matplotlib-inline, which Jupyter kernels bring along
+            if re.search(
+                r"(?<![\w.-])matplotlib(-base)?(?![\w.]|-[a-z])", f.read()
+            ):
+                uses_matplotlib = True
+                break
+    if not uses_matplotlib:
+        return []
+    lock = texlive.read_lock(texlive.get_lock_fpath(guest_name, guest)) or {}
+    if all(p in lock.get("packages", {}) for p in MATPLOTLIB_TEX_PACKAGES):
+        return []
+    added = texlive.add_packages(guest_name, guest, MATPLOTLIB_TEX_PACKAGES)
+    if added:
+        print(
+            f"Added Matplotlib's usetex packages to TeX Live environment "
+            f"'{guest_name}': {', '.join(added)}",
+            file=sys.stderr,
+        )
+    return added
+
+
+def get_composed_env_vars(
+    env_name: str,
+    env: dict,
+    envs: dict,
+    keep: list[str] | None = None,
+    verbose: bool = False,
+    env_vars: dict | None = None,
+) -> dict | None:
+    """Return the environmental variables an environment's commands get
+    with the environments in its ``with`` composed in, or None if it has
+    none. Those named in ``keep``, e.g., the project's own, keep their
+    values.
+
+    These are ``env_vars``, by default this process's, with each composed
+    in. Each is checked first, which is fast once it's ready. Fontconfig is
+    pointed at the system's fonts as well as the TeX Live environment's,
+    and Matplotlib, which keys its TeX output and font list caches by
+    neither the TeX nor the fonts it found, gets a config directory of its
+    own, both kept in a folder for the host and its guests.
+    """
+    from xml.sax.saxutils import escape
+
+    from calkit.environments import texlive
+
+    if env.get("kind") == SWITCH_KIND:
+        picked = resolve_switch(env_name, envs)
+        if picked is None:
+            return None
+        env_name, env = picked, get_env(picked, envs) or {}
+    guests = get_guest_envs(env_name, env, envs)
+    if not guests:
+        return None
+    env_vars = dict(os.environ if env_vars is None else env_vars)
+    view_dirs = []
+    for name, guest in guests:
+        try:
+            view_dir = texlive.check(name, guest, verbose=verbose)
+            if add_host_tex_packages(env_name, env, name, guest):
+                view_dir = texlive.check(name, guest, verbose=verbose)
+        except (ValueError, RuntimeError, OSError) as e:
+            raise RuntimeError(f"Environment '{name}': {e}") from e
+        env_vars = texlive.get_run_env_vars(view_dir, env_vars=env_vars)
+        view_dirs.append(view_dir)
+    # The system's fontconfig configuration, which the host's programs would
+    # read without one of the guest's, wherever this machine keeps it
+    calkit_dir = os.path.join(calkit.get_user_home(), ".calkit")
+    prior = os.environ.get("FONTCONFIG_FILE", "")
+    if prior and not os.path.abspath(prior).startswith(calkit_dir):
+        system_confs = [prior]
+    else:
+        prefixes = ["/", "/opt/homebrew", "/usr/local"]
+        if os.environ.get("CONDA_PREFIX"):
+            prefixes.append(os.environ["CONDA_PREFIX"])
+        if env.get("kind") == "conda" and env.get("prefix"):
+            prefixes.append(os.path.abspath(env["prefix"]))
+        if env.get("kind") == "pixi" and env.get("path"):
+            prefixes.append(
+                os.path.join(
+                    os.path.dirname(os.path.abspath(env["path"])),
+                    ".pixi",
+                    "envs",
+                    env.get("name") or "default",
+                )
+            )
+        system_confs = [
+            os.path.join(p, "etc", "fonts", "fonts.conf") for p in prefixes
+        ]
+    key = hashlib.sha256(
+        "\n".join(
+            [os.path.abspath(env.get("path", env_name))]
+            + system_confs
+            + view_dirs
+        ).encode()
+    ).hexdigest()[:16]
+    composed_dir = os.path.join(calkit_dir, "composed", key)
+    fonts_conf_fpath = os.path.join(composed_dir, "fonts.conf")
+    if not os.path.isfile(fonts_conf_fpath):
+        includes = system_confs + [env_vars["FONTCONFIG_FILE"]]
+        os.makedirs(composed_dir, exist_ok=True)
+        tmp_fpath = f"{fonts_conf_fpath}.{os.getpid()}.tmp"
+        with open(tmp_fpath, "w", newline="\n") as f:
+            f.write(
+                "\n".join(
+                    [
+                        '<?xml version="1.0"?>',
+                        '<!DOCTYPE fontconfig SYSTEM "fonts.dtd">',
+                        "<fontconfig>",
+                        *(
+                            '  <include ignore_missing="yes">'
+                            f"{escape(c.replace(os.sep, '/'))}</include>"
+                            for c in includes
+                        ),
+                        "</fontconfig>",
+                    ]
+                )
+                + "\n"
+            )
+        os.replace(tmp_fpath, fonts_conf_fpath)
+    env_vars["FONTCONFIG_FILE"] = fonts_conf_fpath
+    env_vars["MPLCONFIGDIR"] = os.path.join(composed_dir, "matplotlib")
+    for name in keep or []:
+        if name in os.environ:
+            env_vars[name] = os.environ[name]
+    return env_vars
+
+
+def get_uv_extras(env: dict) -> list[str]:
+    """Get the extras of a uv environment to install on this machine.
+
+    One given with ``when`` is included only where all of its conditions
+    hold.
+    """
+    from pydantic import ValidationError
+
+    from calkit.models.core import UvExtra
+
+    extras = []
+    for extra in env.get("extras") or []:
+        if isinstance(extra, str):
+            extras.append(extra)
+            continue
+        try:
+            uv_extra = UvExtra.model_validate(extra)
+        except ValidationError as e:
+            raise ValueError(f"Extra {extra!r} is invalid: {e}") from None
+        if all(check_condition(c) for c in uv_extra.when):
+            extras.append(uv_extra.name)
+    return extras
+
+
 def get_env(name: str, envs: dict) -> dict | None:
     """An environment by name, including one a switch defines in place.
 
@@ -940,13 +1195,18 @@ def _load_switch(env_name: str, envs: dict) -> list["SwitchOption"]:
 _FQDNS: dict[str, str] = {}
 
 
-def resolve_switch(env_name: str, envs: dict) -> str | None:
-    """The environment a switch picks on this machine, or None."""
+def check_condition(condition: object) -> bool:
+    """Check whether a switch condition, e.g., ``os_is: linux``, holds on
+    this machine.
+    """
     from calkit.models.core import (
         AppExistsCondition,
         EnvVarEqualsCondition,
         EnvVarExistsCondition,
         EnvVarSetCondition,
+        GpuArchIsCondition,
+        GpuNameMatchesCondition,
+        GpuVendorIsCondition,
         HostnameMatchesCondition,
         MachineIdEqualsCondition,
         OsIsCondition,
@@ -955,49 +1215,61 @@ def resolve_switch(env_name: str, envs: dict) -> str | None:
     def any_of(value: str | list) -> list:
         return value if isinstance(value, list) else [value]
 
-    def holds(condition: object) -> bool:
-        if isinstance(condition, AppExistsCondition):
-            return any(
-                shutil.which(a) is not None
-                for a in any_of(condition.app_exists)
-            )
-        if isinstance(condition, EnvVarSetCondition):
-            return any(n in os.environ for n in any_of(condition.env_var_set))
-        if isinstance(condition, EnvVarExistsCondition):
-            return any(
-                n in os.environ for n in any_of(condition.env_var_exists)
-            )
-        if isinstance(condition, EnvVarEqualsCondition):
-            settings = [
-                s.split("=", 1) for s in any_of(condition.env_var_equals)
-            ]
-            return any(os.environ.get(n) == v for n, v in settings)
-        if isinstance(condition, HostnameMatchesCondition):
-            patterns = [p.lower() for p in any_of(condition.hostname_matches)]
-            hostname = socket.gethostname().lower()
-            if any(fnmatch.fnmatchcase(hostname, p) for p in patterns):
-                return True
-            # Cluster nodes often report a short name, so the qualified one
-            # is tried too, which can take a slow reverse DNS lookup
-            if hostname not in _FQDNS:
-                _FQDNS[hostname] = socket.getfqdn().lower()
-            return any(
-                fnmatch.fnmatchcase(_FQDNS[hostname], p) for p in patterns
-            )
-        if isinstance(condition, OsIsCondition):
-            names = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}
-            return names.get(platform.system()) in any_of(condition.os_is)
-        if isinstance(condition, MachineIdEqualsCondition):
-            here = calkit.get_machine_id()
-            return any(
-                calkit.machine_ids_match(here, m)
-                for m in any_of(condition.machine_id_equals)
-            )
-        raise TypeError(f"Unknown switch condition: {condition!r}")
+    if isinstance(condition, AppExistsCondition):
+        return any(
+            shutil.which(a) is not None for a in any_of(condition.app_exists)
+        )
+    if isinstance(condition, EnvVarSetCondition):
+        return any(n in os.environ for n in any_of(condition.env_var_set))
+    if isinstance(condition, EnvVarExistsCondition):
+        return any(n in os.environ for n in any_of(condition.env_var_exists))
+    if isinstance(condition, EnvVarEqualsCondition):
+        settings = [s.split("=", 1) for s in any_of(condition.env_var_equals)]
+        return any(os.environ.get(n) == v for n, v in settings)
+    if isinstance(condition, HostnameMatchesCondition):
+        patterns = [p.lower() for p in any_of(condition.hostname_matches)]
+        hostname = socket.gethostname().lower()
+        if any(fnmatch.fnmatchcase(hostname, p) for p in patterns):
+            return True
+        # Cluster nodes often report a short name, so the qualified one
+        # is tried too, which can take a slow reverse DNS lookup
+        if hostname not in _FQDNS:
+            _FQDNS[hostname] = socket.getfqdn().lower()
+        return any(fnmatch.fnmatchcase(_FQDNS[hostname], p) for p in patterns)
+    if isinstance(condition, OsIsCondition):
+        names = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}
+        return names.get(platform.system()) in any_of(condition.os_is)
+    if isinstance(condition, MachineIdEqualsCondition):
+        here = calkit.get_machine_id()
+        return any(
+            calkit.machine_ids_match(here, m)
+            for m in any_of(condition.machine_id_equals)
+        )
+    # A GPU condition holds when any one of the machine's GPUs meets it
+    if isinstance(condition, GpuVendorIsCondition):
+        vendors = any_of(condition.gpu_vendor_is)
+        return any(g.get("vendor") in vendors for g in calkit.core.get_gpus())
+    if isinstance(condition, GpuArchIsCondition):
+        archs = [a.lower() for a in any_of(condition.gpu_arch_is)]
+        return any(
+            str(g.get("arch") or "").lower() in archs
+            for g in calkit.core.get_gpus()
+        )
+    if isinstance(condition, GpuNameMatchesCondition):
+        patterns = [p.lower() for p in any_of(condition.gpu_name_matches)]
+        return any(
+            fnmatch.fnmatchcase(str(g.get("name") or "").lower(), p)
+            for g in calkit.core.get_gpus()
+            for p in patterns
+        )
+    raise TypeError(f"Unknown switch condition: {condition!r}")
 
+
+def resolve_switch(env_name: str, envs: dict) -> str | None:
+    """The environment a switch picks on this machine, or None."""
     get_switch_options(env_name, envs)
     for n, option in enumerate(_load_switch(env_name, envs), start=1):
-        if option.when is None or all(holds(c) for c in option.when):
+        if option.when is None or all(check_condition(c) for c in option.when):
             if isinstance(option.use, str):
                 return option.use
             return f"{env_name}.{n}"
@@ -1115,6 +1387,7 @@ def write_switch_env_lock(
             "nix",
             "pixi",
             "renv",
+            "texlive",
             "uv",
             "uv-venv",
             "venv",
@@ -2161,6 +2434,92 @@ def runs_elsewhere(env: dict) -> bool:
     return False
 
 
+# The app each kind of environment is built and run with, which a stage
+# using one needs whether or not the project says so. Docker and MATLAB
+# aren't here, since Docker offers itself when it's needed, nor is renv, whose
+# app depends on the R version.
+KIND_APPS = {
+    "conda": "conda",
+    "julia": "julia",
+    "nix": "nix",
+    "pixi": "pixi",
+    "uv": "uv",
+    "uv-venv": "uv",
+}
+
+
+def describe_missing_app(env_name: str, app: str, env: dict) -> str:
+    """Why an environment can't be built without an app it needs."""
+    from calkit.environments.renv import get_wanted_r_version
+
+    if app == "rig":
+        # What's missing is R; rig only installs it
+        wanted = get_wanted_r_version(
+            os.path.dirname(str(env.get("path") or "")) or ".", env.get("r")
+        )
+        return (
+            f"environment '{env_name}' needs R {wanted}, which isn't installed"
+        )
+    return (
+        f"environment '{env_name}' is built with {app}, which isn't installed"
+    )
+
+
+def get_implied_requirements(
+    stage: dict, used: list[tuple[str, dict]], project_requirements: list
+) -> dict[str, str]:
+    """Get the apps a stage needs here to build its environments, e.g.,
+    Conda, by the name of the environment needing each.
+
+    ``used`` is the stage's environments, with what a switch picks here. A
+    Python script's own environment, named by the script's path, needs uv.
+    A stage sent to another machine needs none here. An app declared where
+    the stage runs, i.e., by the project, or by the stage or its
+    environments unless one is another machine, is left out, so it's
+    checked and offered as declared, e.g., with a ``version_spec``. So is
+    one a declared app provides, e.g., ``Rscript`` with ``R``.
+    """
+    from calkit.core import _normalize_requirement
+    from calkit.environments.inline import get_stage_script_path
+    from calkit.environments.renv import get_required_app
+    from calkit.install import NAME_ALIASES, PROVIDES
+
+    def get_app(env: dict) -> str | None:
+        kind = str(env.get("kind"))
+        return get_required_app(env) if kind == "renv" else KIND_APPS.get(kind)
+
+    elsewhere = any(runs_elsewhere(env) for _, env in used)
+    if elsewhere and stage.get("kind") in STAGE_KINDS_SENT_TO_OUTER_ENV:
+        return {}
+    declared = list(project_requirements)
+    if not elsewhere:
+        declared += stage.get("requirements") or []
+        for _, env in used:
+            declared += env.get("requirements") or []
+    declared_names: set[str] = set()
+    for raw in declared:
+        try:
+            req = _normalize_requirement(raw)
+        except ValueError:
+            # Reported where it's checked
+            continue
+        if req["kind"] != "app":
+            continue
+        name = NAME_ALIASES.get(req["name"], req["name"])
+        declared_names.add(name)
+        declared_names.update(PROVIDES.get(name, []))
+    # Those composed in with 'with' are TeX Live, which Calkit installs
+    built = list(used)
+    script_path = get_stage_script_path(stage)
+    if script_path is not None:
+        built.append((script_path, {"kind": "uv"}))
+    return {
+        env_name: app
+        for env_name, env in built
+        if (app := get_app(env)) and app not in declared_names
+    }
+
+
 def get_pipeline_env_names(
     ck_info: dict | None = None,
     wdir: str | None = None,
@@ -2172,6 +2531,7 @@ def get_pipeline_env_names(
     """
     import calkit
     import calkit.markdown
+    from calkit.pipeline import get_stage_items
 
     @functools.cache
     def outer_runs_elsewhere(env_name: str) -> bool:
@@ -2197,6 +2557,9 @@ def get_pipeline_env_names(
         for k, v in stages.items()
         if not (isinstance(v, dict) and v.get("frozen"))
     }
+    # An item named runs in its own environment, not its siblings'
+    item_targets = {t for t in targets or [] if "@" in t}
+    stage_targets = set(targets or []) - item_targets
     if targets:
         # Split targets by "@" to handle sub-stages from iterations
         targets = [t.split("@")[0] for t in targets]
@@ -2222,8 +2585,27 @@ def get_pipeline_env_names(
                 for name in calkit.latex.get_diff_stage_names(k, v)
             )
         }
-    # Stages that can't run here don't need their environments
-    stages = {k: v for k, v in stages.items() if k not in (skip_stages or [])}
+    # An iterated stage whose environment depends on its values uses each
+    # item's
+    items: dict[str, dict] = {}
+    for name, stage in stages.items():
+        stage_items = get_stage_items(
+            name, stage, params=ck_info.get("parameters")
+        )
+        named = {t for t in item_targets if t.startswith(name + "@")}
+        if named and name not in stage_targets:
+            stage_items = {
+                k: v for k, v in stage_items.items() if k in named
+            } or stage_items
+        items |= stage_items
+    # Stages that can't run here don't need their environments, so nor do
+    # those whose items are all skipped
+    skip = set(skip_stages or [])
+    stages = {
+        k: v
+        for k, v in items.items()
+        if k not in skip and k.split("@")[0] not in skip
+    }
     envs = ck_info.get("environments", {})
     # If any environments are composite environments, we need to split them
     # up into their individual names in the list
@@ -2244,6 +2626,12 @@ def get_pipeline_env_names(
                 split_envs.append(sub_env_name)
         else:
             split_envs.append(env_name)
+    # Environments composed into one are checked with it
+    for env_name in list(split_envs):
+        env = envs.get(env_name)
+        if isinstance(env, dict):
+            for name, _ in get_guest_envs(env_name, env, envs):
+                split_envs.append(name)
     return list(dict.fromkeys(split_envs)), ck_info, stages
 
 
@@ -2290,6 +2678,10 @@ def get_cached_env_states(
     return states
 
 
+# How much of what a failed environment check printed is kept to show
+FAILED_CHECK_OUTPUT_LINES = 20
+
+
 def check_all_in_pipeline(
     ck_info: dict | None = None,
     wdir: str | None = None,
@@ -2307,8 +2699,10 @@ def check_all_in_pipeline(
     Each object inside tracks the last check timestamp, pass/fail,
     and some sort of hash(es) for the important file content involved.
 
-    With ``quiet``, what the checks' tools print, e.g., uv or Julia, is
-    discarded, and ``progress`` is told which environment is being checked.
+    With ``quiet``, what the checks' tools print, e.g., uv or Julia, isn't
+    shown, but the end of it is kept in a failed check's result, under
+    ``output``. ``progress`` is told which environment is being checked, and
+    what's being done to it, e.g., creating it.
 
     Raises ``calkit.docker.DockerNotReadyError`` if a Docker environment
     runs on this machine but Docker isn't installed or running, after
@@ -2316,10 +2710,13 @@ def check_all_in_pipeline(
     e.g., when which stages will run isn't known yet, that only fails the
     checks of the environments that use Docker.
     """
-    import sys
+    import contextlib
     from collections.abc import Iterator
-    from contextlib import contextmanager, redirect_stderr, redirect_stdout
+    from contextlib import contextmanager
+    from typing import IO
 
+    import calkit.environments.inline
+    import calkit.progress
     from calkit.cli.check import check_environment
 
     def runs_docker_here(env_name: str) -> bool:
@@ -2335,62 +2732,19 @@ def check_all_in_pipeline(
         return outer.get("kind") == "system" and env_is_local(outer)
 
     @contextmanager
-    def silenced() -> Iterator[None]:
-        # Tools write to the terminal directly, so this is done where they
-        # inherit it from as well as Python's. Nobody can see a prompt here,
-        # so input is from devnull, which answers one rather than hangs.
+    def silenced(log: IO[str]) -> Iterator[None]:
         if not quiet:
             yield
             return
-        sys.stdout.flush()
-        sys.stderr.flush()
-        saved_stdin = sys.stdin
-        with (
-            open(os.devnull, "r+") as null,
-            redirect_stdout(null),
-            redirect_stderr(null),
-        ):
-            sys.stdin = null
-            try:
-                if sys.platform == "win32":
-                    # Replacing descriptors 0-2 would close the console
-                    # handles Click uses, so only the standard handles that
-                    # subprocesses inherit are swapped
-                    import ctypes
-                    import msvcrt
-                    from ctypes import wintypes
+        with calkit.progress.capture_output(log):
+            yield
 
-                    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-                    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
-                    kernel32.GetStdHandle.restype = wintypes.HANDLE
-                    kernel32.SetStdHandle.argtypes = [
-                        wintypes.DWORD,
-                        wintypes.HANDLE,
-                    ]
-                    kernel32.SetStdHandle.restype = wintypes.BOOL
-                    # STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
-                    std_ids = [-10, -11, -12]
-                    null_handle = msvcrt.get_osfhandle(null.fileno())
-                    saved = [kernel32.GetStdHandle(i) for i in std_ids]
-                    try:
-                        for i in std_ids:
-                            kernel32.SetStdHandle(i, null_handle)
-                        yield
-                    finally:
-                        for i, h in zip(std_ids, saved):
-                            kernel32.SetStdHandle(i, h)
-                else:
-                    saved = [os.dup(fd) for fd in (0, 1, 2)]
-                    try:
-                        for fd in (0, 1, 2):
-                            os.dup2(null.fileno(), fd)
-                        yield
-                    finally:
-                        for fd, saved_fd in enumerate(saved):
-                            os.dup2(saved_fd, fd)
-                            os.close(saved_fd)
-            finally:
-                sys.stdin = saved_stdin
+    def reporting() -> contextlib.AbstractContextManager:
+        # The checks say what they're doing, e.g., creating, past what the
+        # command running them takes
+        if progress is None:
+            return contextlib.nullcontext()
+        return calkit.progress.reporting(progress, label=env_name)
 
     # TODO: ``check_environment`` should be able to take a wdir argument
     if wdir is not None:
@@ -2432,16 +2786,48 @@ def check_all_in_pipeline(
                 continue
         if progress is not None:
             progress(f"Checking environment '{env_name}'")
+        # Appended to, since the tools and Python share it
+        with tempfile.TemporaryFile(
+            "a+", buffering=1, errors="replace"
+        ) as log:
+            try:
+                with silenced(log), reporting():
+                    check_environment(env_name, verbose=False)
+                res[env_name] = save_cache(
+                    env_name=env_name, env=env, wdir=wdir, success=True
+                )
+            except Exception:
+                res[env_name] = save_cache(
+                    env_name=env_name, env=env, wdir=wdir, success=False
+                )
+                if quiet:
+                    log.seek(0)
+                    lines = log.read().rstrip().splitlines()
+                    res[env_name]["output"] = "\n".join(
+                        lines[-FAILED_CHECK_OUTPUT_LINES:]
+                    )
+    # Scripts that declare their own environments, keyed by path
+    for stage in stages.values():
+        script_path = calkit.environments.inline.get_stage_script_path(stage)
+        if script_path is None or script_path in res:
+            continue
+        if not os.path.isfile(script_path):
+            continue
+        current = calkit.environments.inline.lock_is_current(script_path)
+        if current and not force:
+            res[script_path] = {"success": True, "cached": True}
+            continue
+        if progress is not None:
+            progress(f"Locking environment of {script_path}")
         try:
-            with silenced():
-                check_environment(env_name, verbose=False)
-            res[env_name] = save_cache(
-                env_name=env_name, env=env, wdir=wdir, success=True
-            )
-        except Exception:
-            res[env_name] = save_cache(
-                env_name=env_name, env=env, wdir=wdir, success=False
-            )
+            calkit.environments.inline.lock(script_path, force=True)
+            res[script_path] = {"success": True}
+        except (ValueError, RuntimeError) as e:
+            res[script_path] = {
+                "success": False,
+                "error": str(e),
+                "output": str(e),
+            }
     return res
 
 
@@ -2559,11 +2945,17 @@ def get_venv_activate_cmd(prefix: str, system: str | None = None) -> str:
     of a switch, so it takes ``.calkit/envs/x/.venv`` for a command named
     ``.calkit``. Hand Windows native separators instead.
     """
+    import shlex
+
     if system is None:
         system = platform.system()
     if system == "Windows":
-        return prefix.replace("/", "\\") + "\\Scripts\\activate"
-    return f". {prefix}/bin/activate"
+        script_path = prefix.replace("/", "\\") + "\\Scripts\\activate"
+        # Quoted only when needed, e.g., a project in "My Drive"
+        if any(c in script_path for c in " &()^"):
+            return f'"{script_path}"'
+        return script_path
+    return f". {shlex.quote(prefix + '/bin/activate')}"
 
 
 def env_from_name_or_path(
@@ -2604,18 +2996,20 @@ def env_from_name_or_path(
     if name_or_path is None and language is not None:
         # Look for a docker environment matching the language
         for env_name, env in envs.items():
+            if language.lower() == "latex" and env.get("kind") == "texlive":
+                return EnvDetectResult(name=env_name, env=env, exists=True)
             if env.get("kind") == "docker":
                 image = env.get("image", "").lower()
                 # Check if this looks like a language environment
                 if language.lower() in image or f"{language}mk" in image:
                     return EnvDetectResult(name=env_name, env=env, exists=True)
-        # Only create default docker environment for latex
+        # Only LaTeX gets a default environment created
         if language.lower() == "latex":
-            from calkit.latex import DEFAULT_LATEX_ENVIRONMENT
+            from calkit.environments.texlive import DEFAULT_ENVIRONMENT
 
             return EnvDetectResult(
                 name="latex",
-                env=dict(DEFAULT_LATEX_ENVIRONMENT),
+                env=dict(DEFAULT_ENVIRONMENT),
                 exists=False,
             )
         # For shell language, use _system environment
@@ -3608,7 +4002,7 @@ def detect_env_for_stage(
         "r": ["renv", "conda", "pixi"],
         "julia": ["julia"],
         "matlab": ["matlab"],
-        "latex": ["docker"],
+        "latex": ["docker", "texlive"],
         "shell": ["system"],
     }
     preferred_kinds = (
@@ -4047,6 +4441,15 @@ def relock(env_name: str, env: dict) -> None:
         else:
             old_locks[fpath] = None
     try:
+        if kind == "texlive":
+            from calkit.environments import texlive as env_texlive
+
+            # Rather than removing the lock, which would drop the packages
+            # builds added
+            typer.echo(f"Relocking environment '{env_name}'")
+            env_texlive.relock(env_name, env)
+            check_environment(env_name=env_name, verbose=True)
+            return
         if upgrade_cmd is not None:
             typer.echo(f"Running: {' '.join(upgrade_cmd)}")
             if subprocess.run(upgrade_cmd, cwd=env_dir).returncode != 0:
@@ -4076,3 +4479,125 @@ def relock(env_name: str, env: dict) -> None:
             err=True,
         )
         raise
+
+
+# Kinds whose commands run as local processes with the environment's PATH,
+# where Calkit's own interpreter can be run to see what that PATH resolves
+APP_CHECK_ENV_KINDS = ("uv", "uv-venv", "venv", "conda", "pixi")
+
+
+def is_app_required(
+    app: str, ck_info: dict, stage: dict | None = None
+) -> bool:
+    """Whether the project, or the stage, lists an app as a requirement,
+    so a copy installed outside its environment is expected."""
+    import calkit
+    from calkit.core import _normalize_requirement
+
+    reqs = list(calkit.get_requirements(ck_info) or [])
+    reqs += list((stage or {}).get("requirements") or [])
+    for req in reqs:
+        try:
+            normalized = _normalize_requirement(req)
+        except ValueError:
+            continue
+        if normalized.get("kind") == "app" and normalized.get("name") == app:
+            return True
+    return False
+
+
+def check_app_in_env(
+    app: str,
+    env_name: str,
+    ck_info: dict,
+    stage: dict | None = None,
+    wdir: str | None = None,
+    check_env: bool = False,
+) -> str | None:
+    """Return what's wrong with where an app comes from in an environment,
+    or None if nothing is.
+
+    An app a stage runs belongs in its environment, like any other tool, so
+    the same version runs on every machine, unless the project or stage
+    lists it as a requirement, saying one installed on the machine is
+    expected. It's in the environment if the environment's PATH resolves
+    it somewhere other than PATH outside it does, which also sees through a
+    launcher, e.g., Pixi's for a global install. Only environments that run
+    commands locally are checked. The '_system' environment is this
+    machine, so there it only has to be installed, which counts one in an
+    environment active here, since that's what runs. With ``check_env``,
+    the environment is checked first, which creates it if it's missing.
+    """
+
+    def get_path_outside_active_env() -> str:
+        """PATH without the environment active in this process, if any,
+        e.g., under 'uv run' or 'pixi run', or in a shell that activated it,
+        so an app from it isn't mistaken for one installed on the machine.
+        """
+        active = [
+            os.environ.get("VIRTUAL_ENV"),
+            os.environ.get("PIXI_PROJECT_ROOT")
+            and os.environ.get("CONDA_PREFIX"),
+        ]
+        if os.environ.get("CONDA_DEFAULT_ENV") not in (None, "base"):
+            active.append(os.environ.get("CONDA_PREFIX"))
+        prefixes = [os.path.realpath(p) for p in active if p]
+        dirs = os.environ.get("PATH", "").split(os.pathsep)
+        return os.pathsep.join(
+            d
+            for d in dirs
+            if not any(
+                os.path.realpath(d) == p
+                or os.path.realpath(d).startswith(p + os.sep)
+                for p in prefixes
+            )
+        )
+
+    if is_app_required(app, ck_info, stage):
+        return None
+    if env_name == "_system":
+        if shutil.which(app) is None:
+            return (
+                f"'{app}' isn't installed on this machine; install it, or "
+                "use an environment that provides it"
+            )
+        return None
+    fix = (
+        f"add it to the environment, or list '{app}' in the project's "
+        "requirements"
+    )
+    env = (ck_info.get("environments") or {}).get(env_name)
+    if not isinstance(env, dict) or env.get("kind") not in (
+        APP_CHECK_ENV_KINDS
+    ):
+        return None
+    where = f"isn't in environment '{env_name}'"
+    system_path = shutil.which(app, path=get_path_outside_active_env())
+    res = subprocess.run(
+        [sys.executable, "-m", "calkit", "xenv", "-n", env_name]
+        + ([] if check_env else ["--no-check"])
+        + ["--", sys.executable, "-c"]
+        + ["import shutil, sys; print(shutil.which(sys.argv[1]) or '')"]
+        + [app],
+        capture_output=True,
+        text=True,
+        cwd=wdir,
+    )
+    if res.returncode != 0:
+        errors = (res.stderr or res.stdout).strip().splitlines()
+        return (
+            f"Couldn't run a command in environment '{env_name}' to find "
+            f"'{app}'" + (f": {errors[-1]}" if errors else "")
+        )
+    lines = res.stdout.strip().splitlines()
+    env_path = (lines[-1].strip() if lines else "") or None
+    if env_path is None:
+        return f"'{app}' {where}; {fix}"
+    if system_path is not None and os.path.realpath(
+        env_path
+    ) == os.path.realpath(system_path):
+        return (
+            f"'{app}' {where}, so the one installed on this machine "
+            f"({system_path}) would be used; {fix}"
+        )
+    return None

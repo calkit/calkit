@@ -14,6 +14,7 @@ from app.config import settings
 from app.models import User, UserCreate
 from app.security import verify_password
 from app.tests import (
+    authentication_token_from_email,
     random_email,
     random_lower_string,
     user_authentication_headers,
@@ -182,7 +183,7 @@ def test_retrieve_users(
             Project(
                 name=f"proj-{uuid.uuid4().hex[:8]}",
                 title="Project",
-                git_repo_url="https://github.com/someone/proj",
+                git_repo_url=f"https://github.com/someone/proj-{uuid.uuid4().hex[:8]}",
                 owner_account_id=owner.account.id,
                 is_public=is_public,
             )
@@ -1383,7 +1384,7 @@ def test_onboarding_flags_round_trip(
     project = Project(
         name=f"onboarding-{uuid.uuid4().hex[:8]}",
         title="Onboarding flags project",
-        git_repo_url="https://github.com/someone/onboarding",
+        git_repo_url=f"https://github.com/someone/onboarding-{uuid.uuid4().hex[:8]}",
         owner_account_id=owner.account.id,
         owner_account=owner.account,
         is_public=True,
@@ -1460,7 +1461,7 @@ def test_onboarding_flags_round_trip(
     private = Project(
         name=f"private-{uuid.uuid4().hex[:8]}",
         title="Private project",
-        git_repo_url="https://github.com/someone/private",
+        git_repo_url=f"https://github.com/someone/private-{uuid.uuid4().hex[:8]}",
         owner_account_id=owner.account.id,
         owner_account=owner.account,
         is_public=False,
@@ -2396,3 +2397,476 @@ def test_user_google_presentations(
             {"calkit:results/wake.json#u:.2f": "1.50"},
             {},
         )
+
+
+def test_huggingface_login_keeps_storage_account(
+    client: TestClient, db: Session
+) -> None:
+    import json
+    from datetime import timedelta
+
+    from app.core import utcnow
+    from app.models import StorageResource
+
+    email = random_email()
+    headers = authentication_token_from_email(
+        client=client, email=email, db=db
+    )
+    user = users.get_user_by_email(session=db, email=email)
+    assert user is not None
+    users.save_external_credential(
+        session=db,
+        user=user,
+        provider="huggingface",
+        secret_payload=json.dumps({"access_token": "hf_old"}),
+        provider_account_id="first",
+        expires=utcnow() + timedelta(hours=1),
+    )
+    resource = StorageResource(
+        owner_account_id=user.account.id,
+        kind="hf-bucket",
+        bucket="first/project",
+        credential_user_id=user.id,
+    )
+    db.add(resource)
+    db.commit()
+
+    def login(userinfo: SimpleNamespace) -> int:
+        token = SimpleNamespace(
+            status_code=200, json=lambda: {"access_token": "hf_new"}
+        )
+        with (
+            patch("app.api.routes.users.settings.HF_CLIENT_ID", "id"),
+            patch("app.api.routes.users.settings.HF_CLIENT_SECRET", "secret"),
+            patch("requests.post", return_value=token),
+            patch("requests.get", return_value=userinfo),
+        ):
+            response = client.post(
+                "/user/huggingface-auth",
+                headers=headers,
+                json={"code": "code", "redirect_uri": "https://x/cb"},
+            )
+        db.expire_all()
+        return response.status_code
+
+    def get_account() -> tuple[str | None, str]:
+        credential = users.get_external_credential(
+            session=db, user=user, provider="huggingface"
+        )
+        assert credential is not None
+        secret = json.loads(users.decrypt_secret(credential.secret_payload))
+        return credential.provider_account_id, secret["access_token"]
+
+    def info(username: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            ok=True, json=lambda: {"preferred_username": username, "orgs": []}
+        )
+
+    # A different HF user can't take over storage, nor one that can't be
+    # identified
+    assert login(info("second")) == 409
+    assert login(SimpleNamespace(ok=False)) == 502
+    assert get_account() == ("first", "hf_old")
+    # The same one can log in again
+    assert login(info("First")) == 200
+    assert get_account()[1] == "hf_new"
+    # And with no storage, so can anyone
+    db.delete(db.get(StorageResource, resource.id))
+    db.commit()
+    # But not one connected to another Calkit account
+    from app.tests import create_random_user
+
+    users.save_external_credential(
+        session=db,
+        user=create_random_user(db),
+        provider="huggingface",
+        secret_payload=json.dumps({"access_token": "hf_other"}),
+        provider_account_id="Taken",
+    )
+    assert login(info("taken")) == 409
+    assert login(info("second")) == 200
+    assert get_account()[0] == "second"
+
+
+def test_disconnect_huggingface_with_storage(
+    client: TestClient, db: Session
+) -> None:
+    import json
+    from datetime import timedelta
+
+    from app.core import utcnow
+    from app.models import Project, ProjectStorageHistory, StorageResource
+
+    email = random_email()
+    headers = authentication_token_from_email(
+        client=client, email=email, db=db
+    )
+    user = users.get_user_by_email(session=db, email=email)
+    assert user is not None
+    url = "/user/external-credentials/huggingface"
+
+    def connect() -> None:
+        users.save_external_credential(
+            session=db,
+            user=user,
+            provider="huggingface",
+            secret_payload=json.dumps({"access_token": "hf"}),
+            expires=utcnow() + timedelta(hours=1),
+        )
+
+    def is_connected() -> bool:
+        db.expire_all()
+        return (
+            users.get_external_credential(
+                session=db, user=user, provider="huggingface"
+            )
+            is not None
+        )
+
+    def add_bucket() -> tuple[uuid.UUID, uuid.UUID]:
+        project = Project(
+            name=f"hf-{uuid.uuid4().hex[:8]}",
+            title="HF project",
+            git_repo_url=f"https://github.com/someone/hf-{uuid.uuid4().hex[:8]}",
+            owner_account_id=user.account.id,
+            owner_account=user.account,
+        )
+        db.add(project)
+        db.commit()
+        resource = StorageResource(
+            owner_account_id=user.account.id,
+            project_id=project.id,
+            kind="hf-bucket",
+            bucket=f"someone/{project.name}",
+            credential_user_id=user.id,
+        )
+        db.add(resource)
+        db.commit()
+        db.add(
+            ProjectStorageHistory(
+                project_id=project.id, storage_resource_id=resource.id
+            )
+        )
+        project.dvc_storage_id = resource.id
+        db.add(project)
+        db.commit()
+        return project.id, resource.id
+
+    # Without storage, it's a plain disconnect
+    connect()
+    response = client.delete(url, headers=headers)
+    assert response.status_code == 200
+    assert not is_connected()
+    # With storage, it has to be told what to do with it
+    connect()
+    project_id, resource_id = add_bucket()
+    response = client.delete(url, headers=headers)
+    assert response.status_code == 409
+    assert is_connected()
+    # Connected storage can't be deleted through the hub
+    response = client.delete(
+        url, headers=headers, params={"storage_action": "delete"}
+    )
+    assert response.status_code == 422
+    assert is_connected()
+    # Orphaned storage is forgotten, and its project goes back to the hub's
+    with patch("app.api.routes.users.mixpanel") as mp:
+        response = client.delete(
+            url, headers=headers, params={"storage_action": "orphan"}
+        )
+    assert response.status_code == 200
+    assert mp.user_disconnected_with_storage.call_args.args[2] == "orphan"
+    assert mp.user_disconnected_with_storage.call_args.kwargs == {
+        "n_storage": 1,
+        "n_projects": 1,
+    }
+    assert not is_connected()
+    assert db.get(StorageResource, resource_id) is None
+    project = db.get(Project, project_id)
+    assert project is not None and project.dvc_storage_id is None
+    # Transferred storage has to fit in the plan, and HF stays connected
+    # until the copy is done on the worker
+    connect()
+    project_id, resource_id = add_bucket()
+    with (
+        patch(
+            "app.storage.get_resource_gb_to_copy",
+            return_value={user.account.name: 9.0},
+        ),
+        patch("app.api.routes.users.get_storage_usage", return_value=2.0),
+        patch("app.tasks.enqueue_storage_transfer", return_value=True) as q,
+    ):
+        response = client.delete(
+            url, headers=headers, params={"storage_action": "transfer"}
+        )
+        assert response.status_code == 413
+        q.assert_not_called()
+        db.expire_all()
+        project = db.get(Project, project_id)
+        assert project is not None and project.dvc_storage_id == resource_id
+        with patch(
+            "app.storage.get_resource_gb_to_copy",
+            return_value={user.account.name: 1.0},
+        ):
+            response = client.delete(
+                url, headers=headers, params={"storage_action": "transfer"}
+            )
+        assert response.status_code == 200
+        q.assert_called_once_with(str(user.id), "huggingface", label="default")
+    assert is_connected()
+    assert db.get(StorageResource, resource_id) is not None
+    # One at a time
+    with patch(
+        "app.tasks.get_storage_transfer_status",
+        return_value=("running", None, "huggingface", "default"),
+    ):
+        response = client.delete(
+            url, headers=headers, params={"storage_action": "transfer"}
+        )
+    assert response.status_code == 409
+    # Without a worker, nothing changes hands
+    with (
+        patch("app.storage.get_resource_gb_to_copy", return_value={}),
+        patch("app.tasks.enqueue_storage_transfer", return_value=False),
+    ):
+        response = client.delete(
+            url, headers=headers, params={"storage_action": "transfer"}
+        )
+    assert response.status_code == 503
+    assert is_connected()
+    # An HF outage doesn't show the account as disconnected
+    with patch(
+        "app.users.get_huggingface_token",
+        side_effect=HTTPException(503, "Hugging Face unavailable"),
+    ):
+        response = client.get("/user/connected-accounts", headers=headers)
+    assert response.json()["huggingface"]
+
+
+def test_connect_box(client: TestClient, db: Session) -> None:
+    import json
+    import urllib.parse
+    from datetime import timedelta
+
+    from app.core import utcnow
+    from app.models import StorageResource
+
+    email = random_email()
+    headers = authentication_token_from_email(
+        client=client, email=email, db=db
+    )
+    user = users.get_user_by_email(session=db, email=email)
+    assert user is not None
+    # Unavailable until the hub has a Box app
+    with patch("app.api.routes.users.settings.BOX_CLIENT_ID", None):
+        response = client.post(
+            "/user/box-auth/start", headers=headers, json={"state": "s"}
+        )
+    assert response.status_code == 501
+    with (
+        patch("app.api.routes.users.settings.BOX_CLIENT_ID", "id"),
+        patch("app.api.routes.users.settings.BOX_CLIENT_SECRET", "secret"),
+    ):
+        response = client.post(
+            "/user/box-auth/start", headers=headers, json={"state": "s"}
+        )
+    assert response.status_code == 200
+    started = response.json()
+    assert started["redirect_uri"].endswith("/auth/box")
+    params = urllib.parse.parse_qs(
+        urllib.parse.urlparse(started["authorize_url"]).query
+    )
+    assert params["client_id"] == ["id"]
+    assert params["state"] == ["s"]
+    assert params["scope"] == ["root_readwrite"]
+    assert params["redirect_uri"] == [started["redirect_uri"]]
+
+    def login(account_id: str, me_ok: bool = True) -> int:
+        token = SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "access_token": f"access_{account_id}",
+                "refresh_token": f"refresh_{account_id}",
+                "expires_in": 3600,
+            },
+        )
+        me = SimpleNamespace(
+            ok=me_ok,
+            json=lambda: {
+                "id": account_id,
+                "login": f"{account_id}@example.edu",
+                "name": account_id,
+                "enterprise": {"name": "Some University"},
+            },
+        )
+        with (
+            patch("app.api.routes.users.settings.BOX_CLIENT_ID", "id"),
+            patch("app.api.routes.users.settings.BOX_CLIENT_SECRET", "secret"),
+            patch("requests.post", return_value=token) as post,
+            patch("requests.get", return_value=me),
+        ):
+            response = client.post(
+                "/user/box-auth",
+                headers=headers,
+                json={"code": "code", "redirect_uri": started["redirect_uri"]},
+            )
+        assert post.call_args.kwargs["data"]["client_secret"] == "secret"
+        db.expire_all()
+        return response.status_code
+
+    assert login("1") == 200
+    response = client.get("/user/connected-accounts", headers=headers)
+    assert response.json()["box"] is True
+    assert response.json()["account_names"]["box"] == (
+        "1@example.edu (Some University)"
+    )
+    # HF storage doesn't stop switching Box accounts, but Box storage does
+    resource = StorageResource(
+        owner_account_id=user.account.id,
+        project_id=None,
+        name="hf",
+        kind="hf-bucket",
+        bucket="someone/bucket",
+        credential_user_id=user.id,
+    )
+    db.add(resource)
+    db.commit()
+    assert login("2") == 200
+    resource.kind = "box-folder"
+    db.add(resource)
+    db.commit()
+    resource_id = resource.id
+    assert login("3") == 409
+    assert login("2", me_ok=False) == 502
+    credential = users.get_external_credential(
+        session=db, user=user, provider="box"
+    )
+    assert credential is not None
+    assert credential.provider_account_id == "2"
+    secret = json.loads(users.decrypt_secret(credential.secret_payload))
+    assert secret == {"access_token": "access_2", "refresh_token": "refresh_2"}
+    assert credential.expires is not None
+    assert credential.expires > utcnow() + timedelta(minutes=55)
+    # Disconnecting with Box storage needs a choice about it
+    response = client.delete("/user/external-credentials/box", headers=headers)
+    assert response.status_code == 409
+    # And the tokens are revoked at Box too
+    with patch("requests.post") as revoke:
+        response = client.delete(
+            "/user/external-credentials/box",
+            headers=headers,
+            params={"storage_action": "orphan"},
+        )
+    assert response.status_code == 200
+    assert {c.kwargs["data"]["token"] for c in revoke.call_args_list} == {
+        "access_2",
+        "refresh_2",
+    }
+    db.expire_all()
+    assert db.get(StorageResource, resource_id) is None
+    assert (
+        users.get_external_credential(session=db, user=user, provider="box")
+        is None
+    )
+    # A Box account can only belong to one Calkit account
+    from app.tests import create_random_user
+
+    users.save_external_credential(
+        session=db,
+        user=create_random_user(db),
+        provider="box",
+        secret_payload=json.dumps({"access_token": "a", "refresh_token": "r"}),
+        provider_account_id="7",
+    )
+    assert login("7") == 409
+    assert login("8") == 200
+
+
+def test_s3_connections(client: TestClient, db: Session) -> None:
+    from app.models import StorageResource
+
+    email = random_email()
+    headers = authentication_token_from_email(
+        client=client, email=email, db=db
+    )
+    user = users.get_user_by_email(session=db, email=email)
+    assert user is not None
+    keys = {
+        "endpoint_url": "http://minio:9000/",
+        "access_key_id": "key-id",
+        "secret_access_key": "secret",
+    }
+    url = "/user/s3-connections"
+    assert client.get(url, headers=headers).json() == []
+    for body in (
+        keys | {"name": "Bad_Name"},
+        keys | {"name": "x"},
+        keys | {"name": "osn", "endpoint_url": "https://host:abc"},
+    ):
+        response = client.post(url, headers=headers, json=body)
+        assert response.status_code == 422, body
+    # Only saved connections can have their keys replaced
+    response = client.put(f"{url}/osn", headers=headers, json=keys)
+    assert response.status_code == 404
+    response = client.post(url, headers=headers, json=keys | {"name": "osn"})
+    assert response.status_code == 200
+    response = client.post(url, headers=headers, json=keys | {"name": "osn"})
+    assert response.status_code == 409
+    listed = client.get(url, headers=headers).json()
+    assert [
+        (c["name"], c["endpoint_url"], c["access_key_id"]) for c in listed
+    ] == [("osn", "http://minio:9000", "key-id")]
+    # Secrets never go back out
+    assert "secret" not in str(listed)
+    # Storage is found at its connection's endpoint, so that can't change
+    # under it, but the keys can
+    credential = users.get_external_credential(
+        session=db, user=user, provider="s3", label="osn"
+    )
+    assert credential is not None
+    resource = StorageResource(
+        owner_account_id=user.account.id,
+        name="osn",
+        kind="s3-bucket",
+        bucket="bucket",
+        credential_user_id=user.id,
+        credential_id=credential.id,
+    )
+    db.add(resource)
+    db.commit()
+    resource_id = resource.id
+    response = client.put(
+        f"{url}/osn",
+        headers=headers,
+        json=keys | {"endpoint_url": "http://elsewhere:9000"},
+    )
+    assert response.status_code == 409
+    response = client.put(
+        f"{url}/osn", headers=headers, json=keys | {"access_key_id": "new-id"}
+    )
+    assert response.status_code == 200
+    assert response.json()["access_key_id"] == "new-id"
+    db.expire_all()
+    assert db.get(StorageResource, resource_id) is not None
+    # Removing it needs a choice for its storage, which is only its own
+    response = client.get(
+        "/user/storage/s3", headers=headers, params={"connection": "other"}
+    )
+    assert response.json() == []
+    response = client.get(
+        "/user/storage/s3", headers=headers, params={"connection": "osn"}
+    )
+    assert [r["id"] for r in response.json()] == [str(resource_id)]
+    # It's removed by name, not as the account's only S3 credential
+    response = client.delete("/user/external-credentials/s3", headers=headers)
+    assert response.status_code == 404
+    assert client.delete(f"{url}/nope", headers=headers).status_code == 404
+    response = client.delete(f"{url}/osn", headers=headers)
+    assert response.status_code == 409
+    response = client.delete(
+        f"{url}/osn", headers=headers, params={"storage_action": "orphan"}
+    )
+    assert response.status_code == 200
+    assert client.get(url, headers=headers).json() == []
+    db.expire_all()
+    assert db.get(StorageResource, resource_id) is None

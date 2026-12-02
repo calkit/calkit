@@ -1493,13 +1493,18 @@ def expand_ck_info(
             pdf = md_stage.pdf
             with open(read_path, encoding="utf-8") as f:
                 text = f.read()
-            # What it shows, and calkit.yaml for the questions its values
-            # link to
-            inputs = (
-                list(md_cfg.get("inputs") or [])
-                + pdf_inputs(text, md_path, results=results_by_name(ck_info))
-                + ["calkit.yaml"]
-            )
+            # What it shows, but not the file of values quoted from
+            # references, which isn't there without any: those, and the
+            # questions its values link to, are in its part of calkit.yaml
+            from calkit.references.values import is_values_path
+
+            inputs = list(md_cfg.get("inputs") or []) + [
+                p
+                for p in pdf_inputs(
+                    text, md_path, results=results_by_name(ck_info)
+                )
+                if not is_values_path(p)
+            ]
             sub = {
                 "kind": "markdown-pdf",
                 "environment": pdf.environment,
@@ -2006,6 +2011,14 @@ def local_package_source_paths(
         full = os.path.join(wdir, candidate) if wdir else candidate
         if os.path.isdir(full):
             found.append(Path(candidate).as_posix())
+    # A src layout's packages needn't be named for the distribution, e.g.,
+    # 'analysis' in a project called 'my-paper', so they're found by their
+    # __init__.py, which leaves out build residue beside them, e.g., egg-info
+    src_dir = os.path.join(wdir, "src") if wdir else "src"
+    if language == "python" and not found and os.path.isdir(src_dir):
+        for entry in sorted(os.listdir(src_dir)):
+            if os.path.isfile(os.path.join(src_dir, entry, "__init__.py")):
+                found.append(f"src/{entry}")
     return found
 
 
@@ -2549,9 +2562,9 @@ _VALUES_END_RE = re.compile(r"<!--\s*/calkit values\s*-->")
 # 'calkit values' directive above it, so nothing has to be implied from
 # elsewhere in the document.
 _CKVALUE_RE = re.compile(
-    r"<!--\s*ckvalue\b(?P<args>.*?)-->"
+    r"<!--\s*(?P<cmd>ckvalue|ckrefval)\b(?P<args>.*?)-->"
     r"(?P<ctext>.*?)"
-    r"<!--\s*/ckvalue\s*-->"
+    r"<!--\s*/(?P=cmd)\s*-->"
 )
 # One argument of a compact marker: `key=value`, with the value optionally
 # quoted so a format can hold spaces, or a bare positional.
@@ -2610,6 +2623,9 @@ class MarkdownValue:
     # kept so an error can quote what was written rather than what it resolved
     # to. None for the long form, which names its path outright.
     source: str | None = None
+    # For a value quoted from a reference with ckrefval, its citation key and
+    # name, since it's read from the file of them all with the two joined
+    ref: tuple[str, str] | None = None
 
 
 def _value_attrs(attrs_text: str, path: str | None, line: int) -> dict:
@@ -2617,6 +2633,138 @@ def _value_attrs(attrs_text: str, path: str | None, line: int) -> dict:
         return parse_attrs(attrs_text)
     except ValueError as e:
         raise MarkdownParseError(str(e), path=path, line=line)
+
+
+def get_project_url(ck_info: dict) -> str | None:
+    """The project's page on its hub, if ``calkit.yaml`` says whose it is."""
+    if not (ck_info.get("owner") and ck_info.get("name")):
+        return None
+    hub = str(ck_info.get("hub") or "calkit.io").rstrip("/")
+    if "://" not in hub:
+        hub = "https://" + hub
+    return f"{hub}/{ck_info['owner']}/{ck_info['name']}"
+
+
+def get_question_url(
+    value: MarkdownValue, ck_info: dict, project_url: str | None
+) -> str | None:
+    """The page of the question whose evidence cites a value, or failing
+    that, the first to cite its file."""
+    if project_url is None:
+        return None
+    first = None
+    for n, q in enumerate(ck_info.get("questions") or [], start=1):
+        evidence = q.get("evidence") if isinstance(q, dict) else None
+        for ev in evidence or []:
+            if not isinstance(ev, dict) or ev.get("path") != value.path:
+                continue
+            keys = [ev.get("key"), *(ev.get("values") or {}).values()]
+            if value.key in keys:
+                return f"{project_url}/questions/{n}"
+            first = first or n
+    return f"{project_url}/questions/{first}" if first else None
+
+
+# What each Markdown file shows, by its path, with its size and time and
+# the results it was read against, so compiling the pipeline, which happens
+# on every 'calkit status', doesn't read a file that hasn't changed
+SHOWN_VALUES_FPATH = os.path.join(".calkit", "local", "markdown-values.json")
+
+
+def get_shown_values(
+    fpath: str,
+    markdown_path: str,
+    ck_info: dict,
+    project_dir: str | None = None,
+) -> list[tuple[str, str | None]]:
+    """Return each value the Markdown file at *fpath* shows, as the file
+    it's from and, for one quoted from a reference, its citation key.
+
+    Read again only when the file's size or time changes, or the results
+    its compact markers name do.
+    """
+    import json
+
+    cache_fpath = os.path.join(project_dir or ".", SHOWN_VALUES_FPATH)
+    results = results_by_name(ck_info)
+    try:
+        stat = os.stat(fpath)
+        signature = [stat.st_size, stat.st_mtime_ns, results]
+    except OSError:
+        return []
+    try:
+        with open(cache_fpath, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    entry = cache.get(markdown_path) if isinstance(cache, dict) else None
+    if isinstance(entry, dict) and entry.get("signature") == signature:
+        return [(v[0], v[1]) for v in entry.get("values") or []]
+    try:
+        with open(fpath, encoding="utf-8") as f:
+            text = f.read()
+        text, _ = heal_markers(text)
+        found = extract_values(text, markdown_path, results=results)
+    except Exception:
+        # The build says what's wrong
+        found = []
+    values = [(v.path, v.ref[0] if v.ref is not None else None) for v in found]
+    if not isinstance(cache, dict):
+        cache = {}
+    cache[markdown_path] = {"signature": signature, "values": values}
+    try:
+        os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
+        with open(cache_fpath, "w", encoding="utf-8") as f:
+            json.dump(cache, f, sort_keys=True)
+    except OSError:
+        pass
+    return values
+
+
+def get_pdf_file_parts(
+    fpath: str,
+    markdown_path: str,
+    ck_info: dict,
+    project_dir: str | None = None,
+    uses_template: bool = False,
+) -> list[str]:
+    """The parts of ``calkit.yaml`` building the Markdown file at *fpath*
+    into a PDF reads: the questions citing the files its values show, which
+    they link to, the values it quotes from references, and whose project it
+    is, for its URL, when a value links to a question or a template, which
+    gets the URL, is used."""
+    import calkit.file_parts as file_parts
+    from calkit.references.values import get_values_by_key, get_values_path
+
+    values = get_shown_values(fpath, markdown_path, ck_info, project_dir)
+    source = file_parts.CALKIT_YAML
+    parts: list[str] = []
+    links_to_questions = False
+    shown = {path for path, _ in values}
+    for n, q in enumerate(ck_info.get("questions") or [], start=1):
+        evidence = q.get("evidence") if isinstance(q, dict) else None
+        if any(
+            isinstance(ev, dict) and ev.get("path") in shown
+            for ev in evidence or []
+        ):
+            item = file_parts.get_question_item(n, q)
+            parts.append(file_parts.get_path(source, "questions", item))
+            links_to_questions = True
+    # Only references with values have a part, and adding one adds it here
+    quoted = get_values_by_key(ck_info)
+    for _, key in values:
+        if key is not None and key in quoted:
+            path = get_values_path(key)
+            if path not in parts:
+                parts.append(path)
+    # Pandoc's own template doesn't use the URL, so without a link to a
+    # question it's in the PDF only through a template
+    if links_to_questions or uses_template:
+        parts = [
+            file_parts.get_path(source, key)
+            for key in ("owner", "name", "hub")
+        ] + parts
+    return parts
 
 
 def results_by_name(ck_info: dict) -> dict[str, str]:
@@ -2752,10 +2900,19 @@ def _resolve_source(
     A declared result's name wins over a path that happens to look like it,
     since a name is the thing a project controls; anything else is taken as
     a path. A bare word that is neither is the likely typo, so it is named
-    as one rather than reported as a missing file later.
+    as one rather than reported as a missing file later. A notebook stands
+    for the values the pipeline saves from its cells.
     """
+    from calkit.notebooks import get_notebook_values_path
+
+    def get_results_path(source_path: str) -> str:
+        source_path = Path(source_path).as_posix()
+        if source_path.lower().endswith(".ipynb"):
+            return get_notebook_values_path(source_path)
+        return source_path
+
     if kind == "path":
-        return Path(source).as_posix()
+        return get_results_path(source)
     if kind == "name":
         if not (results and source in results):
             known = ", ".join(sorted(results)) if results else "none declared"
@@ -2764,9 +2921,9 @@ def _resolve_source(
                 path=path,
                 line=line,
             )
-        return Path(results[source]).as_posix()
+        return get_results_path(results[source])
     if results and source in results:
-        return Path(results[source]).as_posix()
+        return get_results_path(results[source])
     looks_like_path = "/" in source or "." in Path(source).name
     if not looks_like_path:
         known = ", ".join(sorted(results)) if results else "none declared"
@@ -2776,7 +2933,7 @@ def _resolve_source(
             path=path,
             line=line,
         )
-    return Path(source).as_posix()
+    return get_results_path(source)
 
 
 def _ck_format(option: str | None) -> str | None:
@@ -2855,6 +3012,30 @@ def extract_values(
                     )
                 blocks.pop()
                 continue
+            if m.group("ctext") is not None and m.group("cmd") == "ckrefval":
+                # A citation key, a name, and a format, read the same way
+                from calkit.references.values import get_values_path
+
+                got = _ckvalue_args(m.group("args"), path, i + 1)
+                if got["kind"]:
+                    raise MarkdownParseError(
+                        "'ckrefval' takes a citation key and a name, not "
+                        f"{got['kind']}=",
+                        path=path,
+                        line=i + 1,
+                    )
+                values.append(
+                    MarkdownValue(
+                        key=got["key"],
+                        path=get_values_path(got["source"]),
+                        text=m.group("ctext"),
+                        format=_ck_format(got.get("format")),
+                        line=i + 1,
+                        source=got["source"],
+                        ref=(got["source"], got["key"]),
+                    )
+                )
+                continue
             if m.group("ctext") is not None:
                 got = _ckvalue_args(
                     m.group("args"), path, i + 1, block_source=block_path
@@ -2921,19 +3102,6 @@ def extract_values(
     return values
 
 
-def lookup_value(data: Any, key: str) -> Any:
-    """Return the value at a dotted key, e.g. ``fit.coeffs.0``."""
-    value = data
-    for part in key.split("."):
-        if isinstance(value, dict) and part in value:
-            value = value[part]
-        elif isinstance(value, list) and part.lstrip("-").isdigit():
-            value = value[int(part)]
-        else:
-            raise KeyError(key)
-    return value
-
-
 def format_value(value: Any, fmt: str | None = None) -> str:
     """Render a value the way it should read in prose.
 
@@ -2954,7 +3122,8 @@ def format_value(value: Any, fmt: str | None = None) -> str:
 # A compact marker with calkit.sty's bracketed option, e.g.,
 # ``ckvalue[.4f] metrics rms``, which reads naturally coming from LaTeX
 _BRACKET_CKVALUE_RE = re.compile(
-    r"<!--(?P<lead>\s*)ckvalue\[(?P<bformat>[^\]]*)\](?P<bargs>.*?)-->"
+    r"<!--(?P<lead>\s*)(?P<bcmd>ckvalue|ckrefval)\[(?P<bformat>[^\]]*)\]"
+    r"(?P<bargs>.*?)-->"
 )
 
 
@@ -3022,7 +3191,7 @@ def heal_markers(text: str) -> tuple[str, int]:
             fmt = format_arg(m.group("bformat"), args)
             if fmt is None:
                 continue
-            new = f"<!--{m.group('lead')}ckvalue {args} {fmt} -->"
+            new = f"<!--{m.group('lead')}{m.group('bcmd')} {args} {fmt} -->"
             bare = bare[: m.start()] + new + bare[m.end() :]
             n += 1
         out.append(bare + line[len(line.rstrip("\r\n")) :])
@@ -3034,6 +3203,7 @@ def set_values(
     markdown_path: str,
     wdir: str | None = None,
     results: dict[str, str] | None = None,
+    data: dict[str, Any] | None = None,
 ) -> tuple[str, bool]:
     """Rewrite each value marker's text from its results file.
 
@@ -3047,7 +3217,7 @@ def set_values(
     """
     import json
 
-    from calkit.questions import read_evidence_file
+    from calkit.questions import read_evidence_file, resolve_key
 
     original = text
     text, _ = heal_markers(text)
@@ -3055,15 +3225,20 @@ def set_values(
     if not values:
         return text, text != original
     path = Path(markdown_path).as_posix()
-    data_by_path: dict[str, Any] = {}
+    # What's given, e.g., the values quoted from references, read from
+    # calkit.yaml rather than the file Calkit writes them to
+    data_by_path: dict[str, Any] = dict(data or {})
     for value in values:
         if value.path in data_by_path:
             continue
         fpath = os.path.join(wdir, value.path) if wdir else value.path
         if not os.path.isfile(fpath):
             raise MarkdownParseError(
-                f"Results file '{value.path}' for value '{value.key}' does "
-                "not exist; is it an output of a stage that has run?",
+                f"calkit.yaml records no value '{value.ref[1]}' quoted from "
+                f"'{value.ref[0]}'"
+                if value.ref is not None
+                else f"Results file '{value.path}' for value '{value.key}' "
+                "does not exist; is it an output of a stage that has run?",
                 path=path,
                 line=value.line,
             )
@@ -3086,10 +3261,13 @@ def set_values(
     rendered = []
     for value in values:
         try:
-            raw = lookup_value(data_by_path[value.path], value.key)
+            raw = resolve_key(data_by_path[value.path], value.key)
         except KeyError:
             raise MarkdownParseError(
-                f"Results file '{value.path}' has no key '{value.key}'",
+                f"calkit.yaml records no value '{value.ref[1]}' quoted from "
+                f"'{value.ref[0]}'"
+                if value.ref is not None
+                else f"Results file '{value.path}' has no key '{value.key}'",
                 path=path,
                 line=value.line,
             )

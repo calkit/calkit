@@ -29,11 +29,17 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
     pl.DataFrame(
         {"u": [1.5, 2.5, None], "name": ["a", "b", "c"]}
     ).write_parquet(d / "wind.parquet")
+    (d / "repos.jsonl").write_text(
+        '{"name": "b", "owner": {"login": "x"}, "topics": ["ocean"]}\n'
+        '{"name": "a", "owner": {"login": "y"}, "topics": []}\n'
+    )
     (d / "notes.txt").write_text("not a table\n")
     repo.git.add(all=True)
     repo.git.commit("-m", "Data")
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -69,6 +75,21 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
         resp = client.get(f"{BASE}/data/wind.parquet")
         assert resp.status_code == 200, resp.text
         assert _csv(resp).splitlines() == ["u,name", "1.5,a", "2.5,b", ",c"]
+        # Nested values come back as JSON, and search and sort see it
+        resp = client.get(
+            f"{BASE}/data/repos.jsonl", params={"q": '"y"', "sort_col": 0}
+        )
+        assert resp.status_code == 200, resp.text
+        assert _csv(resp).splitlines() == [
+            "name,owner,topics",
+            'a,"{""login"":""y""}",[]',
+        ]
+        resp = client.get(f"{BASE}/data/repos.jsonl", params={"sort_col": 1})
+        assert [row.split(",")[0] for row in _csv(resp).splitlines()] == [
+            "name",
+            "b",
+            "a",
+        ]
         # Not a table format, and not a file
         assert client.get(f"{BASE}/data/notes.txt").status_code == 415
         assert client.get(f"{BASE}/data/missing.csv").status_code == 404
@@ -88,6 +109,28 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
             f"{BASE}/data/raw.csv", params={"col_offset": 2, "row_limit": 1}
         )
         assert _csv(resp).splitlines() == ["label", "row0"]
+        # Search and sort cover the whole table, before the window is cut,
+        # and the size reported is of what matched
+        resp = client.get(
+            f"{BASE}/data/raw.csv",
+            params={"q": "ROW24", "sort_col": 1, "descending": True},
+        )
+        body = resp.json()
+        assert body["n_rows"] == 11
+        assert _csv(resp).splitlines()[1:3] == [
+            "249,62001,row249",
+            "248,61504,row248",
+        ]
+        resp = client.get(
+            f"{BASE}/data/raw.csv",
+            params={"sort_col": 0, "descending": True, "row_limit": 1},
+        )
+        assert _csv(resp).splitlines() == ["x,y,label", "249,62001,row249"]
+        # A column that isn't there leaves the order alone
+        resp = client.get(
+            f"{BASE}/data/raw.csv", params={"sort_col": 9, "row_limit": 1}
+        )
+        assert _csv(resp).splitlines() == ["x,y,label", "0,0,row0"]
         assert (
             client.get(
                 f"{BASE}/data/raw.csv", params={"row_limit": 99999}
@@ -120,7 +163,9 @@ def test_get_project_dataset_hdf5(client: TestClient, tmp_path) -> None:
     repo.git.add(all=True)
     repo.git.commit("-m", "Data")
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -207,21 +252,27 @@ def test_imported_dataset_reads_from_source_project(
     repo.git.add(all=True)
     repo.git.commit("-m", "Pointer")
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
     )
     looked_up: list[tuple[str, str]] = []
 
-    def fake_fpath(owner_name, project_name, md5, fs):
-        looked_up.append((owner_name, project_name))
-        return "src/proj/ab/c123" if owner_name == "src" else None
-
     class FakeFS:
         def open(self, path, mode="rb"):
             assert path == "src/proj/ab/c123"
             return io.BytesIO(b"a,b\n1,2\n")
+
+    def fake_find(
+        owner_name: str, project_name: str, md5: str, storage_locations: object
+    ) -> tuple[SimpleNamespace, str] | None:
+        looked_up.append((owner_name, project_name))
+        if owner_name != "src":
+            return None
+        return SimpleNamespace(fs=FakeFS()), "src/proj/ab/c123"
 
     seen_projects: list[str] = []
 
@@ -237,15 +288,15 @@ def test_imported_dataset_reads_from_source_project(
             side_effect=fake_get_project,
         ),
         patch("app.api.routes.projects.datasets.get_repo", return_value=repo),
-        patch("app.dvc.get_data_fpath_for_md5", side_effect=fake_fpath),
-        patch("app.projects.get_object_fs", return_value=FakeFS()),
+        patch("app.projects.find_md5_object", side_effect=fake_find),
     ):
         resp = client.get(f"{BASE}/data/imported.csv")
     assert resp.status_code == 200, resp.text
     assert _csv(resp).splitlines() == ["a,b", "1,2"]
-    # Looked up in the source project's storage, after an access check on it
+    # Looked up in the source project's storage, after an access check on it,
+    # and the source is fetched again to find its storage locations
     assert looked_up == [("src", "proj")]
-    assert seen_projects == ["o/p", "src/proj"]
+    assert seen_projects == ["o/p", "src/proj", "src/proj"]
 
 
 URL = "/projects/o/p/datasets"
@@ -276,11 +327,16 @@ def _streaming(body: bytes, headers: dict | None = None):
 
 
 def test_post_project_dataset_fetches_imports(
-    client: TestClient, normal_user_token_headers: dict[str, str], tmp_path
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path,
+    monkeypatch,
 ) -> None:
     repo, origin = _repo(tmp_path)
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         id=uuid.uuid4(),
         owner_github_name="o",
@@ -377,13 +433,35 @@ def test_post_project_dataset_fetches_imports(
         assert (tmp_path / "repo" / "data" / "multi" / "a.csv").exists()
         assert (tmp_path / "repo" / "data" / "multi" / "b.csv").exists()
         assert not (tmp_path / "repo" / "data" / "multi.csv").exists()
+        # Only https:// repos are cloned, since a local path or file:// URL
+        # would read the server's own files
+        for local in [str(tmp_path / "src"), f"file://{tmp_path / 'src'}"]:
+            resp = client.post(
+                URL,
+                json={
+                    "path": "data/local.csv",
+                    "imported_from": {
+                        "git_repo_url": local,
+                        "path": "data/wind.csv",
+                    },
+                },
+                headers=normal_user_token_headers,
+            )
+            assert resp.status_code == 422, resp.text
+        # Git maps this https:// URL to the local source repo
+        git_url = "https://example.org/src"
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv(
+            "GIT_CONFIG_KEY_0", f"url.{tmp_path / 'src'}.insteadOf"
+        )
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", git_url)
         # A Git repo path at a commit is copied over
         resp = client.post(
             URL,
             json={
                 "path": "data/wind.csv",
                 "imported_from": {
-                    "git_repo_url": str(tmp_path / "src"),
+                    "git_repo_url": git_url,
                     "git_ref": rev,
                     "path": "data/wind.csv",
                 },
@@ -401,7 +479,7 @@ def test_post_project_dataset_fetches_imports(
             json={
                 "path": "data/wind-head.csv",
                 "imported_from": {
-                    "git_repo_url": str(tmp_path / "src"),
+                    "git_repo_url": git_url,
                     "path": "data/wind.csv",
                 },
             },

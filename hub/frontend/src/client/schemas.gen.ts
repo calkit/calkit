@@ -744,6 +744,89 @@ export const Body_users_post_user_google_presentation_figureSchema = {
   title: "Body_users-post_user_google_presentation_figure",
 } as const
 
+export const BoxAccessSchema = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "box",
+      title: "Kind",
+      default: "box",
+    },
+    operation: {
+      type: "string",
+      enum: ["upload", "download"],
+      title: "Operation",
+    },
+    folder_id: {
+      type: "string",
+      title: "Folder Id",
+    },
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    expires_at_unixts: {
+      type: "integer",
+      title: "Expires At Unixts",
+    },
+    file_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "File Id",
+    },
+    size: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Size",
+    },
+  },
+  type: "object",
+  required: ["operation", "folder_id", "access_token", "expires_at_unixts"],
+  title: "BoxAccess",
+  description:
+    "Access to a project's folder in Box.\n\nThe token is downscoped to the folder and lasts about an hour, so a\nclient can reuse it for every file in the project until it expires.",
+} as const
+
+export const BoxAuthStartSchema = {
+  properties: {
+    authorize_url: {
+      type: "string",
+      title: "Authorize Url",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+  },
+  type: "object",
+  required: ["authorize_url", "redirect_uri"],
+  title: "BoxAuthStart",
+} as const
+
+export const BoxAuthStartRequestSchema = {
+  properties: {
+    state: {
+      type: "string",
+      title: "State",
+    },
+  },
+  type: "object",
+  required: ["state"],
+  title: "BoxAuthStartRequest",
+} as const
+
 export const CheckInSchema = {
   properties: {
     calkit_version: {
@@ -1041,6 +1124,24 @@ export const ConnectedAccountsSchema = {
       type: "boolean",
       title: "Zotero",
     },
+    huggingface: {
+      type: "boolean",
+      title: "Huggingface",
+      default: false,
+    },
+    box: {
+      type: "boolean",
+      title: "Box",
+      default: false,
+    },
+    account_names: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Account Names",
+      default: {},
+    },
     cli: {
       type: "boolean",
       title: "Cli",
@@ -1286,6 +1387,43 @@ export const CreatorPostSchema = {
   title: "CreatorPost",
   description:
     "Someone credited with creating a dataset.\n\nEverything is optional here; that a person needs an email or an ORCID\nis enforced by the calkit model this is validated through, so the rule\nlives in one place rather than being restated and left to drift.",
+} as const
+
+export const CredentialStoragePublicSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+    bucket: {
+      type: "string",
+      title: "Bucket",
+    },
+    dedicated: {
+      type: "boolean",
+      title: "Dedicated",
+    },
+    owner: {
+      type: "string",
+      title: "Owner",
+    },
+    projects: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Projects",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "bucket", "dedicated", "owner", "projects"],
+  title: "CredentialStoragePublic",
+  description: "Storage reached with the current user's account on a service.",
 } as const
 
 export const DVCImportSchema = {
@@ -3172,7 +3310,7 @@ export const FsOpBatchRequestSchema = {
   properties: {
     operation: {
       type: "string",
-      enum: ["exists", "info"],
+      enum: ["exists", "info", "register"],
       title: "Operation",
     },
     paths: {
@@ -3196,6 +3334,32 @@ export const FsOpBatchRequestSchema = {
         },
       ],
       title: "Include",
+    },
+    xet_hashes: {
+      anyOf: [
+        {
+          additionalProperties: {
+            type: "string",
+            pattern: "^[0-9a-f]{64}$",
+          },
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Xet Hashes",
+    },
+    bucket: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Bucket",
     },
   },
   type: "object",
@@ -3335,10 +3499,18 @@ export const FsOpResponseSchema = {
             {
               $ref: "#/components/schemas/SftpAccess",
             },
+            {
+              $ref: "#/components/schemas/XetAccess",
+            },
+            {
+              $ref: "#/components/schemas/BoxAccess",
+            },
           ],
           discriminator: {
             propertyName: "kind",
             mapping: {
+              box: "#/components/schemas/BoxAccess",
+              "hf-xet": "#/components/schemas/XetAccess",
               "http-request": "#/components/schemas/HttpRequestAccess",
               "presigned-chunked":
                 "#/components/schemas/PresignedChunkedAccess",
@@ -4339,6 +4511,60 @@ export const HubVersionSchema = {
   title: "HubVersion",
 } as const
 
+export const HuggingFaceAccountSchema = {
+  properties: {
+    username: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Username",
+    },
+    orgs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Orgs",
+    },
+  },
+  type: "object",
+  required: ["username", "orgs"],
+  title: "HuggingFaceAccount",
+} as const
+
+export const HuggingFaceAuthStartSchema = {
+  properties: {
+    authorize_url: {
+      type: "string",
+      title: "Authorize Url",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+  },
+  type: "object",
+  required: ["authorize_url", "redirect_uri"],
+  title: "HuggingFaceAuthStart",
+} as const
+
+export const HuggingFaceAuthStartRequestSchema = {
+  properties: {
+    state: {
+      type: "string",
+      title: "State",
+    },
+  },
+  type: "object",
+  required: ["state"],
+  title: "HuggingFaceAuthStartRequest",
+} as const
+
 export const ImportInfoSchema = {
   properties: {
     project_owner: {
@@ -4368,6 +4594,45 @@ export const ImportInfoSchema = {
   type: "object",
   required: ["project_owner", "project_name", "path"],
   title: "ImportInfo",
+} as const
+
+export const ImportUpdateSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    changed: {
+      type: "boolean",
+      title: "Changed",
+    },
+    rev: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Rev",
+    },
+  },
+  type: "object",
+  required: ["path", "changed"],
+  title: "ImportUpdate",
+} as const
+
+export const ImportUpdatePostSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "ImportUpdatePost",
 } as const
 
 export const ImportedFromPostSchema = {
@@ -7765,6 +8030,18 @@ export const ProjectCommentPostSchema = {
   title: "ProjectCommentPost",
 } as const
 
+export const ProjectHfBucketPostSchema = {
+  properties: {
+    bucket: {
+      type: "string",
+      title: "Bucket",
+    },
+  },
+  type: "object",
+  required: ["bucket"],
+  title: "ProjectHfBucketPost",
+} as const
+
 export const ProjectInvitationCreatedSchema = {
   properties: {
     id: {
@@ -8089,6 +8366,18 @@ export const ProjectOptionalExtendedSchema = {
       maxLength: 2048,
       title: "Git Repo Url",
     },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
     latest_git_rev: {
       anyOf: [
         {
@@ -8172,6 +8461,29 @@ export const ProjectOptionalExtendedSchema = {
       ],
       title: "Current User Access",
     },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
+    },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
+    },
     calkit_info_keys: {
       anyOf: [
         {
@@ -8196,6 +8508,42 @@ export const ProjectOptionalExtendedSchema = {
         },
       ],
       title: "Readme Content",
+    },
+    superproject: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject",
+    },
+    subprojects: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/SubprojectPublic",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subprojects",
+    },
+    repo_project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Repo Project",
     },
   },
   type: "object",
@@ -8331,6 +8679,18 @@ export const ProjectPostSchema = {
         },
       ],
       title: "Git Repo Url",
+    },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
     },
     latest_git_rev: {
       anyOf: [
@@ -8492,6 +8852,18 @@ export const ProjectPublicSchema = {
       maxLength: 2048,
       title: "Git Repo Url",
     },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 512,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
     latest_git_rev: {
       anyOf: [
         {
@@ -8575,6 +8947,29 @@ export const ProjectPublicSchema = {
       ],
       title: "Current User Access",
     },
+    superproject_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Superproject Id",
+    },
+    subproject_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subproject Name",
+    },
   },
   type: "object",
   required: [
@@ -8644,6 +9039,22 @@ export const ProjectPushEventPostSchema = {
   title: "ProjectPushEventPost",
   description:
     "A push that happened somewhere else.\n\nWhat was pushed and where, recorded for reference: the hub works out the\ncurrent state from the repo itself, so none of this is trusted as input,\nbut it is what makes a log line worth reading.",
+} as const
+
+export const ProjectS3BucketPostSchema = {
+  properties: {
+    connection: {
+      type: "string",
+      title: "Connection",
+    },
+    url: {
+      type: "string",
+      title: "Url",
+    },
+  },
+  type: "object",
+  required: ["connection", "url"],
+  title: "ProjectS3BucketPost",
 } as const
 
 export const ProjectStatsSchema = {
@@ -8736,6 +9147,73 @@ export const ProjectStatusPostSchema = {
   type: "object",
   required: ["status"],
   title: "ProjectStatusPost",
+} as const
+
+export const ProjectStoragePutSchema = {
+  properties: {
+    dvc_storage_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Dvc Storage Id",
+    },
+  },
+  type: "object",
+  required: ["dvc_storage_id"],
+  title: "ProjectStoragePut",
+} as const
+
+export const ProjectStorageSettingsSchema = {
+  properties: {
+    dvc: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StorageResourcePublic",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    previous: {
+      items: {
+        $ref: "#/components/schemas/StorageResourcePublic",
+      },
+      type: "array",
+      title: "Previous",
+    },
+  },
+  type: "object",
+  required: ["dvc", "previous"],
+  title: "ProjectStorageSettings",
+} as const
+
+export const ProjectStorageUsageSchema = {
+  properties: {
+    project_used_gb: {
+      type: "number",
+      title: "Project Used Gb",
+    },
+    account: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/StorageUsage",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  type: "object",
+  required: ["project_used_gb"],
+  title: "ProjectStorageUsage",
 } as const
 
 export const ProjectsPublicSchema = {
@@ -8873,6 +9351,13 @@ export const ProvenanceSchema = {
       type: "array",
       title: "Input To Stages",
     },
+    used_in: {
+      items: {
+        $ref: "#/components/schemas/ProvenanceUse",
+      },
+      type: "array",
+      title: "Used In",
+    },
     stage_status: {
       anyOf: [
         {
@@ -8950,6 +9435,22 @@ export const ProvenanceSchema = {
       ],
       title: "Origin Path",
     },
+    updatable: {
+      type: "boolean",
+      title: "Updatable",
+      default: false,
+    },
+    update_available: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Update Available",
+    },
     gaps: {
       items: {
         $ref: "#/components/schemas/ProvenanceGap",
@@ -9013,6 +9514,53 @@ export const ProvenanceStepSchema = {
   title: "ProvenanceStep",
   description:
     "A path on the way back from an artifact, and the stage producing it.",
+} as const
+
+export const ProvenanceUseSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    stage: {
+      type: "string",
+      title: "Stage",
+    },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "figure",
+            "publication",
+            "document",
+            "table",
+            "result",
+            "dataset",
+          ],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+  },
+  type: "object",
+  required: ["path", "stage"],
+  title: "ProvenanceUse",
+  description: "Something a stage makes from a path, e.g., a figure from data.",
 } as const
 
 export const PublicKeySchema = {
@@ -11721,6 +12269,14 @@ export const ReproCheckSchema = {
       title: "Paths Outside Project",
       default: [],
     },
+    eol_unpinned: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Eol Unpinned",
+      default: [],
+    },
     n_dvc_remotes: {
       type: "integer",
       title: "N Dvc Remotes",
@@ -11740,6 +12296,27 @@ export const ReproCheckSchema = {
       },
       type: "array",
       title: "Unattributed Numbers",
+    },
+    n_refvals: {
+      type: "integer",
+      title: "N Refvals",
+      default: 0,
+    },
+    refval_problems: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Refval Problems",
+    },
+    refvals_unchecked: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Refvals Unchecked",
     },
     recommendation: {
       anyOf: [
@@ -11897,6 +12474,135 @@ export const ResultSchema = {
   type: "object",
   required: ["path", "title"],
   title: "Result",
+} as const
+
+export const S3ConnectionPostSchema = {
+  properties: {
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+    },
+    region: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Region",
+    },
+    access_key_id: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Access Key Id",
+    },
+    secret_access_key: {
+      type: "string",
+      maxLength: 1024,
+      minLength: 1,
+      title: "Secret Access Key",
+    },
+    name: {
+      type: "string",
+      pattern: "^[a-z0-9][a-z0-9-]{1,63}$",
+      title: "Name",
+    },
+  },
+  type: "object",
+  required: ["access_key_id", "secret_access_key", "name"],
+  title: "S3ConnectionPost",
+} as const
+
+export const S3ConnectionPublicSchema = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+    },
+    region: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Region",
+    },
+    access_key_id: {
+      type: "string",
+      title: "Access Key Id",
+    },
+  },
+  type: "object",
+  required: ["name", "endpoint_url", "region", "access_key_id"],
+  title: "S3ConnectionPublic",
+} as const
+
+export const S3ConnectionPutSchema = {
+  properties: {
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+    },
+    region: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 64,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Region",
+    },
+    access_key_id: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Access Key Id",
+    },
+    secret_access_key: {
+      type: "string",
+      maxLength: 1024,
+      minLength: 1,
+      title: "Secret Access Key",
+    },
+  },
+  type: "object",
+  required: ["access_key_id", "secret_access_key"],
+  title: "S3ConnectionPut",
 } as const
 
 export const ScriptDataSchema = {
@@ -12395,6 +13101,14 @@ export const StageFromScriptOrNotebookResponseSchema = {
       title: "Outputs",
       default: [],
     },
+    found_outputs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Found Outputs",
+      default: [],
+    },
     missing_inputs: {
       items: {
         type: "string",
@@ -12548,6 +13262,116 @@ export const StageStatusSchema = {
   title: "StageStatus",
 } as const
 
+export const StorageResourcePublicSchema = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+    bucket: {
+      type: "string",
+      title: "Bucket",
+    },
+    dedicated: {
+      type: "boolean",
+      title: "Dedicated",
+    },
+    read_only: {
+      type: "boolean",
+      title: "Read Only",
+      default: false,
+    },
+    created: {
+      type: "string",
+      format: "date-time",
+      title: "Created",
+    },
+    connected_by: {
+      type: "string",
+      title: "Connected By",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "name",
+    "kind",
+    "bucket",
+    "dedicated",
+    "created",
+    "connected_by",
+  ],
+  title: "StorageResourcePublic",
+} as const
+
+export const StorageTransferStatusSchema = {
+  properties: {
+    status: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+    provider: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider",
+    },
+    connection: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Connection",
+    },
+  },
+  type: "object",
+  required: ["status"],
+  title: "StorageTransferStatus",
+} as const
+
 export const StorageUsageSchema = {
   properties: {
     limit_gb: {
@@ -12562,6 +13386,54 @@ export const StorageUsageSchema = {
   type: "object",
   required: ["limit_gb", "used_gb"],
   title: "StorageUsage",
+} as const
+
+export const SubprojectPublicSchema = {
+  properties: {
+    path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    project: {
+      type: "string",
+      title: "Project",
+    },
+    nested: {
+      type: "boolean",
+      title: "Nested",
+    },
+  },
+  type: "object",
+  required: ["name", "title", "project", "nested"],
+  title: "SubprojectPublic",
+  description:
+    "A project's subproject, nested under it or a project of its own.",
 } as const
 
 export const SubscriptionPlanSchema = {
@@ -14313,6 +15185,72 @@ export const WorkspaceInfoSchema = {
   description: "A workspace as a machine reports it at check-in.",
 } as const
 
+export const XetAccessSchema = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "hf-xet",
+      title: "Kind",
+      default: "hf-xet",
+    },
+    operation: {
+      type: "string",
+      enum: ["upload", "download"],
+      title: "Operation",
+    },
+    bucket: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Bucket",
+    },
+    cas_url: {
+      type: "string",
+      title: "Cas Url",
+    },
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    expires_at_unixts: {
+      type: "integer",
+      title: "Expires At Unixts",
+    },
+    xet_hash: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Xet Hash",
+    },
+    size: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Size",
+    },
+  },
+  type: "object",
+  required: ["operation", "cas_url", "access_token", "expires_at_unixts"],
+  title: "XetAccess",
+  description:
+    "Access to Hugging Face storage through the Xet protocol.\n\nThe client uploads or downloads content with ``hf_xet`` using this\nshort-lived token, which covers the whole bucket, so a client can reuse\nit until it expires. After uploads, the client sends a batch\n``register`` operation with their Xet hashes so the hub can add the\npaths to the bucket, which the token alone can't do.",
+} as const
+
 export const ZoteroAuthFinishSchema = {
   properties: {
     oauth_token: {
@@ -15138,6 +16076,14 @@ export const ReproCheckWritableSchema = {
       title: "Paths Outside Project",
       default: [],
     },
+    eol_unpinned: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Eol Unpinned",
+      default: [],
+    },
     n_dvc_remotes: {
       type: "integer",
       title: "N Dvc Remotes",
@@ -15157,6 +16103,27 @@ export const ReproCheckWritableSchema = {
       },
       type: "array",
       title: "Unattributed Numbers",
+    },
+    n_refvals: {
+      type: "integer",
+      title: "N Refvals",
+      default: 0,
+    },
+    refval_problems: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Refval Problems",
+    },
+    refvals_unchecked: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Refvals Unchecked",
     },
   },
   type: "object",

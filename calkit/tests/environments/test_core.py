@@ -17,7 +17,9 @@ import calkit
 import calkit.cli.check
 import calkit.environments
 import calkit.environments.core
-import calkit.latex
+import calkit.environments.texlive
+import calkit.pipeline
+import calkit.progress
 from calkit.environments.core import relock
 
 
@@ -214,6 +216,22 @@ def test_check_all_in_pipeline(tmp_dir, capfd):
     assert set(res) == {"py1", "far", "nope", "py3"}
     assert not res["nope"]["success"]
     assert not os.path.isdir(".venv2")
+    # Nor that of a stage whose items are all skipped, unlike one with an
+    # item left to run
+    iterated = dict(
+        stages["skipped"],
+        iterate_over=[{"arg_name": "app", "values": ["a", "b"]}],
+        requirements=["{app}"],
+    )
+    info = {**ck_info, "pipeline": {"stages": {"skipped": iterated}}}
+    for skip, expected in [
+        (["skipped@a", "skipped@b"], []),
+        (["skipped@a"], ["py2"]),
+    ]:
+        names, _, _ = calkit.environments.get_pipeline_env_names(
+            info, skip_stages=skip
+        )
+        assert names == expected
 
     # Quiet discards what the checks and their tools print, and leaves the
     # terminal's handles intact, since on Windows Click keeps its own. Nobody
@@ -291,7 +309,10 @@ def test_cache_uses_dir_signature_for_conda_prefix(tmp_dir, monkeypatch):
     assert not calkit.environments.check_cache(env_name="myenv", env=env)
 
 
-def test_cache_tracks_julia_manifest(tmp_dir):
+def test_cache_tracks_julia_manifest(tmp_dir, monkeypatch):
+    # A depot of its own, since the cache notices packages installed into
+    # the shared one, e.g., by another test running at the same time
+    monkeypatch.setenv("JULIA_DEPOT_PATH", os.path.abspath("julia-depot"))
     os.makedirs("juliaenv", exist_ok=True)
     with open("juliaenv/Project.toml", "w") as f:
         f.write('name = "demo"\n')
@@ -314,7 +335,10 @@ def test_cache_tracks_julia_manifest(tmp_dir):
     assert not calkit.environments.check_cache(env_name="jl", env=env)
 
 
-def test_cache_prefers_versioned_manifest(tmp_dir):
+def test_cache_prefers_versioned_manifest(tmp_dir, monkeypatch):
+    # A depot of its own, since the cache notices packages installed into
+    # the shared one, e.g., by another test running at the same time
+    monkeypatch.setenv("JULIA_DEPOT_PATH", os.path.abspath("julia-depot"))
     os.makedirs("juliaenv", exist_ok=True)
     with open("juliaenv/Project.toml", "w") as f:
         f.write('name = "demo"\n')
@@ -433,10 +457,60 @@ def test_get_venv_activate_cmd():
         == ".calkit\\envs\\a\\.venv\\Scripts\\activate"
     )
     assert "/" not in get_venv_activate_cmd("sub/.venv", system="Windows")
+    # A project's absolute path can have spaces, e.g., in "My Drive"
+    assert (
+        get_venv_activate_cmd("/a b/.venv", system="Linux")
+        == ". '/a b/.venv/bin/activate'"
+    )
+    assert (
+        get_venv_activate_cmd("C:/My Drive/.venv", system="Windows")
+        == '"C:\\My Drive\\.venv\\Scripts\\activate"'
+    )
     # Defaults to the running platform
     assert get_venv_activate_cmd(".venv") == get_venv_activate_cmd(
         ".venv", system=platform.system()
     )
+
+
+def test_get_uv_extras(monkeypatch):
+    from calkit.environments import get_uv_extras
+
+    gpus = (
+        {"name": "AMD Radeon RX 9070 XT", "vendor": "amd", "arch": "gfx1201"},
+    )
+    monkeypatch.setattr("calkit.core.get_gpus", lambda: gpus)
+    env = {
+        "kind": "uv",
+        "path": "pyproject.toml",
+        "extras": [
+            "plots",
+            {"name": "rocm", "when": [{"gpu_arch_is": "gfx1201"}]},
+            {"name": "cuda", "when": [{"gpu_vendor_is": "nvidia"}]},
+            # Every condition must hold, not just one
+            {
+                "name": "rocm-on-cluster",
+                "when": [
+                    {"gpu_vendor_is": "amd"},
+                    {"env_var_set": "CK_TEST_UNSET"},
+                ],
+            },
+        ],
+    }
+    monkeypatch.delenv("CK_TEST_UNSET", raising=False)
+    assert get_uv_extras(env) == ["plots", "rocm"]
+    # On a machine without that GPU, the extra is left out, not an error
+    monkeypatch.setattr("calkit.core.get_gpus", lambda: ())
+    assert get_uv_extras(env) == ["plots"]
+    assert get_uv_extras({"kind": "uv", "path": "pyproject.toml"}) == []
+    # A mistake is an error, rather than leaving the extra out
+    for bad in [
+        {"name": "rocm"},
+        {"name": "rocm", "when": []},
+        {"name": "rocm", "when": [{"kind": "gpu-arch", "equals": "gfx1201"}]},
+        {"name": "rocm", "when": [{"gpu_arch_is": "gfx1201"}], "if": "x"},
+    ]:
+        with pytest.raises(ValueError, match="is invalid"):
+            get_uv_extras({"kind": "uv", "path": "x", "extras": [bad]})
 
 
 def test_get_default_venv_prefix():
@@ -1063,8 +1137,13 @@ def test_detect_env_for_stage(tmp_dir):
     res = calkit.environments.detect_env_for_stage(
         stage_latex, environment=None, ck_info={"environments": {}}
     )
-    assert res.env["kind"] == "docker"
-    assert res.env["image"] == calkit.latex.DEFAULT_LATEX_IMAGE
+    assert res.env == calkit.environments.texlive.DEFAULT_ENVIRONMENT
+    # A TeX Live environment the project has is used
+    tl_env = {"kind": "texlive", "release": 2025}
+    res = calkit.environments.detect_env_for_stage(
+        stage_latex, environment=None, ck_info={"environments": {"tl": tl_env}}
+    )
+    assert (res.name, res.env, res.exists) == ("tl", tl_env, True)
 
 
 def test_env_from_notebook_path(tmp_dir):
@@ -2348,7 +2427,24 @@ def test_switch_env(tmp_dir, monkeypatch):
         ([{"machine_id_equals": ["ef"]}], False),
         ([{"os_is": "macos"}, {"app_exists": "git"}], True),
         ([{"os_is": "macos"}, {"os_is": "linux"}], False),
+        # A GPU condition holds when any of the machine's GPUs meets it
+        ([{"gpu_vendor_is": "amd"}], True),
+        ([{"gpu_vendor_is": ["nvidia", "apple"]}], False),
+        ([{"gpu_arch_is": "GFX1201"}], True),
+        ([{"gpu_arch_is": ["sm_89", "gfx1036"]}], True),
+        ([{"gpu_arch_is": "gfx90a"}], False),
+        ([{"gpu_name_matches": "*rx 9070*"}], True),
+        ([{"gpu_name_matches": "*RTX*"}], False),
     ]
+    gpus = (
+        {
+            "name": "AMD Radeon(TM) Graphics",
+            "vendor": "amd",
+            "arch": "gfx1036",
+        },
+        {"name": "AMD Radeon RX 9070 XT", "vendor": "amd", "arch": "gfx1201"},
+    )
+    monkeypatch.setattr(calkit.core, "get_gpus", lambda: gpus)
     for when, held in cases:
         envs_def["one"] = {"kind": "switch", "switch": [option("here", *when)]}
         picked = envs.resolve_switch("one", envs_def)
@@ -2705,3 +2801,398 @@ def test_relock(tmp_dir, monkeypatch):
         relock("uv", {"kind": "uv", "path": "uvenv/pyproject.toml"})
     with open(os.path.join("uvenv", "uv.lock")) as f:
         assert f.read() == "old\n"
+
+
+@pytest.mark.xdist_group("texlive")
+def test_composed_envs(tmp_dir, texlive_user_home, monkeypatch):
+    monkeypatch.setenv("CALKIT_USER_HOME", texlive_user_home)
+    envs: dict = {
+        "tex": {"kind": "texlive"},
+        "tex2": {"kind": "texlive"},
+        "py": {"kind": "uv", "path": "pyproject.toml", "with": ["tex"]},
+        "plain": {"kind": "uv", "path": "pyproject.toml"},
+        "twice": {"kind": "uv", "path": "x.toml", "with": ["tex", "tex"]},
+        "img": {"kind": "docker", "image": "x", "with": ["tex"]},
+        "nested": {"kind": "uv", "path": "pyproject.toml", "with": ["py"]},
+        "missing": {"kind": "uv", "path": "pyproject.toml", "with": ["no"]},
+        "two": {"kind": "uv", "path": "x.toml", "with": ["tex", "tex2"]},
+        "word": {"kind": "uv", "path": "x.toml", "with": "tex"},
+        "texwith": {"kind": "texlive", "with": ["tex"]},
+        "deep": {"kind": "uv", "path": "x.toml", "with": ["texwith"]},
+        "sw": {"kind": "switch", "switch": [{"use": "py"}]},
+    }
+    get_guest_envs = calkit.environments.get_guest_envs
+    assert get_guest_envs("py", envs["py"], envs) == [("tex", envs["tex"])]
+    assert get_guest_envs("plain", envs["plain"], envs) == []
+    assert get_guest_envs("twice", envs["twice"], envs) == [
+        ("tex", envs["tex"])
+    ]
+    # Only a runtime on this machine can host, only TeX Live can be a guest,
+    # only one of those, and a guest can't have its own
+    for name, message in [
+        ("img", "can't have others composed into it"),
+        ("nested", "only texlive environments can be composed"),
+        ("missing", "isn't defined"),
+        ("two", "more than one TeX Live environment"),
+        ("word", "write it as a list"),
+        ("texwith", "can't have others composed into it"),
+        ("deep", "can't have a 'with' of its own"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            get_guest_envs(name, envs[name], envs)
+    # A guest is checked along with the environment it's composed into
+    ck_info = {
+        "environments": {k: envs[k] for k in ["tex", "py"]},
+        "pipeline": {
+            "stages": {
+                "fig": {
+                    "kind": "python-script",
+                    "script_path": "fig.py",
+                    "environment": "py",
+                }
+            }
+        },
+    }
+    names, _, _ = calkit.environments.get_pipeline_env_names(ck_info)
+    assert names == ["py", "tex"]
+    # Its programs come first on PATH, nothing on the machine points TeX
+    # elsewhere, fontconfig finds the system's fonts and its own, and
+    # Matplotlib's caches are its own, unless the project says otherwise
+    calkit.save_calkit_info(ck_info)
+    monkeypatch.setenv("TEXINPUTS", "/elsewhere:")
+    monkeypatch.setenv("MPLCONFIGDIR", "/elsewhere")
+    monkeypatch.delenv("FONTCONFIG_FILE", raising=False)
+    get_composed_env_vars = calkit.environments.get_composed_env_vars
+    assert get_composed_env_vars("plain", envs["plain"], envs) is None
+    env_vars = get_composed_env_vars("py", envs["py"], envs)
+    assert env_vars is not None
+    view_dir = calkit.environments.texlive.check("tex", envs["tex"])
+    bin_dir = os.path.join(
+        view_dir, "bin", calkit.environments.texlive.get_platform()
+    )
+    assert env_vars["PATH"].split(os.pathsep)[0] == bin_dir
+    assert "TEXINPUTS" not in env_vars
+    composed_dir = os.path.dirname(env_vars["FONTCONFIG_FILE"])
+    assert composed_dir.startswith(
+        os.path.join(texlive_user_home, ".calkit", "composed")
+    )
+    assert env_vars["MPLCONFIGDIR"] == os.path.join(composed_dir, "matplotlib")
+    with open(env_vars["FONTCONFIG_FILE"]) as f:
+        fonts_conf = f.read()
+    assert "/etc/fonts/fonts.conf</include>" in fonts_conf
+    assert "texmf-var/fonts/conf/fonts.conf</include>" in fonts_conf
+    assert os.environ["MPLCONFIGDIR"] == "/elsewhere"
+    assert "FONTCONFIG_FILE" not in os.environ
+    env_vars = get_composed_env_vars(
+        "py", envs["py"], envs, keep=["MPLCONFIGDIR", "TEXINPUTS"]
+    )
+    assert env_vars is not None
+    assert env_vars["MPLCONFIGDIR"] == "/elsewhere"
+    assert env_vars["TEXINPUTS"] == "/elsewhere:"
+    # A fontconfig configuration the machine already uses is the one kept
+    monkeypatch.setenv("FONTCONFIG_FILE", "/my/fonts.conf")
+    env_vars = get_composed_env_vars("py", envs["py"], envs)
+    assert env_vars is not None
+    with open(env_vars["FONTCONFIG_FILE"]) as f:
+        fonts_conf = f.read()
+    assert "/my/fonts.conf</include>" in fonts_conf
+    assert "/etc/fonts/fonts.conf" not in fonts_conf
+    # A switch composes what it picks here
+    env_vars = get_composed_env_vars("sw", envs["sw"], envs)
+    assert env_vars is not None
+    assert env_vars["PATH"].split(os.pathsep)[0] == bin_dir
+    # Matplotlib's usetex packages are added to the TeX Live environment's
+    # lock when the host has Matplotlib, but not just matplotlib-inline
+    add_host_tex_packages = calkit.environments.add_host_tex_packages
+    with open("pyproject.toml", "w") as f:
+        f.write('[project]\nname = "x"\ndependencies = ["ipykernel"]\n')
+    with open("uv.lock", "w") as f:
+        f.write('[[package]]\nname = "matplotlib-inline"\n')
+    assert add_host_tex_packages("py", envs["py"], "tex", envs["tex"]) == []
+    with open("uv.lock", "a") as f:
+        f.write('[[package]]\nname = "matplotlib"\n')
+    added = add_host_tex_packages("py", envs["py"], "tex", envs["tex"])
+    assert added == calkit.environments.MATPLOTLIB_TEX_PACKAGES
+    lock = calkit.environments.texlive.read_lock(
+        calkit.environments.texlive.get_lock_fpath("tex", envs["tex"])
+    )
+    assert lock is not None
+    assert lock["added"] == calkit.environments.MATPLOTLIB_TEX_PACKAGES
+    assert add_host_tex_packages("py", envs["py"], "tex", envs["tex"]) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Uses shell scripts")
+def test_check_app_in_env(tmp_path, monkeypatch):
+    from calkit.environments.core import check_app_in_env, is_app_required
+
+    monkeypatch.chdir(tmp_path)
+
+    def make_app(folder: str) -> None:
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "myapp")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\necho hi\n")
+        os.chmod(path, 0o755)
+
+    # Installed on this machine only
+    make_app("machine")
+    monkeypatch.setenv(
+        "PATH", str(tmp_path / "machine") + os.pathsep + os.environ["PATH"]
+    )
+    ck_info: dict = {
+        "environments": {
+            "py": {
+                "kind": "venv",
+                "path": "requirements.txt",
+                "prefix": ".venv",
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    (tmp_path / "requirements.txt").write_text("")
+    subprocess.check_call([sys.executable, "-m", "venv", ".venv"])
+    problem = check_app_in_env("myapp", "py", ck_info)
+    assert problem is not None
+    assert "isn't in environment 'py'" in problem
+    assert str(tmp_path / "machine" / "myapp") in problem
+    # The '_system' environment is this machine, so it only has to be
+    # installed
+    assert check_app_in_env("myapp", "_system", ck_info) is None
+    problem = check_app_in_env("missing-app", "_system", ck_info)
+    assert problem is not None and "isn't installed" in problem
+    assert is_app_required("myapp", {}, stage={"requirements": ["myapp"]})
+    assert not is_app_required("myapp", {"requirements": ["docker"]})
+    required = ck_info | {"requirements": ["myapp>=1"]}
+    assert check_app_in_env("myapp", "_system", required) is None
+    assert check_app_in_env("myapp", "py", required) is None
+    # Provided by the environment, it wins over this machine's
+    make_app(os.path.join(".venv", "bin"))
+    assert check_app_in_env("myapp", "py", ck_info) is None
+    # Even when the environment is already active, e.g., under 'uv run'
+    with monkeypatch.context() as m:
+        venv_bin = str(tmp_path / ".venv" / "bin")
+        m.setenv("PATH", venv_bin + os.pathsep + os.environ["PATH"])
+        m.setenv("VIRTUAL_ENV", str(tmp_path / ".venv"))
+        m.delenv("CONDA_DEFAULT_ENV", raising=False)
+        assert check_app_in_env("myapp", "py", ck_info) is None
+        os.remove(os.path.join(venv_bin, "myapp"))
+        problem = check_app_in_env("myapp", "py", ck_info)
+        assert problem is not None and "machine" in problem
+        make_app(venv_bin)
+    # For '_system', one in an active environment counts, since it's what
+    # runs
+    with monkeypatch.context() as m:
+        m.setenv("PATH", venv_bin + os.pathsep + os.environ["PATH"])
+        m.setenv("VIRTUAL_ENV", str(tmp_path / ".venv"))
+        assert (
+            check_app_in_env("venv-only-app", "_system", ck_info) is not None
+        )
+        make_app(venv_bin)
+        os.rename(
+            os.path.join(venv_bin, "myapp"),
+            os.path.join(venv_bin, "venv-only-app"),
+        )
+        assert check_app_in_env("venv-only-app", "_system", ck_info) is None
+    # An environment that hasn't been created is only created when asked
+    ck_info["environments"]["new"] = {
+        "kind": "venv",
+        "path": "requirements.txt",
+        "prefix": ".venv-new",
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    problem = check_app_in_env("myapp", "new", ck_info)
+    assert problem is not None and problem.startswith("Couldn't")
+    problem = check_app_in_env("myapp", "new", ck_info, check_env=True)
+    assert problem is not None and "isn't in environment 'new'" in problem
+    assert os.path.isdir(".venv-new")
+    # Environments whose commands don't run here aren't checked
+    ck_info["environments"]["img"] = {"kind": "docker", "image": "x"}
+    assert check_app_in_env("myapp", "img", ck_info) is None
+
+
+def test_check_all_in_pipeline_inline_scripts(tmp_dir):
+    block = (
+        '# /// script\n# requires-python = ">=3.12"\n'
+        "# dependencies = []\n# ///\n"
+    )
+    stages: dict = {
+        name: {"kind": "python-script", "script_path": f"{name}.py"}
+        for name in ["ok", "bad", "skipped", "frozen"]
+    }
+    stages["frozen"]["frozen"] = True
+    # One script per item, or one for all
+    stages["per-item"] = {
+        "kind": "python-script",
+        "script_path": "scripts/{n}.py",
+        "iterate_over": [{"arg_name": "n", "values": ["a", "b"]}],
+    }
+    stages["shared"] = {
+        "kind": "python-script",
+        "script_path": "ok.py",
+        "args": ["{n}"],
+        "iterate_over": [{"arg_name": "n", "values": [1, 2]}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"pipeline": {"stages": stages}}, f)
+    os.makedirs("scripts")
+    for path in ["ok.py", "skipped.py", "frozen.py", "scripts/a.py"]:
+        with open(path, "w") as f:
+            f.write(block)
+    with open("scripts/b.py", "w") as f:
+        f.write("print('no block')\n")
+    with open("bad.py", "w") as f:
+        f.write("print('no block')\n")
+    res = calkit.environments.check_all_in_pipeline(skip_stages=["skipped"])
+    a_path, b_path = (
+        os.path.join("scripts", "a.py"),
+        os.path.join("scripts", "b.py"),
+    )
+    assert set(res) == {"ok.py", "bad.py", a_path, b_path}
+    assert res["ok.py"]["success"]
+    assert res[a_path]["success"]
+    assert os.path.isfile("ok.py.lock")
+    assert os.path.isfile(a_path + ".lock")
+    for path in ["bad.py", b_path]:
+        assert not res[path]["success"]
+        assert "'# /// script' block" in res[path]["output"]
+    assert not os.path.exists("skipped.py.lock")
+    assert not os.path.exists("frozen.py.lock")
+    # Only the failed item can't run
+    gated, _ = calkit.pipeline.get_gated_stages(
+        calkit.load_calkit_info(),
+        interactive=False,
+        failed_environments={p: "failed" for p in ["bad.py", b_path]},
+    )
+    assert set(gated) == {"bad", "per-item@b"}
+    # Cached until a script changes
+    res = calkit.environments.check_all_in_pipeline(skip_stages=["skipped"])
+    assert res["ok.py"]["cached"]
+
+
+def test_check_all_in_pipeline_quiet(tmp_dir, monkeypatch, capfd):
+    # Behind a spinner, what the tools print isn't shown, but the end of it
+    # is kept for a failure, and the check can say what it's doing
+    ck_info = {
+        "environments": {
+            "py": {"kind": "uv-venv", "path": "requirements.txt"},
+        },
+        "pipeline": {
+            "stages": {
+                "thing": {
+                    "kind": "shell-command",
+                    "environment": "py",
+                    "command": "echo hi",
+                }
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+
+    def failing_check(env_name, verbose=False):
+        calkit.progress.report(f"Creating environment '{env_name}'")
+        print("from Python")
+        # As a tool does, to what it inherits
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "for i in range(30): print(f'line {i}')",
+            ],
+            check=True,
+        )
+        raise typer.Exit(1)
+
+    monkeypatch.setattr(calkit.cli.check, "check_environment", failing_check)
+    reported: list[str] = []
+    res = calkit.environments.check_all_in_pipeline(
+        quiet=True, progress=reported.append
+    )
+    assert not res["py"]["success"]
+    output = res["py"]["output"].splitlines()
+    assert len(output) == calkit.environments.core.FAILED_CHECK_OUTPUT_LINES
+    assert output[-1] == "line 29"
+    assert reported == [
+        "Checking environment 'py'",
+        "Creating environment 'py'",
+    ]
+    out, err = capfd.readouterr()
+    assert "line 29" not in out + err
+    # Shown as it happens otherwise, so not kept
+    res = calkit.environments.check_all_in_pipeline()
+    assert not res["py"]["success"]
+    assert "output" not in res["py"]
+    assert "line 29" in capfd.readouterr().out
+
+
+def test_get_implied_requirements() -> None:
+    envs: dict[str, dict] = {
+        "conda": {"kind": "conda", "path": "environment.yml"},
+        "uv": {"kind": "uv", "path": "pyproject.toml"},
+        "uv-venv": {"kind": "uv-venv", "path": "requirements.txt"},
+        "pixi": {"kind": "pixi", "path": "pixi.toml"},
+        "julia": {"kind": "julia", "path": "Project.toml", "julia": "1.11"},
+        "renv": {"kind": "renv", "path": "DESCRIPTION"},
+        "nix": {"kind": "nix", "path": "flake.nix"},
+        "docker": {"kind": "docker", "image": "ubuntu"},
+        "matlab": {"kind": "matlab", "version": "R2024a"},
+        "here": {"kind": "system"},
+        "slurm": {"kind": "slurm"},
+        "venv": {"kind": "venv", "path": "requirements.txt"},
+        # TeX Live, the only kind composed in, is installed by Calkit
+        "tex": {"kind": "texlive", "packages": []},
+        "far": {"kind": "system", "host": "calkit-test.invalid"},
+    }
+    envs["uv"]["with"] = ["tex"]
+    get = calkit.environments.get_implied_requirements
+    used = list(envs.items())[:-1]
+    stage: dict = {"kind": "shell-command", "command": "true"}
+    # Each environment's, and none for Docker, which offers itself, or for
+    # kinds built with nothing beyond Calkit
+    assert get(stage, used, []) == {
+        "conda": "conda",
+        "uv": "uv",
+        "uv-venv": "uv",
+        "pixi": "pixi",
+        "julia": "julia",
+        "renv": "Rscript",
+        "nix": "nix",
+    }
+    assert get(stage, [], []) == {}
+    # A script's own environment is uv's
+    script_stage = {"kind": "python-script", "script_path": "a.py"}
+    assert get(script_stage, [], []) == {"a.py": "uv"}
+    assert get(script_stage | {"wdir": "sub"}, [], ["uv"]) == {}
+    # One declared is what's checked instead, however it's written, and
+    # wherever it applies here, as is one a declared app provides
+    cases: list[tuple[list, list, str]] = [
+        ([{"name": "conda", "setup_command": "echo"}], [], "conda"),
+        ([], ["uv>=0.5"], "uv"),
+        ([], [{"kind": "app", "name": "juliaup"}], "julia"),
+        (["R"], [], "Rscript"),
+    ]
+    for project_requirements, stage_requirements, left_out in cases:
+        implied = get(
+            stage | {"requirements": stage_requirements},
+            used,
+            project_requirements,
+        )
+        assert left_out not in implied.values()
+        assert len(set(implied.values())) == 5
+    # Mamba doesn't provide Conda, which the environment check runs
+    assert get(stage, used, ["mamba"])["conda"] == "conda"
+    envs["here"]["requirements"] = ["pixi"]
+    assert "pixi" not in get(stage, used, []).values()
+    # Something other than an app of the same name doesn't count, and a
+    # malformed one is left to be reported where it's checked
+    declared = [{"kind": "env-var", "name": "conda"}, {"x": 1}]
+    assert get(stage, used[:1], declared) == {"conda": "conda"}
+    # One sent to another machine needs none here, and what's declared for
+    # there doesn't count for a stage that runs here in its inner env
+    remote = used[:1] + [("far", envs["far"] | {"requirements": ["conda"]})]
+    assert get(stage, remote, []) == {}
+    notebook = {"kind": "jupyter-notebook", "requirements": ["conda"]}
+    assert get(notebook, remote, []) == {"conda": "conda"}
+    assert get(notebook, remote, ["conda"]) == {}

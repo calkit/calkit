@@ -248,7 +248,7 @@ def post_project_figure_script(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     pipeline = ck_info.get("pipeline") or {}
     stages = pipeline.get("stages") or {}
     editing = None

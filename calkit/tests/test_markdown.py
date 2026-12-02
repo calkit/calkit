@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from calkit.markdown import (
@@ -557,9 +559,61 @@ def test_markdown_pdf(tmp_path, monkeypatch):
         "docs/img/p.png",
         "docs/doc/plots/p.png",
         "docs/img/q.png",
-        "calkit.yaml",
     ]
-    compiled = Pipeline.model_validate({"stages": stages}).stages["doc/pdf"]
+    pipeline = Pipeline.model_validate({"stages": stages})
+    compiled = pipeline.stages["doc/pdf"]
+    # Rather than all of calkit.yaml, it depends on the parts it reads:
+    # whose project it is, for links to it, and the questions citing what
+    # its values show, which they link to, so editing, e.g., the
+    # description doesn't make it stale, but a question citing a value does
+    info = {
+        "owner": "o",
+        "name": "p",
+        "description": "A project",
+        "questions": [
+            "Unrelated?",
+            {
+                "name": "speed",
+                "question": "Faster?",
+                "evidence": [{"path": "results/r.json", "key": "gain"}],
+            },
+        ],
+    }
+    parts = ".calkit/local/file-parts/calkit.yaml"
+    assert pipeline.set_file_parts(info, project_dir=str(tmp_path)) == [
+        f"{parts}/owner.json",
+        f"{parts}/name.json",
+        f"{parts}/hub.json",
+        f"{parts}/questions/speed.json",
+    ]
+    assert f"{parts}/questions/speed.json" in compiled.dvc_deps
+    assert "calkit.yaml" not in compiled.dvc_deps
+    # Whose project it is only matters for a link to it, from a value to a
+    # question citing it or through a template, since pandoc's own doesn't
+    # use it
+    from calkit.markdown import get_pdf_file_parts
+
+    no_links = {"owner": "o", "name": "p", "questions": ["Unrelated?"]}
+    md_path = str(tmp_path / "docs/doc/main.md")
+    assert get_pdf_file_parts(md_path, "docs/doc/main.md", no_links) == []
+    assert get_pdf_file_parts(
+        md_path, "docs/doc/main.md", no_links, uses_template=True
+    ) == [f"{parts}/owner.json", f"{parts}/name.json", f"{parts}/hub.json"]
+    # An unchanged file isn't read again when the pipeline is compiled: one
+    # edited without changing its size or time keeps what was found
+    md = tmp_path / "docs/doc/main.md"
+    stat = md.stat()
+    md.write_text(text.replace("results/r.json", "results/x.json"))
+    os.utime(md, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert f"{parts}/questions/speed.json" in compiled.get_file_parts(
+        info, project_dir=str(tmp_path)
+    )
+    # While one whose time changed is
+    os.utime(md, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+    assert f"{parts}/questions/speed.json" not in compiled.get_file_parts(
+        info, project_dir=str(tmp_path)
+    )
+    md.write_text(text)
     assert compiled.dvc_cmd.startswith(
         "calkit latex from-markdown docs/doc/main.md -o docs/doc/main.pdf"
         " -e tex --no-check --template docs/doc/template.tex"
@@ -1123,6 +1177,14 @@ def test_installing_the_projects_own_package_is_a_dev_install(
     # The source is a dependency in its own right, because an editable
     # install is a pointer to the working tree
     assert local_package_source_paths("python") == ["src/wave_tools"]
+    # A src layout whose package isn't named for the distribution, as a
+    # template's often isn't, still has its source depended on, but not
+    # build residue beside it
+    (tmp_path / "src" / "wave_tools").rename(tmp_path / "src" / "analysis")
+    (tmp_path / "src" / "wave_tools.egg-info").mkdir()
+    (tmp_path / "src" / "wave_tools.egg-info" / "PKG-INFO").write_text("")
+    assert local_package_source_paths("python") == ["src/analysis"]
+    (tmp_path / "src" / "analysis").rename(tmp_path / "src" / "wave_tools")
     text = (
         "```sh calkit environment name=py\nuv add wave-tools\n```\n\n"
         "```python calkit stage name=py environment=py\nprint(1)\n```\n"
@@ -1520,17 +1582,20 @@ def test_values(tmp_path, monkeypatch):
     # YAML and TOML results files are read by extension, as calkit.sty does
     (tmp_path / "r.yaml").write_text("fit:\n  rms: 0.5\n")
     (tmp_path / "r.toml").write_text("[fit]\nn = 12\n")
-    (tmp_path / "r.out").write_text('{"n": 3}')
+    (tmp_path / "r.out").write_text('{"n": 3, "rates": {"25.0": 0.03}}')
     new, _ = set_values(
         "<!-- ckvalue r.yaml fit.rms .2f -->?<!-- /ckvalue -->, "
         "<!-- ckvalue r.toml fit.n -->?<!-- /ckvalue -->, "
-        "<!-- ckvalue r.out n -->?<!-- /ckvalue -->\n",
+        "<!-- ckvalue r.out n -->?<!-- /ckvalue -->, "
+        "<!-- ckvalue r.out rates.25.0 -->?<!-- /ckvalue -->\n",
         "README.md",
     )
+    # A key can have dots in it, e.g., a dict keyed by floats
     assert new == (
         "<!-- ckvalue r.yaml fit.rms .2f -->0.50<!-- /ckvalue -->, "
         "<!-- ckvalue r.toml fit.n -->12<!-- /ckvalue -->, "
-        "<!-- ckvalue r.out n -->3<!-- /ckvalue -->\n"
+        "<!-- ckvalue r.out n -->3<!-- /ckvalue -->, "
+        "<!-- ckvalue r.out rates.25.0 -->0.03<!-- /ckvalue -->\n"
     )
     (tmp_path / "bad.toml").write_text("not = [toml\n")
     with pytest.raises(MarkdownParseError, match="not valid TOML"):
@@ -1673,6 +1738,15 @@ def test_compact_value_markers(tmp_path, monkeypatch):
     assert "Nested: <!-- ckvalue metrics fit.coeffs.0 -->1.974" in new
     assert "<!-- ckvalue results.json rms -->example<!-- /ckvalue -->" in new
     assert set_values(new, "README.md", results=declared) == (new, False)
+    # A notebook stands for the values its cells save
+    values_path = tmp_path / ".calkit/notebooks/outputs/fit.ipynb/values.json"
+    values_path.parent.mkdir(parents=True)
+    values_path.write_text('{"k_25": 0.030912}')
+    nb_text = "k is <!-- ckvalue fit.ipynb k_25 .3f -->?<!-- /ckvalue -->\n"
+    assert extract_values(nb_text, "README.md")[0].path == (
+        ".calkit/notebooks/outputs/fit.ipynb/values.json"
+    )
+    assert "-->0.031<!--" in set_values(nb_text, "README.md")[0]
 
     # Source, key and format read like a Python call: positional in that
     # order, or by name, or positional then keyword
@@ -1796,3 +1870,56 @@ def test_expand_ck_info_one_stage_per_file(tmp_path, monkeypatch):
     # Two stages reading one file would fight over its derived files
     with pytest.raises(ValueError, match="another markdown stage already"):
         expand_ck_info(ck_info)
+
+
+def test_refval_markers(tmp_path):
+    import json
+
+    import calkit.markdown
+
+    # A value quoted from a reference is filled in from the file Calkit
+    # writes its reference's values to, alongside ckvalue markers on the
+    # same line
+    import calkit.references.values
+
+    calkit.references.values.write_values_file(
+        {
+            "references": [
+                {
+                    "path": "r.bib",
+                    "values": {"liu.2025": {"noise-sigma": {"value": 0.1}}},
+                }
+            ]
+        },
+        wdir=str(tmp_path),
+    )
+    (tmp_path / "r.json").write_text(json.dumps({"rms": 0.25}))
+    text = (
+        "Noise <!-- ckrefval liu.2025 noise-sigma .2f -->x<!-- /ckrefval -->"
+        " [@liu.2025] and <!-- ckvalue r.json rms -->y<!-- /ckvalue -->.\n"
+    )
+    out, changed = calkit.markdown.set_values(
+        text, "doc.md", wdir=str(tmp_path)
+    )
+    assert changed
+    assert out == (
+        "Noise <!-- ckrefval liu.2025 noise-sigma .2f -->0.10"
+        "<!-- /ckrefval --> [@liu.2025] and "
+        "<!-- ckvalue r.json rms -->0.25<!-- /ckvalue -->.\n"
+    )
+    (value, _) = calkit.markdown.extract_values(out, "doc.md")
+    assert value.ref == ("liu.2025", "noise-sigma")
+    assert value.path == calkit.references.values.get_values_path("liu.2025")
+    # A marker closes with its own command
+    assert not calkit.markdown.extract_values(
+        "<!-- ckrefval a b -->x<!-- /ckvalue -->", "doc.md"
+    )
+    with pytest.raises(
+        calkit.markdown.MarkdownParseError,
+        match="calkit.yaml records no value 'other' quoted from 'liu.2025'",
+    ):
+        calkit.markdown.set_values(
+            "<!-- ckrefval liu.2025 other -->x<!-- /ckrefval -->",
+            "doc.md",
+            wdir=str(tmp_path),
+        )

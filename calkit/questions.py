@@ -59,6 +59,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, computed_field
 
 import calkit
+import calkit.file_parts
 from calkit.conditions import (
     evaluate_condition,
     is_conditional,
@@ -638,10 +639,11 @@ def evidence_paths(ck_info: dict) -> list[str]:
 def expand_questions_stages(ck_info: dict) -> dict:
     """Give each ``questions-to-latex`` stage the files its output reads.
 
-    Its text comes from ``calkit.yaml`` and its numbers from the evidence
-    files, so the stage has to rerun when either changes. The evidence is
-    listed once here, from the questions themselves, rather than repeated
-    by hand in the stage.
+    Its text comes from ``calkit.yaml``, which the stage depends on through
+    its part of it, and its numbers from the evidence files, so the stage
+    has to rerun when either changes. The evidence is listed once here,
+    from the questions themselves, rather than repeated by hand in the
+    stage.
     """
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     if not any(
@@ -649,7 +651,7 @@ def expand_questions_stages(ck_info: dict) -> dict:
         for st in stages.values()
     ):
         return ck_info
-    derived = ["calkit.yaml", *evidence_paths(ck_info)]
+    derived = evidence_paths(ck_info)
     expanded = {}
     for name, stage in stages.items():
         if (
@@ -1840,8 +1842,14 @@ def check_sign_offs(
                         stage_wdir = stage_wdirs.get(base, "")
                         deps[posixpath.join(stage_wdir, str(d["path"]))] = None
         # Every sign-off is written into calkit.yaml, and what a stage reads
-        # from it, its definition and the approach, is compared above
-        deps = {posixpath.normpath(p): None for p in deps}
+        # from it, its definition and the approach, is compared above, so
+        # neither it nor the parts of it stages read, which Git doesn't
+        # carry, are compared as evidence
+        deps = {
+            posixpath.normpath(p): None
+            for p in deps
+            if calkit.file_parts.parse_path(p) is None
+        }
         deps.pop(CALKIT_YAML, None)
         for path in deps:
             change = evidence_change(
@@ -2013,7 +2021,11 @@ def pipeline_stage_sets(
     failing the whole check, since most of what it reports doesn't depend on
     the pipeline at all.
     """
-    from calkit.pipeline import frozen_tainted_stage_names, get_status
+    from calkit.pipeline import (
+        frozen_tainted_stage_names,
+        get_downstream_stage_names,
+        get_status,
+    )
 
     if not check_pipeline:
         return set(), set()
@@ -2035,7 +2047,10 @@ def pipeline_stage_sets(
                 clean_notebooks=False,
                 compile_to_dvc=False,
             )
-            stale = {n.split("@")[0] for n in status.stale_stage_names}
+            # What reads an out-of-date stage's outputs is rebuilt with it
+            stale = get_downstream_stage_names(
+                {n.split("@")[0] for n in status.stale_stage_names}, wdir=wdir
+            )
         except Exception:
             pass
     try:
@@ -2146,7 +2161,7 @@ def question_index(questions: list, ref: str) -> int:
 def format_letters(check: QuestionCheck) -> str:
     """The H A V V row: hypothesis, answer, verified, and validated, colored
     as the hub colors them, with a dash for each that isn't there yet."""
-    import click
+    import typer
 
     answer = {
         "unanswered": None,
@@ -2162,7 +2177,7 @@ def format_letters(check: QuestionCheck) -> str:
         ("V", sign_off[check.validation_status]),
     ]
     return " ".join(
-        click.style(letter, fg=color) if color else click.style("-", dim=True)
+        typer.style(letter, fg=color) if color else typer.style("-", dim=True)
         for letter, color in letters
     )
 

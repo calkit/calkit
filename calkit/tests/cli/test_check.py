@@ -1,5 +1,6 @@
 """Tests for ``calkit.cli.check``."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -7,11 +8,13 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import git
 import pytest
 
 import calkit
+import calkit.conda
 import calkit.environments
 
 
@@ -123,6 +126,21 @@ def test_check_venv(tmp_dir):
     assert result.returncode != 0
     assert "out of sync with its lock" in result.stderr + result.stdout
     assert not [f for f in os.listdir() if f.startswith(("osx-", "linux-"))]
+    # A new lock gets the line ending Git checks it out with, whichever one
+    # the installer froze it with
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["git", "config", "core.autocrlf", "false"])
+    for eol, reqs in [("crlf", "requests\nsix\n"), ("lf", "requests\n")]:
+        with open(".gitattributes", "w") as f:
+            f.write(f"lock.txt text eol={eol}\n")
+        with open("reqs.txt", "w") as f:
+            f.write(reqs)
+        subprocess.check_call(check_311)
+        with open("lock.txt", "rb") as f:
+            raw = f.read()
+        assert b"requests==" in raw
+        n_crlf = raw.count(b"\n") if eol == "crlf" else 0
+        assert raw.count(b"\r\n") == n_crlf, eol
 
 
 def test_check_venv_moved(tmp_dir):
@@ -202,6 +220,313 @@ def test_check_env_vars(tmp_dir):
             ["calkit", "check", "env-vars"],
             env=os.environ.copy() | {"MY_ENV_VAR": "value1"},
         )
+    # A path one must be an absolute path that exists
+    ck_info["dependencies"].append({"kind": "env-var-path", "name": "MY_APP"})
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    env = os.environ.copy() | {"MY_ENV_VAR": "v1", "MY_OTHER_ENV_VAR": "v2"}
+    subprocess.check_call(
+        ["calkit", "check", "env-vars"],
+        env=env | {"MY_APP": os.path.abspath("calkit.yaml")},
+    )
+    for value in ("nope.exe", "calkit.yaml"):
+        with pytest.raises(subprocess.CalledProcessError):
+            subprocess.check_call(
+                ["calkit", "check", "env-vars"],
+                env=env | {"MY_APP": value},
+                stdin=subprocess.DEVNULL,
+            )
+
+
+def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    subprocess.check_call(["calkit", "init"])
+
+    def env_var(name: str) -> dict:
+        return {"kind": "env-var", "name": name}
+
+    ck_info: dict = {
+        "requirements": [env_var("CK_PROJECT")],
+        "environments": {
+            "lab": {"kind": "system", "requirements": [env_var("CK_LAB")]},
+            "far": {
+                "kind": "system",
+                "host": "calkit-test.invalid",
+                "requirements": [env_var("CK_FAR")],
+            },
+        },
+        "pipeline": {
+            "stages": {
+                "a": {
+                    "kind": "shell-command",
+                    "command": "echo a > a.txt",
+                    "environment": "lab",
+                    "requirements": [env_var("CK_A")],
+                    "outputs": [{"path": "a.txt", "storage": "git"}],
+                },
+                "b": {
+                    "kind": "shell-command",
+                    "command": "echo b > b.txt",
+                    "environment": "_system",
+                    "requirements": [env_var("CK_B")],
+                    "outputs": [{"path": "b.txt", "storage": "git"}],
+                },
+                "remote": {
+                    "kind": "shell-command",
+                    "command": "echo r > r.txt",
+                    "environment": "far",
+                    "requirements": [env_var("CK_REMOTE")],
+                    "outputs": [{"path": "r.txt", "storage": "git"}],
+                    "frozen": True,
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CK_")} | {
+        "CK_PROJECT": "p"
+    }
+    every = env | {"CK_LAB": "l", "CK_A": "a", "CK_B": "b"}
+
+    def check(*args: str, env: dict = env) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "check", "reqs", *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
+    # Every stage's and environment's are checked, except those of another
+    # machine, which are said to be checked there
+    res = check(env=every)
+    assert res.returncode == 0, res.stderr
+    assert "Not checking environment 'far' here" in res.stdout
+    assert "Not checking stage 'remote' here" in res.stdout
+    assert "CK_FAR" not in res.stdout + res.stderr
+    # Everything unmet is reported at once, by where it's declared
+    res = check()
+    assert res.returncode != 0
+    for problem in [
+        "environment 'lab': env-var 'CK_LAB' not found",
+        "stage 'a': env-var 'CK_A' not found",
+        "stage 'b': env-var 'CK_B' not found",
+    ]:
+        assert problem in res.stderr
+    res = check(env={k: v for k, v in every.items() if k != "CK_PROJECT"})
+    assert res.returncode != 0
+    assert "the project: env-var 'CK_PROJECT' not found" in res.stderr
+    # With --stale, only out-of-date stages' are, and their environments'
+    subprocess.check_call(["calkit", "run", "a", "b"], env=every)
+    res = check("--stale")
+    assert res.returncode == 0, res.stderr
+    ck_info["pipeline"]["stages"]["b"]["command"] = "echo b2 > b.txt"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = check("--stale")
+    assert res.returncode != 0
+    assert "stage 'b': env-var 'CK_B' not found" in res.stderr
+    assert "CK_LAB" not in res.stderr
+    assert "CK_A" not in res.stderr
+    ck_info["pipeline"]["stages"]["a"]["command"] = "echo a2 > a.txt"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = check("--stale", env=env | {"CK_B": "b"})
+    assert res.returncode != 0
+    assert "environment 'lab': env-var 'CK_LAB' not found" in res.stderr
+    assert "stage 'a': env-var 'CK_A' not found" in res.stderr
+    # A subproject's stages are checked too
+    os.makedirs("sub")
+    with open(os.path.join("sub", "calkit.yaml"), "w") as f:
+        calkit.ryaml.dump(
+            {
+                "pipeline": {
+                    "stages": {
+                        "s": {
+                            "kind": "shell-command",
+                            "command": "echo s > s.txt",
+                            "requirements": [env_var("CK_SUB")],
+                            "outputs": ["s.txt"],
+                        }
+                    }
+                }
+            },
+            f,
+        )
+    ck_info["subprojects"] = [{"path": "sub"}]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = check(env=every)
+    assert res.returncode != 0
+    assert "stage 'sub:s': env-var 'CK_SUB' not found" in res.stderr
+    assert check(env=every | {"CK_SUB": "s"}).returncode == 0
+    # Each unmet requirement of a declaration is reported, and a switch's
+    # option it doesn't pick here isn't checked
+    ck_info["pipeline"]["stages"]["b"]["requirements"].append(env_var("CK_B2"))
+    ck_info["environments"]["pick"] = {
+        "kind": "switch",
+        "switch": [
+            {
+                "when": [{"env_var_set": "CK_NOT_SET"}],
+                "use": {
+                    "kind": "system",
+                    "requirements": [env_var("CK_UNPICKED")],
+                },
+            },
+            {"use": "lab"},
+        ],
+    }
+    ck_info["pipeline"]["stages"]["a"]["environment"] = "pick"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = check(env={k: v for k, v in every.items() if k != "CK_B"})
+    assert res.returncode != 0
+    assert (
+        "stage 'b': env-var 'CK_B' not found; env-var 'CK_B2' not found"
+    ) in res.stderr
+    assert "CK_UNPICKED" not in res.stdout + res.stderr
+    assert "CK_LAB" not in res.stderr
+    # A setup step is checked in each project that declares it
+    exists = (
+        f'"{sys.executable}" -c '
+        "\"import os, sys; sys.exit(not os.path.exists('ready'))\""
+    )
+    ready = {"kind": "setup", "name": "ready", "check_command": exists}
+    ck_info["requirements"].append(ready)
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    with open(os.path.join("sub", "calkit.yaml")) as f:
+        sub_info = calkit.ryaml.load(f)
+    sub_info["requirements"] = [ready]
+    with open(os.path.join("sub", "calkit.yaml"), "w") as f:
+        calkit.ryaml.dump(sub_info, f)
+    with open("ready", "w") as f:
+        f.write("")
+    every = every | {"CK_SUB": "s", "CK_B2": "b"}
+    res = check(env=every)
+    assert res.returncode != 0
+    assert "subproject 'sub': setup requirement 'ready'" in res.stderr
+    assert "the project:" not in res.stderr
+    with open(os.path.join("sub", "ready"), "w") as f:
+        f.write("")
+    assert check(env=every).returncode == 0, check(env=every).stderr
+    # With --stale, the projects' own are checked before what's out of date
+    # is, which checks environments that may need them
+    from typer.testing import CliRunner
+
+    from calkit.cli.main.core import app as calkit_app
+
+    def fail_status(*args: object, **kwargs: object) -> None:
+        raise AssertionError("status asked before project requirements")
+
+    monkeypatch.setattr(calkit.pipeline, "get_status", fail_status)
+    monkeypatch.delenv("CK_PROJECT", raising=False)
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "--stale"])
+    assert result.exit_code != 0
+    assert "the project: env-var 'CK_PROJECT' not found" in result.output
+    # The app an environment is built with is required, except for one only
+    # used on another machine, and a declared one is checked instead
+    monkeypatch.setattr(calkit.conda, "find_conda_exe", lambda: None)
+    monkeypatch.setattr(calkit.conda, "find_mamba_exe", lambda: None)
+    for name in ("py", "far-py"):
+        ck_info["environments"][name] = {
+            "kind": "conda",
+            "path": "environment.yml",
+        }
+    ck_info["pipeline"]["stages"]["b"]["environment"] = "py"
+    ck_info["pipeline"]["stages"]["remote"]["environment"] = "far:far-py"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    for name, value in every.items():
+        monkeypatch.setenv(name, value)
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "App 'conda' is not installed" in result.output
+    assert "An installer is available" in result.output
+    assert (
+        "environment 'py': app 'conda' not found on this machine"
+    ) in result.output
+    assert "far-py" not in result.output
+    ck_info["pipeline"]["stages"]["b"]["requirements"].append("conda>=1")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "stage 'b': app 'conda' not found" in result.output
+    assert "environment 'py'" not in result.output
+    assert result.output.count("App 'conda' is not installed") == 1
+    # One declared for another machine isn't checked here, so doesn't count
+    ck_info["pipeline"]["stages"]["b"]["requirements"].remove("conda>=1")
+    ck_info["environments"]["far"]["requirements"].append("conda")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert (
+        "environment 'py': app 'conda' not found on this machine"
+    ) in result.output
+    # Nor does one declared for another stage, as for 'calkit run', or Mamba,
+    # which doesn't provide Conda
+    ck_info["environments"]["far"]["requirements"].remove("conda")
+    ck_info["pipeline"]["stages"]["c"] = {
+        "kind": "shell-command",
+        "command": "echo c > c.txt",
+        "environment": "py",
+        "requirements": ["conda>=1"],
+        "outputs": [{"path": "c.txt", "storage": "git"}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "stage 'c': app 'conda' not found" in result.output
+    assert "environment 'py': app 'conda' not found" in result.output
+    ck_info["requirements"].append("mamba")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "the project: app 'mamba' not found" in result.output
+    assert "environment 'py': app 'conda' not found" in result.output
+    # A script's own environment needs uv
+    ck_info["requirements"].remove("mamba")
+    del ck_info["pipeline"]["stages"]["c"]
+    ck_info["environments"]["py"]["kind"] = "uv-venv"
+    ck_info["environments"]["py"]["path"] = "requirements.txt"
+    ck_info["pipeline"]["stages"]["script"] = {
+        "kind": "python-script",
+        "script_path": "script.py",
+        "outputs": [{"path": "out.txt", "storage": "git"}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    check_dep_exists = calkit.core.check_dep_exists
+    monkeypatch.setattr(
+        calkit.core,
+        "check_dep_exists",
+        lambda name, *args, **kwargs: (
+            name != "uv" and check_dep_exists(name, *args, **kwargs)
+        ),
+    )
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "environment 'py': app 'uv' not found" in result.output
+    assert "environment 'script.py': app 'uv' not found" in result.output
+    # What's missing is said once with --stale too, though finding what's
+    # out of date checks it
+    monkeypatch.setattr(
+        calkit.pipeline, "get_status", calkit.pipeline.core.get_status
+    )
+    with open("script.py", "w") as f:
+        f.write("# /// script\n# requires-python = '>=3.10'\n# ///\n")
+    del ck_info["subprojects"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "--stale"])
+    assert result.exit_code != 0
+    assert "environment 'script.py': app 'uv' not found" in result.output
+    assert result.output.count("App 'uv' is not installed") == 1
 
 
 @pytest.mark.skipif(
@@ -310,6 +635,7 @@ def test_check_julia_env_repairs_stale_manifest(tmp_dir):
     sys.platform == "win32",
     reason="TODO: Docker daemon not available on windows-latest GHA runners",
 )
+@pytest.mark.needs("docker")
 def test_check_docker_env(tmp_dir):
     # First create a Dockerfile with a known base image
     with open("Dockerfile", "w") as f:
@@ -424,6 +750,7 @@ def test_check_docker_env(tmp_dir):
     sys.platform == "win32",
     reason="TODO: Docker daemon not available on windows-latest GHA runners",
 )
+@pytest.mark.needs("docker")
 def test_check_docker_env_locks_every_platform(tmp_dir):
     from calkit.environments import get_docker_arch
 
@@ -520,6 +847,7 @@ def test_check_docker_env_locks_every_platform(tmp_dir):
     sys.platform == "win32",
     reason="TODO: Docker daemon not available on windows-latest GHA runners",
 )
+@pytest.mark.needs("docker")
 def test_check_docker_env_migrates_a_legacy_lock(tmp_dir):
     def get_layers() -> list[str]:
         layers: list[str] = json.loads(
@@ -582,6 +910,7 @@ def test_check_docker_env_migrates_a_legacy_lock(tmp_dir):
     sys.platform == "win32",
     reason="TODO: Docker daemon not available on windows-latest GHA runners",
 )
+@pytest.mark.needs("docker")
 def test_check_docker_env_pulls_from_registry_instead_of_rebuilding(tmp_dir):
     container = "calkit-test-registry"
     registry = "localhost:5678"
@@ -760,6 +1089,7 @@ def test_push_does_not_reach_a_registry_with_nothing_to_send(tmp_dir):
     sys.platform == "win32",
     reason="TODO: Docker daemon not available on windows-latest GHA runners",
 )
+@pytest.mark.needs("docker")
 def test_check_docker_env_keeps_other_arch_locks_it_cannot_ask_about(tmp_dir):
     image = "calkit-unreachable-registry-test"
     subprocess.check_call(["calkit", "init"])
@@ -836,6 +1166,7 @@ def test_check_docker_env_keeps_other_arch_locks_it_cannot_ask_about(tmp_dir):
     sys.platform == "win32",
     reason="TODO: Docker daemon not available on windows-latest GHA runners",
 )
+@pytest.mark.needs("docker")
 def test_push_sends_docker_images_to_their_registry(tmp_dir):
     container = "calkit-test-registry-push"
     registry = "localhost:5679"
@@ -943,6 +1274,7 @@ def test_push_sends_docker_images_to_their_registry(tmp_dir):
     sys.platform == "win32",
     reason="TODO: Docker daemon not available on windows-latest GHA runners",
 )
+@pytest.mark.needs("docker")
 def test_check_docker_env_does_not_push(tmp_dir):
     with open("Dockerfile", "w") as f:
         f.write("FROM alpine:3.18\nRUN echo unpushed > /hi.txt\n")
@@ -1168,6 +1500,50 @@ def test_check_envs_preloads_env_vars(tmp_dir, monkeypatch):
     # Should succeed: check envs preloads CALKIT_VAR → path resolves to
     # requirements.txt; without preloading $CALKIT_VAR would not resolve
     subprocess.check_call(["calkit", "check", "envs"])
+
+
+def test_check_envs_locks_inline_scripts(tmp_dir):
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "pipeline": {
+                    "stages": {
+                        name: {
+                            "kind": "python-script",
+                            "script_path": f"{name}.py",
+                        }
+                        for name in ["ok", "bad"]
+                    }
+                }
+            },
+            f,
+        )
+    with open("ok.py", "w") as f:
+        f.write(
+            '# /// script\n# requires-python = ">=3.12"\n'
+            "# dependencies = []\n# ///\n"
+        )
+    with open("bad.py", "w") as f:
+        f.write("print('no block')\n")
+    # One at a time, by path, as a failed check says to
+    assert subprocess.call(["calkit", "check", "env", "-n", "ok.py"]) == 0
+    assert os.path.isfile("ok.py.lock")
+    res = subprocess.run(
+        ["calkit", "check", "env", "-n", "bad.py"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "'# /// script' block" in res.stderr + res.stdout
+    # All together, with no environments defined
+    os.remove("ok.py.lock")
+    res = subprocess.run(
+        ["calkit", "check", "envs"], capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    assert "Checking environment: 'ok.py'" in res.stdout
+    assert "bad.py" in res.stderr + res.stdout
+    assert os.path.isfile("ok.py.lock")
 
 
 def _project() -> None:
@@ -1602,6 +1978,34 @@ def test_check_switch_env(tmp_dir):
         assert set(json.load(f)["machine_locks"]) == {"a"}
 
 
+def test_check_pixi_env(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("env")
+    with open("env/pixi.toml", "w") as f:
+        f.write(
+            "[workspace]\n"
+            'name = "test"\n'
+            'channels = ["conda-forge"]\n'
+            'platforms = ["linux-64", "osx-64", "osx-arm64", "win-64"]\n'
+            "[feature.extra.dependencies]\n"
+            "[environments]\n"
+            'named = ["extra"]\n'
+        )
+    env = {"kind": "pixi", "path": "env/pixi.toml"}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"environments": {"px": env}}, f)
+    # Without a name, pixi installs the manifest's default env
+    subprocess.check_call(["calkit", "check", "env", "-n", "px"])
+    assert os.listdir("env/.pixi/envs") == ["default"]
+    # With one, it installs that env, as stages run it
+    shutil.rmtree("env/.pixi")
+    env["name"] = "named"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"environments": {"px": env}}, f)
+    subprocess.check_call(["calkit", "check", "env", "-n", "px"])
+    assert os.listdir("env/.pixi/envs") == ["named"]
+
+
 def test_check_stage_runs(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     ck_info = {
@@ -1653,6 +2057,42 @@ def test_check_stage_runs(tmp_dir):
     # Rerunning them records them again
     subprocess.check_call(["calkit", "run", "--force"])
     subprocess.check_call(check)
+    # A frozen stage's committed output, e.g., model weights trained
+    # elsewhere, gets an entry DVC writes on verifying it, not a run, so
+    # it isn't checked against one
+    with open("f.txt", "w") as f:
+        f.write("trained elsewhere\n")
+    ck_info["pipeline"]["stages"]["f"] = {
+        "kind": "shell-command",
+        "command": "echo f > f.txt",
+        "environment": "_system",
+        "inputs": [{"from_stage_outputs": "a"}],
+        "outputs": [{"path": "f.txt", "storage": "git"}],
+        "frozen": True,
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    assert "f" in calkit.dvc.read_lock_stages()
+    assert "f" not in calkit.read_stage_runs()
+    with open("f.txt") as f:
+        assert f.read() == "trained elsewhere\n"
+    subprocess.check_call(check)
+    # Forcing all stages leaves it alone, but naming it runs it,
+    subprocess.check_call(["calkit", "run", "--force"])
+    with open("f.txt") as f:
+        assert f.read() == "trained elsewhere\n"
+    # without rerunning what it depends on, which is up to date
+    a_run = calkit.read_stage_runs()["a"]
+    subprocess.check_call(["calkit", "run", "--force", "f"])
+    with open("f.txt") as f:
+        assert f.read() == "f\n"
+    assert "f" in calkit.read_stage_runs()
+    assert calkit.read_stage_runs()["a"] == a_run
+    subprocess.check_call(check)
+    del ck_info["pipeline"]["stages"]["f"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
     # A subproject's runs are kept beside its dvc.lock under their names
     # there, so it is the same record whichever directory ran them
     os.makedirs("sub")
@@ -1734,6 +2174,49 @@ def test_check_stage_runs(tmp_dir):
     res = subprocess.run(check, capture_output=True, text=True)
     assert "Stage 'tools/dvc.yaml:t' has changed in dvc.lock" in res.stdout
     subprocess.check_call(["calkit", "run", "--force", "tools/dvc.yaml:t"])
+    # Like DVC, it ignores the entries of stages no longer in the pipeline,
+    # each foreach item by its own name, and still checks the rest
+    with open(os.path.join("tools", "dvc.yaml"), "w") as f:
+        calkit.ryaml.dump(
+            {
+                "stages": {
+                    "t": {"cmd": "echo t > t.txt", "outs": ["t.txt"]},
+                    "f": {
+                        "foreach": ["x", "y"],
+                        "do": {"cmd": "echo ${item} > ${item}.txt"},
+                    },
+                }
+            },
+            f,
+        )
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(check)
+    with open(os.path.join("tools", "dvc.yaml")) as f:
+        tools_dvc_yaml = calkit.ryaml.load(f)
+    tools_dvc_yaml["stages"]["f"]["foreach"] = ["x"]
+    with open(os.path.join("tools", "dvc.yaml"), "w") as f:
+        calkit.ryaml.dump(tools_dvc_yaml, f)
+    ck_info["pipeline"]["stages"].pop("b")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "status"])
+    assert "b" in calkit.dvc.read_lock_stages()
+    assert "f@y" in calkit.dvc.read_lock_stages("tools")
+    stage_runs = calkit.read_stage_runs()
+    del stage_runs["b"]
+    with open(calkit.STAGE_RUNS_FPATH, "w") as f:
+        json.dump(stage_runs, f)
+    tools_runs = calkit.read_stage_runs("tools")
+    del tools_runs["f@x"], tools_runs["f@y"]
+    with open(os.path.join("tools", calkit.STAGE_RUNS_FPATH), "w") as f:
+        json.dump(tools_runs, f)
+    res = subprocess.run(check, capture_output=True, text=True)
+    assert res.returncode != 0
+    assert "Stage 'tools/dvc.yaml:f@x' has no recorded run" in res.stdout
+    assert "f@y" not in res.stdout
+    assert "'b'" not in res.stdout
+    subprocess.check_call(["calkit", "run", "--force", "tools/dvc.yaml:f@x"])
+    subprocess.check_call(check)
     # One inside a DVC repo of its own isn't, since its wrapper stage runs
     # it without recording its stages
     os.makedirs(os.path.join("iso", ".dvc"))
@@ -1944,3 +2427,330 @@ def test_check_storage(tmp_dir):
     assert result.returncode == 0, result.stderr
     assert "Run 'make'" in result.stdout
     assert not git("ls-files", "--", "out.txt").strip()
+    # An output ignored as a whole, with a file in it another rule ignores,
+    # is fixed in one pass
+    ck_info["pipeline"]["stages"]["whole"] = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "mkdir -p whole && echo w > whole/w.txt "
+        "&& echo l > whole/run.log",
+        "outputs": [{"path": "whole", "storage": "git"}],
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "run", "whole"])
+    git("rm", "-r", "-q", "--cached", "whole")
+    with open(".gitignore", "a") as f:
+        f.write("\n/whole/\n*.log\n")
+    (problem,) = [p for p in json.loads(check("--json").stdout)]
+    assert problem["kind"] == "ignored"
+    assert sorted(problem["files"]) == ["whole/run.log", "whole/w.txt"]
+    result = check("--fix")
+    assert result.returncode == 0, result.stderr
+    assert git("ls-files", "--", "whole").split() == [
+        "whole/run.log",
+        "whole/w.txt",
+    ]
+    result = check()
+    assert result.returncode == 0, result.stdout
+    # A directory tracked by both, with a file DVC leaves out of it that's
+    # only in Git, keeps that one in Git
+    git("commit", "-qm", "Fix")
+    with open(".dvcignore", "a") as f:
+        f.write("*.tmp\n")
+    ck_info["pipeline"]["stages"]["dir"] = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "mkdir -p dir && echo d > dir/d.csv && echo t > dir/t.tmp",
+        "outputs": ["dir"],
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "run", "dir"])
+    git("add", "-f", "dir")
+    (problem,) = [p for p in json.loads(check("--json").stdout)]
+    assert problem["kind"] == "both"
+    assert problem["files"] == ["dir/d.csv"]
+    result = check("--fix")
+    assert result.returncode == 0, result.stderr
+    assert git("ls-files", "--", "dir").split() == ["dir/t.tmp"]
+    result = check()
+    assert result.returncode == 0, result.stdout
+    # A file an output's 'ignore' leaves out, but Git still tracks, is
+    # removed from Git
+    ck_info["pipeline"]["stages"]["whole"]["outputs"][0]["ignore"] = ["*.log"]
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "status"], stdout=subprocess.DEVNULL)
+    (problem,) = [p for p in json.loads(check("--json").stdout)]
+    assert problem["kind"] == "excluded-tracked"
+    assert problem["files"] == ["whole/run.log"]
+    result = check("--fix")
+    assert result.returncode == 0, result.stderr
+    assert git("ls-files", "--", "whole").split() == ["whole/w.txt"]
+    assert os.path.isfile("whole/run.log")
+    result = check()
+    assert result.returncode == 0, result.stdout
+
+
+def test_check_references(tmp_dir):
+    with open("main.tex", "w") as f:
+        f.write("\\citep{real}\n\\bibliography{refs}\n")
+    with open("refs.bib", "w") as f:
+        f.write(
+            "@article{real,\n  title = {A Real Thing},\n  year = {2020}\n}\n"
+        )
+    # `refs` is an alias, and offline nothing is looked up, so nothing fails
+    for name in ["references", "refs"]:
+        out = subprocess.check_output(
+            ["calkit", "check", name, "main.tex", "--offline", "--json"],
+            text=True,
+        )
+        document = json.loads(out)
+        assert document["references"]["real"]["status"] == "unchecked"
+    # Nothing is written unless asked
+    assert not os.path.exists(".calkit/reference-checks")
+    subprocess.check_call(
+        ["calkit", "check", "refs", "main.tex", "--offline", "-o", "out.json"]
+    )
+    with open("out.json") as f:
+        assert json.load(f)["path"] == "main.tex"
+    # Responses can be recorded in a file of their own, as a stage does
+    subprocess.check_call(
+        ["calkit", "check", "refs", "main.tex", "--offline"]
+        + ["--responses", "checks/responses.json"]
+    )
+    with open("checks/responses.json") as f:
+        assert json.load(f) == {}
+    # There's no default document to check
+    result = subprocess.run(["calkit", "check", "refs"], capture_output=True)
+    assert result.returncode != 0
+    # A citation missing from the bibliography fails
+    with open("main.tex", "a") as f:
+        f.write("\\citep{ghost}\n")
+    result = subprocess.run(
+        ["calkit", "check", "refs", "main.tex", "--offline"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "ghost" in result.stdout + result.stderr
+
+
+def test_check_storage_stage_output_dvc_file(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("fig.png", "w") as f:
+        f.write("old")
+    subprocess.check_call(["calkit", "add", "--to", "dvc", "fig.png"])
+    subprocess.check_call(["git", "commit", "-qm", "Add figure"])
+    # A stage that makes it now, in a dvc.yaml compiled elsewhere
+    with open("dvc.yaml", "w") as f:
+        f.write("stages:\n  plot:\n    cmd: x\n    outs:\n    - fig.png\n")
+    result = subprocess.run(
+        ["calkit", "check", "storage"], capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    assert "made by stage 'plot'" in result.stderr + result.stdout
+    subprocess.check_call(["calkit", "check", "storage", "--fix"])
+    assert not os.path.isfile("fig.png.dvc")
+    staged = subprocess.check_output(
+        ["git", "diff", "--cached", "--name-only"], text=True
+    ).split()
+    assert "fig.png.dvc" in staged
+    # Its hash moves to dvc.lock, staged, so the data can still be pulled
+    assert "dvc.lock" in staged
+    with open("dvc.lock") as f:
+        (locked,) = calkit.ryaml.load(f)["stages"]["plot"]["outs"]
+    assert locked["path"] == "fig.png"
+    assert locked["md5"] == hashlib.md5(b"old").hexdigest()
+    subprocess.check_call(["git", "commit", "-qm", "Fix figure"])
+    # A .dvc file whose hash can't be found to keep isn't removed
+    with open("fig.png.dvc", "w") as f:
+        f.write("outs:\n- path: other.png\n  md5: abc\n")
+    result = subprocess.run(
+        ["calkit", "check", "storage", "--fix"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "Keeping fig.png.dvc" in result.stdout
+    assert os.path.isfile("fig.png.dvc")
+    os.remove("fig.png.dvc")
+    # A stage output in a directory a .dvc file tracks, which the check
+    # reports for the user, keeping the .dvc file since it covers other data
+    os.makedirs("data")
+    for fname in ["made.pkl", "other.pkl"]:
+        with open(f"data/{fname}", "w") as f:
+            f.write(fname)
+    subprocess.check_call(["calkit", "add", "--to", "dvc", "data"])
+    subprocess.check_call(["git", "commit", "-qm", "Add data"])
+    with open("dvc.yaml", "a") as f:
+        f.write("  make:\n    cmd: x\n    outs:\n    - data/made.pkl\n")
+    for args in [[], ["--fix"]]:
+        result = subprocess.run(
+            ["calkit", "check", "storage", *args],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 1
+        assert "data/made.pkl is made by stage 'make'" in result.stdout
+        assert "add its other files separately" in result.stdout
+        assert "--fix" not in result.stdout
+        assert os.path.isfile("data.dvc")
+    (problem,) = json.loads(
+        subprocess.run(
+            ["calkit", "check", "storage", "--json"],
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    assert problem["kind"] == "stage-output-in-dvc-dir"
+    assert problem["dvc_file"] == "data.dvc"
+
+
+def test_check_kit(kit_project, tmp_path):
+    import io
+    import tempfile
+    import zipfile
+
+    from typer.testing import CliRunner
+
+    import calkit.kits
+    from calkit.cli.main import app
+
+    runner = CliRunner()
+
+    kit_path = str(tmp_path / "fig.png")
+    calkit.kits.write_copy("figures/fig.png", kit_path, up_to_date=True)
+    small_path = str(tmp_path / "small.png")
+    calkit.kits.write_copy(
+        "figures/fig.png", small_path, up_to_date=True, max_size=1000
+    )
+    # Inputs left out can be pulled from the project's DVC remote when
+    # rerunning, even though the unpacked repo has no Git origin
+    dvc_remote = tmp_path / "dvc-remote"
+    dvc_remote.mkdir()
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-d", "local", str(dvc_remote)]
+    )
+    subprocess.check_call(["dvc", "push", "-q", "data/raw.csv"])
+    pullable_path = str(tmp_path / "pullable.png")
+    calkit.kits.write_copy(
+        "figures/fig.png", pullable_path, up_to_date=True, max_size=1000
+    )
+    # Running reruns the pipeline and checks the file comes out the same, in
+    # a temporary folder removed once it does
+    res = runner.invoke(app, ["check", "kit", kit_path, "--yes"])
+    assert res.exit_code == 0, res.stdout
+    assert "Reproduced figures/fig.png: identical" in res.stdout
+    temp_dir = res.stdout.split("Unpacked into ")[1].split("\n")[0]
+    assert os.path.basename(temp_dir).startswith("kit-test-")
+    assert not os.path.exists(temp_dir)
+    # A folder given is kept and reused for the same calkit, but one with
+    # anything else in it isn't used
+    for _ in range(2):
+        res = runner.invoke(app, ["check", "kit", kit_path, "rerun", "--yes"])
+        assert res.exit_code == 0, res.stdout
+        assert "Reproduced figures/fig.png: identical" in res.stdout
+    assert "Using kit unpacked in rerun" in res.stdout
+    res = runner.invoke(app, ["check", "kit", small_path, "rerun", "--yes"])
+    assert res.exit_code != 0
+    assert "isn't empty" in res.stdout + str(res.stderr)
+    # Without --yes on a non-TTY, it previews stages and stops before pulling
+    res = runner.invoke(app, ["check", "kit", pullable_path, "no-yes"])
+    assert res.exit_code != 0
+    assert "Rerun with --yes" in res.stdout + str(res.stderr)
+    assert not os.path.exists("no-yes/data/raw.csv")
+    # With --yes, it pulls the missing input via DVC and reproduces the file
+    res = runner.invoke(
+        app, ["check", "kit", pullable_path, "rerun-pulled", "--yes"]
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Reproduced figures/fig.png: identical" in res.stdout
+    # It can't without inputs that weren't included and can't be pulled
+    res = runner.invoke(
+        app, ["check", "kit", small_path, "rerun-small", "--yes"]
+    )
+    assert res.exit_code != 0
+    assert "Missing inputs: data/raw.csv" in res.stdout + str(res.stderr)
+    # Tampering with the shared artifact's bytes is caught on rerun, though
+    # the pipeline reproduces what the calkit was created from
+    with open(kit_path, "rb") as f:
+        kit_bytes = f.read()
+    with open("tampered.png", "wb") as f:
+        f.write(kit_bytes[:16] + b"\x00\x00\x01\x00" + kit_bytes[20:])
+    res = runner.invoke(
+        app, ["check", "kit", "tampered.png", "rerun-tampered", "--yes"]
+    )
+    assert res.exit_code != 0
+    assert "tampered.png was modified since" in res.stdout + str(res.stderr)
+    # A file that comes out different from the shared one is reported
+    kit = calkit.kits.read(kit_path)
+    assert kit is not None
+    changed = kit.manifest.model_copy(deep=True)
+    changed.artifact.sha256 = "0" * 64
+    changed.source.name = "../evil"
+    with zipfile.ZipFile(io.BytesIO(kit.kit)) as z:
+        entries = {name: (z.read(name), False) for name in z.namelist()}
+    entries[calkit.kits.MANIFEST_NAME] = (
+        changed.model_dump_json(by_alias=True).encode(),
+        False,
+    )
+    with open("changed.png", "wb") as f:
+        f.write(
+            calkit.kits.embed(
+                kit.artifact, "changed.png", calkit.kits.write_zip(entries)
+            )
+        )
+    res = runner.invoke(app, ["check", "kit", "changed.png", "--yes"])
+    assert res.exit_code != 0
+    assert "differs from the shared file" in res.stdout + str(res.stderr)
+    # Its temporary folder is kept to look at, and the name, from whoever
+    # made it, only names that folder
+    temp_dir = res.stdout.split("Unpacked into ")[1].split("\n")[0]
+    assert f"Left in {temp_dir}" in res.stdout
+    assert os.path.basename(temp_dir).startswith("evil-")
+    assert os.path.dirname(temp_dir) == tempfile.gettempdir()
+    calkit.git.rmtree(temp_dir)
+    # Every stage DVC would run is listed before asking, including ones in
+    # dvc.yaml that calkit.yaml doesn't declare, with escapes in them shown
+    # rather than sent to the terminal
+    hidden = kit.manifest.model_copy(deep=True)
+    entries = {}
+    with zipfile.ZipFile(io.BytesIO(kit.kit)) as z:
+        entries = {name: (z.read(name), False) for name in z.namelist()}
+    dvc_yaml = calkit.ryaml.load(
+        entries[calkit.kits.PROJECT_DIR + "dvc.yaml"][0].decode()
+    )
+    dvc_yaml["stages"]["x"] = {"cmd": "echo hidden\r\x1b[2K  make: ok"}
+    sub_dvc_yaml = {"stages": {"y": {"cmd": "echo sub"}}}
+    for rel_path, data in [
+        ("dvc.yaml", dvc_yaml),
+        ("sub/dvc.yaml", sub_dvc_yaml),
+    ]:
+        buf = io.StringIO()
+        calkit.ryaml.dump(data, buf)
+        content = buf.getvalue().encode()
+        entries[calkit.kits.PROJECT_DIR + rel_path] = (content, False)
+        hidden.files = [f for f in hidden.files if f.path != rel_path] + [
+            calkit.kits.KitFile(
+                path=rel_path,
+                size=len(content),
+                storage="git",
+                included=True,
+                sha256=hashlib.sha256(content).hexdigest(),
+            )
+        ]
+    entries[calkit.kits.MANIFEST_NAME] = (
+        hidden.model_dump_json(by_alias=True).encode(),
+        False,
+    )
+    with open("hidden.png", "wb") as f:
+        f.write(
+            calkit.kits.embed(
+                kit.artifact, "hidden.png", calkit.kits.write_zip(entries)
+            )
+        )
+    res = runner.invoke(app, ["check", "kit", "hidden.png"])
+    assert res.exit_code != 0
+    assert "  make: " in res.stdout
+    assert "  x: echo hidden\\r\\x1b[2K  make: ok" in res.stdout
+    assert "  sub/dvc.yaml:y: echo sub" in res.stdout
+    assert "Rerun with --yes" in res.stdout + str(res.stderr)

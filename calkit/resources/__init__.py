@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import posixpath
 import re
 import stat
 from typing import Any
@@ -24,19 +25,30 @@ VSCODE_FNAMES = ["settings.json", "extensions.json"]
 GITHUB_ACTIONS_FNAME = "example.yml"
 # Bigger than any workflow, so a file this size isn't read as one
 MAX_WORKFLOW_BYTES = 1_000_000
-ACTION_PATH = "calkit/calkit/actions/run"
+ACTIONS_PATH = "calkit/calkit/actions"
+ACTION_PATH = f"{ACTIONS_PATH}/run"
 # The ref the example workflow ships with, which gets pinned to a released
 # version of Calkit when there is one to pin to
 ACTION_REF = f"{ACTION_PATH}@main"
-# The action used to live in its own repo, and workflows written before it
-# moved still point there
+# The run action used to live in its own repo, and workflows written before
+# it moved still point there
 LEGACY_ACTION_PATHS = ["calkit/run-action"]
+# Calkit's actions as of this version, which share its release tags, so a
+# workflow's refs to them can be pinned to it
+ACTION_NAMES = ["run"]
 ACTION_USES_PATTERN = re.compile(
     r"(?m)^(?P<prefix>\s*(?:-\s+)?uses:\s*)(?P<quote>['\"]?)"
-    + r"(?:"
-    + "|".join(re.escape(p) for p in [ACTION_PATH] + LEGACY_ACTION_PATHS)
-    + r")@[^\s'\"#]+(?P=quote)"
+    + r"(?P<path>"
+    + "|".join(
+        [re.escape(ACTIONS_PATH) + r"/(?P<name>[\w-]+)"]
+        + [re.escape(p) for p in LEGACY_ACTION_PATHS]
+    )
+    + r")@(?P<ref>[^\s'\"#]+)(?P=quote)"
 )
+# The workflow Calkit writes to run the pipeline, and the other spelling
+# that's taken as it
+RUN_WORKFLOW_FNAME = "run-calkit.yml"
+RUN_WORKFLOW_FNAMES = [RUN_WORKFLOW_FNAME, "run-calkit.yaml"]
 
 
 def get_dir() -> str:
@@ -88,6 +100,127 @@ def render_devcontainer_spec() -> dict:
     return spec
 
 
+def get_latex_workshop_settings(
+    settings: dict, projects: list[tuple[str, dict]]
+) -> dict:
+    """Return VS Code settings with LaTeX Workshop building a project's
+    documents the way its pipeline does.
+
+    ``projects`` are ``(path, ck_info)`` for the project and each of its
+    subprojects, as ``calkit.core.iter_projects`` yields them. The bundled
+    settings build in Calkit's LaTeX Docker image, which a project keeps
+    unless a LaTeX stage in it or a subproject uses a TeX Live environment,
+    or a switch that can pick one, or it has no LaTeX stages and only one
+    TeX Live environment. Then one recipe builds every document with
+    ``calkit latex build --as-stage``, which finds the stage for the
+    document LaTeX Workshop builds, so each builds in its stage's
+    environment, Docker or not, with its options. A recipe per stage would
+    have LaTeX Workshop pick one on save by its position or last use, not
+    by the document. Builds are verbose, with errors named by file and
+    line, since that's how LaTeX Workshop finds them in TeX's output.
+    """
+    from calkit.environments import SWITCH_KIND
+    from calkit.models.pipeline import LatexStage
+
+    def uses_texlive(env: Any, envs: dict) -> bool:
+        if not isinstance(env, dict):
+            return False
+        if env.get("kind") == "texlive":
+            return True
+        if env.get("kind") != SWITCH_KIND:
+            return False
+        # A switch's options may be named or defined in place
+        for option in env.get("switch") or []:
+            use = option.get("use") if isinstance(option, dict) else None
+            if isinstance(use, str):
+                use = envs.get(use)
+            if isinstance(use, dict) and use.get("kind") == "texlive":
+                return True
+        return False
+
+    uses_stages = False
+    n_texlive_envs = 0
+    # Where each stage puts its PDF, relative to the root, if not beside
+    # the document
+    out_dirs: set[str | None] = set()
+    for path, ck_info in projects:
+        envs = ck_info.get("environments") or {}
+        stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+        n_texlive_envs += sum(
+            isinstance(env, dict) and env.get("kind") == "texlive"
+            for env in envs.values()
+        )
+        for name, stage in stages.items():
+            if not isinstance(stage, dict) or stage.get("kind") != "latex":
+                continue
+            try:
+                s = LatexStage.model_validate(stage | {"name": name})
+            except ValueError:
+                continue
+            if s.environment is not None and uses_texlive(
+                envs.get(s.environment), envs
+            ):
+                uses_stages = True
+            if s.latexmkrc_path is None and s.output_dir is not None:
+                pdf_path = posixpath.join(path, s.wdir or "", s.pdf_path)
+                out_dirs.add(posixpath.dirname(posixpath.normpath(pdf_path)))
+            else:
+                out_dirs.add(None)
+    if not (uses_stages or (not out_dirs and n_texlive_envs == 1)):
+        return settings
+    settings = dict(settings)
+    settings.pop("latex-workshop.docker.image.latex", None)
+    settings["latex-workshop.docker.enabled"] = False
+    # A magic comment, e.g., % !TEX program = xelatex, would bypass the
+    # recipe and run the machine's TeX
+    settings["latex-workshop.latex.build.enableMagicComments"] = False
+    settings["latex-workshop.latex.tools"] = [
+        {
+            "name": "Calkit",
+            "command": "calkit",
+            "args": [
+                "latex",
+                "build",
+                "--as-stage",
+                "--verbose",
+                "--latexmk-arg",
+                "-file-line-error",
+                "%DOC_EXT%",
+            ],
+            "cwd": "%WORKSPACE_FOLDER%",
+        }
+    ]
+    settings["latex-workshop.latex.recipes"] = [
+        {"name": "Calkit", "tools": ["Calkit"]}
+    ]
+    # Over a default a user may have set by name
+    settings["latex-workshop.latex.recipe.default"] = "first"
+    # LaTeX Workshop finds every document's PDF, and its SyncTeX, in one
+    # place, so it's where the stages' output_dir puts them if they all
+    # agree, and otherwise beside each document
+    out_dir = out_dirs.pop() if len(out_dirs) == 1 else None
+    if out_dir is not None:
+        out_dir = posixpath.normpath(out_dir)
+        settings["latex-workshop.latex.outDir"] = "%WORKSPACE_FOLDER%" + (
+            f"/{out_dir}" if out_dir != "." else ""
+        )
+    return settings
+
+
+def make_vscode_settings(
+    ck_info: dict | None = None, wdir: str | None = None
+) -> str:
+    """Return the VS Code settings for a project, as JSON text."""
+    from calkit.core import iter_projects
+
+    settings = load_json("vscode", "settings.json")
+    projects = list(iter_projects(wdir=wdir, ck_info=ck_info))
+    return (
+        json.dumps(get_latex_workshop_settings(settings, projects), indent=2)
+        + "\n"
+    )
+
+
 def make_devcontainer_spec(
     ck_info: dict | None = None, wdir: str | None = None
 ) -> str:
@@ -95,7 +228,7 @@ def make_devcontainer_spec(
 
     Julia is only installed for a project with a Julia environment, in it
     or a subproject, since installing it slows down creating every
-    Codespace.
+    Codespace. LaTeX Workshop builds as ``make_vscode_settings`` sets it to.
     """
     from calkit.core import iter_projects
 
@@ -111,7 +244,11 @@ def make_devcontainer_spec(
         return env.get("kind") == "julia" or any(map(uses_julia, options))
 
     spec = load_json("devcontainer", DEVCONTAINER_FNAME)
-    projects = iter_projects(wdir=wdir, ck_info=ck_info)
+    projects = list(iter_projects(wdir=wdir, ck_info=ck_info))
+    vscode = spec["customizations"]["vscode"]
+    vscode["settings"] = get_latex_workshop_settings(
+        vscode["settings"], projects
+    )
     if not any(
         uses_julia(env)
         for _, info in projects
@@ -123,7 +260,6 @@ def make_devcontainer_spec(
                 "ghcr.io/julialang/devcontainer-features/julia:"
             ):
                 del features[key]
-        vscode = spec["customizations"]["vscode"]
         vscode["extensions"] = [
             e
             for e in vscode["extensions"]
@@ -137,38 +273,66 @@ def get_action_ref(version: str | None = None) -> str:
 
     The action lives in this repo at ``actions/run``, so its refs are
     Calkit's own release tags, and a project ends up pinned to the version
-    of Calkit that wrote its workflow.
+    of Calkit that wrote its workflow, or for a development build, the
+    release it's based on.
     """
     if version is None:
         import calkit
 
         version = calkit.__version__
-    # Development installs report versions like 0.42.2.dev0+g21c9bb93, which
-    # isn't a tag anyone can reference, so those stay on main
-    if re.fullmatch(r"\d+\.\d+\.\d+", version):
-        return f"{ACTION_PATH}@v{version}"
-    return ACTION_REF
+    match = re.fullmatch(
+        r"(\d+)\.(\d+)\.(\d+)(?P<dev>\.dev\d+(?:\+.+)?)?", version
+    )
+    if match is None:
+        return ACTION_REF
+    major, minor, patch = (int(n) for n in match.groups()[:3])
+    # Development builds, e.g., 0.51.1.dev19+gc4093debd, aren't tags, but
+    # hatch-vcs numbers them by bumping the patch of the release they're
+    # based on, which is fixed, unlike main
+    if match["dev"]:
+        if patch == 0:
+            return ACTION_REF
+        patch -= 1
+    return f"{ACTION_PATH}@v{major}.{minor}.{patch}"
+
+
+def get_action_name(match: re.Match[str]) -> str | None:
+    """Return which of Calkit's actions a ``uses`` line matched by
+    ``ACTION_USES_PATTERN`` refers to, or None if it isn't one of this
+    version's.
+    """
+    if match.group("path") in LEGACY_ACTION_PATHS:
+        return "run"
+    name = match.group("name")
+    return name if name in ACTION_NAMES else None
 
 
 def uses_run_action(workflow_txt: str) -> bool:
     """Return whether a workflow runs the Calkit action, at any ref."""
-    return ACTION_USES_PATTERN.search(workflow_txt) is not None
+    return any(
+        get_action_name(m) == "run"
+        for m in ACTION_USES_PATTERN.finditer(workflow_txt)
+    )
 
 
 def set_action_ref(workflow_txt: str, version: str | None = None) -> str:
     """Point a workflow's Calkit action refs at a version of Calkit.
 
     Only the ``uses`` lines are touched, so a project that has customized
-    its workflow keeps those customizations. Refs to the action's previous
-    home get migrated in the process.
+    its workflow keeps those customizations. Refs to the run action's
+    previous home get migrated in the process. Refs pinned to a commit are
+    left as they are, since that was chosen over a release.
     """
-    ref = get_action_ref(version)
-    return ACTION_USES_PATTERN.sub(
-        lambda m: (
-            m.group("prefix") + m.group("quote") + ref + m.group("quote")
-        ),
-        workflow_txt,
-    )
+
+    def replace(m: re.Match[str]) -> str:
+        name = get_action_name(m)
+        if name is None or re.fullmatch(r"[0-9a-f]{40}", m.group("ref")):
+            return m.group(0)
+        quote = m.group("quote")
+        return f"{m.group('prefix')}{quote}{ACTIONS_PATH}/{name}@{ref}{quote}"
+
+    _, _, ref = get_action_ref(version).partition("@")
+    return ACTION_USES_PATTERN.sub(replace, workflow_txt)
 
 
 def set_workflow_triggers(
@@ -219,9 +383,9 @@ def render_github_actions_workflow(
     return txt
 
 
-def find_run_workflows(wdir: str | None = None) -> list[tuple[str, str]]:
-    """Return the names and text of a project's workflows that run the
-    Calkit action.
+def find_workflows(wdir: str | None = None) -> list[tuple[str, str]]:
+    """Return the names and text of a project's workflows that use any of
+    Calkit's actions.
 
     Symlinks, anything that isn't a regular file, and files too big to be
     a workflow are skipped, since the hub reads these from repos anyone can
@@ -243,9 +407,44 @@ def find_run_workflows(wdir: str | None = None) -> list[tuple[str, str]]:
             continue
         with open(fpath, encoding="utf-8", errors="replace") as f:
             txt = f.read()
-        if uses_run_action(txt):
+        if any(get_action_name(m) for m in ACTION_USES_PATTERN.finditer(txt)):
             found.append((fname, txt))
     return found
+
+
+def find_run_workflows(wdir: str | None = None) -> list[tuple[str, str]]:
+    """Return the names and text of a project's workflows that run the
+    Calkit action.
+    """
+    return [
+        (f, txt) for f, txt in find_workflows(wdir) if uses_run_action(txt)
+    ]
+
+
+def get_pipeline_workflow_fname(fnames: list[str]) -> str | None:
+    """Return which of a project's workflows that run the Calkit action is
+    the one that runs its pipeline, or None if that's ambiguous.
+
+    That's the one Calkit writes, else the only one, since another might,
+    e.g., run the action to build and deploy a website.
+    """
+    for fname in RUN_WORKFLOW_FNAMES:
+        if fname in fnames:
+            return fname
+    if len(fnames) == 1:
+        return fnames[0]
+    return None
+
+
+def get_ambiguous_workflows_message(fnames: list[str]) -> str:
+    """Return the message for when it's unclear which of several workflows
+    that run the Calkit action runs the pipeline.
+    """
+    return (
+        f"Several workflows run the Calkit action ({', '.join(fnames)}), "
+        "so it's unclear which runs the pipeline; "
+        f"rename that one to {RUN_WORKFLOW_FNAME}"
+    )
 
 
 def can_start_workflow(workflow_txt: str) -> bool:
@@ -277,9 +476,7 @@ def is_default_github_actions_workflow(workflow_txt: str) -> bool:
     """
 
     def normalize(txt: str) -> str:
-        txt = ACTION_USES_PATTERN.sub(
-            lambda m: m.group("prefix") + ACTION_REF, txt
-        )
+        txt = set_action_ref(txt, version="main")
         return txt.replace("\r\n", "\n").strip()
 
     return normalize(workflow_txt) == normalize(

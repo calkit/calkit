@@ -323,7 +323,7 @@ def test_machines(
     hub_project = Project(
         name=f"on-hub-{uuid.uuid4().hex[:6]}",
         title="On the hub",
-        git_repo_url="https://github.com/someone/on-hub",
+        git_repo_url=f"https://github.com/someone/on-hub-{uuid.uuid4().hex[:8]}",
         owner_account_id=user.account.id,
     )
     db.add(hub_project)

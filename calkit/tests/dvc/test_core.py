@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -17,6 +18,9 @@ from dvc.config_schema import SCHEMA, Invalid
 from dvc_objects.fs import known_implementations
 
 import calkit
+import calkit.latex
+import calkit.overleaf
+import calkit.pipeline
 from calkit.dvc import register_ck_scheme
 from calkit.dvc.core import _tolerate_lock_release_failures
 
@@ -66,7 +70,104 @@ def test_ensure_dvc_lock_not_ignored(tmp_dir):
     assert not repo.ignored("dvc.lock")
 
 
-def test_hash_directory():
+def test_record_stage_output_dvc_file(tmp_dir):
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def add(path: str) -> dict:
+        subprocess.check_call(["dvc", "add", "-q", path])
+        with open(f"{path}.dvc") as f:
+            return calkit.ryaml.load(f)["outs"][0]
+
+    def write_lock(outs: list[dict]) -> None:
+        lock = {
+            "schema": "2.0",
+            "stages": {"make": {"cmd": "x", "outs": outs}},
+        }
+        with open("dvc.lock", "w") as f:
+            calkit.ryaml.dump(lock, f)
+
+    def record(stage: dict) -> bool:
+        (overlap,) = calkit.dvc.get_stage_output_dvc_files({"make": stage})
+        return calkit.dvc.record_stage_output_dvc_file(overlap, stage)
+
+    def get_lock_outs() -> list[dict]:
+        return calkit.dvc.read_lock_stages()["make"]["outs"]
+
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["git", "config", "core.autocrlf", "false"])
+    subprocess.check_call(["dvc", "init", "-q"])
+    # Joins what dvc.lock has for the stage
+    other = {"path": "a.txt", "hash": "md5", "md5": "0" * 32, "size": 1}
+    write_lock([other])
+    write("b.txt", "b")
+    b_out = add("b.txt")
+    stage = {"cmd": "x", "outs": ["a.txt", "b.txt"]}
+    assert record(stage)
+    outs = get_lock_outs()
+    assert [o["path"] for o in outs] == ["a.txt", "b.txt"]
+    assert outs[0]["md5"] == "0" * 32
+    assert outs[1]["md5"] == b_out["md5"]
+    # An output dvc.lock already records is left as is
+    write_lock([other, {"path": "b.txt", "hash": "md5", "md5": "f" * 32}])
+    assert record(stage)
+    assert get_lock_outs()[1]["md5"] == "f" * 32
+    os.remove("b.txt.dvc")
+    os.remove("dvc.lock")
+    # A directory from a stage with a wdir, declared with a trailing slash,
+    # which DVC reads back and can push and pull
+    write("sub/data/x.txt", "x")
+    write("sub/data/y.txt", "y")
+    data_out = add("sub/data")
+    stage = {"cmd": "x", "wdir": "sub", "frozen": True, "outs": ["data/"]}
+    assert record(stage)
+    (locked,) = get_lock_outs()
+    assert (locked["path"], locked["nfiles"]) == ("data/", 2)
+    os.remove("sub/data.dvc")
+    with open("dvc.yaml", "w") as f:
+        calkit.ryaml.dump({"stages": {"make": stage}}, f)
+    with dvc.repo.Repo() as dvc_repo:
+        (out,) = dvc_repo.index.outs
+        assert out.hash_info.value == data_out["md5"]
+    subprocess.check_call(["dvc", "remote", "add", "-d", "store", "../store"])
+    subprocess.check_call(["dvc", "push", "-q"])
+    shutil.rmtree("sub/data")
+    calkit.git.rmtree(".dvc/cache")
+    subprocess.check_call(["dvc", "pull", "-q"])
+    with open("sub/data/y.txt") as f:
+        assert f.read() == "y"
+    os.remove("dvc.yaml")
+    os.remove("dvc.lock")
+    # A .dvc file with its own wdir
+    md5 = "c" * 32
+    write(
+        "sub/c.txt.dvc", f"wdir: ..\nouts:\n- md5: {md5}\n  path: sub/c.txt\n"
+    )
+    assert record({"cmd": "x", "outs": ["sub/c.txt"]})
+    assert get_lock_outs()[0]["md5"] == md5
+    os.remove("dvc.lock")
+    # One that doesn't list the output can't be removed, and one with no
+    # hash has nothing to keep
+    write("d.txt.dvc", f"outs:\n- md5: {md5}\n  path: other.txt\n")
+    assert not record({"cmd": "x", "outs": ["d.txt"]})
+    write("e.txt.dvc", "outs:\n- path: e.txt\n")
+    assert record({"cmd": "x", "outs": ["e.txt"]})
+    assert not os.path.isfile("dvc.lock")
+    # Line endings are the ones Git checks dvc.lock out with
+    write("f.txt.dvc", f"outs:\n- md5: {md5}\n  path: f.txt\n")
+    for eol in ["crlf", "lf"]:
+        write(".gitattributes", f"dvc.lock text eol={eol}\n")
+        assert record({"cmd": "x", "outs": ["f.txt"]})
+        with open("dvc.lock", "rb") as f:
+            raw = f.read()
+        n_crlf = raw.count(b"\n") if eol == "crlf" else 0
+        assert raw.count(b"\r\n") == n_crlf, eol
+        os.remove("dvc.lock")
+
+
+def test_hash_directory(tmp_path):
     this_dir = os.path.dirname(__file__)
     fpath = os.path.join(this_dir, "..", "..", "..", "test", "dvc-md5-dir")
     res = calkit.dvc.hash_directory(fpath)
@@ -74,6 +175,16 @@ def test_hash_directory():
     assert res["size"] == 1226
     assert res["hash"] == "md5"
     assert res["md5"] == "ca2ffab71e00d528b974e583d789ec97.dir"
+    # Files are listed by path, as DVC lists them, not in walk order, which
+    # puts b.txt before a/x.txt, with the hash DVC recorded for these, written
+    # as bytes so Windows doesn't turn their newlines into CRLF
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b.txt").write_bytes(b"1\n")
+    (tmp_path / "a" / "x.txt").write_bytes(b"2\n")
+    (tmp_path / "a.txt").write_bytes(b"3\n")
+    res = calkit.dvc.hash_directory(str(tmp_path))
+    assert res["nfiles"] == 3
+    assert res["md5"] == "c5563ca380e227bf514dd3f9ea5c9733.dir"
 
 
 def test_frozen_stage_reproduce_warning_is_suppressed(caplog):
@@ -308,6 +419,26 @@ def test_list_files_paths(tmp_dir):
     repo = dvc.repo.Repo()
     repo.add("file1.txt")  # type: ignore
     assert "file1.txt" in calkit.dvc.list_paths()
+
+
+def test_get_missing_outs(tmp_dir):
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["dvc", "init", "-q"])
+    assert calkit.dvc.get_missing_outs() == []
+    os.makedirs("data")
+    Path("data/a.txt").write_text("a")
+    Path("b.txt").write_text("b")
+    subprocess.check_call(["dvc", "add", "-q", "data", "b.txt"])
+    Path("dvc.yaml").write_text(
+        "stages:\n  never-run:\n    cmd: echo hi\n    outs:\n      - c.txt\n"
+    )
+    assert calkit.dvc.get_missing_outs() == []
+    os.remove("b.txt")
+    assert calkit.dvc.get_missing_outs() == ["b.txt"]
+    # A directory that's lost part of its contents is missing too
+    Path("data/a.txt").unlink()
+    Path("data/other.txt").write_text("other")
+    assert calkit.dvc.get_missing_outs() == ["b.txt", "data"]
 
 
 def test_detect_calkit_remote_type():
@@ -567,6 +698,14 @@ def test_run_dvc_command_lock_timeout(monkeypatch):
     rc = calkit.dvc.run_dvc_command(["pull"])
     assert rc == 0
     assert seen["timeout"] == base
+
+
+def test_run_dvc_command_restores_wdir(tmp_dir: str) -> None:
+    os.makedirs("sub")
+    prev_wdir = os.getcwd()
+    assert calkit.dvc.run_dvc_command(["version"], cwd="sub") == 0
+    assert calkit.dvc.run_dvc_command(["--cd", "sub", "version"]) == 0
+    assert os.getcwd() == prev_wdir
 
 
 def test_init_detects_subdir(tmp_path, monkeypatch):
@@ -969,6 +1108,21 @@ def test_get_storage_problems(tmp_dir):
         f.write("/values.tex\n")
     assert problems()["values.tex"]["kind"] == "ignored"
     os.remove("values.tex")
+    # And a declared reference report
+    ck_info["pipeline"]["stages"]["refs"] = {
+        "kind": "references-check",
+        "target_path": "main.tex",
+        "outputs": ["refs.json"],
+    }
+    calkit.save_calkit_info(ck_info)
+    with open("refs.json", "w") as f:
+        f.write("{}")
+    with open(".gitignore", "a") as f:
+        f.write("/refs.json\n")
+    assert problems()["refs.json"]["kind"] == "ignored"
+    os.remove("refs.json")
+    del ck_info["pipeline"]["stages"]["refs"]
+    calkit.save_calkit_info(ck_info)
     # A path stored zipped and tracked by Git
     os.makedirs("zipped")
     with open("zipped/a.txt", "w") as f:
@@ -990,6 +1144,284 @@ def test_get_storage_problems(tmp_dir):
     ]
     assert "big.txt" in large
     assert "big.bin" not in large
+
+
+def test_get_git_output_paths(tmp_dir: str) -> None:
+    def get_paths(dvc_repo: dvc.repo.Repo | None = None) -> dict[str, str]:
+        base = Path(".").resolve()
+        return {
+            Path(path).relative_to(base).as_posix(): name
+            for path, name in calkit.dvc.get_git_output_paths(
+                dvc_repo=dvc_repo
+            ).items()
+        }
+
+    subprocess.check_call(["calkit", "init"])
+    with open("README.md", "w") as f:
+        f.write(
+            "```sh calkit stage name=plot "
+            "outputs=[{path: figures, storage: git}, other.png]\n"
+            "echo\n"
+            "```\n"
+        )
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "make": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": "echo",
+                "outputs": [
+                    {"path": "results", "storage": "git"},
+                    "data",
+                    {"path": "scratch", "storage": None},
+                ],
+            },
+            # Blocks of Markdown are stages of their own
+            "README.md": {"kind": "markdown", "target_path": "README.md"},
+            # Only an iterated stage's outputs stored in Git, though another's
+            # path would match its template
+            "it": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": "echo {v}",
+                "iterate_over": [{"arg_name": "v", "values": ["a", "b"]}],
+                "outputs": [
+                    {"path": "data/{v}.csv", "storage": "git"},
+                    {"path": "data/{v}.full.csv", "storage": None},
+                ],
+            },
+            # As is each diff of a LaTeX document
+            "paper": {
+                "kind": "latex",
+                "environment": "_system",
+                "target_path": "paper/paper.tex",
+                "pdf_storage": "git",
+                "diffs": ["v1"],
+                "diff_pdf_storage": "git",
+            },
+        }
+    }
+    # An inline subproject's stages are run from here, but not an isolated
+    # one's, which has its own DVC repo
+    for sp, isolated in [("sub", False), ("iso", True)]:
+        os.makedirs(
+            os.path.join(sp, ".dvc" if isolated else ""), exist_ok=True
+        )
+        with open(os.path.join(sp, "calkit.yaml"), "w") as f:
+            calkit.ryaml.dump(
+                {
+                    "pipeline": {
+                        "stages": {
+                            "c": {
+                                "kind": "shell-command",
+                                "environment": "_system",
+                                "command": "echo",
+                                "outputs": [{"path": "out", "storage": "git"}],
+                            }
+                        }
+                    }
+                },
+                f,
+            )
+    ck_info["subprojects"] = [{"path": "sub"}, {"path": "iso"}]
+    calkit.save_calkit_info(ck_info)
+    diff_path = calkit.latex.get_diff_path("paper/paper.tex", "v1", "HEAD")
+    expected = {
+        "results": "make",
+        "figures": "README.md/plot",
+        "paper/paper.pdf": "paper",
+        diff_path: calkit.latex.get_diff_stage_name("paper", "v1", "HEAD"),
+        "sub/out": "sub/dvc.yaml:c",
+    }
+    # An iterated stage's are found in DVC's index, once compiled
+    assert get_paths() == expected
+    calkit.pipeline.to_dvc(write=True)
+    dvc_repo = calkit.dvc.get_dvc_repo()
+    try:
+        assert get_paths(dvc_repo) == expected | {
+            "data/a.csv": "it@a",
+            "data/b.csv": "it@b",
+        }
+    finally:
+        dvc_repo.close()
+
+
+def test_get_unstored_output_files(tmp_dir: str) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], text=True)
+
+    def get_unstored(
+        stages: list[str] | None = None, tracked: bool = False
+    ) -> dict:
+        dvc_repo = calkit.dvc.get_dvc_repo()
+        try:
+            return {
+                u["path"]: u
+                for u in calkit.dvc.get_unstored_output_files(
+                    dvc_repo=dvc_repo, stages=stages, tracked=tracked
+                )
+            }
+        finally:
+            dvc_repo.close()
+
+    def get_problems() -> dict:
+        return {
+            p["path"]: p
+            for p in calkit.dvc.get_storage_problems(large_mb=None)
+        }
+
+    subprocess.check_call(["calkit", "init"])
+    # Only the outputs are run, so nothing is staged by the run itself
+    subprocess.check_call(["dvc", "config", "core.autostage", "false"])
+    with open(".gitignore", "a") as f:
+        f.write("*.log\n*.tmp\n/whole/\n")
+    with open(".dvcignore", "a") as f:
+        f.write("*.tmp\n")
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "make": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": (
+                    "mkdir -p logs/sub data/cache whole "
+                    "&& echo a > logs/a.txt && echo l > logs/sub/run.log "
+                    "&& echo s > logs/skip.tmp && echo l > single.log "
+                    "&& echo d > data/d.csv && echo t > data/t.tmp "
+                    "&& echo w > whole/w.txt && echo s > scratch.log"
+                ),
+                "outputs": [
+                    {"path": "logs", "storage": "git"},
+                    {"path": "single.log", "storage": "git"},
+                    {"path": "whole", "storage": "git"},
+                    # Untracked on purpose
+                    {"path": "scratch.log", "storage": None},
+                    "data",
+                ],
+            },
+            "other": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": "mkdir -p other && echo o > other/o.log",
+                "outputs": [{"path": "other", "storage": "git"}],
+            },
+        }
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "run"])
+    # Running un-ignores outputs stored in Git, so ignore them again
+    with open(".gitignore", "a") as f:
+        f.write("/single.log\n/whole/\n")
+    # Neither stores what Git ignores in an output stored in Git, unless
+    # .dvcignore excludes it too
+    unstored = get_unstored()
+    assert set(unstored) == {"logs", "single.log", "whole", "other"}
+    assert unstored["logs"] == {
+        "path": "logs",
+        "stage": "make",
+        "files": ["logs/sub/run.log"],
+        "rules": ["'*.log' in .gitignore"],
+    }
+    assert unstored["single.log"]["files"] == ["single.log"]
+    assert unstored["whole"]["rules"] == ["'/whole/' in .gitignore"]
+    # Only for the stages asked about
+    assert set(get_unstored(stages=["other"])) == {"other"}
+    # As storage problems, an output ignored as a whole is that rather than
+    # files in it
+    problems = get_problems()
+    assert problems["whole"]["kind"] == "ignored"
+    assert problems["single.log"]["kind"] == "ignored"
+    assert problems["logs"]["kind"] == "ignored-files"
+    assert problems["logs"]["store_in"] == "git"
+    assert problems["logs"]["files"] == ["logs/sub/run.log"]
+    assert problems["logs"]["message"] == (
+        "logs is stored in Git, but Git ignores 1 file in it: "
+        "logs/sub/run.log ('*.log' in .gitignore)"
+    )
+    assert "data" not in problems
+    # Once in Git, they're stored, though one that both leave out shouldn't
+    # be
+    git("add", "-f", "logs", "single.log", "whole", "other")
+    assert get_unstored() == {}
+    (problem,) = get_problems().values()
+    assert problem["kind"] == "excluded-tracked"
+    assert problem["files"] == ["logs/skip.tmp"]
+    assert get_unstored(tracked=True)["logs"]["files"] == ["logs/skip.tmp"]
+    git("rm", "-q", "--cached", "logs/skip.tmp")
+    assert get_problems() == {}
+    # A file DVC leaves out of a directory it caches, but Git tracks anyway,
+    # isn't tracked by both, though the rest of the directory can be
+    git("add", "-f", "data/t.tmp")
+    assert get_problems() == {}
+    git("add", "-f", "data/d.csv")
+    problem = get_problems()["data"]
+    assert problem["kind"] == "both"
+    assert problem["files"] == ["data/d.csv"]
+
+
+def test_stage_git_outputs(tmp_dir: str) -> None:
+    repo = git.Repo.init()
+    os.makedirs("out")
+    for fname in ["a.txt", "gone.txt"]:
+        with open(os.path.join("out", fname), "w") as f:
+            f.write(fname)
+    repo.git.add("out")
+    repo.git.commit("-qm", "Add")
+    os.remove(os.path.join("out", "gone.txt"))
+    with open(os.path.join("out", "new.txt"), "w") as f:
+        f.write("new")
+    with open(os.path.join("out", "big.bin"), "wb") as f:
+        f.truncate((calkit.dvc.LARGE_MB + 1) * 1024**2)
+    # Deletions and new files are staged, but not one too large for Git
+    assert calkit.dvc.stage_git_outputs(repo, ["out"]) == ["out/big.bin"]
+    assert repo.git.diff("--cached", "--name-status").split() == [
+        "D",
+        "out/gone.txt",
+        "A",
+        "out/new.txt",
+    ]
+    # A notebook goes into Git as DVC hashes it, not as a clean filter like
+    # nbstripout would leave it, whether added or force-added
+    repo.git.config("filter.strip.clean", "sed s/output//")
+    with open(".gitattributes", "w") as f:
+        f.write("*.ipynb filter=strip\n")
+    with open(".gitignore", "w") as f:
+        f.write("ignored/\n")
+    for dname in ["out", "ignored"]:
+        os.makedirs(dname, exist_ok=True)
+        with open(os.path.join(dname, "n.ipynb"), "w") as f:
+            f.write("output\n")
+    calkit.dvc.stage_git_outputs(repo, ["out"])
+    calkit.dvc.force_add_ignored_files(repo, ["ignored/n.ipynb"])
+    # Paths are only themselves, not patterns
+    for fname in ["d[1].csv", "d1.csv"]:
+        with open(os.path.join("ignored", fname), "w") as f:
+            f.write("d")
+    calkit.dvc.force_add_ignored_files(repo, ["ignored/d[1].csv"])
+    assert repo.git.ls_files("ignored").split() == [
+        "ignored/d[1].csv",
+        "ignored/n.ipynb",
+    ]
+    for dname in ["out", "ignored"]:
+        assert repo.git.show(f":{dname}/n.ipynb") == "output"
+
+
+def test_autostage_enabled(tmp_dir: str) -> None:
+    subprocess.check_call(["calkit", "init"])
+    subprocess.check_call(
+        ["calkit", "dvc", "remote", "add", "-f", "calkit", "ck://a/b"]
+    )
+    assert calkit.dvc.autostage_enabled()
+    # Read before anything else opens the repo, which then accepts the 'ck'
+    # remote, in a process of its own, since what's registered is global
+    subprocess.check_call(
+        [
+            sys.executable,
+            "-c",
+            "import calkit.dvc as d; d.autostage_enabled(); d.get_dvc_repo()",
+        ]
+    )
 
 
 def test_split_lock_stage_name():
@@ -1041,3 +1473,222 @@ def test_ensure_writable_site_cache(tmp_path, monkeypatch):
         assert os.environ["DVC_SITE_CACHE_DIR"] == "/somewhere"
     finally:
         (shared / "repo").chmod(0o755)
+
+
+def test_get_stage_output_dvc_files(tmp_dir):
+    for path in ["fig.png.dvc", "sub/plot.png.dvc", "results.dvc"]:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write("outs:\n- path: x\n")
+    stages = {
+        "plot": {"cmd": "x", "outs": ["fig.png", {"other.png": {}}]},
+        "nested": {"cmd": "x", "wdir": "sub", "outs": [{"plot.png": {}}]},
+        "folder": {"cmd": "x", "outs": ["results/"]},
+        "iterated": {"cmd": "x", "outs": ["${item}.png"]},
+    }
+    # Paths a stage makes with a .dvc file of their own, wherever it runs
+    assert calkit.dvc.get_stage_output_dvc_files(stages) == [
+        {"path": "fig.png", "dvc_file": "fig.png.dvc", "stage": "plot"},
+        {
+            "path": "sub/plot.png",
+            "dvc_file": "sub/plot.png.dvc",
+            "stage": "nested",
+        },
+        {"path": "results", "dvc_file": "results.dvc", "stage": "folder"},
+    ]
+    # Reported on their own by the storage check, since DVC can't index the
+    # project with them
+    subprocess.check_call(["git", "init", "-q"])
+    with open("dvc.yaml", "w") as f:
+        f.write("stages:\n  plot:\n    cmd: x\n    outs:\n    - fig.png\n")
+    [problem] = calkit.dvc.get_storage_problems(large_mb=None, ck_info={})
+    assert problem["kind"] == "stage-output-dvc-file"
+    assert problem["dvc_file"] == "fig.png.dvc"
+    assert problem["stage"] == "plot"
+
+
+def test_untrack_cached_stage_outputs(tmp_dir):
+    subprocess.check_call(["git", "init", "-q"])
+    os.makedirs("figs")
+    for path in ["fig.png", "kept.png", "figs/a.png", "other.txt"]:
+        with open(path, "w") as f:
+            f.write("x")
+    subprocess.check_call(["git", "add", "-A"])
+    stages = {
+        "plot": {
+            "cmd": "x",
+            "outs": ["fig.png", {"kept.png": {"cache": False}}],
+        },
+        "folder": {"cmd": "x", "outs": ["figs/"]},
+    }
+    # Only what DVC caches, a file or a folder, and not what's kept in Git
+    found = calkit.dvc.untrack_cached_stage_outputs(stages)
+    assert found == [
+        {"path": "fig.png", "stage": "plot"},
+        {"path": "figs", "stage": "folder"},
+    ]
+    tracked = subprocess.check_output(["git", "ls-files"], text=True).split()
+    assert tracked == ["kept.png", "other.txt"]
+    assert os.path.isfile("fig.png") and os.path.isfile("figs/a.png")
+    assert calkit.dvc.untrack_cached_stage_outputs(stages) == []
+
+
+def test_running_processes_in_project_below_dvc_root(tmp_dir):
+    import json
+    import time
+
+    from calkit.dvc.core import _rwlock_holder_is_live
+
+    with open("holder.py", "w") as f:
+        f.write("import time\ntime.sleep(120)\n")
+    argv = [sys.executable, "holder.py"]
+    proc = subprocess.Popen(argv)
+    cmd = " ".join(argv)
+    try:
+        deadline = time.monotonic() + 10
+        while not _rwlock_holder_is_live(proc.pid, cmd):
+            assert time.monotonic() < deadline, "Lock holder never started"
+            time.sleep(0.05)
+        os.makedirs(os.path.join(".dvc", "tmp"))
+        os.makedirs(os.path.join("projects", "a"))
+        os.makedirs(os.path.join("projects", "b"))
+        out = os.path.abspath(os.path.join("projects", "a", "out.txt"))
+        with open(os.path.join(".dvc", "tmp", "rwlock"), "w") as f:
+            json.dump({"write": {out: {"pid": proc.pid, "cmd": cmd}}}, f)
+        holders = calkit.dvc.get_running_pipeline_processes("projects/a")
+        assert [h["pid"] for h in holders] == [proc.pid]
+        assert calkit.dvc.get_running_pipeline_processes("projects/b") == []
+        assert calkit.dvc.get_running_pipeline_processes() == [
+            {"pid": proc.pid, "cmd": cmd}
+        ]
+    finally:
+        proc.terminate()
+        proc.wait()
+
+
+def test_implied_remotes(tmp_dir: str) -> None:
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def init(path: str) -> None:
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+
+    subprocess.check_call(["git", "init", "-q"])
+    write(
+        "calkit.yaml",
+        "owner: o\nname: top\nsubprojects:\n  - path: subs/isolated\n",
+    )
+    write("subs/isolated/calkit.yaml", "name: isolated\n")
+    write("examples/a/calkit.yaml", "owner: o\nname: a\nhub: calkit.io\n")
+    write("examples/b/calkit.yaml", "owner: o\nname: b\n")
+    subprocess.check_call(["dvc", "init", "-q"])
+    for path in ["subs/isolated", "examples/a", "examples/b"]:
+        init(path)
+    # Only a project naming a hub implies a remote, its own, and never the
+    # one of the project whose repo it's in
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "-d", "mine", "s3://bucket/path"]
+    )
+    assert calkit.dvc.get_remotes() == {"mine": "s3://bucket/path"}
+    assert calkit.dvc.get_remotes("examples/a") == {"calkit": "ck://o/a"}
+    assert calkit.dvc.get_remotes("examples/b") == {}
+    assert calkit.dvc.get_remotes("examples/a", include_implied=False) == {}
+    config = calkit.dvc.get_dvc_repo("examples/a").config
+    assert config["core"]["remote"] == "calkit"
+    with open("examples/a/.dvc/config") as f:
+        assert "ck://" not in f.read()
+    # A subproject shares its superproject's
+    assert calkit.dvc.get_remotes("subs/isolated") == {
+        "mine": "s3://bucket/path"
+    }
+    config = calkit.dvc.get_dvc_repo("subs/isolated").config
+    assert config["core"]["remote"] == "mine"
+    # Including one it implies
+    subprocess.check_call(["dvc", "remote", "remove", "-q", "mine"])
+    write(
+        "calkit.yaml",
+        "owner: o\nname: top\nhub: calkit.io\n"
+        "subprojects:\n  - path: subs/isolated\n",
+    )
+    assert calkit.dvc.get_remotes("subs/isolated") == {"calkit": "ck://o/top"}
+    # One added for imports is only for reading another project's data
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "x:y", "s3://other"], cwd="examples/a"
+    )
+    config = calkit.dvc.get_dvc_repo("examples/a").config
+    assert config["core"]["remote"] == "calkit"
+    assert set(config["remote"]) == {"calkit", "x:y"}
+    subprocess.check_call(
+        ["dvc", "remote", "remove", "-q", "x:y"], cwd="examples/a"
+    )
+    # Its own name is needed, since the Git remote names the project at the
+    # top of the repo
+    subprocess.check_call(
+        ["git", "remote", "add", "origin", "https://github.com/o/top"]
+    )
+    write("examples/b/calkit.yaml", "hub: calkit.io\n")
+    assert calkit.dvc.get_remotes("examples/b") == {}
+    # A neighbor's subproject has the neighbor's, not that of the DVC repo
+    # the neighbor is below
+    write(
+        "examples/c/calkit.yaml",
+        "owner: o\nname: c\nhub: calkit.io\nsubprojects:\n  - path: sub\n",
+    )
+    write("examples/c/sub/calkit.yaml", "name: sub\n")
+    init("examples/c/sub")
+    assert calkit.dvc.get_remotes("examples/c/sub") == {"calkit": "ck://o/c"}
+    # An HTTP remote a subproject shares isn't in its own config
+    assert calkit.dvc.get_remotes("subs/isolated", include_implied=False) == {}
+    # A configured remote wins
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "-d", "own", "s3://own/path"],
+        cwd="examples/a",
+    )
+    assert calkit.dvc.get_remotes("examples/a") == {"own": "s3://own/path"}
+    subprocess.check_call(
+        ["dvc", "remote", "remove", "-q", "own"], cwd="examples/a"
+    )
+    # As does keeping data on this machine
+    write(os.path.join("examples/a", calkit.dvc.DECLINED_STORAGE_PATH), "")
+    assert calkit.dvc.get_remotes("examples/a") == {}
+
+
+def test_find_project_needing_repo(tmp_dir: str) -> None:
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["dvc", "init", "-q"])
+    write("examples/a/calkit.yaml", "name: a\n")
+    # The folder above isn't a project
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None
+    write("calkit.yaml", "name: top\nsubprojects:\n  - path: sub\n")
+    write("sub/calkit.yaml", "name: sub\n")
+    assert calkit.dvc.find_project_needing_repo(
+        "examples/a"
+    ) == os.path.realpath("examples/a")
+    assert calkit.dvc.find_project_needing_repo("sub") is None
+    assert calkit.dvc.find_project_needing_repo(".") is None
+    # Wherever in the project it's asked
+    os.makedirs("examples/a/scripts")
+    for path in ["examples/a/scripts", "examples/a/sub"]:
+        os.makedirs(path, exist_ok=True)
+        found = calkit.dvc.find_project_needing_repo(path)
+        assert found == os.path.realpath("examples/a")
+    write("examples/a/calkit.yaml", "name: a\nsubprojects: [{path: sub}]\n")
+    write("examples/a/sub/calkit.yaml", "name: sub\n")
+    found = calkit.dvc.find_project_needing_repo("examples/a/sub")
+    assert found == os.path.realpath("examples/a")
+    # One that already uses the repo keeps using it
+    write("examples/a/data/raw.csv.dvc", "outs: []\n")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None
+    os.remove("examples/a/data/raw.csv.dvc")
+    write("examples/a/dvc.lock", "schema: '2.0'\n")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None
+    os.remove("examples/a/dvc.lock")
+    subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd="examples/a")
+    assert calkit.dvc.find_project_needing_repo("examples/a") is None

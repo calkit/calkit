@@ -14,8 +14,8 @@ import type {
   SignOffEntry,
   StaleStageDetail,
 } from "./types";
-import { getExecutedNotebookHtmlPath } from "./notebooks";
-import { pipelineLatexDiffs } from "./latex/core";
+import { getNotebookHtmlPath, getStageNotebookPath } from "./notebooks";
+import { pipelineLatexDiffs, getUnlistedLatexDocuments } from "./latex/core";
 import {
   classifyStaleStage,
   dvcStageOutputPaths,
@@ -23,6 +23,7 @@ import {
   outputEntryPath,
 } from "./pipeline/core";
 import { envRefParts } from "./subprojects";
+import { getOverleafRow, type OverleafState } from "./overleaf/core";
 import {
   LETTER_COLORS,
   lettersDescription,
@@ -94,6 +95,35 @@ const ARTIFACT_ICONS: Record<ArtifactKind, string> = {
   presentation: "device-desktop",
 };
 
+// The names of who created an artifact, as calkit.yaml lists them
+function getCreators(entry: ArtifactEntry): string {
+  const people = [entry.created_by]
+    .flat()
+    .filter((p): p is { name?: string; email?: string } =>
+      Boolean(p && typeof p === "object"),
+    );
+  return people
+    .map((p) => p.name ?? p.email ?? "")
+    .filter(Boolean)
+    .join(", ");
+}
+
+// Where an artifact comes from, as a tooltip says it, or undefined when
+// nothing says: a stage makes it, it was imported, or someone created it
+function getOrigin(entry: ArtifactEntry): string | undefined {
+  if (typeof entry.stage === "string") {
+    return `stage: ${entry.stage}`;
+  }
+  if (entry.imported_from) {
+    return "imported";
+  }
+  if (entry.created_by) {
+    const creators = getCreators(entry);
+    return creators ? `created by ${creators}` : "created here";
+  }
+  return undefined;
+}
+
 export class SidebarItem extends vscode.TreeItem {
   constructor(
     label: string,
@@ -157,6 +187,10 @@ export class CalkitSidebarProvider
     "Datasets",
     "datasets",
   );
+  private readonly documentsSectionItem = this.makeSection(
+    "Documents",
+    "documents",
+  );
   private readonly publicationsSectionItem = this.makeSection(
     "Publications",
     "publications",
@@ -166,6 +200,12 @@ export class CalkitSidebarProvider
     "presentations",
   );
   private readonly resultsSectionItem = this.makeSection("Results", "results");
+  private readonly overleafSectionItem = this.makeSection(
+    "Overleaf",
+    "overleaf",
+  );
+  // The folders synced with Overleaf, as last checked in the background
+  private overleafState: OverleafState = { checking: false };
   private stageItemCache = new Map<string, SidebarItem>();
   private envItemCache = new Map<string, SidebarItem>();
 
@@ -236,6 +276,71 @@ export class CalkitSidebarProvider
     return this.filterText;
   }
 
+  // Show the folders synced with Overleaf as last checked, which arrives
+  // separately from refresh() since asking Overleaf is slow
+  setOverleafState(state: OverleafState): void {
+    this.overleafState = state;
+    this._onDidChangeTreeData.fire();
+  }
+
+  // A row per folder synced with Overleaf, with what a sync would do
+  private getOverleafItems(): SidebarItem[] {
+    const state = this.overleafState;
+    const rows = (state.statuses ?? [])
+      .filter((status) => this.matchesFilter(status.path))
+      .map((status) => {
+        const row = getOverleafRow(status, state);
+        const item = new SidebarItem(
+          status.path,
+          vscode.TreeItemCollapsibleState.None,
+          "overleaf-folder",
+          status.path,
+        );
+        item.description = row.description;
+        item.tooltip = row.tooltip;
+        item.iconPath = new vscode.ThemeIcon(row.icon);
+        item.contextValue = status.overleaf_url
+          ? "overleaf-folder-url"
+          : "overleaf-folder";
+        if (state.conflict === status.path) {
+          item.command = {
+            command: "calkit-vscode.resolveOverleafConflict",
+            title: "Resolve",
+          };
+        }
+        return item;
+      });
+    // What was last known stays shown under why it couldn't be checked
+    if (state.error) {
+      const item = new SidebarItem(
+        state.needsLogin ? "Sign in to Overleaf" : "Couldn't check Overleaf",
+        vscode.TreeItemCollapsibleState.None,
+        "overleaf-error",
+      );
+      item.iconPath = new vscode.ThemeIcon("warning");
+      item.tooltip = state.error;
+      if (state.needsLogin) {
+        item.command = {
+          command: "calkit-vscode.overleafLogin",
+          title: "Sign in to Overleaf",
+        };
+      }
+      return [item, ...rows];
+    }
+    if (!state.statuses) {
+      const item = new SidebarItem(
+        state.checking ? "Checking Overleaf" : "Not synced with Overleaf",
+        vscode.TreeItemCollapsibleState.None,
+        "empty",
+      );
+      item.iconPath = new vscode.ThemeIcon(
+        state.checking ? "sync~spin" : "info",
+      );
+      return [item];
+    }
+    return rows;
+  }
+
   // Set each question's check, aligned with the merged questions. Kept
   // separate from refresh() since the check is slower and arrives later.
   setQuestionChecks(checks: (QuestionCheck | undefined)[]): void {
@@ -290,13 +395,21 @@ export class CalkitSidebarProvider
     if (this.staleStageNames.size > 0) {
       counts.set("pipeline", this.staleStageNames.size);
     }
+    // Folders synced with Overleaf that a sync would change
+    const unsynced = (this.overleafState.statuses ?? []).filter(
+      (status) => getOverleafRow(status, this.overleafState).needsSync,
+    ).length;
+    if (unsynced > 0) {
+      counts.set("overleaf", unsynced);
+    }
     // Notebooks with no environment
     const stages = this.calkitConfig?.pipeline?.stages ?? {};
     const listed = this.calkitConfig?.notebooks ?? [];
     const knownNbPaths = new Set(listed.map((n) => n.path));
     for (const stage of Object.values(stages)) {
-      if (typeof stage.notebook_path === "string") {
-        knownNbPaths.add(stage.notebook_path);
+      const stageNbPath = getStageNotebookPath(stage);
+      if (stageNbPath) {
+        knownNbPaths.add(stageNbPath);
       }
     }
     const allNbPaths = [...knownNbPaths];
@@ -327,7 +440,7 @@ export class CalkitSidebarProvider
           nodeKind,
           outputToStage,
         );
-        if (!entry.stage && !entry.imported_from) {
+        if (!getOrigin(entry)) {
           n++;
         }
       }
@@ -416,7 +529,9 @@ export class CalkitSidebarProvider
           this.notebooksSectionItem,
           this.figuresSectionItem,
           this.datasetsSectionItem,
+          this.documentsSectionItem,
           this.publicationsSectionItem,
+          this.overleafSectionItem,
           this.presentationsSectionItem,
           this.resultsSectionItem,
         ]
@@ -447,12 +562,16 @@ export class CalkitSidebarProvider
         return this.getArtifactItems("figures");
       case "section-datasets":
         return this.getArtifactItems("datasets");
+      case "section-documents":
+        return this.getDocumentItems();
       case "section-publications":
         return this.getArtifactItems("publications");
       case "section-presentations":
         return this.getArtifactItems("presentations");
       case "section-results":
         return this.getArtifactItems("results");
+      case "section-overleaf":
+        return this.getOverleafItems();
       case "question":
         return this.getQuestionProps(element.nodeId ?? "");
       case "env":
@@ -823,9 +942,9 @@ export class CalkitSidebarProvider
     const listed = this.calkitConfig?.notebooks ?? [];
     const stages = this.calkitConfig?.pipeline?.stages ?? {};
     const explicit = listed.find((n) => n.path === nbPath);
-    // Find stage where notebook_path matches
+    // The stage that runs it, or renders it with Quarto
     const stageEntry = Object.entries(stages).find(
-      ([, s]) => s.notebook_path === nbPath,
+      ([, s]) => getStageNotebookPath(s) === nbPath,
     );
     const stageName = explicit?.stage ?? stageEntry?.[0];
     const stage = stageName ? stages[stageName] : undefined;
@@ -846,11 +965,10 @@ export class CalkitSidebarProvider
     const stages = this.calkitConfig?.pipeline?.stages ?? {};
     const knownPaths = new Set(listed.map((n) => n.path));
     // Add notebooks from pipeline stages
-    for (const [, stage] of Object.entries(stages)) {
-      if (typeof stage.notebook_path === "string") {
-        if (!knownPaths.has(stage.notebook_path)) {
-          knownPaths.add(stage.notebook_path);
-        }
+    for (const stage of Object.values(stages)) {
+      const stageNbPath = getStageNotebookPath(stage);
+      if (stageNbPath) {
+        knownPaths.add(stageNbPath);
       }
     }
     // Add auto-detected notebooks not already known
@@ -998,8 +1116,9 @@ export class CalkitSidebarProvider
       // The notebook itself opens when clicked in the tree, so no separate
       // "Open" child is needed. Offer the executed HTML when it has been
       // generated.
-      const htmlRel = getExecutedNotebookHtmlPath(
+      const htmlRel = getNotebookHtmlPath(
         nbPath,
+        stage,
         stage?.subproject_wdir,
       );
       if (fs.existsSync(path.join(this.workspaceRoot, htmlRel))) {
@@ -1063,8 +1182,13 @@ export class CalkitSidebarProvider
     outputToStage: Map<string, string>,
   ): ArtifactEntry {
     const list = (this.calkitConfig?.[`${kind}s`] ?? []) as ArtifactEntry[];
-    const fromList = list.find((e) => e.path === artifactPath);
-    if (fromList?.stage || fromList?.imported_from) {
+    // Or under misc, where an origin may have been recorded, e.g., by an
+    // older hub, before it filed data under datasets
+    const misc = (this.calkitConfig?.misc ?? []) as ArtifactEntry[];
+    const fromList =
+      list.find((e) => e.path === artifactPath) ??
+      misc.find((e) => e.path === artifactPath && getOrigin(e));
+    if (fromList && getOrigin(fromList)) {
       return fromList;
     }
     const stageName = outputToStage.get(artifactPath);
@@ -1090,6 +1214,42 @@ export class CalkitSidebarProvider
     return allPaths;
   }
 
+  // LaTeX documents the pipeline builds that aren't listed as a publication
+  // or presentation yet, each opening its source
+  private getDocumentItems(): SidebarItem[] {
+    const listed = [
+      ...(this.calkitConfig?.publications ?? []),
+      ...(this.calkitConfig?.presentations ?? []),
+    ].map((entry) => entry.path);
+    const documents = getUnlistedLatexDocuments(
+      this.calkitConfig?.pipeline?.stages ?? {},
+      listed,
+    ).filter((d) => this.matchesFilter(d.source, path.basename(d.source)));
+    if (documents.length === 0) {
+      return this.emptyOrNone("No other documents found");
+    }
+    return documents.map((d) => {
+      const item = new SidebarItem(
+        path.basename(d.source),
+        vscode.TreeItemCollapsibleState.None,
+        "document",
+        d.source,
+      );
+      item.description = d.source;
+      item.iconPath = new vscode.ThemeIcon("file-text");
+      item.tooltip = `${d.source}, not listed as publication or presentation`;
+      item.contextValue = "document";
+      if (this.workspaceRoot) {
+        item.command = {
+          command: "vscode.open",
+          title: "Open",
+          arguments: [vscode.Uri.file(path.join(this.workspaceRoot, d.source))],
+        };
+      }
+      return item;
+    });
+  }
+
   private getArtifactItems(kind: ArtifactCollection): SidebarItem[] {
     const nodeKind = kind.slice(0, -1) as ArtifactKind;
     const allPaths = this.mergedArtifactPaths(kind).filter((p) =>
@@ -1112,7 +1272,8 @@ export class CalkitSidebarProvider
     nodeKind: ArtifactKind,
   ): SidebarItem {
     const label = path.basename(entry.path);
-    const hasProvenance = !!entry.stage || !!entry.imported_from;
+    const origin = getOrigin(entry);
+    const hasProvenance = Boolean(origin);
     const isStale =
       typeof entry.stage === "string" && this.staleStageNames.has(entry.stage);
     const collapsible = hasProvenance
@@ -1140,9 +1301,7 @@ export class CalkitSidebarProvider
         isImported ? "cloud-download" : ARTIFACT_ICONS[nodeKind],
         new vscode.ThemeColor("testing.iconPassed"),
       );
-      item.tooltip = entry.stage
-        ? `${entry.path} — stage: ${entry.stage}`
-        : `${entry.path} — imported`;
+      item.tooltip = `${entry.path} — ${origin}`;
       item.contextValue = nodeKind;
     }
     // Clicking opens the file in the regular viewer (the inline carousel icon
@@ -1212,6 +1371,15 @@ export class CalkitSidebarProvider
       importItem.description = src;
       importItem.iconPath = new vscode.ThemeIcon("cloud-download");
       items.push(importItem);
+    } else if (entry.created_by) {
+      const createdItem = new SidebarItem(
+        "Created by",
+        vscode.TreeItemCollapsibleState.None,
+        "artifact-created-prop",
+      );
+      createdItem.description = getCreators(entry);
+      createdItem.iconPath = new vscode.ThemeIcon("person");
+      items.push(createdItem);
     }
     if (this.workspaceRoot) {
       const openItem = new SidebarItem(

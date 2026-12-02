@@ -28,11 +28,23 @@ def test_enqueue_warm_is_optional_and_coalesces(monkeypatch):
     assert queue.calls[1]["args"] == ("Owner", "Proj", True)
     # The id is the project, so a burst of pushes leaves one pending warm
     # rather than one per push, and it survives RQ's rules for an id
-    assert call["job_id"] == "warm-owner-proj"
-    assert set(call["job_id"]) <= set("abcdefghijklmnopqrstuvwxyz0123456789_-")
-    # A slug with characters RQ won't take still produces a usable id
-    app.tasks.enqueue_warm("My.Org", "a/b c")
-    assert queue.calls[2]["job_id"] == "warm-my-org-a-b-c"
+    assert call["job_id"] == "warm-owner_2f_proj"
+    allowed = set("abcdefghijklmnopqrstuvwxyz0123456789_-")
+    assert set(call["job_id"]) <= allowed
+    # A slug with characters RQ won't take still produces a usable id, and
+    # names that differ only in those characters don't share one, e.g., a
+    # subproject and a project named like it
+    ids = []
+    for owner, name in [
+        ("My.Org", "a/b c"),
+        ("o", "paper~figs"),
+        ("o", "paper-figs"),
+        ("o", "paper_figs"),
+    ]:
+        app.tasks.enqueue_warm(owner, name)
+        ids.append(queue.calls[-1]["job_id"])
+        assert set(ids[-1]) <= allowed
+    assert len(set(ids)) == len(ids)
 
     # A queue that refuses the job doesn't take the request down with it:
     # warming is an optimization

@@ -9,7 +9,7 @@ import platform as _platform
 import re
 import shutil
 import subprocess
-from typing import Annotated, Callable
+from typing import Annotated, Any, Callable
 
 import dotenv
 import typer
@@ -329,8 +329,21 @@ def check_repro(
     as_json: Annotated[
         bool, typer.Option("--json", help="Output result as JSON.")
     ] = False,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Don't download open-access copies of references to check "
+            "values quoted from them, or the Calkit Cloud's Zotero PDFs.",
+        ),
+    ] = False,
 ) -> None:
     """Check the reproducibility of a project.
+
+    Values quoted from references with \\ckrefval are checked against the
+    references' PDFs, from a file the collection names, Zotero, or an
+    open-access copy downloaded into .calkit/local, which isn't stored in
+    the project. So are numbers typed into a sentence citing a reference.
 
     Reports one line per check. Where a line counts something, ask for
     that category to see what it counted, e.g., 'calkit check repro -c
@@ -348,7 +361,9 @@ def check_repro(
             raise_error(
                 f"Invalid category: {category}. Valid categories are: {valid}"
             )
-    res = check_reproducibility(wdir=wdir, log_func=typer.echo)
+    res = check_reproducibility(
+        wdir=wdir, log_func=typer.echo, offline=offline
+    )
     if as_json:
         calkit.echo(res.model_dump_json(indent=2))
         if res.retyped_values:
@@ -377,6 +392,12 @@ def check_repro(
             _echo_retyped(items)
         elif category == "numbers":
             _echo_unattributed(items)
+        elif category == "line-endings":
+            _echo_line_endings(items)
+        elif category == "refvals":
+            _echo_refval_problems(items)
+        elif category == "unchecked-refvals":
+            _echo_unchecked_refvals(items)
         else:
             calkit.echo(f"{category} ({len(items)}):")
             for item in items:
@@ -388,6 +409,7 @@ def check_repro(
 def _echo_retyped(findings: list[dict]) -> None:
     """Values the pipeline produces that a document typed out instead."""
     from rich.console import Console
+    from rich.markup import escape
     from rich.table import Table
 
     table = Table(
@@ -406,28 +428,47 @@ def _echo_retyped(findings: list[dict]) -> None:
             f"{finding['file']}:{finding['line']}:{finding['column']}",
             finding["value"],
             finding["source"],
-            finding["context"],
+            escape(finding["context"]),
         )
     Console().print(table)
     calkit.echo(
         "\nEach of these is a number the project already computes, typed "
         "into the document. It is right today and wrong the next time that "
-        "stage runs. Reference the command the 'json-to-latex' stage "
-        "generates for that key instead."
+        "stage runs. Read it with \\ckvalue{<file>}{<key>} from the "
+        "calkit LaTeX package instead, or, where the document already uses "
+        "a 'json-to-latex' stage, with the command it generates."
         "\n\nWhat this does not catch: a value under two significant "
         "digits (0.5) or an integer under 100 (8), which would match too "
         "much ordinary prose to be worth reporting; a value the document "
         "rounds or reformats before typing, since it is compared as "
-        "written; and anything in a results file no 'json-to-latex' stage "
-        "reads, or in one whose stage names its 'keys' without naming "
-        "that value---the document has no command for it, so typing it "
-        "is what there is until the key is named."
+        "written; and anything in a results file the document doesn't "
+        "read with \\ckvalue and no 'json-to-latex' stage reads, or a "
+        "value a 'json-to-latex' stage leaves out of the 'keys' it names."
+    )
+
+
+def _echo_line_endings(paths: list[str]) -> None:
+    """Files the pipeline hashes whose line endings Git doesn't pin."""
+
+    calkit.echo(
+        f"Pipeline files with line endings that differ on Windows "
+        f"({len(paths)}):"
+    )
+    for path in paths:
+        calkit.echo(f"  {path}")
+    calkit.echo(
+        "\nGit for Windows checks text files out with CRLF unless "
+        ".gitattributes says otherwise, and DVC hashes them as they are on "
+        "disk, so these hash differently there than wherever dvc.lock was "
+        "written, and the stages that use or write them read as out of "
+        f"date. To pin them to LF everywhere, {calkit.EOL_FIX}."
     )
 
 
 def _echo_unattributed(findings: list[dict]) -> None:
     """Result-like numbers with nothing recorded behind them."""
     from rich.console import Console
+    from rich.markup import escape
     from rich.table import Table
 
     table = Table(
@@ -442,11 +483,24 @@ def _echo_unattributed(findings: list[dict]) -> None:
     table.add_column("Note", style="dim", no_wrap=True)
     table.add_column("Context")
     for finding in findings:
+        where = f"{finding['file']}:{finding['line']}:{finding['column']}"
+        if finding.get("cell") is not None:
+            # Lines count from the top of a notebook's cell
+            where = (
+                f"{finding['file']} cell {finding['cell'] + 1}, "
+                f"{finding['line']}:{finding['column']}"
+            )
+        note = "quoted?" if finding.get("cited") else ""
+        if finding.get("found"):
+            match = finding["found"][0]
+            note = f"p. {match['page']} of {match['key']}"
+        elif finding.get("searched"):
+            note = f"not in {', '.join(finding['searched'])}"
         table.add_row(
-            f"{finding['file']}:{finding['line']}:{finding['column']}",
+            where,
             finding["value"],
-            "quoted?" if finding.get("cited") else "",
-            finding["context"],
+            note,
+            escape(finding["context"]),
         )
     Console().print(table)
     calkit.echo(
@@ -464,6 +518,90 @@ def _echo_unattributed(findings: list[dict]) -> None:
         "read. It is tuned to under-report: a false alarm on a number "
         "that belongs in the text costs more than a missed one."
     )
+    found = [f for f in findings if f.get("found")]
+    if any(f.get("cited") for f in findings):
+        calkit.echo(
+            "\nA number in a sentence citing a reference is looked for in "
+            "the reference's PDF. Where it's found, the page is shown; "
+            "record it, and quote it with ckrefval, so it's checked against "
+            "the reference from then on. 'not in' names a cited reference "
+            "whose PDF doesn't have it, which may be a misquote."
+        )
+    import shlex
+
+    for finding in found:
+        match = finding["found"][0]
+        # Quoted, since a context can hold anything, e.g., $ or a backtick
+        command = shlex.join(
+            [
+                "calkit",
+                "new",
+                "ref-value",
+                match["key"],
+                "NAME",
+                "--value",
+                finding["value"].strip(),
+                "--page",
+                str(match["page"]),
+                "--context",
+                match["context"],
+            ]
+        )
+        calkit.echo(
+            f"\n{finding['file']}:{finding['line']}, {finding['value']}:\n"
+            f"  {command}"
+        )
+
+
+def _echo_refval_problems(problems: list[dict]) -> None:
+    """What's wrong with values quoted from references."""
+    from rich.console import Console
+    from rich.markup import escape
+    from rich.table import Table
+
+    table = Table(
+        title=f"Problems with values quoted from references ({len(problems)})",
+        title_justify="left",
+        show_header=True,
+        header_style="bold",
+    )
+    table.add_column("Where", style="cyan", no_wrap=True)
+    table.add_column("Value", style="red", no_wrap=True)
+    table.add_column("Problem")
+    for problem in problems:
+        where = problem["file"]
+        if problem.get("line"):
+            where += f":{problem['line']}"
+        value = problem["key"]
+        if problem.get("name"):
+            value += f" {problem['name']}"
+        table.add_row(escape(where), escape(value), escape(problem["problem"]))
+    Console().print(table)
+    calkit.echo(
+        "\nA value quoted from a reference is recorded in calkit.yaml, under "
+        "the reference collection it's from, with 'calkit new ref-value', "
+        "and checked against the reference's PDF: its context has to be on "
+        "the page given, with the value in it. A document quoting it with "
+        "ckrefval should also cite the reference."
+    )
+
+
+def _echo_unchecked_refvals(unchecked: list[dict]) -> None:
+    """Values quoted from references with no PDF to check them against."""
+    calkit.echo(
+        "Values quoted from references with no PDF to check them against "
+        f"({len(unchecked)}):"
+    )
+    for item in unchecked:
+        tried = "; tried " + ", ".join(item["tried"]) if item["tried"] else ""
+        calkit.echo(f"  {item['key']} {item['name']}{tried}")
+    calkit.echo(
+        "\nA reference's PDF is found from the collection's 'files' in "
+        "calkit.yaml, Zotero desktop or the Calkit Cloud for a collection "
+        "linked to Zotero, or an open-access copy, which is downloaded into "
+        ".calkit/local without --offline. None of these store it in the "
+        "project."
+    )
 
 
 @check_app.command(
@@ -471,13 +609,13 @@ def _echo_unattributed(findings: list[dict]) -> None:
     help="Check that an environment is up-to-date (alias for 'environment').",
 )
 @check_app.command(name="environment")
-def check_environment(
+def check_environment_command(
     env_name: Annotated[
         str,
         typer.Option("--name", "-n", help="Name of the environment to check."),
     ],
     verbose: Annotated[
-        bool, typer.Option("--verbose", help="Print verbose output.")
+        bool, typer.Option("--verbose", "-v", help="Print verbose output.")
     ] = False,
     force: Annotated[
         bool,
@@ -488,8 +626,27 @@ def check_environment(
             "something it was built from changed outside the project.",
         ),
     ] = False,
-) -> str | None:
+) -> None:
     """Check that an environment is up-to-date.
+
+    An environment is also rebuilt when one of its 'inputs' changes.
+    """
+    import calkit.progress
+
+    # On a terminal, what the tools print is only shown if it fails
+    with calkit.progress.spinner(
+        f"Checking environment '{env_name}'", label=env_name, show=not verbose
+    ):
+        check_environment(env_name=env_name, verbose=verbose, force=force)
+
+
+def check_environment(
+    env_name: str,
+    verbose: bool = False,
+    force: bool = False,
+) -> str | None:
+    """Check that an environment is up-to-date, rebuilding it with
+    ``force``, and return its lock file's path.
 
     An environment is also rebuilt when one of its 'inputs' changes.
     """
@@ -504,6 +661,15 @@ def check_environment(
     dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
     ck_info = calkit.load_calkit_info()
     envs = ck_info.get("environments", {})
+    # A script that declares its own environment is named by its path
+    if env_name not in (envs or {}) and env_name.endswith(".py"):
+        from calkit.environments.inline import lock
+
+        if os.path.isfile(env_name):
+            try:
+                return lock(env_name, force=force, verbose=verbose)
+            except (ValueError, RuntimeError) as e:
+                raise_error(str(e))
     if not envs:
         raise_error("No environments defined in calkit.yaml")
     if isinstance(envs, list):
@@ -513,6 +679,20 @@ def check_environment(
     if found is None:
         raise_error(f"Environment '{env_name}' does not exist")
     env = found
+    try:
+        guests = calkit.environments.get_guest_envs(env_name, env, envs)
+    except ValueError as e:
+        raise_error(str(e))
+    for guest_name, guest in guests:
+        check_environment(env_name=guest_name, verbose=verbose)
+        try:
+            added = calkit.environments.add_host_tex_packages(
+                env_name, env, guest_name, guest
+            )
+        except ValueError as e:
+            raise_error(str(e))
+        if added:
+            check_environment(env_name=guest_name, verbose=verbose)
     # Docker records its inputs in its lock, which rebuilds it already
     try:
         rebuild = force or (
@@ -552,12 +732,16 @@ def check_environment(
             alt_lock_fpaths=alt_lock_fpaths,
             relaxed=True,  # TODO: Add option?
             quiet=not verbose,
+            prefix=env.get("prefix"),
         )
     elif env["kind"] == "pixi":
         cmd = ["pixi", "install"]
         env_dir = os.path.dirname(env["path"])
         if env_dir:
             cmd += ["--manifest-path", env["path"]]
+        # Without a name, pixi installs only the manifest's default env
+        if pixi_env_name := env.get("name"):
+            cmd += ["--environment", pixi_env_name]
         if verbose:
             typer.echo(f"Running command: {cmd}")
         try:
@@ -570,6 +754,12 @@ def check_environment(
         env_dir = os.path.dirname(env["path"])
         if env_dir:
             cmd += ["--directory", env_dir]
+        try:
+            extras = calkit.environments.get_uv_extras(env)
+        except ValueError as e:
+            raise_error(str(e))
+        for extra in extras:
+            cmd += ["--extra", extra]
         if verbose:
             typer.echo(f"Running command: {cmd}")
         try:
@@ -609,7 +799,7 @@ def check_environment(
         env_path = env.get("path")
         if env_path is None:
             raise_error("renv environments require a path to DESCRIPTION")
-        check_renv(env_path=env_path, verbose=verbose)
+        check_renv(env_path=env_path, verbose=verbose, r_version=env.get("r"))
     elif env["kind"] == "matlab":
         check_matlab_env(
             env_name=env_name,
@@ -833,6 +1023,13 @@ def check_environment(
                 raise_error(f"Environment '{env_name}': {e}")
     elif env["kind"] == "nix":
         check_nix_env(env=env, verbose=verbose)
+    elif env["kind"] == "texlive":
+        from calkit.environments import texlive as env_texlive
+
+        try:
+            env_texlive.check(env_name, env, rebuild=rebuild, verbose=verbose)
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
     else:
         raise_error(f"Environment kind '{env['kind']}' not supported")
     calkit.environments.record_build_inputs(env_name, env)
@@ -881,11 +1078,34 @@ def check_environments(
 ) -> None:
     """Check that the project's environments are up to date.
 
-    Subprojects' environments are checked too, as 'calkit run' does.
+    Subprojects' environments are checked too, as 'calkit run' does, and so
+    are those that stages' scripts declare.
     """
+
+    def get_script_paths(info: dict) -> list[str]:
+        # Each item's, for an iterated stage that runs one script per item
+        from calkit.environments.inline import get_stage_script_path
+        from calkit.pipeline import get_stage_items
+
+        paths: list[str] = []
+        stages = (info.get("pipeline") or {}).get("stages") or {}
+        for name, stage in stages.items():
+            if not isinstance(stage, dict) or stage.get("frozen"):
+                continue
+            items = get_stage_items(name, stage, params=info.get("parameters"))
+            for item in items.values():
+                path = get_stage_script_path(item)
+                if path is not None and path not in paths:
+                    paths.append(path)
+        return paths
+
     ck_info = calkit.load_calkit_info()
     projects = list(calkit.iter_projects(ck_info=ck_info))
-    if not any(info.get("environments") for _, info in projects):
+    script_paths = {wdir: get_script_paths(info) for wdir, info in projects}
+    if not any(
+        info.get("environments") or script_paths[wdir]
+        for wdir, info in projects
+    ):
         typer.echo("No environments defined in calkit.yaml")
         return
     # Set any project-level environmental variables before checking
@@ -896,11 +1116,14 @@ def check_environments(
         # A parent's variables apply to its subprojects even if it has no
         # environments of its own, as in 'calkit run'
         calkit.set_env_vars(ck_info=info, cli=True)
-        if not info.get("environments"):
+        if not info.get("environments") and not script_paths[wdir]:
             continue
         # check_environment reads the project it's in, so go there
         with calkit.in_project(wdir):
-            for env_name, env in info["environments"].items():
+            names = list(info.get("environments") or {})
+            names += [p for p in script_paths[wdir] if os.path.isfile(p)]
+            for env_name in names:
+                env = (info.get("environments") or {}).get(env_name) or {}
                 if env.get("kind") in calkit.environments.KINDS_NO_CHECK:
                     if verbose:
                         typer.echo(
@@ -928,7 +1151,9 @@ def check_environments(
         )
 
 
-def _renv_snapshot_from_description(env_dir: str, verbose: bool) -> None:
+def _renv_snapshot_from_description(
+    env_dir: str, verbose: bool, rscript: str
+) -> None:
     """Install packages from DESCRIPTION and (re)write renv.lock.
 
     Used to create the initial lock, to add newly declared packages, and as a
@@ -936,7 +1161,7 @@ def _renv_snapshot_from_description(env_dir: str, verbose: bool) -> None:
     build against the installed R version).
     """
     hydrate_cmd = [
-        "Rscript",
+        rscript,
         "--vanilla",
         "-e",
         "renv::load(); renv::hydrate()",
@@ -950,7 +1175,7 @@ def _renv_snapshot_from_description(env_dir: str, verbose: bool) -> None:
         if verbose:
             typer.echo("Warning: hydrate had issues, continuing to snapshot")
     snapshot_cmd = [
-        "Rscript",
+        rscript,
         "--vanilla",
         "-e",
         "renv::load(); renv::snapshot(type='explicit', prompt=FALSE)",
@@ -974,8 +1199,16 @@ def check_renv(
     verbose: Annotated[
         bool, typer.Option("--verbose", help="Print verbose output.")
     ] = False,
+    r_version: Annotated[
+        str | None,
+        typer.Option(
+            "--r-version", help="R version; defaults to the lock file's."
+        ),
+    ] = None,
 ) -> None:
     """Check an renv R environment, initializing if needed."""
+    from calkit.environments import renv
+
     # Get the directory containing the DESCRIPTION file
     if env_path.endswith("DESCRIPTION"):
         env_dir = os.path.dirname(env_path)
@@ -986,12 +1219,18 @@ def check_renv(
         env_dir = "."
     if verbose:
         typer.echo(f"Checking renv environment in: {env_dir}")
-    # First, ensure renv is installed in system R
+    # Use the R the environment needs, installing it if possible
+    rscript = renv.find_rscript(env_dir, r_version, install=True)
+    if rscript is None:
+        raise_error(renv.describe_missing_r(env_dir, r_version))
+    used_version = renv.get_r_version(rscript)
+    locked_version = renv.get_locked_r_version(env_dir)
+    # First, ensure renv is installed in that R
     # Use --vanilla to avoid loading .Rprofile which would activate renv
     if verbose:
         typer.echo("Ensuring renv is installed")
     install_cmd = [
-        "Rscript",
+        rscript,
         "--vanilla",
         "-e",
         (
@@ -1019,7 +1258,7 @@ def check_renv(
         if verbose:
             typer.echo("Initializing renv environment")
         # Initialize renv with bare=TRUE to set up directory structure
-        init_cmd = ["Rscript", "--vanilla", "-e", "renv::init(bare=TRUE)"]
+        init_cmd = [rscript, "--vanilla", "-e", "renv::init(bare=TRUE)"]
         if verbose:
             typer.echo(f"Running: {' '.join(init_cmd)}")
         try:
@@ -1029,15 +1268,23 @@ def check_renv(
         # Install packages from DESCRIPTION and write the lock file
         if verbose:
             typer.echo("Setting up environment from DESCRIPTION")
-        _renv_snapshot_from_description(env_dir, verbose=verbose)
+        _renv_snapshot_from_description(
+            env_dir, verbose=verbose, rscript=rscript
+        )
     else:
         # A lock file exists, so treat it as the source of truth: restore the
         # library to the exact recorded versions rather than re-resolving from
         # DESCRIPTION (which would bump packages and overwrite the lock).
         if verbose:
             typer.echo("Restoring library from lockfile")
+        # Restoring rewrites this for whichever version of renv is installed
+        activate_path = os.path.join(env_dir, "renv", "activate.R")
+        activate_content = None
+        if os.path.isfile(activate_path):
+            with open(activate_path, "rb") as fb:
+                activate_content = fb.read()
         restore_cmd = [
-            "Rscript",
+            rscript,
             "--vanilla",
             "-e",
             "renv::load(); renv::restore(prompt=FALSE)",
@@ -1049,6 +1296,15 @@ def check_renv(
             restored = True
         except subprocess.CalledProcessError:
             restored = False
+        # What's locked was for another version of R than the one declared
+        new_r = (
+            r_version is not None
+            and locked_version is not None
+            and not renv.satisfies(locked_version, r_version)
+        )
+        if restored and not new_r and activate_content is not None:
+            with open(activate_path, "wb") as fb:
+                fb.write(activate_content)
         if not restored:
             # The locked versions couldn't be installed (e.g. they don't build
             # against the installed R version). Fall back to re-resolving from
@@ -1059,7 +1315,9 @@ def check_renv(
                 "installed R version. Re-resolving from DESCRIPTION and "
                 "updating renv.lock."
             )
-            _renv_snapshot_from_description(env_dir, verbose=verbose)
+            _renv_snapshot_from_description(
+                env_dir, verbose=verbose, rscript=rscript
+            )
         else:
             # Only update the lock if DESCRIPTION declares dependencies the
             # lock doesn't cover (e.g. the user added a package). After the
@@ -1068,30 +1326,37 @@ def check_renv(
             # because packages were missing on a fresh checkout.
             if verbose:
                 typer.echo("Checking if DESCRIPTION matches lockfile")
+            in_sync = not new_r and not renv.get_missing_packages(env_dir)
             status_cmd = [
-                "Rscript",
+                rscript,
                 "--vanilla",
                 "-e",
                 "renv::load(); cat(renv::status()$synchronized)",
             ]
-            try:
-                result = subprocess.run(
-                    status_cmd,
-                    cwd=env_dir,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                in_sync = "TRUE" in result.stdout
-            except subprocess.CalledProcessError:
-                # If status fails, keep the lock rather than risk clobbering it
-                in_sync = True
-                if verbose:
-                    typer.echo("Warning: status check failed, keeping lock")
+            # renv also calls a project out of sync if R's version differs, e.g.,
+            # in its patch, which is no reason to lock it again
+            if in_sync and used_version == locked_version:
+                try:
+                    result = subprocess.run(
+                        status_cmd,
+                        cwd=env_dir,
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                    in_sync = "TRUE" in result.stdout
+                except subprocess.CalledProcessError:
+                    # Keep the lock rather than risk clobbering it
+                    if verbose:
+                        typer.echo(
+                            "Warning: status check failed, keeping lock"
+                        )
             if not in_sync:
                 if verbose:
                     typer.echo("DESCRIPTION changed; updating lockfile")
-                _renv_snapshot_from_description(env_dir, verbose=verbose)
+                _renv_snapshot_from_description(
+                    env_dir, verbose=verbose, rscript=rscript
+                )
             elif verbose:
                 typer.echo("Lockfile is already in sync with DESCRIPTION")
 
@@ -1303,6 +1568,13 @@ def check_conda_env(
     quiet: Annotated[
         bool, typer.Option("--quiet", "-q", help="Be quiet.")
     ] = False,
+    prefix: Annotated[
+        str | None,
+        typer.Option(
+            "--prefix",
+            help="Where the environment is kept, overriding the spec's.",
+        ),
+    ] = None,
 ) -> None:
     log_func: Callable[..., None]
     if quiet:
@@ -1318,6 +1590,7 @@ def check_conda_env(
             log_func=log_func,
             relaxed=relaxed,
             verbose=not quiet,
+            prefix=prefix,
         )
     except Exception as e:
         warn_app_control(output=str(e), maybe=True)
@@ -1529,13 +1802,21 @@ def check_venv(
             return
         # Local packages are installed from the spec, since their paths
         # differ between machines
-        with open(lock_fpath_full, encoding="utf-8") as f:
-            frozen = f.read()
+        # Read as written, since pip writes it through the shell, e.g., with
+        # CRLF on Windows, whatever Git checks it out with
+        with open(lock_fpath_full, encoding="utf-8", newline="") as f:
+            written = f.read()
+        frozen = written.replace("\r\n", "\n")
         lock = "".join(
             ln for ln in frozen.splitlines(keepends=True) if not is_local(ln)
         )
-        if lock != frozen:
-            with open(lock_fpath_full, "w", encoding="utf-8") as f:
+        newline = calkit.git.get_checkout_newline(lock_fpath_full)
+        if lock != frozen or (
+            newline is not None and lock.replace("\n", newline) != written
+        ):
+            with open(
+                lock_fpath_full, "w", encoding="utf-8", newline=newline
+            ) as f:
                 f.write(lock)
         lock_changed = lock != lock_before
         # All platforms are relocked together, so they agree; an existing
@@ -1700,22 +1981,227 @@ def check_project_requirements(
             ),
         ),
     ] = False,
+    stale_only: Annotated[
+        bool,
+        typer.Option(
+            "--stale",
+            help=(
+                "Only check what 'calkit run' needs now: the project's "
+                "requirements, and those of out-of-date stages and their "
+                "environments."
+            ),
+        ),
+    ] = False,
 ) -> None:
-    """Check that a project's system-level requirements are met.
+    """Check that this machine meets the project's requirements.
 
-    Subprojects' requirements are checked too, since the host has to meet
-    them for the project's pipeline to run.
+    That's the project's own, and those of every stage and environment,
+    including the app each environment is built with, e.g., Conda, so this
+    says whether the whole project can run here. Subprojects' are
+    checked too. On a terminal, what's missing is offered, as by
+    'calkit run'. Those of an environment on another machine are checked
+    there, by 'calkit run'. Docker isn't checked for Docker and MATLAB
+    environments, since 'calkit run' offers to install or start it.
     """
+    import contextlib
+    import io
+
+    import calkit.environments as envs_mod
+    import calkit.markdown
+
+    def check(where: str, **kwargs: Any) -> None:
+        """Check some requirements, noting what's wrong rather than
+        stopping, so everything is reported at once."""
+        if verbose:
+            typer.echo(f"Checking requirements of {where}")
+        try:
+            calkit.check_requirements(
+                use_cache=not no_cache, checked=checked, **kwargs
+            )
+        except Exception as e:
+            problems.append(f"{where}: {e}")
+
+    def add_env(
+        env_name: str, envs: dict, env_names: list[str], where: str
+    ) -> list[str]:
+        """Add an environment to check, and what it picks if a switch,
+        returning them."""
+        env = envs.get(env_name)
+        if not isinstance(env, dict):
+            return []
+        used = [env_name]
+        if env.get("kind") == envs_mod.SWITCH_KIND:
+            try:
+                picked = envs_mod.resolve_switch(env_name, envs)
+            except ValueError as e:
+                problems.append(f"{where}: {e}")
+                picked = None
+            if picked is not None:
+                used.append(picked)
+        env_names.extend(n for n in used if n not in env_names)
+        return used
+
     typer.echo("Checking project requirements")
     dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
     if no_cache:
         calkit.requirements.cache_clear()
-    for wdir, info in calkit.iter_projects():
-        try:
-            with calkit.in_project(wdir):
-                calkit.check_requirements(ck_info=info, use_cache=not no_cache)
-        except Exception as e:
-            raise_error(f"{calkit.describe_project(wdir)}{e}")
+    # Each requirement is checked once, however many declare it
+    checked: dict[str, str | None] = {}
+    problems: list[str] = []
+    projects = list(calkit.iter_projects())
+    # The projects' own first, since what's out of date can't be known
+    # until, e.g., the apps its environments are checked with are here
+    for wdir, info in projects:
+        with calkit.in_project(wdir):
+            check(
+                "the project" if wdir == "." else f"subproject '{wdir}'",
+                ck_info=info,
+            )
+    # Which stages are out of date is asked as 'calkit status' asks it,
+    # which doesn't check the environments of stages whose requirements
+    # aren't met, so nothing here can change the answer
+    stale: set[str] | None = None
+    if stale_only:
+        if problems:
+            raise_error(
+                "This machine doesn't meet these requirements:\n"
+                + "\n".join(f"  {p}" for p in problems)
+            )
+        # What it says is missing is checked and said below
+        with contextlib.redirect_stderr(io.StringIO()):
+            status = calkit.pipeline.get_status()
+        if status.errors or status.failed_environment_checks:
+            raise_error(
+                "Failed to determine which stages are out of date: "
+                + "; ".join(
+                    status.errors
+                    + [
+                        f"environment '{e}' failed its check"
+                        for e in status.failed_environment_checks
+                    ]
+                )
+            )
+        stale = {name.split("@")[0] for name in status.stale_stage_names}
+    for wdir, info in projects:
+        with calkit.in_project(wdir):
+            try:
+                info = calkit.markdown.expand_ck_info(info).ck_info
+            except Exception as e:
+                problems.append(
+                    f"{calkit.describe_project(wdir)}failed to read markdown "
+                    f"stages: {e}"
+                )
+            envs = info.get("environments") or {}
+            stages = (info.get("pipeline") or {}).get("stages") or {}
+            # The environments to check, i.e., those the stages use, with
+            # what a switch picks here, and the stages, with any of their
+            # environments that's another machine
+            env_names: list[str] = []
+            remote_env_by_stage: dict[str, str | None] = {}
+            # The app each environment a stage uses here is built with, as
+            # 'calkit run' finds it, and those a stage uses at all
+            implied: dict[str, str] = {}
+            used_by_stages: set[str] = set()
+            try:
+                project_requirements = calkit.get_requirements(info)
+            except ValueError:
+                # Said when the project's are checked
+                project_requirements = []
+            for name, stage in stages.items():
+                qualified = calkit.qualify_with_project(wdir, name)
+                if not isinstance(stage, dict) or (
+                    stale is not None and qualified not in stale
+                ):
+                    continue
+                used = []
+                for env_name in str(stage.get("environment") or "").split(
+                    envs_mod.COMPOSITE_ENV_SEP
+                ):
+                    used += add_env(
+                        env_name, envs, env_names, f"stage '{qualified}'"
+                    )
+                remote_env_names = [
+                    n
+                    for n in used
+                    if envs_mod.runs_elsewhere(envs_mod.get_env(n, envs) or {})
+                ]
+                remote_env_by_stage[name] = (
+                    remote_env_names[0] if remote_env_names else None
+                )
+                used_by_stages.update(used)
+                implied |= envs_mod.get_implied_requirements(
+                    stage,
+                    [(n, envs_mod.get_env(n, envs) or {}) for n in used],
+                    project_requirements,
+                )
+            # Without --stale, those no stage uses too, except a switch's
+            # options it doesn't pick here, which nothing needs
+            if stale is None:
+                options: set[str] = set()
+                for env_name, env in envs.items():
+                    if (
+                        isinstance(env, dict)
+                        and env.get("kind") == envs_mod.SWITCH_KIND
+                    ):
+                        try:
+                            options.update(
+                                envs_mod.get_switch_options(env_name, envs)
+                            )
+                        except ValueError:
+                            # Said when what it picks is resolved
+                            pass
+                for env_name in envs:
+                    if env_name not in options:
+                        add_env(
+                            env_name,
+                            envs,
+                            env_names,
+                            "environment "
+                            f"'{calkit.qualify_with_project(wdir, env_name)}'",
+                        )
+            # A script's own environment too
+            env_names += [n for n in implied if n not in env_names]
+            for env_name in env_names:
+                env = envs_mod.get_env(env_name, envs) or {}
+                requirements = list(env.get("requirements") or [])
+                if env_name in implied:
+                    requirements.append(implied[env_name])
+                elif env_name not in used_by_stages:
+                    # One no stage uses is checked as if one used it here
+                    requirements += envs_mod.get_implied_requirements(
+                        {}, [(env_name, env)], project_requirements
+                    ).values()
+                if not requirements:
+                    continue
+                where = (
+                    "environment "
+                    f"'{calkit.qualify_with_project(wdir, env_name)}'"
+                )
+                if envs_mod.runs_elsewhere(env):
+                    calkit.echo(
+                        f"Not checking {where} here, since it's another "
+                        "machine; 'calkit run' checks it there"
+                    )
+                    continue
+                check(where, requirements=requirements)
+            for name, elsewhere in remote_env_by_stage.items():
+                stage_reqs = stages[name].get("requirements")
+                if not stage_reqs:
+                    continue
+                where = f"stage '{calkit.qualify_with_project(wdir, name)}'"
+                if elsewhere is not None:
+                    calkit.echo(
+                        f"Not checking {where} here, since it runs on "
+                        f"environment '{elsewhere}', which is another "
+                        "machine; 'calkit run' checks it there"
+                    )
+                    continue
+                check(where, requirements=stage_reqs)
+    if problems:
+        raise_error(
+            "This machine doesn't meet these requirements:\n"
+            + "\n".join(f"  {p}" for p in problems)
+        )
     message = "✅ All set!"
     calkit.echo(message)
 
@@ -1729,8 +2215,11 @@ def check_stage_runs() -> None:
     entry some other way, e.g., 'dvc commit' after an output was edited, an
     edit or merge of dvc.lock, or running it outside Calkit. This catches
     mistakes and shortcuts, not forgery, since a matching entry can be
-    written by anyone.
+    written by anyone. Like DVC, it ignores the entries of stages no longer
+    in the pipeline.
     """
+    from dvc.parsing import DataResolver
+
     # Every pipeline 'calkit run' runs with this one is checked too, e.g., a
     # subproject's, against the record kept beside its dvc.lock: any other
     # dvc.yaml in this DVC repo. One inside a DVC repo of its own is run by
@@ -1771,11 +2260,46 @@ def check_stage_runs() -> None:
     parent_runs = {
         k.replace("\\", "/"): v for k, v in stage_runs[None].items()
     }
+    # DVC keeps the dvc.lock entry of a stage removed from dvc.yaml, and
+    # ignores it, so these are skipped, named as DVC resolves them, e.g.,
+    # each foreach item. Nothing is skipped beside a dvc.yaml DVC can't read.
+    removed: dict[str | None, set[str]] = {}
+    try:
+        dvc_repo = calkit.dvc.get_dvc_repo()
+    except Exception:
+        dvc_repo = None
+    for lock_dir in lock_dirs if dvc_repo is not None else []:
+        try:
+            fpath = os.path.join(lock_dir or ".", "dvc.yaml")
+            with open(fpath, encoding="utf-8") as f:
+                dvc_yaml = calkit.core._load_yaml_readonly(f)
+            resolver = DataResolver(
+                dvc_repo, os.path.abspath(lock_dir or "."), dvc_yaml
+            )
+            removed[lock_dir] = {
+                name
+                for name in calkit.dvc.read_lock_stages(lock_dir)
+                if not resolver.has_key(name)
+            }
+        except Exception:
+            continue
+    if dvc_repo is not None:
+        dvc_repo.close()
     problems = []
     for lock_dir in lock_dirs:
         lock_stages = calkit.dvc.read_lock_stages(lock_dir)
+        # DVC writes a frozen stage's entry whenever it verifies the stage's
+        # outputs rather than running it, so there's no run to match
+        try:
+            frozen = calkit.pipeline.frozen_stage_base_names(wdir=lock_dir)
+        except Exception:
+            frozen = set()
         for lock_name, locked in sorted(lock_stages.items()):
-            if not isinstance(locked, dict):
+            if not isinstance(locked, dict) or lock_name in removed.get(
+                lock_dir, set()
+            ):
+                continue
+            if lock_name.split("@")[0] in frozen:
                 continue
             name = (
                 lock_name
@@ -1826,12 +2350,17 @@ def check_env_vars(
         with calkit.in_project(wdir):
             for raw in calkit.get_requirements(info):
                 req = _normalize_requirement(raw)
-                if req["kind"] != "env-var":
+                if req["kind"] not in ("env-var", "env-var-path"):
                     continue
                 name = req["name"]
                 if verbose:
                     typer.echo(f"Checking for environmental variable '{name}'")
-                if name not in os.environ:
+                is_set = (
+                    calkit.requirements.resolve_env_var_path(name) is not None
+                    if req["kind"] == "env-var-path"
+                    else name in os.environ
+                )
+                if not is_set:
                     value = calkit.requirements.prompt_for_env_var_req(req)
                     if value is None:
                         raise_error(
@@ -1907,10 +2436,15 @@ def check_storage(
 ) -> None:
     """Check that paths are tracked where they're declared to be stored.
 
-    That is, nothing is tracked by both Git and DVC, no pipeline output
-    stored in Git is ignored by it, and nothing in Git is too large for it.
+    That is, nothing is tracked by both Git and DVC, no pipeline output has
+    a .dvc file of its own too or is in a directory one tracks, no
+    pipeline output stored in Git, or file in one, is ignored by it, and
+    nothing in Git is too large for it.
+    Large files are only reported.
     With --fix, the pipeline's declarations, or a file's .dvc file, decide
     where each path belongs, and the changes are staged.
+    Files Git ignores in an output stored in Git are added in spite of the
+    rule, unless they're in the output's 'ignore' list or too large.
     """
     import calkit.dvc
     import calkit.git
@@ -1926,7 +2460,10 @@ def check_storage(
             for problem in problems:
                 warn(problem["message"])
         if any(p["kind"] != "large" for p in problems):
-            if not as_json:
+            if not as_json and any(
+                p["kind"] not in ("large", "stage-output-in-dvc-dir")
+                for p in problems
+            ):
                 typer.echo("Run 'calkit check storage --fix' to fix these")
             raise typer.Exit(1)
         if not problems and not as_json:
@@ -1939,16 +2476,63 @@ def check_storage(
     # Pipeline outputs are recorded in DVC, which records their stages'
     # inputs too, so only for stages that are up to date
     to_record = []
+    dvc_stages: dict = {}
+    if any(p["kind"] == "stage-output-dvc-file" for p in problems):
+        with open("dvc.yaml") as f:
+            dvc_stages = calkit.ryaml.load(f)["stages"]
     for problem in problems:
         path = os.path.abspath(problem["path"])
-        if problem["store_in"] == "dvc":
-            repo.git.rm("-r", "-q", "--cached", "--", path)
+        if problem["kind"] == "stage-output-dvc-file":
+            # The stage says how it's made, so its own .dvc file goes, with
+            # its hash kept in dvc.lock
+            dvc_file = problem["dvc_file"]
+            if not calkit.dvc.record_stage_output_dvc_file(
+                problem, dvc_stages[problem["stage"]]
+            ):
+                warn(f"Keeping {dvc_file}: can't record its hash in dvc.lock")
+                unfixed.append(problem)
+                continue
+            if repo.git.ls_files("--", dvc_file):
+                repo.git.rm("-q", "--", dvc_file)
+            elif os.path.isfile(dvc_file):
+                os.remove(dvc_file)
+        elif problem["kind"] == "excluded-tracked":
+            # Left out of the output, so stored in neither, as declared
+            calkit.dvc.untrack_files(repo, problem["files"])
+        elif problem["store_in"] == "dvc":
+            # Only those in both, if a directory has others only in Git
+            to_untrack = [
+                os.path.abspath(p) for p in problem.get("files", [])
+            ] or [path]
+            for i in range(0, len(to_untrack), 100):
+                repo.git.rm(
+                    "-r",
+                    "-q",
+                    "--cached",
+                    "--",
+                    *[f":(literal){p}" for p in to_untrack[i : i + 100]],
+                )
             calkit.git.ensure_path_is_ignored(repo, path)
             if problem["kind"] == "both":
                 to_record.append(problem)
         elif problem["store_in"] == "git":
-            calkit.git.ensure_path_is_not_ignored(repo, path)
-            repo.git.add("--", path)
+            too_large = []
+            if problem["kind"] == "ignored":
+                calkit.git.ensure_path_is_not_ignored(repo, path)
+                too_large = calkit.dvc.stage_git_outputs(repo, [path])
+            # Files in it Git ignores are added in spite of the rule, which
+            # for an output ignored as a whole can be one besides its own
+            too_large += calkit.dvc.force_add_ignored_files(
+                repo, problem.get("files", [])
+            )
+            if too_large:
+                warn(
+                    calkit.dvc.get_too_large_text(
+                        list(dict.fromkeys(too_large))
+                    )
+                )
+                unfixed.append(problem)
+                continue
         else:
             unfixed.append(problem)
             continue
@@ -1974,6 +2558,11 @@ def check_storage(
         target = problem["dvc_file"] or stage
         if calkit.dvc.run_dvc_command(["commit", "-f", "-q", target]) != 0:
             warn(f"Couldn't record {problem['path']} in DVC")
+    if os.path.isfile("dvc.lock") and any(
+        p["kind"] == "stage-output-dvc-file" for p in fixed
+    ):
+        calkit.dvc.ensure_dvc_lock_not_ignored()
+        repo.git.add("--", "dvc.lock")
     for message in calkit.git.stage_gitignores(repo, gitignores):
         warn(message)
     for problem in unfixed:
@@ -2059,3 +2648,281 @@ def check_questions(
         calkit.echo(format_status(status, verbose=verbose))
     if not status.ok:
         raise typer.Exit(1)
+
+
+@check_app.command(name="references|refs")
+def check_references(
+    path: Annotated[
+        str,
+        typer.Argument(
+            help="What to check: a .tex or Markdown document, a PDF (via "
+            "its source, or its printed reference list if it has none), or "
+            "a .bib file, whose every entry is checked.",
+        ),
+    ],
+    wdir: Annotated[
+        str, typer.Option("--wdir", help="Project working directory.")
+    ] = ".",
+    verbose: Annotated[
+        bool,
+        typer.Option(
+            "--verbose",
+            "-v",
+            help="List every cited reference, not only the ones needing "
+            "attention.",
+        ),
+    ] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output the report as JSON.")
+    ] = False,
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Also write the report as JSON to this path.",
+        ),
+    ] = None,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Use only cached answers instead of calling out to "
+            "Crossref, DataCite, OpenAlex, and arXiv.",
+        ),
+    ] = False,
+    refresh: Annotated[
+        bool,
+        typer.Option(
+            "--refresh",
+            help="Ignore cached answers and ask the services again.",
+        ),
+    ] = False,
+    responses: Annotated[
+        str | None,
+        typer.Option(
+            "--responses",
+            help="Reuse the services' responses from this file instead of "
+            "the local cache, and record there the ones this check used, "
+            "so it can be reproduced.",
+        ),
+    ] = None,
+) -> None:
+    """Check that the references a document cites are real.
+
+    Reads citation keys from the document and the files it inputs, or,
+    for a PDF, from the .tex or Markdown file it's built from, then
+    resolves each against the bibliographies the document names, or the
+    collections calkit.yaml declares if it names none. A .bib file has
+    each of its entries checked instead, and so does the reference list
+    printed in a PDF with no source, e.g., a manuscript sent for review.
+    Each entry is looked up in Crossref, DataCite, OpenAlex, and arXiv.
+    Reports, worst first: a key defined in no bibliography, so the citation
+    cannot resolve; a DOI that isn't registered; an entry whose identifier
+    resolves to a different work than it describes; and an entry no
+    service has, which is what a fabricated citation looks like, though a
+    venue that registers no DOIs looks the same and is named as such.
+
+    Answers are cached, so a rerun needs no network. A references-check
+    pipeline stage runs this with --output and --responses, so its report
+    is an output that goes stale when the document or a bibliography
+    changes, and the responses it was based on are kept with it.
+
+    Exits with an error if a key resolves to no entry, a DOI isn't
+    registered, or an entry contradicts the record it was found in. A
+    reference that simply isn't indexed anywhere is reported but doesn't
+    fail the check.
+    """
+    from calkit.references import check_references as _check_references
+    from calkit.references import compact, format_check, write_report
+
+    try:
+        check = _check_references(
+            path,
+            wdir=wdir,
+            offline=offline,
+            refresh=refresh,
+            responses_path=responses,
+        )
+    except (FileNotFoundError, ValueError) as e:
+        raise_error(str(e))
+    if output is not None:
+        write_report(check, output, wdir=wdir)
+    if json_output:
+        calkit.echo(
+            json.dumps(compact(check.model_dump(mode="json")), indent=2)
+        )
+    else:
+        calkit.echo(format_check(check, verbose=verbose))
+    if not check.ok:
+        raise typer.Exit(1)
+
+
+@check_app.command(name="kit")
+def check_kit(
+    path: Annotated[str, typer.Argument(help="Path of a file with a calkit.")],
+    dest_dir: Annotated[
+        str | None,
+        typer.Argument(
+            help=(
+                "Directory to unpack it into, or where it was unpacked "
+                "before; defaults to a temporary one, removed if the file "
+                "is reproduced."
+            )
+        ),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes", "-y", help="Run without asking first what it runs."
+        ),
+    ] = False,
+) -> None:
+    """Unpack the kit embedded in a file, rerun its pipeline, and check
+    the file comes out the same.
+
+    Inputs left out of the kit are pulled from the original project's
+    storage first, which needs access to it. The pipeline is code, so look
+    at what it runs before running a kit from someone you don't trust.
+    """
+    import hashlib
+    import subprocess
+    import sys
+    import tempfile
+
+    import calkit
+    import calkit.kits
+    import calkit.pipeline
+    from calkit.core import is_tty
+
+    def fail(message: str) -> None:
+        # Keep what ran, to look at why
+        if is_temp:
+            typer.echo(f"Left in {dest_dir}")
+        raise_error(message)
+
+    def get_printable(text: object) -> str:
+        # What a kit says comes from whoever made it, so escapes, e.g., to
+        # overwrite a line, are shown rather than sent to the terminal
+        return "".join(
+            c if c.isprintable() else repr(c)[1:-1] for c in str(text)
+        )
+
+    try:
+        kit = calkit.kits.get_embedded_kit(path)
+    except ValueError as e:
+        raise_error(str(e))
+    is_temp = dest_dir is None
+    if dest_dir is None:
+        dest_dir = tempfile.mkdtemp(
+            prefix=calkit.kits.get_project_dir_name(path, kit) + "-"
+        )
+    # Only reuse a folder this kit was unpacked into, since a pipeline
+    # run in any other could be someone's own project
+    if calkit.kits.unpacked_in(kit, dest_dir):
+        typer.echo(f"Using kit unpacked in {dest_dir}")
+    else:
+        try:
+            kit = calkit.kits.unpack(path, dest_dir)
+        except ValueError as e:
+            raise_error(str(e))
+        typer.echo(f"Unpacked into {dest_dir}")
+    if not kit.artifact_unchanged:
+        warn(
+            f"{kit.manifest.artifact.path} was modified since kit was created"
+        )
+    # The pipeline is someone else's code, so say what it runs before pulling
+    # or running anything. Compile calkit.yaml into dvc.yaml as 'calkit run'
+    # does, and list what DVC will then run: every stage in every dvc.yaml,
+    # since compiling keeps stages it didn't make.
+    ck_info = (
+        calkit.load_calkit_info(wdir=dest_dir)
+        if os.path.isfile(os.path.join(dest_dir, "calkit.yaml"))
+        else {}
+    )
+    if (ck_info.get("pipeline") or {}).get("stages"):
+        try:
+            calkit.pipeline.to_dvc(
+                ck_info=ck_info,
+                wdir=dest_dir,
+                write=True,
+                manage_gitignore=False,
+            )
+        except Exception as e:
+            raise_error(f"Can't read kit's pipeline: {e}")
+    dvc_stages = {}
+    for root, dirs, files in os.walk(dest_dir):
+        dirs[:] = sorted(d for d in dirs if d not in (".git", ".dvc"))
+        if "dvc.yaml" not in files:
+            continue
+        with open(os.path.join(root, "dvc.yaml")) as f:
+            stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+        rel_dir = os.path.relpath(root, dest_dir).replace(os.sep, "/")
+        for name, stage in stages.items():
+            key = name if rel_dir == "." else f"{rel_dir}/dvc.yaml:{name}"
+            dvc_stages[key] = stage if isinstance(stage, dict) else {}
+    if not dvc_stages:
+        raise_error("Kit has no pipeline to run")
+    envs = ck_info.get("environments") or {}
+    if envs:
+        typer.echo(
+            "Environments: " + ", ".join(get_printable(e) for e in envs)
+        )
+    typer.echo("Stages to run:")
+    for name, stage in dvc_stages.items():
+        cmd = stage.get("cmd") or (stage.get("do") or {}).get("cmd")
+        typer.echo(f"  {get_printable(name)}: {get_printable(cmd)}")
+    missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+    if missing:
+        typer.echo(
+            f"Inputs to pull ({calkit.kits.get_n_files_text(len(missing))}): "
+            + ", ".join(get_printable(p) for p in missing)
+        )
+    if not yes and (
+        not is_tty() or not typer.confirm("Run them?", default=False)
+    ):
+        # Nothing ran, so there's nothing to look at
+        if is_temp:
+            calkit.git.rmtree(dest_dir)
+        if not is_tty():
+            raise_error("Rerun with --yes to run these")
+        raise typer.Exit(1)
+    # Rerunning needs every input that no stage makes
+    if missing:
+        typer.echo(
+            f"Pulling {calkit.kits.get_n_files_text(len(missing))} left out"
+        )
+        subprocess.run(
+            [sys.executable, "-m", "calkit", "pull", "--no-git"],
+            cwd=dest_dir,
+            check=False,
+        )
+        missing = calkit.kits.get_missing_inputs(kit, dest_dir)
+        if missing:
+            fail(
+                "Missing inputs: "
+                + ", ".join(get_printable(p) for p in missing)
+                + "; pull them, or create kit with a larger --max-size"
+            )
+    typer.echo("Rerunning pipeline")
+    res = subprocess.run(
+        [sys.executable, "-m", "calkit", "run", "--force"], cwd=dest_dir
+    )
+    if res.returncode != 0:
+        fail("Pipeline failed")
+    artifact_path = os.path.join(dest_dir, kit.manifest.artifact.path)
+    with open(artifact_path, "rb") as artifact_file:
+        sha256 = hashlib.sha256(artifact_file.read()).hexdigest()
+    if sha256 != kit.manifest.artifact.sha256:
+        fail(
+            f"Reran, but {kit.manifest.artifact.path} differs from the "
+            "shared file"
+        )
+    if not kit.artifact_unchanged:
+        fail(
+            f"Reproduced {kit.manifest.artifact.path} as kit was created, "
+            f"but {path} was modified since"
+        )
+    typer.echo(f"Reproduced {kit.manifest.artifact.path}: identical")
+    if is_temp:
+        calkit.git.rmtree(dest_dir)

@@ -59,6 +59,35 @@ def test_update_project_config(tmp_dir, monkeypatch):
         assert json.load(f) == calkit.resources.load_json(
             "devcontainer", calkit.resources.DEVCONTAINER_FNAME
         )
+    # A project that builds LaTeX with TeX Live builds that way in the
+    # editor too, in the container or not
+    ck_info["environments"] = {"tex": {"kind": "texlive"}}
+    ck_info["pipeline"] = {
+        "stages": {
+            "build-paper": {
+                "kind": "latex",
+                "target_path": "paper/main.tex",
+                "environment": "tex",
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    assert runner.invoke(update_app, ["vscode-config"]).exit_code == 0
+    assert runner.invoke(update_app, ["devcontainer"]).exit_code == 0
+    with open(os.path.join(".vscode", "settings.json")) as f:
+        settings = json.load(f)
+    with open(os.path.join(".devcontainer", "devcontainer.json")) as f:
+        in_container = json.load(f)["customizations"]["vscode"]["settings"]
+    for s in [settings, in_container]:
+        assert s["latex-workshop.docker.enabled"] is False
+        assert s["latex-workshop.latex.tools"][0]["args"][:3] == [
+            "latex",
+            "build",
+            "--as-stage",
+        ]
+    assert repo.git.log("-1", "--format=%s") == "Update devcontainer"
+    assert not repo.git.status("--porcelain", "--", ".vscode", ".devcontainer")
 
 
 def test_update_dataset(tmp_dir):
@@ -171,12 +200,40 @@ def test_update_dataset(tmp_dir):
     assert "cannot also be imported" in result.output
     ck_info = calkit.load_calkit_info()
     assert "imported_from" not in ck_info["datasets"][2]
+    # Someone can be named as having collected a dataset, and drawn a figure
+    for kind in ["dataset", "figure"]:
+        result = runner.invoke(
+            update_app,
+            [
+                kind,
+                f"{kind}s/mine",
+                "--created-by-name",
+                "Pat Lee",
+                "--created-by-email",
+                "pat@x.edu",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["datasets"][3] == {
+        "path": "datasets/mine",
+        "created_by": {"email": "pat@x.edu", "name": "Pat Lee"},
+    }
+    assert ck_info["figures"][0]["created_by"]["name"] == "Pat Lee"
+    # But not for an imported one
+    result = runner.invoke(
+        update_app,
+        ["dataset", "data/a.csv", "--created-by-email", "pat@x.edu"],
+    )
+    assert result.exit_code != 0
+    assert "cannot also be imported" in result.output
+    ck_info = calkit.load_calkit_info()
     # What was written validates as a whole, dates included
     info = ProjectInfo.model_validate(ck_info)
     assert info.datasets[0].imported_from.date == date(2026, 1, 2)
 
 
-def test_update_github_actions(tmp_dir):
+def test_update_github_actions(tmp_dir, monkeypatch):
     subprocess.check_call(["calkit", "init"])
     workflow_dir = os.path.join(".github", "workflows")
     ref = calkit.resources.get_action_ref()
@@ -264,6 +321,65 @@ def test_update_github_actions(tmp_dir):
         workflow = calkit.ryaml.load(f)
     assert workflow["on"] == {"push": None, "workflow_dispatch": None}
     assert workflow["jobs"]["main"]["steps"][-1] == {"run": "echo custom"}
+    # Every workflow that uses a Calkit action is repinned, not only the
+    # first by name, but triggers are only set on the one that runs the
+    # pipeline, which is the one Calkit writes
+    with open(out_fpath, "w") as f:
+        f.write(updated_txt.replace(ref, "calkit/calkit/actions/run@v0.1.0"))
+    pages_fpath = os.path.join(workflow_dir, "pages.yml")
+    pages_txt = custom_txt.replace("jobs:", "on: push\njobs:")
+    with open(pages_fpath, "w") as f:
+        f.write(pages_txt)
+    monkeypatch.setattr(calkit.resources, "ACTION_NAMES", ["run", "check"])
+    check_fpath = os.path.join(workflow_dir, "check.yml")
+    check_txt = (
+        "on: pull_request\n"
+        "jobs:\n"
+        "  check:\n"
+        "    steps:\n"
+        "      - uses: calkit/calkit/actions/check@v0.1.0\n"
+    )
+    with open(check_fpath, "w") as f:
+        f.write(check_txt)
+    assert (
+        runner.invoke(
+            update_app, ["github-actions", "--on", "workflow_dispatch"]
+        ).exit_code
+        == 0
+    )
+    with open(out_fpath) as f:
+        txt = f.read()
+    assert ref in txt
+    assert calkit.ryaml.load(txt)["on"] == {"workflow_dispatch": None}
+    with open(pages_fpath) as f:
+        assert f.read() == pages_txt.replace("calkit/run-action@v2", ref)
+    with open(check_fpath) as f:
+        assert f.read() == check_txt.replace(
+            "check@v0.1.0", "check@" + ref.partition("@")[2]
+        )
+    assert not repo.git.status(
+        "--porcelain", out_fpath, pages_fpath, check_fpath
+    )
+    # Without that one, which runs the pipeline is ambiguous, so triggers
+    # aren't set on either, but they're still repinned
+    os.rename(out_fpath, os.path.join(workflow_dir, "run.yml"))
+    result = runner.invoke(update_app, ["github-actions", "--on", "push"])
+    assert result.exit_code != 0
+    assert "(pages.yml, run.yml)" in result.output
+    assert runner.invoke(update_app, ["github-actions"]).exit_code == 0
+    assert not os.path.isfile(out_fpath)
+    # A run-calkit.yml that doesn't run the action isn't replaced by one
+    # that does
+    os.remove(os.path.join(workflow_dir, "run.yml"))
+    os.remove(pages_fpath)
+    with open(out_fpath, "w") as f:
+        f.write(check_txt)
+    result = runner.invoke(update_app, ["github-actions"])
+    assert result.exit_code != 0
+    assert "doesn't run the Calkit action" in result.output
+    assert "Writing" not in result.output
+    with open(out_fpath) as f:
+        assert f.read() == check_txt
 
 
 def test_update_uv_env(tmp_dir):
@@ -405,6 +521,7 @@ def test_update_conda_env(tmp_dir):
     sys.platform == "win32",
     reason="TODO: Julia env init fails on Windows GHA runners (Pkg stdlib missing)",
 )
+@pytest.mark.needs("juliaup")
 def test_update_environment(tmp_dir):
     # Test we can update an environment
     subprocess.check_call(["calkit", "init"])
@@ -440,7 +557,7 @@ def fake_home(tmp_path, monkeypatch):
 
 def test_update_agent_skills_copies_bundled_skills(fake_home):
     skills_dir = fake_home / ".agents" / "skills"
-    result = runner.invoke(update_app, ["agent-skills"])
+    result = runner.invoke(update_app, ["agent-skills", "--copy"])
     assert result.exit_code == 0
     assert (skills_dir / "calkit-add-pipeline-stage" / "SKILL.md").exists()
     assert (skills_dir / "calkit-conventions" / "SKILL.md").exists()
@@ -449,7 +566,7 @@ def test_update_agent_skills_copies_bundled_skills(fake_home):
 
 def test_update_agent_skills_renames_skill_name_in_frontmatter(fake_home):
     skills_dir = fake_home / ".agents" / "skills"
-    result = runner.invoke(update_app, ["agent-skills"])
+    result = runner.invoke(update_app, ["agent-skills", "--copy"])
     assert result.exit_code == 0
     # Each installed SKILL.md should have its name updated to the calkit- prefixed folder name.
     for skill_name in (
@@ -459,6 +576,12 @@ def test_update_agent_skills_renames_skill_name_in_frontmatter(fake_home):
     ):
         content = (skills_dir / skill_name / "SKILL.md").read_text()
         assert f"name: {skill_name}" in content
+    # Frontmatter must be strict YAML, since Codex skips skills that aren't
+    for skill_md in skills_dir.glob("calkit-*/SKILL.md"):
+        frontmatter = skill_md.read_text().split("---")[1]
+        data = calkit.ryaml.load(frontmatter)
+        assert data["name"] == skill_md.parent.name
+        assert data["description"]
 
 
 def test_update_agent_skills_preserves_custom_skill(fake_home):
@@ -466,7 +589,7 @@ def test_update_agent_skills_preserves_custom_skill(fake_home):
     custom_skill = skills_dir / "my-skill" / "SKILL.md"
     custom_skill.parent.mkdir(parents=True)
     custom_skill.write_text("# Custom\n")
-    result = runner.invoke(update_app, ["agent-skills"])
+    result = runner.invoke(update_app, ["agent-skills", "--copy"])
     assert result.exit_code == 0
     assert custom_skill.exists()
 
@@ -474,24 +597,108 @@ def test_update_agent_skills_preserves_custom_skill(fake_home):
 def test_update_agent_skills_does_not_touch_home_agents_md(fake_home):
     agents_md = fake_home / "AGENTS.md"
     agents_md.write_text("# Existing\n")
-    result = runner.invoke(update_app, ["agent-skills"])
+    result = runner.invoke(update_app, ["agent-skills", "--copy"])
     assert result.exit_code == 0
     assert agents_md.read_text() == "# Existing\n"
 
 
 def test_update_agent_skills_supports_quiet_flag(fake_home):
-    result = runner.invoke(update_app, ["agent-skills", "--quiet"])
+    result = runner.invoke(update_app, ["agent-skills", "--copy", "--quiet"])
     assert result.exit_code == 0
 
 
 def test_update_agent_skills_can_be_run_twice(fake_home):
     skills_dir = fake_home / ".agents" / "skills"
-    result1 = runner.invoke(update_app, ["agent-skills"])
-    result2 = runner.invoke(update_app, ["agent-skills"])
+    result1 = runner.invoke(update_app, ["agent-skills", "--copy"])
+    result2 = runner.invoke(update_app, ["agent-skills", "--copy"])
     assert result1.exit_code == 0
     assert result2.exit_code == 0
     # Existing custom files should be preserved by copytree dirs_exist_ok.
     assert (skills_dir / "calkit-conventions" / "SKILL.md").exists()
+
+
+def test_update_agent_skills_updates_plugins(fake_home, monkeypatch):
+    skills_dir = fake_home / ".agents" / "skills"
+    runner.invoke(update_app, ["agent-skills", "--copy"])
+    custom_skill = skills_dir / "my-skill" / "SKILL.md"
+    custom_skill.parent.mkdir(parents=True)
+    custom_skill.write_text("# Custom\n")
+    calls = []
+    added = []
+
+    def call(cmd):
+        calls.append(cmd)
+        # Codex's marketplace hasn't been added, so updating its plugin fails
+        if cmd[0] == "/bin/codex" and "marketplace" in cmd:
+            added.append("add" in cmd)
+            return 0 if added[-1] else 1
+        return 0 if cmd[0] != "/bin/codex" or any(added) else 1
+
+    monkeypatch.setattr("calkit.install.subprocess.call", call)
+    logged_in = {"claude": True}
+    monkeypatch.setattr(
+        "calkit.install.is_agent_logged_in",
+        lambda agent, path: logged_in.get(agent, True),
+    )
+    # Without any agents, the copies are kept
+    monkeypatch.setattr("calkit.install.find", lambda app: None)
+    result = runner.invoke(update_app, ["agent-skills"])
+    assert result.exit_code == 0
+    assert "No coding agents updated" in result.output
+    assert (skills_dir / "calkit-conventions").is_dir()
+    assert not calls
+    # With only Claude Code, which doesn't read them, the copies are kept
+    monkeypatch.setattr(
+        "calkit.install.find",
+        lambda app: "/bin/claude" if app == "claude" else None,
+    )
+    result = runner.invoke(update_app, ["agent-skills"])
+    assert result.exit_code == 0, result.output
+    assert [c[1:4] for c in calls] == [
+        ["plugin", "marketplace", "update"],
+        ["plugin", "update", "calkit@calkit"],
+    ]
+    assert (skills_dir / "calkit-conventions").is_dir()
+    # Each agent found gets its plugin updated, or added if that fails, and
+    # the copies are removed, but not anyone else's skills
+    calls.clear()
+    monkeypatch.setattr(
+        "calkit.install.find",
+        lambda app: f"/bin/{app}" if app in ["claude", "codex"] else None,
+    )
+    result = runner.invoke(update_app, ["agent-skills"])
+    assert result.exit_code == 0, result.output
+    assert [c[1:4] for c in calls] == [
+        ["plugin", "marketplace", "update"],
+        ["plugin", "update", "calkit@calkit"],
+        ["plugin", "marketplace", "upgrade"],
+        ["plugin", "add", "calkit@calkit"],
+        ["plugin", "marketplace", "add"],
+        ["plugin", "add", "calkit@calkit"],
+    ]
+    assert not list(skills_dir.glob("calkit-*"))
+    assert custom_skill.exists()
+    assert "Removed" in result.output
+    # Once Codex's marketplace is there, its plugin is added with the update,
+    # and Claude Code not logged in is skipped
+    calls.clear()
+    logged_in["claude"] = False
+    result = runner.invoke(update_app, ["agent-skills"])
+    assert result.exit_code == 0, result.output
+    assert "'claude auth login'" in result.output
+    assert [c[1:4] for c in calls] == [
+        ["plugin", "marketplace", "upgrade"],
+        ["plugin", "add", "calkit@calkit"],
+    ]
+    # Found but none updated is a failure, which keeps the copies
+    logged_in["claude"] = True
+    runner.invoke(update_app, ["agent-skills", "--copy"])
+    monkeypatch.setattr("calkit.install.subprocess.call", lambda cmd: 1)
+    result = runner.invoke(update_app, ["agent-skills"])
+    assert result.exit_code != 0
+    assert "Failed to update Calkit plugin in any" in result.output
+    assert "calkit install claude" not in result.output
+    assert (skills_dir / "calkit-conventions").is_dir()
 
 
 def test_update_docker_env_registry(tmp_dir):
@@ -686,8 +893,16 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
 
     existing: set[str] = set()
     on_hub: dict[str, dict] = {}
+    # What looking up the user raises, and whether each lookup could log in
+    user_error: dict[str, Exception | None] = {"error": None}
+    login_allowed: list[bool] = []
 
-    def get(path, params=None, **kwargs):
+    def get(path, params=None, allow_login=True, **kwargs):
+        if path == "/user":
+            login_allowed.append(allow_login)
+            if user_error["error"] is not None:
+                raise user_error["error"]
+            return {"github_username": "someone"}
         if path == "/projects":
             found = on_hub.get(params["github_repo"].lower())
             return {
@@ -696,7 +911,7 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
             }
         if path not in existing:
             raise RuntimeError("404: Not found")
-        return {}
+        return {"git_repo_url": remote["url"]}
 
     remote_names: list[str] = []
 
@@ -706,9 +921,6 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
 
     monkeypatch.setattr(calkit.hub, "post", post)
     monkeypatch.setattr(calkit.hub, "get", get)
-    monkeypatch.setattr(
-        calkit.hub, "get_current_user", lambda: {"github_username": "someone"}
-    )
     monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "https://hub.test")
     monkeypatch.setattr(calkit.dvc, "configure_remote", configure_remote)
     monkeypatch.setattr(
@@ -750,6 +962,12 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
     existing.add("/projects/someone/my-project")
     n_posted = len(posted)
     git("remote", "set-url", "origin", remote["url"])
+    # Nor is anything pushed to it meanwhile, e.g., by a collaborator,
+    # dropped from the history, where a push would be refused instead
+    other = str(tmp_path_factory.mktemp("other"))
+    git("clone", "-q", remote["url"], other)
+    git("commit", "-q", "--allow-empty", "-m", "Meanwhile", cwd=other)
+    git("push", "-q", "origin", "main", cwd=other)
     with open("calkit.yaml", "w") as f:
         f.write("name: my-project\ntitle: My project\n")
     git("commit", "-q", "-am", "Disconnect")
@@ -758,13 +976,16 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
     assert "already exists" in result.output
     assert len(posted) == n_posted
     assert calkit.load_calkit_info()["hub"] == "https://hub.test"
+    assert "Meanwhile" not in git("log", "--format=%s")
     # An org's repo already on the hub is found by its URL, and the remote
     # is named for the account that owns it there, which is lowercase
     on_hub["acme-lab/widget"] = {
         "owner_account_name": "acme-lab",
         "name": "widget",
     }
-    git("remote", "set-url", "origin", "git@github.com:Acme-Lab/widget.git")
+    # A remote not named 'origin' is used if it's the only one
+    git("remote", "rename", "origin", "github")
+    git("remote", "set-url", "github", "git@github.com:Acme-Lab/widget.git")
     with open("calkit.yaml", "w") as f:
         f.write("title: Widget\n")
     result = runner.invoke(
@@ -789,6 +1010,52 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
     assert posted[-1]["git_repo_url"] == "https://github.com/Acme-Lab/widget"
     assert remote_names[-1] == "acme-lab/widget"
     assert calkit.load_calkit_info()["owner"] == "acme-lab"
+    # Someone not logged in is offered the login, then connected, but the
+    # lookup never logs in on its own, so declining is possible
+    import calkit.core
+
+    def run_device_flow():
+        user_error["error"] = None
+        return "token"
+
+    monkeypatch.setattr(calkit.hub, "run_device_flow", run_device_flow)
+    for answer, tty, no_login, error in [
+        ("n\n", True, False, ValueError("No token")),
+        ("", False, False, ValueError("No token")),
+        ("", True, True, ValueError("No token")),
+        ("", True, False, RuntimeError("503: Unavailable")),
+        ("y\n", True, False, ValueError("No token")),
+    ]:
+        monkeypatch.setattr(calkit.core, "is_tty", lambda tty=tty: tty)
+        if no_login:
+            monkeypatch.setenv("CALKIT_NO_INTERACTIVE_LOGIN", "1")
+        else:
+            monkeypatch.delenv("CALKIT_NO_INTERACTIVE_LOGIN", raising=False)
+        user_error["error"] = error
+        on_hub.clear()
+        with open("calkit.yaml", "w") as f:
+            f.write("name: widget\ntitle: Widget\n")
+        result = runner.invoke(
+            update_app,
+            ["hub", "https://hub.test", "--no-commit"],
+            input=answer,
+        )
+        asked = "Log in now?" in result.output
+        if answer == "y\n":
+            assert result.exit_code == 0, result.output
+            assert user_error["error"] is None
+            assert calkit.load_calkit_info()["owner"] == "acme-lab"
+        elif isinstance(error, RuntimeError):
+            # Logging in can't fix a hub that's down
+            assert result.exit_code != 0
+            assert "Failed to reach" in result.output
+            assert not asked
+        else:
+            # Declining, or with no way to ask, says how to log in
+            assert result.exit_code != 0
+            assert "calkit hub login" in result.output
+            assert asked == (tty and not no_login)
+    assert login_allowed and not any(login_allowed)
 
 
 def test_update_env_lock(tmp_dir, monkeypatch):
@@ -1033,6 +1300,37 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     result = update("paper/main.pdf", "--to", "dvc")
     assert result.exit_code != 0
     assert "out of date" in result.output
+    # A cell output's storage is set on the cell output
+    with open("nb.ipynb", "w") as f:
+        json.dump(
+            {
+                "cells": [],
+                "metadata": {},
+                "nbformat": 4,
+                "nbformat_minor": 5,
+            },
+            f,
+        )
+    with open("cell.png", "wb") as f:
+        f.write(b"png")
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {
+        "py": {"kind": "uv-venv", "path": "requirements.txt", "python": "3.12"}
+    }
+    ck_info["pipeline"]["stages"]["nb"] = {
+        "kind": "jupyter-notebook",
+        "notebook_path": "nb.ipynb",
+        "environment": "py",
+        "cell_outputs": [
+            {"kind": "figure", "output_path": "cell.png", "cell_id": "a"}
+        ],
+    }
+    calkit.save_calkit_info(ck_info)
+    result = update("cell.png", "--to", "git")
+    assert result.exit_code == 0, result.output
+    stage = calkit.load_calkit_info()["pipeline"]["stages"]["nb"]
+    assert stage["cell_outputs"][0]["storage"] == "git"
+    assert git("ls-files", "--", "cell.png").strip() == "cell.png"
     # A project in a subdirectory of its repo, where Git runs from above it
     os.chdir(tmp_path_factory.mktemp("parent"))
     git("init", "-q")
@@ -1364,3 +1662,178 @@ def test_update_markdown(tmp_dir):
     assert "2 imported image(s) don't match their imports" in (
         res.stdout + res.stderr
     )
+
+
+def test_update_license(tmp_dir):
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["git", "config", "user.name", "Some Person"])
+    subprocess.check_call(["git", "config", "user.email", "sp@example.org"])
+    # The copyright holder defaults to Git's user.name
+    subprocess.check_call(["calkit", "update", "license"])
+    with open("LICENSE") as f:
+        assert f"Copyright (c) {calkit.utcnow().year} Some Person" in (
+            f.read()
+        )
+    # An explicit one wins
+    subprocess.check_call(
+        ["calkit", "update", "license", "-c", "Other Person"]
+    )
+    with open("LICENSE") as f:
+        assert f"Copyright (c) {calkit.utcnow().year} Other Person" in (
+            f.read()
+        )
+    # With neither set, the command says what to pass
+    subprocess.check_call(["git", "config", "user.name", ""])
+    res = subprocess.run(
+        ["calkit", "update", "license"], capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    assert "--copyright-holder" in res.stderr
+
+
+def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
+    import calkit.dvc
+    import calkit.hub
+
+    def git(*args, cwd="."):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True)
+
+    posted: list[dict] = []
+    on_hub: list[dict] = []
+    taken: set[str] = set()
+
+    def post(path, json=None, **kwargs):
+        posted.append(json)
+        if json["name"] in taken:
+            raise RuntimeError(f"409: Name '{json['name']}' is already used")
+        return {"owner_account_name": "someone", "name": json["name"]}
+
+    def get(path, params=None, allow_login=True, **kwargs):
+        if path == "/user":
+            return {"github_username": "someone"}
+        if path == "/projects":
+            return {"data": list(on_hub), "count": len(on_hub)}
+        raise RuntimeError("404: Not found")
+
+    def get_late(path, params=None, allow_login=True, **kwargs):
+        if path == "/projects" and lookups_left[0] == 0:
+            lookups_left[0] += 1
+            return {"data": [], "count": 0}
+        return get(path, params=params, allow_login=allow_login, **kwargs)
+
+    def post_occupied(path, json=None, **kwargs):
+        posted.append(json)
+        raise RuntimeError(f"409: A project already exists at '{folder}'")
+
+    monkeypatch.setattr(calkit.hub, "post", post)
+    monkeypatch.setattr(calkit.hub, "get", get)
+    monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "https://hub.test")
+    monkeypatch.setattr(calkit.dvc, "configure_remote", lambda: "calkit")
+    monkeypatch.setattr(
+        calkit.dvc, "set_remote_auth", lambda remote_name: None
+    )
+    top = os.getcwd()
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "test@test.com")
+    git("config", "user.name", "Test")
+    with open("calkit.yaml", "w") as f:
+        f.write("name: root\ntitle: Root\n")
+    folder = os.path.join("examples", "demo")
+    os.makedirs(os.path.join(folder, ".dvc"))
+    with open(os.path.join(folder, ".dvc", "config"), "w") as f:
+        f.write("")
+    with open(os.path.join(folder, "calkit.yaml"), "w") as f:
+        f.write("name: demo\ntitle: Demo\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "Start")
+    os.chdir(folder)
+    # A folder of a repo with no remote isn't offered a repo of its own
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "add one to the repo" in result.output
+    assert posted == []
+    # With one, the hub adopts it, and is told which folder the project is
+    # in, even though the repo's root project is already there
+    git("remote", "add", "origin", "git@github.com:someone/mono.git")
+    mono = "https://github.com/someone/mono"
+    on_hub.append(
+        {"owner_account_name": "someone", "name": "root", "git_repo_url": mono}
+    )
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert posted[-1]["path"] == "examples/demo"
+    assert posted[-1]["git_repo_exists"] is True
+    assert posted[-1]["git_repo_url"] == "https://github.com/someone/mono"
+    # What's committed is this folder's, not the repo root's
+    assert git("status", "--porcelain", cwd=top) == ""
+    committed = git("show", "--name-only", "--format=", "HEAD").split()
+    assert "examples/demo/calkit.yaml" in committed
+    assert "calkit.yaml" not in committed
+    assert calkit.load_calkit_info()["hub"] == "https://hub.test"
+    with open(os.path.join(top, "calkit.yaml")) as f:
+        assert f.read() == "name: root\ntitle: Root\n"
+    # Once the folder's project is on the hub it's connected to, not made
+    on_hub.append(
+        {
+            "owner_account_name": "someone",
+            "name": "demo",
+            # As the hub has it, whatever the separator here
+            "path": "examples/demo",
+            "git_repo_url": mono,
+        }
+    )
+    with open("calkit.yaml", "w") as f:
+        f.write("name: demo\ntitle: Demo\n")
+    n_posted = len(posted)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert "already exists" in result.output
+    assert len(posted) == n_posted
+    # The repo root is still the root, with no path sent
+    os.chdir(top)
+    on_hub.clear()
+    result = runner.invoke(
+        update_app, ["hub", "https://hub.test", "--no-commit"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "path" not in posted[-1]
+    # A name its owner already uses elsewhere is another project's, so
+    # connecting fails rather than sharing that project's storage
+    os.chdir(folder)
+    taken.add("demo")
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "is another project" in result.output
+    # Listed as a subproject of the repo's root, it's on the hub with that
+    taken.clear()
+    with open(os.path.join(top, "calkit.yaml"), "a") as f:
+        f.write("subprojects:\n  - path: examples/demo\n")
+    n_posted = len(posted)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code != 0
+    assert "subproject" in result.output
+    assert len(posted) == n_posted
+    # Unless the hub has it as a project of its own, e.g., one made before
+    # subprojects were nested, which it's connected to
+    on_hub.append(
+        {
+            "owner_account_name": "someone",
+            "name": "demo",
+            "path": "examples/demo",
+            "git_repo_url": mono,
+        }
+    )
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert len(posted) == n_posted
+    # A folder the hub has a project for, e.g., one a push just added, which
+    # the first lookup missed, is connected to once creating it says so
+    with open(os.path.join(top, "calkit.yaml"), "w") as f:
+        f.write("name: root\ntitle: Root\n")
+    lookups_left = [0]
+    monkeypatch.setattr(calkit.hub, "get", get_late)
+    monkeypatch.setattr(calkit.hub, "post", post_occupied)
+    result = runner.invoke(update_app, ["hub", "https://hub.test"])
+    assert result.exit_code == 0, result.output
+    assert "already exists" in result.output
+    assert calkit.load_calkit_info()["name"] == "demo"

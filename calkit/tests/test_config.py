@@ -627,3 +627,58 @@ def test_secrets_round_trip_on_linux(fake_keyring, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "_secret_cache", {})
     assert config.get_secret("github_token") == "gh-secret"
     assert config.read().github_token == "gh-secret"
+
+
+def test_orcid_is_checked():
+    settings = config.Settings(orcid="0000-0002-1825-0097")
+    assert settings.orcid == "https://orcid.org/0000-0002-1825-0097"
+    with pytest.raises(ValueError, match="check digit"):
+        config.Settings(orcid="0000-0002-1825-0098")
+
+
+def test_get_user_author(monkeypatch):
+    settings = config.Settings(orcid="https://orcid.org/0000-0002-1825-0097")
+    monkeypatch.setattr(config, "read", lambda: settings)
+    monkeypatch.setattr(
+        config.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(stdout="Ada King Lovelace\n"),
+    )
+    # A name missing from the config comes from Git, split at the last space
+    assert config.get_user_author() == {
+        "first_name": "Ada King",
+        "last_name": "Lovelace",
+        "affiliation": None,
+        "orcid": "0000-0002-1825-0097",
+    }
+    assert config.get_user_author(git_fallback=False)["first_name"] is None
+
+
+def test_read_project_env(tmp_dir, monkeypatch):
+    var = "CALKIT" + config.get_env_suffix(sep="_") + "_DEFAULT_EDITOR"
+    monkeypatch.delenv(var, raising=False)
+    with open(".env", "w") as f:
+        f.write(f"{var}=from-project\n")
+    assert config.read().default_editor == "from-project"
+    # A process working in projects reads only the machine's settings
+    assert config.read(project_env=False).default_editor != "from-project"
+
+
+def test_forget_secret(monkeypatch):
+    import keyring
+
+    import calkit.config
+
+    stored = {"value": None}
+    monkeypatch.setattr(calkit.config, "_uses_security_tool", lambda: False)
+    monkeypatch.setattr(
+        keyring, "get_password", lambda service, username: stored["value"]
+    )
+    calkit.config.forget_secret("overleaf_session")
+    assert calkit.config.get_secret("overleaf_session") is None
+    # Another process stores it, which isn't seen until it's read again
+    stored["value"] = "abc"
+    assert calkit.config.get_secret("overleaf_session") is None
+    calkit.config.forget_secret("overleaf_session")
+    assert calkit.config.get_secret("overleaf_session") == "abc"
+    calkit.config.forget_secret("overleaf_session")

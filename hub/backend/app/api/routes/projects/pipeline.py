@@ -17,7 +17,6 @@ import base64
 import binascii
 import glob
 import hashlib
-import json
 import os
 import posixpath
 import re
@@ -46,6 +45,7 @@ import calkit.detect
 import calkit.export
 import calkit.latex
 import calkit.pipeline
+import calkit.pipeline.detect
 import calkit.provenance
 import calkit.resources
 from app.api.deps import CurrentUser, SessionDep
@@ -58,8 +58,7 @@ from app.api.routes.projects.core import (
     _push_dvc_cache_to_storage,
     _validate_ck_stage,
 )
-from app.api.routes.projects.figures import _clean_rel_path, _slug
-from app.config import settings
+from app.api.routes.projects.figures import _clean_rel_path
 from app.core import logger, ryaml, utcnow
 from app.dvc import run_dvc_command
 from app.git import (
@@ -72,7 +71,7 @@ from app.git import (
     record_project_update,
 )
 from app.models import PipelineStage, ProjectPipelineRun
-from app.storage import get_object_fs, make_data_fpath, remove_gcs_content_type
+from app.storage import get_project_storage, put_project_objects
 from calkit.models.pipeline import MapPathsKind, MapPathsStage
 
 router = APIRouter()
@@ -140,7 +139,7 @@ def post_project_map_paths(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     legacy_target = _legacy_target(stages, req.target_stage, wdir)
     stage_name = req.stage_name or _default_stage_name(
@@ -158,7 +157,7 @@ def post_project_map_paths(
     existing = stage.setdefault("paths", [])
     # What's in the project, for telling a directory from a file: the
     # checkout for Git-tracked paths, DVC's outputs for the rest
-    tree = get_repo_tree_for_ref(repo, None)
+    tree = get_repo_tree_for_ref(repo, None, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     for entry in req.paths:
         src = _clean_rel_path(entry.src, "source path")
@@ -239,7 +238,7 @@ def delete_project_map_paths(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     stage = stages.get(stage_name)
     if stage is None or stage.get("kind") != "map-paths":
@@ -338,8 +337,6 @@ def _commit_pipeline(
         record_project_update(project, repo, session)
 
 
-# What calkit xr makes a script stage from, by extension
-SCRIPT_EXTS = (".py", ".r", ".jl", ".m", ".ipynb", ".sh")
 MAX_SCRIPT_BYTES = 1_000_000
 # All the data uploaded with a script, which arrives in one request
 MAX_SCRIPT_DATA_BYTES = 50_000_000
@@ -392,6 +389,9 @@ class StageFromScriptOrNotebookResponse(BaseModel):
     dependencies: list[str] = []
     inputs: list[str] = []
     outputs: list[str] = []
+    # Those found by reading the script, or already declared by its stage,
+    # rather than only added because a document shows them
+    found_outputs: list[str] = []
     # Inputs that aren't in the project and that no stage produces
     missing_inputs: list[str] = []
     # Data read from outside the project, e.g., a synced Box folder, as the
@@ -442,12 +442,8 @@ def post_project_stage_from_script_or_notebook(
     )
     wdir = str(repo.working_dir)
     script_path = _clean_rel_path(req.script_path, "script")
-    if not script_path.lower().endswith(SCRIPT_EXTS):
-        raise HTTPException(
-            422,
-            "Scripts can be Python, R, Julia, MATLAB, shell, or Jupyter "
-            "notebooks",
-        )
+    if not script_path.lower().endswith(calkit.pipeline.detect.SCRIPT_EXTS):
+        raise HTTPException(422, calkit.pipeline.detect.SCRIPT_EXTS_MESSAGE)
     content = None
     if req.content is not None:
         try:
@@ -599,157 +595,52 @@ def post_project_stage_from_script_or_notebook(
             with open(dest, "wb") as fb:
                 fb.write(content)
         try:
-            result = subprocess.run(
-                ["calkit", "xr", "--dry-run", "--json", script_path],
-                cwd=scan_dir,
-                capture_output=True,
-                text=True,
-                timeout=120,
+            detected = calkit.pipeline.detect.get_script_detection(
+                script_path, wdir=scan_dir
             )
-        except subprocess.TimeoutExpired:
-            raise HTTPException(504, f"Reading '{script_path}' took too long")
+        except TimeoutError as e:
+            raise HTTPException(504, str(e))
+        except ValueError as e:
+            logger.info(f"xr --dry-run on {script_path} failed: {e}")
+            raise HTTPException(422, str(e))
     finally:
         repo.git.worktree("remove", "--force", scan_dir)
-    # Anything printed before the JSON is xr saying what it chose
-    start = result.stdout.find("\n{")
-    if result.returncode != 0 or not result.stdout.strip():
-        lines = [x.strip() for x in result.stderr.splitlines() if x.strip()]
-        detail = lines[-1].removeprefix("Error: ") if lines else ""
-        logger.info(f"xr --dry-run on {script_path} failed: {result.stderr}")
-        raise HTTPException(422, detail or f"Can't read '{script_path}'")
-    detected = json.loads(
-        result.stdout
-        if result.stdout.startswith("{")
-        else result.stdout[start + 1 :]
-    )
-    env = detected["environment"]
-    stage_name = detected["stage"]["name"]
-    stage = detected["stage"]["stage"]
-    ck_info = get_ck_info_from_repo(repo=repo)
-    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-    # A stage that already runs this script keeps what it declares, with
-    # anything newly found added
-    existing_stage = stages.get(stage_name)
-    if isinstance(existing_stage, dict):
-        merged = dict(existing_stage)
-        for field in ("outputs", "inputs"):
-            items = list(existing_stage.get(field) or [])
-            known = {
-                i.get("path") if isinstance(i, dict) else i for i in items
-            }
-            items += [
-                i
-                for i in stage.get(field) or []
-                if (i["path"] if isinstance(i, dict) else i) not in known
-            ]
-            if items:
-                merged[field] = items
-        stage = merged
-    outputs = [
-        o["path"] if isinstance(o, dict) else o
-        for o in stage.get("outputs") or []
-    ]
-    # Env vars, schedules, and other stages' outputs aren't paths
-    inputs = [
-        i if isinstance(i, str) else i["path"]
-        for i in stage.get("inputs") or []
-        if isinstance(i, str) or "path" in i
-    ]
-    tree = get_repo_tree_for_ref(repo, None)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
+    tree = get_repo_tree_for_ref(repo, None, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
-    missing = [
-        i
-        for i in inputs
-        if not os.path.exists(os.path.join(wdir, i))
-        and i not in dvc_outs
-        and calkit.pipeline.get_stage_for_output(i, ck_info) is None
-        and not any(i == p or i.startswith(p + "/") for p in data_paths)
-    ]
-
-    def include(shown: str, path: str) -> dict[str, str]:
-        # The new text of each document file that would show it from path
-        documents = [
-            s["target_path"]
-            for s in stages.values()
-            if isinstance(s, dict)
-            and s.get("kind") == "latex"
-            and s.get("target_path")
-        ]
-        for folder in ck_info.get("overleaf_sync") or {}:
-            if os.path.isdir(os.path.join(wdir, folder)):
-                documents += [
-                    os.path.relpath(d, wdir)
-                    for d in calkit.latex.root_documents(
-                        os.path.join(wdir, folder)
-                    )
-                ]
-        changed: dict[str, str] = {}
-        for document in dict.fromkeys(documents):
-            changed.update(
-                calkit.latex.include_figure(document, shown, path, wdir=wdir)
-            )
-        return changed
-
-    # The output the document shows: the same path, or the one the user
-    # picked, or else the only one with the same file name
-    shows = _clean_rel_path(req.shows, "shown") if req.shows else None
-    produces = None
-    if req.produces is not None:
-        produces = _clean_rel_path(req.produces, "output")
-        if produces not in outputs and produces != shows:
-            raise HTTPException(
-                422, f"'{script_path}' doesn't write '{produces}'"
-            )
-    elif shows in outputs:
-        produces = shows
-    elif shows is not None:
-        same_name = [
-            o
-            for o in outputs
-            if os.path.basename(o) == os.path.basename(shows)
-        ]
-        # Only worth guessing if a document includes it, so it can show it
-        # from there instead
-        if len(same_name) == 1 and include(shows, same_name[0]):
-            produces = same_name[0]
-    # What the document shows is what the stage makes, so if the script
-    # isn't found writing it anywhere, it writes it there
-    if shows is not None and produces is None:
-        produces = shows
-    if produces is not None and produces not in outputs:
-        tracked = bool(repo.git.ls_files("--", produces).strip())
-        stage.setdefault("outputs", []).append(
-            {"path": produces, "storage": "git"} if tracked else produces
+    try:
+        plan = calkit.pipeline.detect.get_stage_from_script_plan(
+            script_path,
+            detected,
+            ck_info,
+            wdir=wdir,
+            shows=_clean_rel_path(req.shows, "shown") if req.shows else None,
+            produces=(
+                _clean_rel_path(req.produces, "output")
+                if req.produces is not None
+                else None
+            ),
+            data_paths=data_paths,
+            is_dvc_output=lambda path: path in dvc_outs,
         )
-        outputs.append(produces)
-    included: dict[str, str] = {}
-    if shows is not None and produces is not None and produces != shows:
-        included = include(shows, produces)
-        if not included:
-            raise HTTPException(
-                422,
-                f"No document includes '{shows}' to show it from "
-                f"'{produces}' instead",
-            )
+    except ValueError as e:
+        raise HTTPException(422, str(e))
     out = StageFromScriptOrNotebookResponse(
-        stage_name=stage_name,
-        stage_yaml=_dump_ck_stage_map(stage),
-        environment=env["name"],
-        environment_is_new=not env["exists"],
-        environment_spec_path=(
-            env["spec_path"] if env["created_from_dependencies"] else None
-        ),
-        environment_spec_content=(
-            env["spec_content"] if env["created_from_dependencies"] else None
-        ),
-        dependencies=env.get("dependencies") or [],
-        inputs=inputs,
-        outputs=outputs,
-        missing_inputs=missing,
-        external_inputs=detected.get("external_inputs") or [],
+        stage_name=plan["stage_name"],
+        stage_yaml=_dump_ck_stage_map(plan["stage"]),
+        environment=plan["environment"],
+        environment_is_new=plan["environment_is_new"],
+        environment_spec_path=plan["environment_spec_path"],
+        environment_spec_content=plan["environment_spec_content"],
+        dependencies=plan["dependencies"],
+        inputs=plan["inputs"],
+        outputs=plan["outputs"],
+        found_outputs=plan["found_outputs"],
+        missing_inputs=plan["missing_inputs"],
+        external_inputs=plan["external_inputs"],
         rewritten=rewritten,
-        produces=produces,
-        included_in=sorted(included),
+        produces=plan["produces"],
+        included_in=sorted(plan["included"]),
         git_repo_url=project.git_repo_url,
     )
     if not req.save:
@@ -760,7 +651,7 @@ def post_project_stage_from_script_or_notebook(
         writes.append(
             _clean_rel_path(out.environment_spec_path, "environment")
         )
-    for path in writes + list(included):
+    for path in writes + list(plan["included"]):
         if not _inside(wdir, os.path.join(wdir, path)):
             raise HTTPException(422, f"'{path}' leads outside the project")
     # The data goes where calkit add puts it, Git or DVC, with only what it
@@ -791,8 +682,9 @@ def post_project_stage_from_script_or_notebook(
             )
             _push_dvc_cache_to_storage(
                 repo_dir=wdir,
+                target=get_project_storage(session, project),
                 owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 skip=cached,
             )
         except Exception as e:
@@ -827,21 +719,10 @@ def post_project_stage_from_script_or_notebook(
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "wb") as fb:
             fb.write(content)
-    if out.environment_spec_path and out.environment_spec_content is not None:
-        spec_path = os.path.join(
-            wdir, _clean_rel_path(out.environment_spec_path, "environment")
-        )
-        os.makedirs(os.path.dirname(spec_path) or wdir, exist_ok=True)
-        with open(spec_path, "w") as f:
-            f.write(out.environment_spec_content)
-    if out.environment_is_new:
-        ck_info.setdefault("environments", {})[env["name"]] = env["env"]
-    _validate_ck_stage(stage, stage_name)
-    stages[stage_name] = stage
-    for path, text in included.items():
-        with open(os.path.join(wdir, path), "w") as f:
-            f.write(text)
-    ck_info.setdefault("pipeline", {})["stages"] = stages
+    try:
+        calkit.pipeline.write_stage_from_script(plan, ck_info, wdir=wdir)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
     _commit_pipeline(
         project,
         session,
@@ -850,7 +731,7 @@ def post_project_stage_from_script_or_notebook(
         None,
         [],
         [],
-        f"Add stage {stage_name} for {script_path}",
+        f"Add stage {plan['stage_name']} for {script_path}",
     )
     out.saved = True
     return out
@@ -908,40 +789,38 @@ def post_project_pipeline_stage(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    ck_info = get_ck_info_from_repo(repo=repo)
-    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     stage = dict(req.stage)
+    stage["outputs"] = [
+        (
+            out | {"path": _clean_rel_path(out["path"], "output")}
+            if isinstance(out, dict)
+            else _clean_rel_path(str(out), "output")
+        )
+        for out in stage.get("outputs") or []
+    ]
+    if not stage["outputs"]:
+        stage.pop("outputs")
     # Outputs are made by one stage only, and one already in Git can't
     # move to DVC
-    outputs = []
-    for out in stage.get("outputs") or []:
-        path = _clean_rel_path(
-            out["path"] if isinstance(out, dict) else str(out), "output"
+    try:
+        stage_name, stage = calkit.pipeline.get_stage_to_add(
+            stage,
+            ck_info,
+            name=req.name,
+            is_tracked=lambda p: bool(repo.git.ls_files("--", p).strip()),
         )
-        producer = calkit.pipeline.get_stage_for_output(path, ck_info)
-        if producer is not None:
-            raise HTTPException(409, f"'{path}' is made by stage '{producer}'")
-        if not isinstance(out, dict):
-            tracked = repo.git.ls_files("--", path).strip()
-            out = {"path": path, "storage": "git"} if tracked else path
-        outputs.append(out)
-    if outputs:
-        stage["outputs"] = outputs
-    first = outputs[0] if outputs else None
-    first_path = first["path"] if isinstance(first, dict) else first
-    base_name = req.name or (
-        _slug(os.path.splitext(os.path.basename(first_path))[0])
-        if first_path
-        else "stage"
-    )
-    if not STAGE_NAME_RE.fullmatch(base_name or ""):
-        raise HTTPException(422, f"Invalid stage name: {req.name!r}")
-    stage_name = base_name
-    n = 2
-    while stage_name in stages:
-        stage_name = f"{base_name}-{n}"
-        n += 1
-    _validate_ck_stage(stage, stage_name)
+    except calkit.pipeline.OutputTakenError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    # Slides are exported in Calkit's LibreOffice image unless the stage
+    # says otherwise, so they export the same anywhere, GitHub included
+    if stage.get("kind") == "pptx-export" and not stage.get("environment"):
+        env_name, env = calkit.export.get_slide_environment(ck_info)
+        stage["environment"] = env_name
+        if env is not None:
+            ck_info.setdefault("environments", {})[env_name] = env
     # Files are all checked before any is written
     uploads: list[tuple[str, bytes]] = []
     created: list[str] = []
@@ -978,6 +857,7 @@ def post_project_pipeline_stage(
                         "without uploading, or upload under another name",
                     )
         uploads.append((path, content))
+    objects: list[tuple[str, str | bytes]] = []
     for path, content in uploads:
         full = os.path.join(wdir, path)
         os.makedirs(os.path.dirname(full) or wdir, exist_ok=True)
@@ -988,46 +868,27 @@ def post_project_pipeline_stage(
         if not os.path.isdir(os.path.join(wdir, ".dvc")):
             run_dvc_command(["init"], wdir=wdir, check=True)
         run_dvc_command(["add", path], wdir=wdir, check=True)
-        # Put where the hub's DVC remote serves it, by its hash
+        # Put in the project's storage, by its hash
         with open(full + ".dvc") as f:
             md5 = (ryaml.load(f) or {})["outs"][0]["md5"]
-        fpath = make_data_fpath(
-            owner_name=project.owner_account_name,
-            project_name=project.name,
-            idx=md5[:2],
-            md5=md5[2:],
+        objects.append((f"files/md5/{md5[:2]}/{md5[2:]}", content))
+    if objects:
+        put_project_objects(
+            get_project_storage(session, project),
+            project.owner_account_name,
+            project.address,
+            objects,
         )
-        with get_object_fs().open(fpath, "wb") as f_out:
-            f_out.write(content)
-        if settings.ENVIRONMENT != "local":
-            remove_gcs_content_type(fpath)
     # What someone made is theirs, unless something already says otherwise
     person = {"email": current_user.email}
     if current_user.full_name:
         person["name"] = current_user.full_name
-    for path in created:
-        entry = next(
-            (
-                e
-                for items in ck_info.values()
-                if isinstance(items, list)
-                for e in items
-                if isinstance(e, dict) and e.get("path") == path
-            ),
-            None,
-        )
-        if entry is None:
-            ck_info.setdefault("misc", []).append(
-                {"path": path, "created_by": [person]}
-            )
-        elif not (
-            entry.get("created_by")
-            or entry.get("imported_from")
-            or entry.get("stage")
-        ):
-            entry["created_by"] = [person]
-    stages[stage_name] = stage
-    ck_info.setdefault("pipeline", {})["stages"] = stages
+    ck_info = calkit.provenance.add_creator(ck_info, created, person)
+    if not ck_info.get("pipeline"):
+        ck_info["pipeline"] = {}
+    if not ck_info["pipeline"].get("stages"):
+        ck_info["pipeline"]["stages"] = {}
+    ck_info["pipeline"]["stages"][stage_name] = stage
     _commit_pipeline(
         project,
         session,
@@ -1151,7 +1012,7 @@ class PipelineRuns(BaseModel):
     # Of all those recorded, for paging through them
     total: int = 0
     # The workflow that starting a run on GitHub Actions uses, if the project
-    # has one
+    # has one, or the first that runs the Calkit action if it's unclear which
     github_workflow: str | None = None
     # Whether it can be started from here, and if not, why
     can_start: bool = False
@@ -1325,11 +1186,9 @@ def get_project_pipeline_runs(
         read_only=True,
     )
     found = calkit.resources.find_run_workflows(str(repo.working_dir))
-    startable = [
-        fname
-        for fname, txt in found
-        if calkit.resources.can_start_workflow(txt)
-    ]
+    pipeline_fname = calkit.resources.get_pipeline_workflow_fname(
+        [f for f, _ in found]
+    )
     token = _github_token_for_repo(
         session,
         current_user,
@@ -1359,9 +1218,14 @@ def get_project_pipeline_runs(
     ).all()
     if token is None:
         reason: str | None = "No GitHub access to its runs"
-    elif found and not startable:
-        names = ", ".join(fname for fname, _ in found)
-        reason = f"No workflow_dispatch trigger in {names}"
+    elif found and pipeline_fname is None:
+        reason = calkit.resources.get_ambiguous_workflows_message(
+            [f for f, _ in found]
+        )
+    elif pipeline_fname and not calkit.resources.can_start_workflow(
+        dict(found)[pipeline_fname]
+    ):
+        reason = f"No workflow_dispatch trigger in {pipeline_fname}"
     else:
         # Starting one without a workflow adds it first
         reason = None
@@ -1371,16 +1235,16 @@ def get_project_pipeline_runs(
             for row in rows
         ],
         total=total,
-        github_workflow=(
-            startable[0] if startable else found[0][0] if found else None
-        ),
+        # Any, if it's ambiguous, so the project isn't taken as having none
+        github_workflow=pipeline_fname or (found[0][0] if found else None),
         can_start=reason is None,
         cannot_start_reason=reason,
     )
 
 
 class GitHubActionsRunOptions(BaseModel):
-    # By file name, else the first of the project's that can be started
+    # By file name, else the one that runs the pipeline: the one Calkit
+    # writes, else the only one that runs the Calkit action
     workflow: str | None = None
     # Its workflow_dispatch inputs
     inputs: dict[str, str] = {}
@@ -1432,7 +1296,9 @@ def post_project_pipeline_run(
     branch = get_default_branch(repo)
     found = calkit.resources.find_run_workflows(wdir)
     if not found:
-        rel_path = os.path.join(".github", "workflows", "run-calkit.yml")
+        rel_path = os.path.join(
+            ".github", "workflows", calkit.resources.RUN_WORKFLOW_FNAME
+        )
         if not _inside(wdir, os.path.join(wdir, os.path.dirname(rel_path))):
             raise HTTPException(
                 409, ".github/workflows links out of the project"
@@ -1442,17 +1308,19 @@ def post_project_pipeline_run(
                 409, f"{rel_path} doesn't run the Calkit action"
             )
         try:
-            subprocess.check_call(
-                [
-                    "calkit",
-                    "update",
-                    "github-actions",
-                    "--on",
-                    "workflow_dispatch",
-                    "--no-commit",
-                ],
-                cwd=wdir,
+            # Written directly, since updating the project's GitHub Actions
+            # would also repin its other workflows
+            os.makedirs(
+                os.path.join(wdir, ".github", "workflows"), exist_ok=True
             )
+            with open(
+                os.path.join(wdir, rel_path), "w", encoding="utf-8"
+            ) as f:
+                f.write(
+                    calkit.resources.render_github_actions_workflow(
+                        on=["workflow_dispatch"]
+                    )
+                )
             repo.git.add(rel_path)
             repo.git.commit(
                 [rel_path, "-m", "Add a workflow that runs the pipeline"]
@@ -1477,7 +1345,7 @@ def post_project_pipeline_run(
             else:
                 push_and_expire(project, repo, branch)
         except (
-            subprocess.CalledProcessError,
+            OSError,
             GitCommandError,
             HTTPException,
             app.github.GitHubAppNotConfigured,
@@ -1500,21 +1368,18 @@ def post_project_pipeline_run(
             )
         record_project_update(project, repo, session)
         found = calkit.resources.find_run_workflows(wdir)
-    startable = [
-        fname
-        for fname, txt in found
-        if calkit.resources.can_start_workflow(txt)
-    ]
-    names = ", ".join(fname for fname, _ in found)
-    if req.github_actions.workflow is not None:
-        if req.github_actions.workflow not in [f for f, _ in found]:
+    fnames = [f for f, _ in found]
+    fname = req.github_actions.workflow
+    if fname is None:
+        fname = calkit.resources.get_pipeline_workflow_fname(fnames)
+        if fname is None:
             raise HTTPException(
-                422, f"{req.github_actions.workflow} isn't one of {names}"
+                409, calkit.resources.get_ambiguous_workflows_message(fnames)
             )
-        startable = [f for f in startable if f == req.github_actions.workflow]
-    if not startable:
-        raise HTTPException(409, f"No workflow_dispatch trigger in {names}")
-    fname = startable[0]
+    elif fname not in fnames:
+        raise HTTPException(422, f"{fname} isn't one of {', '.join(fnames)}")
+    if not calkit.resources.can_start_workflow(dict(found)[fname]):
+        raise HTTPException(409, f"No workflow_dispatch trigger in {fname}")
     try:
         resp = requests.post(
             f"https://api.github.com/repos/{project.github_repo}"

@@ -76,6 +76,16 @@ def uses_link(base_url: str) -> bool:
     )
 
 
+def is_interactive_login_allowed(base_url: str | None = None) -> bool:
+    """Whether the device login may be offered, terminal aside: not if the
+    user opted out, nor in a hub link's session for its hub, whose tokens
+    come from the link.
+    """
+    if os.environ.get("CALKIT_NO_INTERACTIVE_LOGIN"):
+        return False
+    return not uses_link(base_url or get_base_url())
+
+
 def ask_link(request: dict) -> dict:
     """Ask the hub link whose session this runs in for a credential, which
     it gets from its hub over HTTPS.
@@ -352,6 +362,33 @@ def _token_is_expiring(token: str) -> bool:
     return time.time() >= exp - _REFRESH_BUFFER_SECONDS
 
 
+def get_project_name(wdir: str | None = None) -> str:
+    """Return the project's owner and name on its hub, e.g., 'owner/name'.
+
+    A subproject is on the hub under its superproject, named, e.g.,
+    'parent~sub', rather than by the name in its own calkit.yaml.
+    """
+    import calkit
+
+    def get_own_name(project_dir: str) -> str:
+        info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
+        name = info.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip().lower()
+        return os.path.basename(project_dir).lower()
+
+    project_dir = os.path.realpath(wdir or ".")
+    own_names: list[str] = []
+    while True:
+        superproject_dir = calkit.core.get_superproject_dir(project_dir)
+        if superproject_dir is None:
+            break
+        own_names.insert(0, get_own_name(project_dir))
+        project_dir = superproject_dir
+    top = calkit.detect_project_name(wdir=project_dir)
+    return "~".join([top, *own_names])
+
+
 def get_token() -> str:
     """Return a valid bearer token.
 
@@ -493,10 +530,7 @@ def _request(
     # the user hasn't opted out via the env var, nor in a hub link's session
     # for its hub, whose tokens come from the link.
     can_prompt = (
-        auth
-        and allow_login
-        and not os.environ.get("CALKIT_NO_INTERACTIVE_LOGIN")
-        and not uses_link(base_url)
+        auth and allow_login and is_interactive_login_allowed(base_url)
     )
     if can_prompt:
         try:

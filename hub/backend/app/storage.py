@@ -1,8 +1,15 @@
 """Functionality for managing object storage."""
 
+import ipaddress
 import json
+import logging
 import os
-from typing import Any, Literal
+import shutil
+import socket
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 
 import boto3
 import cachetools
@@ -13,12 +20,25 @@ from google.cloud import storage as gcs
 from google.oauth2 import service_account as gcs_service_account
 
 from app.config import settings
+from app.models.core import SUBPROJECT_SEP
+from calkit.box import (
+    UPLOAD_ACCESS_REUSE_SECONDS as BOX_UPLOAD_ACCESS_REUSE_SECONDS,
+)
+
+logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from sqlmodel import Session
+
+    from app.models import Project, StorageResource
 
 # Multipart/chunked upload configuration
 MULTIPART_THRESHOLD_BYTES = 64 * 1024 * 1024  # 64 MB
 MULTIPART_PART_SIZE_BYTES = 16 * 1024 * 1024  # 16 MB
 CHUNKED_CHUNK_SIZE_BYTES = 16 * 1024 * 1024  # 16 MB
 S3_MAX_PARTS = 10000  # S3 multipart upload limit
+# How long presigned upload URLs last, in seconds
+UPLOAD_URL_EXPIRES = 900
 # Project DVC data is one kind of object this hub stores, kept under
 # its own folder within the storage root so other kinds can be added
 # alongside it without touching every deployment's config
@@ -101,7 +121,7 @@ def get_bucket_name() -> str:
     return root.split("/")[0]
 
 
-def remove_gcs_content_type(fpath):
+def remove_gcs_content_type(fpath: str) -> None:
     client = get_gcs_client()
     # Derived from the configured prefix rather than the environment name,
     # so a self-hosted instance can use a bucket of its own naming
@@ -109,6 +129,14 @@ def remove_gcs_content_type(fpath):
     blob = bucket.blob(fpath.removeprefix(f"gs://{bucket.name}/"))
     blob.content_type = None
     blob.patch()
+
+
+# Newer boto adds checksums S3-compatible storage often rejects, e.g., OSN's
+# Ceph, so they're only sent when an operation requires one
+S3_CHECKSUM_CONFIG = {
+    "request_checksum_calculation": "when_required",
+    "response_checksum_validation": "when_required",
+}
 
 
 def get_object_fs() -> s3fs.S3FileSystem | gcsfs.GCSFileSystem:
@@ -123,6 +151,7 @@ def get_object_fs() -> s3fs.S3FileSystem | gcsfs.GCSFileSystem:
             key=settings.OBJECT_STORAGE_KEY,
             secret=settings.OBJECT_STORAGE_SECRET,
             use_listings_cache=False,
+            config_kwargs=S3_CHECKSUM_CONFIG,
         )
     return gcsfs.GCSFileSystem(
         token=get_gcs_credentials(), use_listings_cache=False
@@ -155,6 +184,9 @@ def make_data_fpath(
     (without 'files/md5/') for backward compatibility with existing data.
     New uploads should use the new format.
     """
+    # A subproject's objects are its top superproject's, as in
+    # ProjectStorage.make_project_path, e.g., 'paper~figs' -> 'paper'
+    project_name = project_name.split(SUBPROJECT_SEP, 1)[0]
     prefix = get_data_prefix_for_owner(owner_name, lowercase=not legacy)
     if legacy:
         return f"{prefix}/{project_name}/{idx}/{md5}"
@@ -195,32 +227,31 @@ def _generate_multipart_urls(
     else:
         raise ValueError(f"Invalid S3 path: {fpath}")
     s3_config = Config(
-        signature_version="s3v4", s3={"addressing_style": "path"}
+        signature_version="s3v4",
+        s3={"addressing_style": "path"},
+        **S3_CHECKSUM_CONFIG,
     )
-    # Use an internal client for control-plane calls (create multipart upload)
-    control_client: Any = boto3.client(
-        "s3",
-        endpoint_url=fs.endpoint_url,
-        aws_access_key_id=fs.key,
-        aws_secret_access_key=fs.secret,
-        aws_session_token=fs.token,
-        config=s3_config,
-    )
+    region = fs.client_kwargs.get("region_name")
     # Sign URLs for the externally reachable host to avoid host/signature
-    # mismatch
+    # mismatch, which only the hub's own storage needs locally
     presign_endpoint = fs.endpoint_url
-    if settings.ENVIRONMENT == "local":
+    if (
+        settings.ENVIRONMENT == "local"
+        and fs.endpoint_url == settings.OBJECT_STORAGE_ENDPOINT_URL
+    ):
         presign_endpoint = f"http://objects.{settings.DOMAIN}"
     presign_client: Any = boto3.client(
         "s3",
         endpoint_url=presign_endpoint,
+        region_name=region,
         aws_access_key_id=fs.key,
         aws_secret_access_key=fs.secret,
         aws_session_token=fs.token,
         config=s3_config,
     )
-    # Initiate multipart upload
-    mpu = control_client.create_multipart_upload(
+    # Through the filesystem, so it connects the same way as the rest
+    mpu = fs.call_s3(
+        "create_multipart_upload",
         Bucket=bucket,
         Key=key,
         **({"ContentType": content_type} if content_type else {}),
@@ -330,6 +361,936 @@ def get_object_url(
     return _replace_local_object_host(signed_url)
 
 
+HF_ENDPOINT = "https://huggingface.co"
+
+
+@dataclass
+class ProjectStorage:
+    """Where a project's DVC objects live in one storage backend.
+
+    A project's objects are under ``{data_prefix}/{owner}/{project}`` in
+    ``fs``, or right under ``data_prefix`` if the storage is dedicated to
+    the project.
+    """
+
+    backend: Literal["s3", "gcs", "hf", "box"]
+    fs: Any
+    data_prefix: str
+    resource: "StorageResource | None" = None
+    # Owner's credential for the backend, when the hub holds one
+    token: str | None = None
+    bucket: str | None = field(init=False, default=None)
+    is_dedicated: bool = field(init=False, default=False)
+
+    def __post_init__(self) -> None:
+        # Copied since worker threads can't load an expired resource through
+        # the request's session
+        if self.resource is not None:
+            self.bucket = self.resource.bucket
+            self.is_dedicated = self.resource.project_id is not None
+
+    def make_project_path(
+        self, owner_name: str, project_name: str, path: str = ""
+    ) -> str:
+        # A subproject's objects are its top superproject's, since it
+        # shares that project's DVC storage, e.g., 'paper~figs' -> 'paper'
+        project_name = project_name.split(SUBPROJECT_SEP, 1)[0]
+        base = (
+            self.data_prefix
+            if self.is_dedicated
+            else f"{self.data_prefix}/{owner_name.lower()}/{project_name.lower()}"
+        )
+        return f"{base}/{path}" if path else base
+
+    def make_container_path(
+        self, owner_name: str, project_name: str, path: str = ""
+    ) -> str:
+        """Make a path relative to the bucket or folder, e.g., for HF's
+        batch API.
+        """
+        full = self.make_project_path(owner_name, project_name, path)
+        return full.removeprefix(self.data_prefix).lstrip("/")
+
+
+# Box folder IDs by path, for each ``Calkit`` folder, since resolving a path
+# takes a request per folder in it
+_box_folder_ids: cachetools.TTLCache[str, dict[str, str]] = (
+    cachetools.TTLCache[str, dict[str, str]](maxsize=1024, ttl=3600)
+)
+
+
+def check_s3_endpoint_url(endpoint_url: str) -> None:
+    """Refuse an S3 endpoint URL that isn't HTTPS, or has more than a host.
+    Locally, HTTP is allowed, e.g., for the dev MinIO.
+
+    ``make_public_socket`` is what keeps connections off private networks.
+    """
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(endpoint_url)
+        # Reading the port raises if it isn't a number
+        hostname, _ = parsed.hostname, parsed.port
+    except ValueError:
+        raise ValueError("Invalid endpoint URL")
+    schemes = (
+        ("http", "https") if settings.ENVIRONMENT == "local" else ("https",)
+    )
+    if parsed.scheme not in schemes or not hostname:
+        raise ValueError("Endpoint URL must start with https://")
+    if parsed.path not in ("", "/") or parsed.query or parsed.username:
+        raise ValueError("Endpoint URL must only have a host")
+
+
+def address_is_public(address: str) -> bool:
+    """Whether an IP address is on the public internet, including an IPv4
+    address mapped into an IPv6 one.
+    """
+    ip = ipaddress.ip_address(address)
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return ip.is_global and (mapped is None or mapped.is_global)
+
+
+def make_public_socket(addr_info: Any) -> socket.socket:
+    """Make a socket for connecting to S3 storage, refusing addresses that
+    aren't public.
+
+    It's checked as each connection is made, so neither a redirect nor a
+    host that resolves differently later can reach the hub's own network.
+    """
+    family, type_, proto, _, sockaddr = addr_info
+    if not address_is_public(sockaddr[0]):
+        raise OSError(f"Refusing to connect to {sockaddr[0]}")
+    return socket.socket(family=family, type=type_, proto=proto)
+
+
+def get_s3_fs(
+    access_key_id: str,
+    secret_access_key: str,
+    endpoint_url: str | None = None,
+    region: str | None = None,
+) -> s3fs.S3FileSystem:
+    """Get a filesystem for S3 or S3-compatible storage with a user's keys.
+
+    No endpoint means AWS itself.
+    """
+    client_kwargs: dict[str, Any] = {}
+    if region:
+        client_kwargs["region_name"] = region
+    config_kwargs: dict[str, Any] = dict(S3_CHECKSUM_CONFIG)
+    # S3-compatible storage, e.g., OSN, may not support virtual hosts
+    if endpoint_url:
+        config_kwargs["s3"] = {"addressing_style": "path"}
+    if settings.ENVIRONMENT != "local":
+        config_kwargs["connector_args"] = {
+            "socket_factory": make_public_socket
+        }
+    return s3fs.S3FileSystem(
+        key=access_key_id,
+        secret=secret_access_key,
+        endpoint_url=endpoint_url or None,
+        client_kwargs=client_kwargs,
+        config_kwargs=config_kwargs,
+        use_listings_cache=False,
+        skip_instance_cache=True,
+    )
+
+
+def get_s3_bucket_region(fs: s3fs.S3FileSystem, bucket: str) -> str | None:
+    """Get the region of an AWS bucket, which presigned URLs must be signed
+    for, or ``None`` if it doesn't say.
+
+    AWS gives it in a header even when access is denied.
+    """
+    client: Any = boto3.client(
+        "s3",
+        endpoint_url=fs.endpoint_url,
+        aws_access_key_id=fs.key,
+        aws_secret_access_key=fs.secret,
+        config=Config(**S3_CHECKSUM_CONFIG),
+    )
+    try:
+        resp = client.head_bucket(Bucket=bucket)
+    except client.exceptions.ClientError as e:
+        resp = e.response
+    headers = resp.get("ResponseMetadata", {}).get("HTTPHeaders", {})
+    region = headers.get("x-amz-bucket-region")
+    return str(region) if region else None
+
+
+def get_internal_storage() -> ProjectStorage:
+    """Get the hub's own object storage."""
+    return ProjectStorage(
+        backend=get_backend(),
+        fs=get_object_fs(),
+        data_prefix=get_data_prefix(),
+    )
+
+
+def get_resource_storage(
+    session: "Session", resource: "StorageResource"
+) -> ProjectStorage:
+    """Get the storage for an external storage resource."""
+    from huggingface_hub import HfFileSystem
+
+    import app.users
+
+    if resource.kind == "box-folder":
+        from calkit.box import BoxFileSystem
+
+        token = app.users.get_box_token(
+            session=session, user=resource.credential_user
+        )
+        # Paths are relative to the ``Calkit`` folder, whose ID is kept as
+        # the resource's bucket
+        folder_ids = _box_folder_ids.get(resource.bucket)
+        if folder_ids is None:
+            folder_ids = _box_folder_ids.setdefault(resource.bucket, {})
+        return ProjectStorage(
+            backend="box",
+            fs=BoxFileSystem(token, resource.bucket, folder_ids=folder_ids),
+            data_prefix="",
+            resource=resource,
+            token=token,
+        )
+    if resource.kind == "s3-bucket":
+        from app.security import decrypt_secret
+
+        # Removed along with its storage, so always there
+        credential = resource.credential
+        assert credential is not None
+        metadata = credential.metadata_json or {}
+        keys = json.loads(decrypt_secret(credential.secret_payload))
+        fs = get_s3_fs(
+            keys["access_key_id"],
+            keys["secret_access_key"],
+            endpoint_url=metadata.get("endpoint_url"),
+            region=resource.region or metadata.get("region"),
+        )
+        return ProjectStorage(
+            backend="s3",
+            fs=fs,
+            data_prefix=f"s3://{resource.bucket}",
+            resource=resource,
+        )
+    if resource.kind != "hf-bucket":
+        raise ValueError(f"Unsupported storage kind: {resource.kind}")
+    token = app.users.get_huggingface_token(
+        session=session, user=resource.credential_user
+    )
+    # Skip fsspec's instance cache so listings aren't stale across requests
+    fs = HfFileSystem(token=token, skip_instance_cache=True)
+    return ProjectStorage(
+        backend="hf",
+        fs=fs,
+        data_prefix=f"buckets/{resource.bucket}",
+        resource=resource,
+        token=token,
+    )
+
+
+class UnreachableStorageError(RuntimeError):
+    """Storage a project uses can't be reached, e.g., because the account
+    that connected it disconnected.
+    """
+
+    def __init__(self, resource: "StorageResource"):
+        self.resource = resource
+        super().__init__(f"Can't reach {resource.bucket}")
+
+
+def get_storage_project(session: "Session", project: "Project") -> "Project":
+    """Return the project whose storage holds *project*'s DVC objects, i.e.,
+    a subproject's top superproject, unless it has storage of its own.
+    """
+    if project.dvc_storage is not None or project.storage_history:
+        return project
+    return project.root
+
+
+def get_project_storage_locations(
+    session: "Session", project: "Project"
+) -> list[ProjectStorage]:
+    """Get every storage a project's DVC objects may be in, for reading.
+
+    Objects aren't moved when a project switches storage, so reads should
+    fall back through these in order: the current storage, the project's
+    previous storage resources, newest first, then the hub's own storage.
+    Storage that can't be reached right now, e.g., because the account that
+    connected it disconnected Hugging Face, is skipped so everything else
+    stays readable. New objects go to ``get_project_storage``.
+    """
+    from fastapi import HTTPException
+
+    project = get_storage_project(session, project)
+    resources = []
+    if project.dvc_storage is not None:
+        resources.append(project.dvc_storage)
+    for record in sorted(
+        project.storage_history, key=lambda r: r.first_used, reverse=True
+    ):
+        if record.storage_resource_id != project.dvc_storage_id:
+            resources.append(record.storage_resource)
+    storage_locations = []
+    for resource in resources:
+        try:
+            storage_locations.append(get_resource_storage(session, resource))
+        except HTTPException as e:
+            logger.warning(
+                f"Skipping unavailable storage {resource.name} "
+                f"({resource.bucket}): {e.detail}"
+            )
+    internal = get_internal_storage()
+    if project.dvc_storage is None:
+        return [internal] + storage_locations
+    return storage_locations + [internal]
+
+
+def get_project_storage(
+    session: "Session", project: "Project"
+) -> ProjectStorage:
+    """Get the storage new DVC objects for a project should go to.
+
+    Unlike reads, this fails if that storage can't be reached, rather than
+    putting objects somewhere else.
+    """
+    project = get_storage_project(session, project)
+    if project.dvc_storage is None:
+        return get_internal_storage()
+    return get_resource_storage(session, project.dvc_storage)
+
+
+def find_project_object(
+    session: "Session",
+    project: "Project",
+    path: str,
+    storage_locations: list[ProjectStorage] | None = None,
+) -> tuple[ProjectStorage, str] | None:
+    """Find which of a project's storage locations holds an object.
+
+    Returns the storage and the object's full path in it, or ``None`` if no
+    storage has it.
+    """
+    if storage_locations is None:
+        storage_locations = get_project_storage_locations(session, project)
+    owner_name = project.owner_account_name
+    for storage in storage_locations:
+        fpath = storage.make_project_path(owner_name, project.address, path)
+        if storage.fs.exists(fpath):
+            return storage, fpath
+    return None
+
+
+def set_project_bucket_visibility(
+    session: "Session", project: "Project", is_public: bool
+) -> int:
+    """Make the buckets dedicated to a project public or private, returning
+    how many there are.
+
+    Raises ``UnreachableStorageError`` before changing any if one can't be
+    reached.
+    """
+    from fastapi import HTTPException
+    from huggingface_hub import HfApi
+    from sqlmodel import select
+
+    from app.models import StorageResource
+
+    # Only HF buckets have a visibility to follow the project's
+    resources = session.exec(
+        select(StorageResource).where(
+            StorageResource.project_id == project.id,
+            StorageResource.kind == "hf-bucket",
+        )
+    ).all()
+    targets = []
+    for resource in resources:
+        try:
+            targets.append(get_resource_storage(session, resource))
+        except HTTPException as e:
+            raise UnreachableStorageError(resource) from e
+    for target in targets:
+        assert target.bucket is not None
+        HfApi(token=target.token).update_bucket_settings(
+            target.bucket, private=not is_public
+        )
+    return len(targets)
+
+
+def delete_project_objects(project: "Project") -> None:
+    """Delete a project's DVC objects from the hub's own storage.
+
+    The hub never deletes anything from connected storage, e.g., an HF
+    bucket. Its owner does that with the service.
+    """
+    owner_name = project.owner_account_name
+    target = get_internal_storage()
+    base = target.make_project_path(owner_name, project.address)
+    if target.fs.exists(base):
+        target.fs.rm(base, recursive=True)
+    invalidate_storage_usage_cache(owner_name)
+
+
+# The kinds of storage resource reached with each provider's credential
+PROVIDER_STORAGE_KINDS = {
+    "huggingface": ["hf-bucket"],
+    "box": ["box-folder"],
+    "s3": ["s3-bucket"],
+}
+# And the reverse, e.g., "huggingface" for "hf-bucket"
+STORAGE_KIND_PROVIDERS = {
+    kind: provider
+    for provider, kinds in PROVIDER_STORAGE_KINDS.items()
+    for kind in kinds
+}
+STORAGE_PROVIDER_NAMES = {
+    "huggingface": "Hugging Face",
+    "box": "Box",
+    "s3": "S3",
+}
+
+
+def get_credential_resources(
+    session: "Session", user_id: Any, provider: str, label: str = "default"
+) -> list["StorageResource"]:
+    """Get the storage reached with a user's credential for a provider,
+    e.g., their HF account, whichever account owns it.
+
+    For S3, which a user can connect more than once, the credential is the
+    one with the label, i.e., the connection's name.
+    """
+    from sqlmodel import col, select
+
+    from app.models import StorageResource, UserExternalCredential
+
+    query = select(StorageResource).where(
+        StorageResource.credential_user_id == user_id,
+        col(StorageResource.kind).in_(
+            PROVIDER_STORAGE_KINDS.get(provider, [])
+        ),
+    )
+    if provider == "s3":
+        query = query.join(
+            UserExternalCredential,
+            col(StorageResource.credential_id) == UserExternalCredential.id,
+        ).where(UserExternalCredential.label == label)
+    return list(session.exec(query).all())
+
+
+def get_resource_projects(
+    session: "Session", resource: "StorageResource"
+) -> list["Project"]:
+    """Get every project that has used a storage resource."""
+    from sqlmodel import select
+
+    from app.models import Project, ProjectStorageHistory
+
+    return list(
+        session.exec(
+            select(Project)
+            .join(ProjectStorageHistory)
+            .where(ProjectStorageHistory.storage_resource_id == resource.id)
+        ).all()
+    )
+
+
+def get_project_object_sizes(
+    target: ProjectStorage, owner_name: str, project_name: str
+) -> dict[str, int]:
+    """Get the size of each of a project's objects in a storage, by path in
+    the project.
+    """
+    base = target.fs._strip_protocol(
+        target.make_project_path(owner_name, project_name)
+    )
+    try:
+        found = target.fs.find(base, detail=True)
+    except FileNotFoundError:
+        return {}
+    return {
+        fpath.removeprefix(f"{base}/"): int(info["size"])
+        for fpath, info in found.items()
+    }
+
+
+def get_resource_gb_to_copy(
+    session: "Session", resource: "StorageResource"
+) -> dict[str, float]:
+    """Get how many GB of each owner account's projects in a storage
+    resource aren't in the hub's own storage yet.
+    """
+    source = get_resource_storage(session, resource)
+    internal = get_internal_storage()
+    needed: dict[str, float] = {}
+    for project in get_resource_projects(session, resource):
+        owner_name = project.owner_account_name
+        copied = get_project_object_sizes(
+            internal, owner_name, project.address
+        )
+        size = sum(
+            size
+            for path, size in get_project_object_sizes(
+                source, owner_name, project.address
+            ).items()
+            if copied.get(path) != size
+        )
+        needed[owner_name] = needed.get(owner_name, 0) + size / 1e9
+    return needed
+
+
+def copy_resource_to_internal(
+    session: "Session", resource: "StorageResource"
+) -> int:
+    """Copy every project's DVC objects in a storage resource into the hub's
+    own storage. Objects already there are skipped, so it can be rerun.
+    Returns how many objects were copied.
+    """
+    import tempfile
+
+    internal = get_internal_storage()
+    n_copied = 0
+    for project in get_resource_projects(session, resource):
+        owner_name = project.owner_account_name
+        project_name = project.address
+        source = get_resource_storage(session, resource)
+        copied = get_project_object_sizes(internal, owner_name, project_name)
+        for path, size in get_project_object_sizes(
+            source, owner_name, project_name
+        ).items():
+            if copied.get(path) == size:
+                continue
+            # This can outlast a token, so get a current one for each object,
+            # though S3's keys don't expire
+            if resource.kind != "s3-bucket":
+                source = get_resource_storage(session, resource)
+            dest = internal.make_project_path(owner_name, project_name, path)
+            # Uploaded once complete, so a failed read can't leave part of it
+            with tempfile.NamedTemporaryFile() as tmp:
+                with source.fs.open(
+                    source.make_project_path(owner_name, project_name, path),
+                    "rb",
+                ) as f_in:
+                    shutil.copyfileobj(f_in, tmp)
+                tmp.flush()
+                if os.path.getsize(tmp.name) != size:
+                    raise OSError(f"Incomplete read of {path}")
+                internal.fs.put_file(tmp.name, dest)
+            if settings.ENVIRONMENT != "local":
+                remove_gcs_content_type(dest)
+            n_copied += 1
+        invalidate_storage_usage_cache(owner_name)
+    return n_copied
+
+
+def transfer_storage_and_disconnect(
+    user_id: str, provider: str = "huggingface", label: str = "default"
+) -> None:
+    """Move the storage reached with a user's account on a service, e.g.,
+    HF, into the hub's own storage, then disconnect the account. Run on the
+    worker.
+
+    Each resource's projects switch to the hub's own storage before its
+    objects are copied, so nothing new lands there after the copy.
+    """
+    import uuid
+
+    from sqlmodel import Session
+
+    import app.mixpanel
+    import app.users
+    from app.db import engine
+    from app.models import User
+
+    with Session(engine) as session:
+        user = session.get(User, uuid.UUID(user_id))
+        if user is None:
+            return
+        n_storage = 0
+        n_objects = 0
+        try:
+            # Checked again after each pass, in case any was added meanwhile
+            for _ in range(10):
+                resources = get_credential_resources(
+                    session, user.id, provider=provider, label=label
+                )
+                if not resources:
+                    break
+                for resource in resources:
+                    for project in get_resource_projects(session, resource):
+                        if project.dvc_storage_id == resource.id:
+                            project.dvc_storage = None
+                            project.dvc_storage_id = None
+                            session.add(project)
+                session.commit()
+                # Clients keep uploading with access they already have, e.g.,
+                # presigned URLs, until it expires or they ask again
+                kinds = {r.kind for r in resources if not r.read_only}
+                if "s3-bucket" in kinds:
+                    time.sleep(UPLOAD_URL_EXPIRES + 60)
+                elif "box-folder" in kinds:
+                    time.sleep(BOX_UPLOAD_ACCESS_REUSE_SECONDS + 60)
+                for resource in resources:
+                    n_copied = copy_resource_to_internal(session, resource)
+                    logger.info(
+                        f"Copied {n_copied} objects from {resource.bucket} "
+                        "to the hub's storage"
+                    )
+                    session.delete(resource)
+                    session.commit()
+                    n_storage += 1
+                    n_objects += n_copied
+            else:
+                raise RuntimeError(
+                    "Storage kept being added during the transfer"
+                )
+        except Exception:
+            app.mixpanel.user_transferred_storage(
+                user, n_storage, n_objects, succeeded=False, provider=provider
+            )
+            raise
+        credential = app.users.get_external_credential(
+            session=session, user=user, provider=provider, label=label
+        )
+        if credential is not None:
+            if provider == "box":
+                app.users.revoke_box_token(credential)
+            session.delete(credential)
+            session.commit()
+        app.mixpanel.user_transferred_storage(
+            user, n_storage, n_objects, succeeded=True, provider=provider
+        )
+
+
+BOX_TOKEN_URL = "https://api.box.com/oauth2/token"
+# What a token for a project's Box folder can do, by operation
+BOX_SCOPES = {
+    "download": "item_download base_explorer",
+    "upload": "item_upload item_download base_explorer",
+}
+# Downscoped tokens by project folder ID and operation, which last about an
+# hour, so they're reused for half that
+_box_access: cachetools.TTLCache[tuple[str, str], dict[str, Any]] = (
+    cachetools.TTLCache[tuple[str, str], dict[str, Any]](
+        maxsize=4096, ttl=1800
+    )
+)
+
+
+# In each project's folder in connected storage, e.g., Box or S3, holding the
+# project's ID, so a folder left by a deleted or renamed project isn't given
+# to another with its name
+PROJECT_FILE = ".calkit-project"
+
+
+class FolderTakenError(RuntimeError):
+    """A project's folder in storage holds another project's files."""
+
+    def __init__(self, path: str):
+        self.path = path
+        super().__init__(f"Folder {path} holds another project's files")
+
+
+def claim_project_folder(
+    storage: ProjectStorage, project: "Project", adopt: bool = False
+) -> None:
+    """Mark a project's folder in connected storage as the project's,
+    making it if needed.
+
+    Raises ``FolderTakenError`` if it holds files from another project,
+    e.g., a deleted one with the same name, since Calkit never deletes them.
+    With ``adopt``, e.g., for a project already using the storage, which it
+    was checked for when it started, a folder with files but no record of
+    its project is taken as the project's. Raises ``PermissionError`` if the
+    storage can't be written to.
+    """
+    fs = storage.fs
+    path = storage.make_project_path(
+        project.owner_account_name, project.address
+    )
+    marker = f"{path}/{PROJECT_FILE}"
+    project_id = str(project.id)
+    names = None
+    # Twice, since a folder moved to the trash since its ID was cached is
+    # only found to be gone by trying
+    for _ in range(2):
+        try:
+            names = {p.rsplit("/", 1)[-1] for p in fs.ls(path, detail=False)}
+            break
+        except FileNotFoundError:
+            continue
+    if names is not None and PROJECT_FILE in names:
+        if fs.cat_file(marker).decode().strip() != project_id:
+            raise FolderTakenError(path)
+    elif names and not adopt:
+        raise FolderTakenError(path)
+    else:
+        fs.pipe_file(marker, project_id.encode())
+
+
+def folder_is_writable(storage: ProjectStorage, project: "Project") -> bool:
+    """Whether a project's folder in storage can be written to, found by
+    writing and removing a file there.
+
+    Claiming the folder isn't enough to tell, since it writes nothing once
+    the folder is marked as the project's.
+    """
+    path = storage.make_project_path(
+        project.owner_account_name, project.address
+    )
+    probe = f"{path}/.calkit-write-check"
+    try:
+        storage.fs.pipe_file(probe, b"")
+    except PermissionError:
+        return False
+    # Keys may be able to write without deleting, which DVC never needs
+    try:
+        storage.fs.rm_file(probe)
+    except Exception as e:
+        logger.info(f"Failed to remove {probe}: {e}")
+    return True
+
+
+def get_box_access(
+    storage: ProjectStorage,
+    project: "Project",
+    operation: Literal["upload", "download"],
+) -> dict[str, Any]:
+    """Get a short-lived token for a project's folder in Box.
+
+    It's downscoped to the folder and what the operation needs, so it can
+    be handed to any client with access to the project. For uploads, the
+    folder is created if needed.
+    """
+    import requests
+
+    path = storage.make_project_path(
+        project.owner_account_name, project.address
+    )
+    if operation == "upload":
+        claim_project_folder(storage, project, adopt=True)
+    folder_id = storage.fs.get_folder_id(path)
+    key = (folder_id, operation)
+    access = _box_access.get(key)
+    # Only while it has a while left, since how long Box's last is up to Box
+    if access is not None and access["expires_at_unixts"] > time.time() + 900:
+        return access
+    resp = requests.post(
+        BOX_TOKEN_URL,
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+            "subject_token": storage.token,
+            "subject_token_type": (
+                "urn:ietf:params:oauth:token-type:access_token"
+            ),
+            "scope": BOX_SCOPES[operation],
+            "resource": f"https://api.box.com/2.0/folders/{folder_id}",
+        },
+        timeout=15,
+    )
+    resp.raise_for_status()
+    body = resp.json()
+    access = {
+        "folder_id": folder_id,
+        "access_token": body["access_token"],
+        "expires_at_unixts": int(time.time()) + int(body["expires_in"]),
+    }
+    _box_access[key] = access
+    return access
+
+
+def get_xet_token(
+    storage: ProjectStorage, token_type: Literal["read", "write"]
+) -> dict[str, Any]:
+    """Get a short-lived Xet token for an HF bucket.
+
+    It's scoped to the one bucket, so it can be handed to any client with
+    access to the project. It can upload and download content, but only the
+    owner's credential can add paths to the bucket.
+    """
+    import requests
+
+    assert storage.bucket is not None
+    resp = requests.get(
+        f"{HF_ENDPOINT}/api/buckets/{storage.bucket}/xet-{token_type}-token",
+        headers={"Authorization": f"Bearer {storage.token}"},
+        timeout=15,
+    )
+    resp.raise_for_status()
+    token: dict[str, Any] = resp.json()
+    return token
+
+
+class HfBucketBatchError(RuntimeError):
+    """Some operations of an HF bucket batch failed."""
+
+    def __init__(self, failures: list[dict[str, str]]):
+        self.failures = failures
+        listed = ", ".join(
+            f"{f.get('path')}: {f.get('error')}" for f in failures[:5]
+        )
+        more = f" and {len(failures) - 5} more" if len(failures) > 5 else ""
+        super().__init__(f"{len(failures)} failed ({listed}{more})")
+
+
+def post_hf_bucket_batch(
+    storage: ProjectStorage, ops: list[dict[str, Any]]
+) -> None:
+    """Add files to an HF bucket with the owner's credential.
+
+    Only adding is allowed, since the hub never deletes from connected
+    storage.
+    """
+    import requests
+
+    assert storage.bucket is not None
+    if any(op.get("type") != "addFile" for op in ops):
+        raise ValueError("Only adding files to HF buckets is allowed")
+    data = b"".join(json.dumps(op).encode() + b"\n" for op in ops)
+    resp = requests.post(
+        f"{HF_ENDPOINT}/api/buckets/{storage.bucket}/batch",
+        headers={
+            "Authorization": f"Bearer {storage.token}",
+            "Content-Type": "application/x-ndjson",
+        },
+        data=data,
+        timeout=60,
+    )
+    # HF lists failed operations in the body of a 200 for a partial failure,
+    # or a 422 if all failed
+    if resp.status_code in (200, 422):
+        failures = resp.json().get("failed", [])
+        if failures:
+            raise HfBucketBatchError(failures)
+    resp.raise_for_status()
+
+
+def put_project_objects(
+    target: ProjectStorage,
+    owner_name: str,
+    project_name: str,
+    objects: list[tuple[str, str | bytes]],
+) -> None:
+    """Write objects to a project's storage, each from a local path or bytes.
+
+    Each object is its path in the project and its source. For HF, they're
+    all added in one batch.
+    """
+    if not objects:
+        return
+    if target.backend == "hf":
+        from huggingface_hub import HfApi
+
+        assert target.bucket is not None
+        add: list[tuple[str | Path | bytes, str]] = [
+            (
+                src,
+                target.make_project_path(
+                    owner_name, project_name, path
+                ).removeprefix(f"{target.data_prefix}/"),
+            )
+            for path, src in objects
+        ]
+        HfApi(token=target.token).batch_bucket_files(target.bucket, add=add)
+        return
+    if target.backend == "box":
+        for path, src in objects:
+            fpath = target.make_project_path(owner_name, project_name, path)
+            if isinstance(src, bytes):
+                target.fs.pipe_file(fpath, src)
+            else:
+                target.fs.put_file(src, fpath)
+        return
+    for path, src in objects:
+        fpath = target.make_project_path(owner_name, project_name, path)
+        with target.fs.open(fpath, "wb") as f_out:
+            if isinstance(src, bytes):
+                f_out.write(src)
+            else:
+                with open(src, "rb") as f_in:
+                    shutil.copyfileobj(f_in, f_out)
+        if target.backend == "gcs" and settings.ENVIRONMENT != "local":
+            remove_gcs_content_type(fpath)
+
+
+def get_hf_paths_info(
+    storage: ProjectStorage, paths: list[str]
+) -> dict[str, dict[str, Any]]:
+    """Get info for many files in an HF bucket, up to 1000 per request.
+
+    Paths are relative to the bucket. Returns info like ``fs.info`` gives,
+    by path, for those that exist.
+    """
+    from huggingface_hub import HfApi
+
+    assert storage.bucket is not None
+    infos = {}
+    for f in HfApi(token=storage.token).get_bucket_paths_info(
+        storage.bucket, paths
+    ):
+        infos[f.path] = {
+            "name": f"{storage.data_prefix}/{f.path}",
+            "size": f.size,
+            "type": "file",
+            "mtime": f.mtime,
+            "xet_hash": f.xet_hash,
+        }
+    return infos
+
+
+def get_hf_object_url(storage: ProjectStorage, fpath: str) -> str:
+    """Get a short-lived URL a browser can download an HF bucket object from.
+
+    HF redirects authenticated requests to a signed CDN URL, which is what
+    gets returned, so the owner's credential never leaves the hub.
+    """
+    import requests
+
+    assert storage.bucket is not None
+    path_in_bucket = fpath.removeprefix(f"{storage.data_prefix}/")
+    resp = requests.get(
+        f"{HF_ENDPOINT}/buckets/{storage.bucket}/resolve/{path_in_bucket}",
+        headers={"Authorization": f"Bearer {storage.token}"},
+        allow_redirects=False,
+        timeout=15,
+    )
+    if resp.status_code not in (301, 302, 303, 307, 308):
+        raise RuntimeError(
+            f"Failed to get URL for {fpath}: {resp.status_code}"
+        )
+    return str(resp.headers["Location"])
+
+
+def get_box_object_url(storage: ProjectStorage, fpath: str) -> str:
+    """Get a short-lived URL a browser can download a Box file from.
+
+    Box redirects authenticated downloads to a signed URL, which is what
+    gets returned, so the credential never leaves the hub.
+    """
+    file_id = storage.fs.get_file_id(fpath)
+    # Through the filesystem, which waits if the file isn't ready yet
+    resp = storage.fs._request(
+        "GET",
+        f"https://api.box.com/2.0/files/{file_id}/content",
+        allow_redirects=False,
+    )
+    if resp.status_code not in (301, 302, 303, 307, 308):
+        raise RuntimeError(
+            f"Failed to get URL for {fpath}: {resp.status_code}"
+        )
+    return str(resp.headers["Location"])
+
+
+def get_project_object_url(
+    storage: ProjectStorage, fpath: str, fname: str | None = None
+) -> str:
+    """Get a URL a browser can download a project object from."""
+    if storage.backend == "hf":
+        return get_hf_object_url(storage, fpath)
+    if storage.backend == "box":
+        return get_box_object_url(storage, fpath)
+    return get_object_url(fpath, fname=fname, fs=storage.fs)
+
+
 def get_multipart_upload_info(
     fs: s3fs.S3FileSystem | gcsfs.GCSFileSystem,
     fpath: str,
@@ -404,10 +1365,18 @@ def get_multipart_upload_info(
 
 
 def get_storage_usage(
-    owner_name: str, fs: s3fs.S3FileSystem | gcsfs.GCSFileSystem | None = None
+    owner_name: str,
+    fs: s3fs.S3FileSystem | gcsfs.GCSFileSystem | None = None,
+    project_name: str | None = None,
 ) -> float:
-    """Get storage usage in GB for a given owner."""
+    """Get the hub's storage usage in GB for an owner, or one of their
+    projects.
+    """
     cache_key = f"{settings.ENVIRONMENT}:{owner_name}"
+    prefix = get_data_prefix_for_owner(owner_name)
+    if project_name is not None:
+        cache_key += f"/{project_name.lower()}"
+        prefix += f"/{project_name.lower()}"
     use_cache = fs is None
     if use_cache:
         cached = _storage_usage_cache.get(cache_key)
@@ -415,7 +1384,10 @@ def get_storage_usage(
             return cached
         fs = get_object_fs()
     assert fs is not None
-    usage = fs.du(get_data_prefix_for_owner(owner_name))
+    try:
+        usage = fs.du(prefix)
+    except FileNotFoundError:
+        usage = 0
     if isinstance(usage, dict):
         usage = sum(float(v) for v in usage.values())
     usage_gb = float(usage) / 1e9
@@ -429,7 +1401,11 @@ def invalidate_storage_usage_cache(owner_name: str | None = None) -> None:
     if owner_name is None:
         _storage_usage_cache.clear()
         return
-    _storage_usage_cache.pop(f"{settings.ENVIRONMENT}:{owner_name}", None)
+    # The owner's and each of their projects'
+    key = f"{settings.ENVIRONMENT}:{owner_name}"
+    for cached_key in list(_storage_usage_cache):
+        if cached_key == key or cached_key.startswith(f"{key}/"):
+            _storage_usage_cache.pop(cached_key, None)
 
 
 def migrate_legacy_dvc_paths(dry_run=True):

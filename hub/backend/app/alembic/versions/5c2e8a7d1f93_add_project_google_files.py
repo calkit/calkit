@@ -1,7 +1,7 @@
 """Add project Google files
 
 Revision ID: 5c2e8a7d1f93
-Revises: ff043cba2b65
+Revises: 3b7c1e9d4a20
 Create Date: 2026-11-10 12:00:00.000000
 
 """
@@ -12,7 +12,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "5c2e8a7d1f93"
-down_revision = "ff043cba2b65"
+down_revision = "3b7c1e9d4a20"
 branch_labels = None
 depends_on = None
 

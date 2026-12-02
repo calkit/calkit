@@ -46,6 +46,13 @@ Datasets can be pulled into another project with
 [`calkit import dataset`](cli-reference.md), keeping a chain of reference
 back to where they came from.
 
+<!-- TODO: needs human review -->
+
+Declaring is also what makes an artifact searchable on a
+[Calkit hub](hub/index.md#searching):
+the hub indexes the figures, datasets, and publications a project
+declares, not ones it only detects.
+
 An artifact can also be released on its own to get its own DOI, rather than
 only as part of a whole-project release:
 
@@ -235,6 +242,7 @@ the properties that go inside pipeline stages are covered under
 | `name`                                  | str                                                                                                                                                            | no       | The project's name on Calkit, e.g., 'my-project'.                                                                                                                                                                                                                                                                                                                          |
 | `hub`                                   | str                                                                                                                                                            | no       | Base URL of the Calkit Hub on which the project is shared, backed up, and collaborated on, e.g., 'calkit.io'. The scheme can be omitted, in which case https is inferred, or http for a local host. Each project belongs to at most one hub, which makes 'ck://' paths resolvable against a known instance. Projects with no hub set are assumed to belong to 'calkit.io'. |
 | `git_repo_url`                          | str                                                                                                                                                            | no       | URL of the project's Git repository.                                                                                                                                                                                                                                                                                                                                       |
+| `show_provenance`                       | bool                                                                                                                                                           | no       | Show where each figure, table, file, and value a Quarto or MyST document shows from the project came from, collapsed under it. Each can turn it off for itself with 'provenance=false'.                                                                                                                                                                                    |
 | `derived_from`                          | DerivedFromProject                                                                                                                                             | no       | The project this one was created as a copy of.                                                                                                                                                                                                                                                                                                                             |
 | [`questions`](questions.md)             | list[str \| Question]                                                                                                                                          | no       | Questions the project seeks to answer.                                                                                                                                                                                                                                                                                                                                     |
 | [`requirements`](requirements.md)       | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| Requirement \| dict[str, RequirementAttrs]]  | no       | What must be true of the machine before the project runs: applications that must be on PATH, environmental variables, per-machine setup steps, and constraints on machine properties like CPU count. These describe the host, which is the built-in '_system' environment; a 'system' environment declares its own.                                                        |
@@ -275,9 +283,12 @@ Keys above whose type is a named object, like `Figure`, hold the properties desc
 
 #### `RangeIteration`
 
-| Parameter | Type                 | Required | Default | Description                                |
-| --------- | -------------------- | -------- | ------- | ------------------------------------------ |
-| `range`   | RangeIterationParams | yes      |         | Bounds of the range over which to iterate. |
+| Parameter | Type             | Required | Default | Description                                    |
+| --------- | ---------------- | -------- | ------- | ---------------------------------------------- |
+| `kind`    | Literal['range'] | yes      |         | A range of numbers.                            |
+| `start`   | int \| float     | yes      |         | First value in the range, which is included.   |
+| `stop`    | int \| float     | yes      |         | Value at which to stop, which is not included. |
+| `step`    | int \| float     | no       | 1       | Amount by which to increment each value.       |
 
 #### `Figure`
 
@@ -334,6 +345,7 @@ when `doi` is set, and reads the same on the hub and in the CLI.
 | `kind`          | Literal['journal-article', 'conference-paper', 'proposal', 'report', 'blog', 'book', 'thesis', 'phd-thesis'] \| None | no       | null    |                                                                                                     |
 | `doi`           | str \| None                                                                                                          | no       | null    | This publication's own DOI, once it has one. Setting it is what marks the publication as published. |
 | `imported_from` | _ImportedFromProject \| _ImportedFromUrl \| _ImportedFromDoi \| _ImportedFromGit \| _ImportedFromDescription \| None | no       | null    | Where this came from, if imported.                                                                  |
+| `reviews`       | list[PublicationReview]                                                                                              | no       |         | Reviews of this publication, whether written in this project or received.                           |
 
 #### `Presentation`
 
@@ -540,14 +552,6 @@ Configuration for syncing a directory with an Overleaf project.
 | `sync_paths` | list[str] \| None | no       | null    | Paths synced in both directions with Overleaf.    |
 | `push_paths` | list[str] \| None | no       | null    | Paths only pushed to Overleaf, never pulled back. |
 
-#### `RangeIterationParams`
-
-| Parameter | Type         | Required | Default | Description                                    |
-| --------- | ------------ | -------- | ------- | ---------------------------------------------- |
-| `start`   | int \| float | yes      |         | First value in the range, which is included.   |
-| `stop`    | int \| float | yes      |         | Value at which to stop, which is not included. |
-| `step`    | int \| float | no       | 1       | Amount by which to increment each value.       |
-
 #### `_Person`
 
 A person credited with producing something in the project.
@@ -630,6 +634,14 @@ address to fetch.
 | ------------- | ------------ | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `description` | str          | yes      |         | Where it came from, in words, for an origin that can be stated but not resolved, e.g. 'Emailed by someone@example.com' or 'Provided by Acme, Inc.' |
 | `date`        | date \| None | no       | null    | When the data was received.                                                                                                                        |
+
+#### `PublicationReview`
+
+A review of a publication, e.g., by a peer reviewer.
+
+| Parameter | Type | Required | Default | Description                                                                                                  |
+| --------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------ |
+| `path`    | str  | yes      |         | Path to the review, a Markdown file whose comments are numbered items under a heading containing "comments". |
 
 #### `FormulaParams`
 

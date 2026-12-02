@@ -1,3 +1,4 @@
+/** The toolbar popup: what the active tab is, and what Calkit can do there. */
 import { getGithubRepo, getOverleafProjectId } from "../core/detect";
 import { projectUrl } from "../core/hub-url";
 import { onAuthChange, RequestFailed, send } from "../core/messages";
@@ -107,6 +108,42 @@ function contextSection(context: PageContext, hubWebUrl: string): HTMLElement {
   }
 }
 
+/**
+ * Whether this machine's connected, with a way to connect it, since it's
+ * otherwise only offered once a panel needs it.
+ */
+function renderLocalRow(): HTMLElement {
+  const row = el("div", { class: "row" });
+  void send({ type: "local.status" })
+    .then((status) => {
+      if (status.version) {
+        row.append(
+          el("div", { class: "dim small", text: "Connected to this machine" }),
+        );
+        return;
+      }
+      row.append(
+        el("div", {
+          class: "dim small grow",
+          text:
+            status.permitted && status.error
+              ? status.error
+              : "This machine not connected",
+        }),
+        el("button", {
+          class: "action secondary",
+          text: "Connect",
+          onClick: async () => {
+            await send({ type: "local.openConnect" });
+            window.close();
+          },
+        }),
+      );
+    })
+    .catch(() => undefined);
+  return row;
+}
+
 async function renderSignedIn(
   email: string,
   hubLabel: string,
@@ -185,6 +222,7 @@ async function renderSignedIn(
     );
   }
   main.append(
+    renderLocalRow(),
     el("div", { class: "actions" }, [
       el("button", {
         class: "action secondary",
@@ -218,9 +256,7 @@ function renderSignedOut(hubLabel: string): void {
   const signInButton = el("button", { class: "action", text: "Sign in" });
   signInButton.addEventListener("click", async () => {
     signInButton.disabled = true;
-    clear(message).append(
-      loading("Approve the request in the tab that just opened"),
-    );
+    clear(message).append(loading("Approve the request in the new tab"));
     try {
       await send({ type: "auth.signIn" });
       void render();
@@ -236,6 +272,7 @@ function renderSignedOut(hubLabel: string): void {
       class: "dim small",
       text: "Sign in to work with your Calkit projects from this browser.",
     }),
+    renderLocalRow(),
     el("div", { class: "actions" }, [
       signInButton,
       el("button", {

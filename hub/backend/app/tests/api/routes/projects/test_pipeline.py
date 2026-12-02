@@ -17,7 +17,9 @@ def _call(
     params: dict | None = None,
 ):
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -287,7 +289,7 @@ def test_post_project_stage_from_script_or_notebook(
 
     import fsspec
 
-    from app.storage import make_data_fpath
+    from app.storage import ProjectStorage, get_data_prefix, make_data_fpath
 
     store = fsspec.filesystem("memory")
     paper = (
@@ -321,7 +323,9 @@ def test_post_project_stage_from_script_or_notebook(
         "fig.savefig('figures/fit.png')\n"
     )
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -342,8 +346,10 @@ def test_post_project_stage_from_script_or_notebook(
                 return_value={},
             ),
             patch(
-                "app.api.routes.projects.core.get_object_fs",
-                return_value=store,
+                "app.api.routes.projects.pipeline.get_project_storage",
+                return_value=ProjectStorage(
+                    backend="s3", fs=store, data_prefix=get_data_prefix()
+                ),
             ),
         ):
             return client.post(
@@ -368,6 +374,7 @@ def test_post_project_stage_from_script_or_notebook(
     assert set(data["dependencies"]) == {"matplotlib", "pandas"}
     assert data["inputs"] == ["data/raw.csv"]
     assert data["outputs"] == ["figures/fit.png"]
+    assert data["found_outputs"] == ["figures/fit.png"]
     # Nothing has the data the script reads
     assert data["missing_inputs"] == ["data/raw.csv"]
     # Nor does it have the runs, which are only on the author's laptop
@@ -436,6 +443,8 @@ def test_post_project_stage_from_script_or_notebook(
     assert resp.status_code == 200, resp.text
     assert resp.json()["produces"] == "paper/figures/drawn.png"
     assert "paper/figures/drawn.png" in resp.json()["outputs"]
+    # though nothing says the script writes it
+    assert "paper/figures/drawn.png" not in resp.json()["found_outputs"]
     assert resp.json()["included_in"] == []
     resp = post(
         script_path="scripts/old.py",
@@ -624,6 +633,7 @@ def test_post_project_pipeline_stage(
     import fsspec
 
     import calkit.export
+    from app.storage import ProjectStorage, get_data_prefix
     from calkit.models.pipeline import InkscapeExportStage
 
     repo, origin = _make_repo(
@@ -636,7 +646,9 @@ def test_post_project_pipeline_stage(
         },
     )
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -653,8 +665,10 @@ def test_post_project_pipeline_stage(
                 "app.api.routes.projects.pipeline.get_repo", return_value=repo
             ),
             patch(
-                "app.api.routes.projects.pipeline.get_object_fs",
-                return_value=store,
+                "app.api.routes.projects.pipeline.get_project_storage",
+                return_value=ProjectStorage(
+                    backend="s3", fs=store, data_prefix=get_data_prefix()
+                ),
             ),
             patch("app.api.routes.projects.pipeline.FILE_GIT_MAX_BYTES", 10),
         ):
@@ -696,7 +710,7 @@ def test_post_project_pipeline_stage(
     }
     [entry] = info["misc"]
     assert entry["path"] == "figures/src/drawn.psd"
-    assert entry["created_by"][0]["email"]
+    assert entry["created_by"]["email"]
     assert repo.git.ls_files("figures/src/drawn.psd")
     dvc_yaml = yaml.safe_load((tmp_path / "repo" / "dvc.yaml").read_text())
     assert dvc_yaml["stages"]["export-drawn"]["cmd"].startswith(
@@ -746,6 +760,31 @@ def test_post_project_pipeline_stage(
             outputs=["paper/figures/setup.png"],
         ).dvc_cmd
     )
+    # A slide is exported in Calkit's LibreOffice image, an environment
+    # added the first time and reused after
+    deck = "figures/src/deck.pptx"
+    for output, files in [
+        (
+            "paper/figures/deck-a.pdf",
+            [
+                {
+                    "path": deck,
+                    "content": base64.b64encode(b"pptx").decode(),
+                    "created_by_me": True,
+                }
+            ],
+        ),
+        ("paper/figures/deck-b.png", [{"path": deck}]),
+    ]:
+        resp = post(export_url, source=deck, output=output, files=files)
+        assert resp.status_code == 200, resp.text
+    info = ck_info()
+    for name in ["export-deck-a", "export-deck-b"]:
+        assert info["pipeline"]["stages"][name]["environment"] == "libreoffice"
+    assert info["environments"]["libreoffice"] == {
+        "kind": "docker",
+        "image": "ghcr.io/calkit/libreoffice:0.1.0",
+    }
     # Something made once isn't made twice
     resp = post(stage=stage)
     assert resp.status_code == 409, resp.text
@@ -815,6 +854,7 @@ def test_project_pipeline_runs(
     normal_user_token_headers: dict[str, str],
     db,
     tmp_path,
+    monkeypatch,
 ) -> None:
     import uuid
     from datetime import datetime, timedelta, timezone
@@ -918,6 +958,16 @@ def test_project_pipeline_runs(
     def iso(dt: datetime) -> str:
         return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    # A workflow using another of Calkit's actions isn't one that runs the
+    # pipeline, and isn't touched when one is added
+    check_path = tmp_path / "repo" / ".github" / "workflows" / "check.yml"
+    check_path.parent.mkdir(parents=True)
+    check_txt = "steps:\n  - uses: calkit/calkit/actions/check@v0.1.0\n"
+    check_path.write_text(check_txt)
+    repo.git.add(all=True)
+    repo.git.commit("-m", "Add check workflow")
+    repo.git.push("origin", branch)
+    monkeypatch.setattr(calkit.resources, "ACTION_NAMES", ["run", "check"])
     # Without a workflow, one can still be started, which adds it
     resp = call("get")
     assert resp.status_code == 200, resp.text
@@ -940,6 +990,8 @@ def test_project_pipeline_runs(
         on=["workflow_dispatch"]
     )
     assert origin.head.commit == repo.head.commit
+    assert check_path.read_text() == check_txt
+    assert not repo.is_dirty(untracked_files=True)
     assert github.minted[-1]["permissions"] == {
         "contents": "write",
         "workflows": "write",
@@ -1110,6 +1162,39 @@ def test_project_pipeline_runs(
     assert "workflow_dispatch" in resp.json()["cannot_start_reason"]
     assert fname in resp.json()["cannot_start_reason"]
     assert call("post").status_code == 409
+    # Another workflow that runs the action, e.g., to deploy a website, isn't
+    # started in its place, even if it sorts first and can be
+    pages_path = path.parent / "pages.yml"
+    pages_path.write_text(txt)
+    resp = call("get")
+    assert resp.json()["github_workflow"] == fname
+    assert not resp.json()["can_start"]
+    n_posts = len(github.post)
+    assert call("post").status_code == 409
+    assert len(github.post) == n_posts
+    path.write_text(txt)
+    resp = call("get")
+    assert resp.json()["github_workflow"] == fname
+    assert resp.json()["can_start"]
+    assert call("post").status_code == 200
+    assert github.post[-1][0].endswith(f"/workflows/{fname}/dispatches")
+    # Without the one Calkit writes, which runs the pipeline is ambiguous, so
+    # neither is started unless asked for
+    run_path = path.parent / "run.yml"
+    path.rename(run_path)
+    resp = call("get")
+    assert not resp.json()["can_start"]
+    assert "(pages.yml, run.yml)" in resp.json()["cannot_start_reason"]
+    n_posts = len(github.post)
+    resp = call("post")
+    assert resp.status_code == 409
+    assert "(pages.yml, run.yml)" in resp.json()["detail"]
+    assert len(github.post) == n_posts
+    resp = call("post", json={"github_actions": {"workflow": "run.yml"}})
+    assert resp.status_code == 200
+    assert github.post[-1][0].endswith("/workflows/run.yml/dispatches")
+    run_path.rename(path)
+    pages_path.unlink()
     # Without permission to push a workflow, nothing is left committed
     path.unlink()
     repo.git.add(all=True)

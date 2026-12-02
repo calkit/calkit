@@ -21,6 +21,12 @@ The purpose of the datasets section is to list those that might be useful
 to others in their project and to note which were not produced as part of
 yours, i.e., they were imported from elsewhere.
 
+<!-- TODO: needs human review -->
+
+Declaring a dataset here is also how others find it:
+searching a [Calkit hub](hub/index.md#searching) only finds datasets
+that projects declare.
+
 ## Importing or reusing a dataset from another project
 
 A dataset can be imported with the CLI like:
@@ -73,6 +79,16 @@ datasets:
       email: me@myorg.edu
       orcid: 0000-0002-1825-0097 # Optional
 ```
+
+<!-- TODO: needs human review -->
+
+In VS Code, you can right-click the file, select **Define Source**,
+then **Collected or measured by me**.
+You can also click the person button next to the dataset in the Calkit
+sidebar.
+Either way, Calkit uses the name and email from your Git config.
+From the command line, run
+`calkit update dataset data/raw.csv --created-by-email me@myorg.edu`.
 
 `created_by` can be a list, since data is usually collected by more than
 one person, and each entry carries its own identifiers:

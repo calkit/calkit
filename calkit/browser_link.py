@@ -2917,10 +2917,19 @@ def install_host(extension_ids: list[str] = []) -> list[str]:
     return list(WINDOWS_REGISTRY_KEYS)
 
 
-EXTENSION_URL = (
-    "https://chromewebstore.google.com/detail/calkit/"
-    + CHROME_EXTENSION_IDS[0]
-)
+# Where to get the extension, by browser; the others, e.g., Edge and Brave,
+# use Chrome's store
+EXTENSION_URLS = {
+    "chrome": "https://chromewebstore.google.com/detail/calkit/"
+    + CHROME_EXTENSION_IDS[0],
+    "firefox": "https://addons.mozilla.org/firefox/addon/calkit/",
+}
+# Where Firefox keeps its profiles in the home folder, by platform; on
+# Windows it's under APPDATA instead
+FIREFOX_PROFILE_DIRS = {
+    "Darwin": "Library/Application Support/Firefox/Profiles",
+    "Linux": ".mozilla/firefox",
+}
 # Where each browser keeps its profiles on Windows, under LOCALAPPDATA
 WINDOWS_PROFILE_DIRS = {
     "chrome": r"Google\Chrome\User Data",
@@ -2936,6 +2945,13 @@ DEFAULT_BROWSER_NAMES = {
     "firefox": ("org.mozilla.firefox", "firefox"),
     "safari": ("com.apple.safari",),
 }
+
+
+def get_extension_url(browser: str | None) -> str:
+    """Where to get the extension for a browser, as named in
+    ``MANIFEST_DIRS``, Chrome's store unless it has its own.
+    """
+    return EXTENSION_URLS.get(browser or "", EXTENSION_URLS["chrome"])
 
 
 def find_extension_browsers() -> list[str] | None:
@@ -2977,6 +2993,31 @@ def find_extension_browsers() -> list[str] | None:
             for id in CHROME_EXTENSION_IDS
         ):
             found.append(browser)
+    # Firefox keeps an add-on from its store as a file named for its ID
+    if system == "Windows":
+        appdata = os.environ.get("APPDATA")
+        firefox_base = (
+            os.path.join(appdata, "Mozilla", "Firefox", "Profiles")
+            if appdata
+            else None
+        )
+    else:
+        subdir = FIREFOX_PROFILE_DIRS.get(system)
+        firefox_base = os.path.join(home, subdir) if subdir else None
+    try:
+        firefox_profiles = os.listdir(firefox_base) if firefox_base else None
+    except OSError:
+        firefox_profiles = None
+    if firefox_base and firefox_profiles is not None:
+        readable = True
+        if any(
+            os.path.isfile(
+                os.path.join(firefox_base, profile, "extensions", f"{id}.xpi")
+            )
+            for profile in firefox_profiles
+            for id in FIREFOX_EXTENSION_IDS
+        ):
+            found.append("firefox")
     # One registered by hand, e.g., unpacked, isn't among a profile's
     if system != "Windows":
         for browser, path in get_manifest_paths().items():

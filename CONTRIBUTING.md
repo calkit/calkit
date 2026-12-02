@@ -140,6 +140,15 @@ publishing account).
 Until that variable exists the upload step is skipped and the zip on the
 release is uploaded by hand.
 
+<!-- TODO: needs human review -->
+
+It also submits the release to Firefox Add-ons, with the source archive
+attached to the release (Firefox Add-ons reviews bundled code against its
+source), once the `AMO_API_KEY` repository variable (the JWT issuer) and
+`AMO_API_SECRET` secret are set.
+Firefox Add-ons refuses a version it already has, so each release needs a
+new one there too.
+
 `make browser-ext` builds and packages the same zip locally.
 The packaged manifest drops the local development hub's host permission,
 which is why it is built from a staged copy rather than from `dist`, the

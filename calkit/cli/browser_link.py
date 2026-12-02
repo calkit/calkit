@@ -63,10 +63,10 @@ def status(
     import calkit
     from calkit.browser_link import (
         CHROME_EXTENSION_IDS,
-        EXTENSION_URL,
         FIREFOX_EXTENSION_IDS,
         find_extension_browsers,
         get_default_browser,
+        get_extension_url,
         get_host_status,
         host_installed,
     )
@@ -74,13 +74,14 @@ def status(
 
     if as_json:
         # Without starting the host, so it's quick enough to ask first
+        default_browser = get_default_browser()
         typer.echo(
             json.dumps(
                 {
                     "installed": host_installed(),
                     "extension_browsers": find_extension_browsers(),
-                    "default_browser": get_default_browser(),
-                    "extension_url": EXTENSION_URL,
+                    "default_browser": default_browser,
+                    "extension_url": get_extension_url(default_browser),
                 }
             )
         )
@@ -111,5 +112,6 @@ def status(
         calkit.echo(
             f"Browser extension installed in: {', '.join(found)}"
             if found
-            else f"Browser extension not installed; get it at {EXTENSION_URL}"
+            else "Browser extension not installed; get it at "
+            + get_extension_url(get_default_browser())
         )

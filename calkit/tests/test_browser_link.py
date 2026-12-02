@@ -339,6 +339,17 @@ def test_install_host(tmp_path, monkeypatch):
         / "idhdomgapfolnpffanajdckdaojencal"
     )
     assert browser_link.find_extension_browsers() == ["chrome"]
+    # Firefox keeps one from its store as a file in a profile
+    firefox_extensions = (
+        home / ".mozilla" / "firefox" / "a.default" / "extensions"
+    )
+    os.makedirs(firefox_extensions)
+    (firefox_extensions / "browser-ext@calkit.io.xpi").write_bytes(b"")
+    assert browser_link.find_extension_browsers() == ["chrome", "firefox"]
+    # Each is sent to its own store, the others to Chrome's
+    assert "addons.mozilla.org" in browser_link.get_extension_url("firefox")
+    assert "chromewebstore" in browser_link.get_extension_url("edge")
+    assert "chromewebstore" in browser_link.get_extension_url(None)
     monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path / "nobody"))
     assert browser_link.find_extension_browsers() is None
     assert not browser_link.host_installed()

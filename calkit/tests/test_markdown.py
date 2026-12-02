@@ -1937,6 +1937,7 @@ def test_image_sources(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     url = "https://docs.google.com/drawings/d/abc123/edit"
+    deck = "https://docs.google.com/presentation/d/deck1/edit"
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "guide.md").write_text(
         f"<!-- calkit include url={url} -->\n"
@@ -1947,6 +1948,11 @@ def test_image_sources(tmp_path, monkeypatch):
         "<!-- calkit include "
         "url=https://docs.google.com/spreadsheets/d/s1/edit name=table -->\n"
         '<img src="../data/table.pdf" width="50%">\n\n'
+        # A presentation's URL open at a slide exports that slide
+        f"<!-- calkit include url={deck}#slide=id.g2c_0_12 -->\n"
+        "![Rig](<img/rig.png>)\n\n"
+        f"<!-- calkit include url={deck}?slide=id.p#slide=id.p -->\n"
+        "![Title](img/title.pdf)\n\n"
         # Examples in code blocks aren't declarations
         "```markdown\n"
         "<!-- calkit include url=https://docs.google.com/drawings/d/x/edit -->\n"
@@ -1976,11 +1982,24 @@ def test_image_sources(tmp_path, monkeypatch):
             "url": "https://docs.google.com/spreadsheets/d/s1/edit",
             "outputs": [{"path": "data/table.pdf", "storage": "git"}],
         },
+        "docs/rig": {
+            "kind": "google-export",
+            "url": deck,
+            "outputs": [
+                {
+                    "path": "docs/img/rig.png",
+                    "storage": "git",
+                    "slide": "g2c_0_12",
+                },
+                {"path": "docs/img/title.pdf", "storage": "git", "slide": "p"},
+            ],
+        },
     }
     assert get_image_source_stages(ck_info) == stages
     assert get_stage_names("docs/guide.md", "docs") == [
         "docs/setup",
         "docs/table",
+        "docs/rig",
     ]
     # Editing the drawing puts its stage out of date
     stage = Pipeline.model_validate({"stages": stages}).stages["docs/setup"]
@@ -1988,6 +2007,11 @@ def test_image_sources(tmp_path, monkeypatch):
     assert stage.dvc_cmd == (
         f"calkit export google {url} -o docs/img/setup.png "
         "-o docs/img/setup.svg"
+    )
+    stage = Pipeline.model_validate({"stages": stages}).stages["docs/rig"]
+    assert stage.dvc_cmd.startswith(
+        f"calkit export google {deck} --slide docs/img/rig.png=g2c_0_12 "
+        "--slide docs/img/title.pdf=p"
     )
     # Mistakes are reported where they're written
     for text, match in [
@@ -2007,6 +2031,9 @@ def test_image_sources(tmp_path, monkeypatch):
         ("../../a.png", f"url={url}", "a file in the project"),
         ("a.png", f"url={url} storage=s3", "storage"),
         ("a.png", f"url={url} width=3", "doesn't take width"),
+        # A whole presentation can't be an image, only a slide of it
+        ("a.png", f"url={deck}", "can't export"),
+        ("a.svg", f"url={deck}#slide=id.p", "must be .pdf or .png"),
     ]:
         (tmp_path / "docs" / "guide.md").write_text(
             f"<!-- calkit include {attrs} -->\n![A]({image})\n"
@@ -2020,4 +2047,11 @@ def test_image_sources(tmp_path, monkeypatch):
         " -->\n![A](other/a.png)\n"
     )
     with pytest.raises(MarkdownParseError, match="both named 'a'"):
+        expand_ck_info(ck_info)
+    # Nor can one image come from two places
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit include url={deck}#slide=id.p -->\n![A](a.png)\n\n"
+        f"<!-- calkit include url={deck}#slide=id.q -->\n![A](a.png)\n"
+    )
+    with pytest.raises(MarkdownParseError, match="two different sources"):
         expand_ck_info(ck_info)

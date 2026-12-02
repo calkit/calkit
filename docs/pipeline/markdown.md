@@ -253,6 +253,15 @@ Its path is relative to the Markdown file, as with the image itself.
   Give the comment a `name` to call that stage something else.
 - The image can be a link, e.g., to the Google file,
   or an HTML `<img>` tag.
+- A presentation's URL open at a slide, i.e., ending in
+  `#slide=id.<slide ID>` as it is in the address bar,
+  exports that slide alone, cropped to what's drawn on it,
+  to a PNG or PDF.
+
+In VS Code, the Markdown preview has an **Edit in Google Drawings** link
+under each of these images, and the editor has one above the comment.
+Once you've made your edit and come back to VS Code, the image is
+exported again and the preview shows it.
 
 See [Google Workspace integration](../google-workspace.md) for connecting
 your Google account, which exporting needs.

@@ -76,7 +76,11 @@ import {
   markdownStagePath,
   splitMarkdownStageName,
 } from "./markdown/core";
-import { MarkdownStageCodeLensProvider } from "./markdown/view";
+import {
+  ImageSourceRoundTrip,
+  MarkdownStageCodeLensProvider,
+  extendMarkdownIt,
+} from "./markdown/view";
 import { isSyncedWithOverleaf } from "./overleaf/core";
 import {
   checkOverleaf,
@@ -130,6 +134,7 @@ const COMMAND_RUN_STAGE = "calkit-vscode.runStage";
 const COMMAND_RUN_STAGE_FOR_FILE = "calkit-vscode.runStageForFile";
 const COMMAND_ADD_LATEX_STAGE = "calkit-vscode.addLatexStage";
 const COMMAND_RUN_MARKDOWN_STAGE = "calkit-vscode.runMarkdownStage";
+const COMMAND_EDIT_IMAGE_SOURCE = "calkit-vscode.editImageSource";
 const COMMAND_RUN_PIPELINE = "calkit-vscode.runPipeline";
 const COMMAND_SHOW_DAG = "calkit-vscode.showPipelineDag";
 const COMMAND_SHOW_CONNECTIONS = "calkit-vscode.showConnections";
@@ -308,7 +313,9 @@ interface ActiveJupyterServerSession {
   port?: number;
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export function activate(context: vscode.ExtensionContext): {
+  extendMarkdownIt: (md: Parameters<typeof extendMarkdownIt>[0]) => unknown;
+} {
   console.log("Calkit extension: activate() called");
   extensionContextRef = context;
   outputChannel = vscode.window.createOutputChannel("Calkit");
@@ -2734,12 +2741,52 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
   );
 
-  // Puts a "Run stage" action above each stage a Markdown file declares
+  // Puts a "Run stage" action above each stage a Markdown file declares,
+  // and an edit action above each image from a Google file
   const markdownStageCodeLensProvider = new MarkdownStageCodeLensProvider({
     getWorkspaceRoot,
     readCalkitConfig,
     runMarkdownStageCommand: COMMAND_RUN_MARKDOWN_STAGE,
+    editImageSourceCommand: COMMAND_EDIT_IMAGE_SOURCE,
   });
+  // Opens the Google file an image comes from, from the editor or preview,
+  // and exports it when this window is focused again
+  const imageSourceRoundTrip = new ImageSourceRoundTrip({
+    getWorkspaceRoot,
+    readCalkitConfig,
+    runCalkit: async (args, cwd) => {
+      const { stdout, stderr } = await execFileAsync("calkit", args, {
+        cwd,
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      log([stdout, stderr].filter(Boolean).join("\n").trim());
+    },
+    log,
+  });
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      COMMAND_EDIT_IMAGE_SOURCE,
+      (fsPath: string, line: number) => imageSourceRoundTrip.edit(fsPath, line),
+    ),
+    vscode.window.registerUriHandler({
+      handleUri: (uri) => {
+        if (uri.path !== "/edit-image-source") {
+          return;
+        }
+        const query = new URLSearchParams(uri.query);
+        const fsPath = query.get("path");
+        const line = Number(query.get("line"));
+        if (fsPath && Number.isInteger(line)) {
+          void imageSourceRoundTrip.edit(fsPath, line);
+        }
+      },
+    }),
+    vscode.window.onDidChangeWindowState((state) => {
+      if (state.focused) {
+        void imageSourceRoundTrip.onDidFocus();
+      }
+    }),
+  );
   context.subscriptions.push(
     vscode.languages.registerCodeLensProvider(
       { scheme: "file", pattern: "**/*.md" },
@@ -2818,6 +2865,11 @@ export function activate(context: vscode.ExtensionContext): void {
   registerKernelSourceIfAvailable(context);
 
   console.log("Calkit extension: activate() completed successfully");
+  // The Markdown preview's edit links under images from Google files
+  const editImageSourceUri = `${vscode.env.uriScheme}://${context.extension.id}/edit-image-source`;
+  return {
+    extendMarkdownIt: (md) => extendMarkdownIt(md, editImageSourceUri),
+  };
 }
 
 async function ensureCalkitCliReady(): Promise<void> {

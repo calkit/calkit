@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import {
+  findImageSources,
   findMarkdownStageBlocks,
   findProjectDir,
   markdownStageNameForFile,
@@ -257,4 +258,61 @@ test("markdownStagePath honors target_path", () => {
   } as never;
   assert.equal(markdownStagePath(missing, "NOTES.md"), undefined);
   assert.equal(markdownStageNameForFile(missing, "NOTES.md"), undefined);
+});
+
+test("findImageSources finds images from Google files, named like their stages", () => {
+  const drawing = "https://docs.google.com/drawings/d/abc123/edit";
+  const deck = "https://docs.google.com/presentation/d/deck1/edit";
+  const text = [
+    `<!-- calkit include url=${drawing} -->`, // 0
+    "![Setup](img/setup.png)", // 1
+    "", // 2
+    `<!-- calkit include url=${drawing} storage=dvc -->`, // 3
+    "", // 4
+    `[![Setup](img/setup.svg "Setup")](${drawing})`, // 5
+    "", // 6
+    `<!-- calkit include url="${deck}#slide=id.g2c_0_12" name=rig -->`, // 7
+    '<img src="img/My Rig.png" width="50%">', // 8
+    "", // 9
+    "```markdown", // 10
+    `<!-- calkit include url=${drawing} -->`, // 11
+    "![Example](example.png)", // 12
+    "```", // 13
+    "<!-- calkit include url=https://example.com/a.png -->", // 14
+    "![Not Google](a.png)", // 15
+    "<!-- calkit include", // 16
+    `  url=https://docs.google.com/spreadsheets/d/s1/edit -->`, // 17
+    "![Table](<../data/my table.pdf>)", // 18
+    "<!-- just a comment -->", // 19
+  ].join("\n");
+  assert.deepEqual(findImageSources(text), [
+    {
+      url: drawing,
+      app: "Google Drawings",
+      image: "img/setup.png",
+      name: "setup",
+      line: 0,
+    },
+    {
+      url: drawing,
+      app: "Google Drawings",
+      image: "img/setup.svg",
+      name: "setup",
+      line: 3,
+    },
+    {
+      url: `${deck}#slide=id.g2c_0_12`,
+      app: "Google Slides",
+      image: "img/My Rig.png",
+      name: "rig",
+      line: 7,
+    },
+    {
+      url: "https://docs.google.com/spreadsheets/d/s1/edit",
+      app: "Google Sheets",
+      image: "../data/my table.pdf",
+      name: "my-table",
+      line: 16,
+    },
+  ]);
 });

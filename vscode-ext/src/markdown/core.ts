@@ -241,3 +241,137 @@ export function markdownStagePath(
   }
   return stage.target_path.replace(/\\/g, "/");
 }
+
+// Mirrors IMAGE_SOURCE_KEYWORD in calkit/markdown.py
+export const IMAGE_SOURCE_KEYWORD = "include";
+
+const IMAGE_SOURCE_RE = new RegExp(
+  `^\\s*calkit\\s+${IMAGE_SOURCE_KEYWORD}(?:\\s+(.*))?$`,
+  "s",
+);
+// An image, which may be a link, e.g., to its source, or an HTML <img>
+const SOURCED_IMAGE_RE =
+  /^\s*\[?!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+["'(].*)?\)|^\s*<img\b[^>]*\bsrc=["']([^"']+)["']/i;
+const GOOGLE_URL_RE =
+  /^https:\/\/docs\.google\.com\/(presentation|drawings|document|spreadsheets)\/d\/([A-Za-z0-9_-]+)/;
+const GOOGLE_APPS: Record<string, string> = {
+  presentation: "Google Slides",
+  drawings: "Google Drawings",
+  document: "Google Docs",
+  spreadsheets: "Google Sheets",
+};
+
+export interface ImageSource {
+  /** The Google file's URL as written, e.g., open at a slide. */
+  url: string;
+  /** The app it's made in, e.g., "Google Drawings". */
+  app: string;
+  /** The image's path, relative to the Markdown file. */
+  image: string;
+  /** The stage exporting it, after the Markdown stage's name and "/". */
+  name: string;
+  /** Zero-indexed line of the comment naming the source. */
+  line: number;
+}
+
+/** Read `key=value` attributes, quoted or not, from a directive. */
+function parseAttrs(text: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  for (const m of text.matchAll(/([\w-]+)=("[^"]*"|'[^']*'|\S+)/g)) {
+    attrs[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2");
+  }
+  return attrs;
+}
+
+/**
+ * Find the images a Markdown file shows from Google Workspace files, each
+ * named, like the Python side names its stage, for the first image from
+ * the same file unless the comment gives a `name`.
+ *
+ * Images whose source can't be read are left out; compiling the pipeline
+ * reports them.
+ */
+export function findImageSources(text: string): ImageSource[] {
+  const lines = text.split(/\r?\n/);
+  const sources: ImageSource[] = [];
+  const names = new Map<string, string>();
+  let i = 0;
+  while (i < lines.length) {
+    const fence = FENCE_RE.exec(lines[i]);
+    if (fence) {
+      // Examples in code blocks aren't declarations
+      const marker = fence[2];
+      let j = i + 1;
+      while (j < lines.length) {
+        const close = FENCE_RE.exec(lines[j]);
+        if (
+          close &&
+          close[2][0] === marker[0] &&
+          close[2].length >= marker.length &&
+          !close[3].trim()
+        ) {
+          break;
+        }
+        j += 1;
+      }
+      i = j + 1;
+      continue;
+    }
+    const comment = COMMENT_OPEN_RE.exec(lines[i]);
+    if (!comment) {
+      i += 1;
+      continue;
+    }
+    const parts: string[] = [];
+    let j = i;
+    let body = comment[1];
+    let terminated = false;
+    while (j < lines.length) {
+      const end = body.indexOf("-->");
+      if (end !== -1) {
+        parts.push(body.slice(0, end));
+        terminated = true;
+        j += 1;
+        break;
+      }
+      parts.push(body);
+      j += 1;
+      body = lines[j] ?? "";
+    }
+    const directive = terminated ? IMAGE_SOURCE_RE.exec(parts.join(" ")) : null;
+    if (!directive) {
+      i = Math.max(j, i + 1);
+      continue;
+    }
+    const attrs = parseAttrs(directive[1] ?? "");
+    while (j < lines.length && !lines[j].trim()) {
+      j += 1;
+    }
+    const image = SOURCED_IMAGE_RE.exec(lines[j] ?? "");
+    const google = GOOGLE_URL_RE.exec(attrs.url ?? "");
+    if (image && google) {
+      const imagePath = image[1] ?? image[2] ?? image[3];
+      const fileId = google[2];
+      let name = names.get(fileId);
+      if (name === undefined) {
+        const stem = imagePath
+          .split("/")
+          .pop()!
+          .replace(/\.[^.]*$/, "");
+        name =
+          attrs.name ??
+          stem.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+        names.set(fileId, name);
+      }
+      sources.push({
+        url: attrs.url,
+        app: GOOGLE_APPS[google[1]],
+        image: imagePath,
+        name,
+        line: i,
+      });
+    }
+    i = j;
+  }
+  return sources;
+}

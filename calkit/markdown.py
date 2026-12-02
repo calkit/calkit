@@ -68,7 +68,8 @@ _FENCE_RE = re.compile(
 _LIST_ITEM_RE = re.compile(r"^[ ]{0,3}[-*+][ ]+(?P<item>.*?)\s*$")
 # An image, which may be a link, e.g., to its source, or an HTML <img>
 _SOURCED_IMAGE_RE = re.compile(
-    r"^\s*\[?!\[[^\]]*\]\(\s*<?(?P<path>[^)\s>]+)>?(?:\s+[\"'(].*)?\)"
+    r"^\s*\[?!\[[^\]]*\]\(\s*(?:<(?P<angled>[^>]+)>|(?P<path>[^)\s]+))"
+    r"(?:\s+[\"'(].*)?\)"
     r"|^\s*<img\b[^>]*\bsrc=[\"'](?P<src>[^\"']+)[\"']",
     re.IGNORECASE,
 )
@@ -392,7 +393,9 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
                     MarkdownBlock(
                         kind="image-source",
                         attrs=pending[1],
-                        content=image.group("path") or image.group("src"),
+                        content=image.group("angled")
+                        or image.group("path")
+                        or image.group("src"),
                         source="image",
                         line=pending_line,
                     )
@@ -793,7 +796,8 @@ def extract_image_sources(
 
     Image paths are relative to the Markdown file, as it shows them, and
     are stored with Git unless ``storage=dvc``, so they show wherever the
-    file is rendered, e.g., on GitHub.
+    file is rendered, e.g., on GitHub. A presentation's URL open at a slide,
+    e.g., ``.../edit#slide=id.g2c3a1b9_0_12``, exports that slide alone.
     """
     import posixpath
 
@@ -839,8 +843,14 @@ def extract_image_sources(
             or out_path.startswith("../")
         ):
             raise fail(f"The image must be a file in the project, not {image}")
+        slide = (
+            calkit.google.get_slide_id(url) if kind == "presentation" else None
+        )
         try:
-            calkit.google.get_export_mime_type(kind, out_path)
+            if slide is not None:
+                calkit.google.get_slide_export_format(out_path)
+            else:
+                calkit.google.get_export_mime_type(kind, out_path)
         except ValueError as e:
             raise fail(str(e))
         storage = block.attrs.get("storage", "git")
@@ -849,6 +859,15 @@ def extract_image_sources(
                 f"An image's storage is 'git' or 'dvc', not {storage!r}"
             )
         output = {"path": out_path, "storage": str(storage)}
+        if slide is not None:
+            output["slide"] = slide
+        # One image can't come from two places
+        for other_id, other in by_id.items():
+            for existing in other.outputs:
+                if existing["path"] != out_path:
+                    continue
+                if other_id != file_id or existing.get("slide") != slide:
+                    raise fail(f"{image} is shown with two different sources")
         spec = by_id.get(file_id)
         if spec is not None:
             if out_path not in [o["path"] for o in spec.outputs]:
@@ -860,7 +879,10 @@ def extract_image_sources(
             name = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-.")
         check_name(str(name), "Image source", path, block.line)
         by_id[file_id] = ImageSourceSpec(
-            name=str(name), url=url, outputs=[output], line=block.line
+            name=str(name),
+            url=calkit.google.get_file_url(kind, file_id),
+            outputs=[output],
+            line=block.line,
         )
     specs: dict[str, ImageSourceSpec] = {}
     for spec in by_id.values():

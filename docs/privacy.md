@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-09-29
+Last updated: 2026-12-02
 
 This covers the Calkit hub at [calkit.io](https://calkit.io), the Calkit
 command line tool and Python package, and the Calkit browser extension.
@@ -229,9 +229,8 @@ and a record of each run, sync, and clone in `~/.calkit/browser-link`.
 Running, saving, and syncing reach GitHub, Overleaf, and your hub, as
 the same commands do from a terminal.
 
-You can disconnect it by removing
-the extension's permission to communicate with cooperating native
-applications, or with `calkit browser-link uninstall`.
+You can disconnect it with **Disconnect** under **This machine** in the
+extension's options, or with `calkit browser-link uninstall`.
 
 ### What is never collected
 
@@ -243,7 +242,7 @@ sites unless you grant it, which it asks for only when you configure a
 self-hosted hub.
 
 Your credentials never reach a web page: every request to a hub is made
-from the extension's own service worker.
+from the extension's own background script.
 
 ### Your control over the extension
 

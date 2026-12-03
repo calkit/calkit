@@ -25,7 +25,13 @@ from app.api.routes.projects.core import (
 )
 from app.config import settings
 from app.core import ryaml
-from app.models import OverleafLink, Project, ProjectGoogleFile, UserCreate
+from app.models import (
+    OverleafLink,
+    Project,
+    ProjectGoogleFile,
+    ProjectGoogleFileGrant,
+    UserCreate,
+)
 from app.models.core import (
     ROLE_IDS,
     Account,
@@ -1463,12 +1469,27 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             self.calls.append(("tags", file_id))
             return len(tags)
 
+        def get_permission_id(self, file_id, email):
+            return drive.setdefault(file_id, {}).get(email)
+
         def share_file(self, file_id, email=None):
             self.calls.append(("share", file_id, email))
+            if email is None:
+                return "anyoneWithLink"
+            drive.setdefault(file_id, {})[email] = f"perm-{email}"
+            return f"perm-{email}"
 
-        def unshare_file(self, file_id):
-            self.calls.append(("unshare", file_id))
+        def unshare_file(self, file_id, permission_id="anyoneWithLink"):
+            if permission_id == "anyoneWithLink":
+                self.calls.append(("unshare", file_id))
+                return
+            self.calls.append(("revoke", file_id, permission_id))
+            drive[file_id] = {
+                e: p for e, p in drive[file_id].items() if p != permission_id
+            }
 
+    # Who each file is shared with in Google Drive, by email
+    drive: dict[str, dict[str, str]] = {}
     # Only the owner has connected Google so far
     clients = {owner.id: FakeClient()}
 
@@ -1616,7 +1637,7 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             )
             assert r.status_code == 200, r.text
 
-            def refuse(file_id):
+            def refuse(file_id, permission_id="anyoneWithLink"):
                 raise gs.GoogleError("Forbidden", 403)
 
             clients[owner.id].unshare_file = refuse
@@ -1665,6 +1686,89 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         assert link is not None and link.user_id == collab.id
         r = client.get(f"{base}/google/files/{pid}", headers=other_headers)
         assert r.status_code == 200, r.text
+        # Removing a collaborator takes back the access Calkit gave them,
+        # unless another project still gives it, but not access they
+        # already had
+        clients[owner.id] = FakeClient()
+        project2 = Project(
+            name=f"{project.name}-2",
+            title="Second",
+            git_repo_url=f"{project.git_repo_url}-2",
+            owner_account_id=project.owner_account_id,
+        )
+        db.add(project2)
+        db.commit()
+        base2 = f"/projects/{project.owner_account.name}/{project2.name}"
+        r = client.post(
+            f"{base2}/collaborators/by-email",
+            headers=owner_headers,
+            json={"email": other.email},
+        )
+        assert r.status_code == 200, r.text
+        r = client.post(f"{base2}/google/files/{pid}", headers=owner_headers)
+        assert r.status_code == 200, r.text
+        assert ("share", pid, other.email) not in clients[owner.id].calls
+        had_it = create_random_user(db)
+        drive[pid][had_it.email] = "perm-own"
+        for user in [had_it, collab]:
+            r = client.post(
+                f"{base}/collaborators/by-email",
+                headers=owner_headers,
+                json={"email": user.email},
+            )
+            assert r.status_code == 200, r.text
+        assert ("share", pid, had_it.email) not in clients[collab.id].calls
+        db.expire_all()
+        grants = {
+            (g.project_id, g.user_id): g.permission_id
+            for g in db.exec(
+                select(ProjectGoogleFileGrant).where(
+                    ProjectGoogleFileGrant.file_id == pid
+                )
+            ).all()
+        }
+        assert grants[(project.id, other.id)] == f"perm-{other.email}"
+        assert grants[(project2.id, other.id)] == f"perm-{other.email}"
+        assert (project.id, had_it.id) not in grants
+        for b, user in [(base, other), (base, had_it)]:
+            r = client.delete(
+                f"{b}/collaborators/by-user/{user.id}", headers=owner_headers
+            )
+            assert r.status_code == 200, r.text
+        assert drive[pid][other.email] == f"perm-{other.email}"
+        assert drive[pid][had_it.email] == "perm-own"
+        r = client.delete(
+            f"{base2}/collaborators/by-user/{other.id}", headers=owner_headers
+        )
+        assert r.status_code == 200, r.text
+        assert ("revoke", pid, f"perm-{other.email}") in clients[
+            owner.id
+        ].calls
+        assert other.email not in drive[pid]
+        db.expire_all()
+        assert (
+            db.exec(
+                select(ProjectGoogleFileGrant).where(
+                    ProjectGoogleFileGrant.user_id == other.id
+                )
+            ).all()
+            == []
+        )
+        # If Google refuses, they're still removed, but told what's left
+        third = create_random_user(db)
+        r = client.post(
+            f"{base}/collaborators/by-email",
+            headers=owner_headers,
+            json={"email": third.email},
+        )
+        assert r.status_code == 200, r.text
+        clients[collab.id].unshare_file = refuse
+        r = client.delete(
+            f"{base}/collaborators/by-user/{third.id}", headers=owner_headers
+        )
+        assert r.status_code == 502
+        assert f"https://drive.google.com/file/d/{pid}" in r.text
+        assert third.email in r.text
 
 
 def _make_owner_with_project(

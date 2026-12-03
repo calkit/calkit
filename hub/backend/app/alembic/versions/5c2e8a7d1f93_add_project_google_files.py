@@ -1,4 +1,4 @@
-"""Add project Google files
+"""Add project Google files and the access Calkit gave to them
 
 Revision ID: 5c2e8a7d1f93
 Revises: 3b7c1e9d4a20
@@ -32,7 +32,31 @@ def upgrade():
         sa.ForeignKeyConstraint(["user_id"], ["user.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("project_id", "file_id"),
     )
+    op.create_table(
+        "projectgooglefilegrant",
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "file_id",
+            sqlmodel.sql.sqltypes.AutoString(length=255),
+            nullable=False,
+        ),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "permission_id",
+            sqlmodel.sql.sqltypes.AutoString(length=255),
+            nullable=False,
+        ),
+        sa.Column("created", sa.DateTime(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["project_id", "file_id"],
+            ["projectgooglefile.project_id", "projectgooglefile.file_id"],
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(["user_id"], ["user.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("project_id", "file_id", "user_id"),
+    )
 
 
 def downgrade():
+    op.drop_table("projectgooglefilegrant")
     op.drop_table("projectgooglefile")

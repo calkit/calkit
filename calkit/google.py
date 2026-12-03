@@ -1174,9 +1174,33 @@ class Client:
             "modified_time": info["modified_time"],
         }
 
-    def share_file(self, file_id: str, email: str | None = None) -> None:
+    def get_permission_id(self, file_id: str, email: str) -> str | None:
+        """The ID of the permission letting the Google account with
+        ``email`` reach a file, if any.
+        """
+        params: dict[str, Any] = {
+            "fields": "nextPageToken,permissions(id,emailAddress)",
+            "pageSize": 100,
+        }
+        while True:
+            resp = self.http.get(
+                f"{DRIVE_API_URL}/{file_id}/permissions",
+                params=params,
+                timeout=30,
+            )
+            self._check(resp, "check who the file is shared with")
+            data = resp.json()
+            for p in data.get("permissions", []):
+                if (p.get("emailAddress") or "").lower() == email.lower():
+                    return str(p["id"])
+            if not data.get("nextPageToken"):
+                return None
+            params["pageToken"] = data["nextPageToken"]
+
+    def share_file(self, file_id: str, email: str | None = None) -> str:
         """Let the Google account with ``email`` edit a file, without
-        emailing them, or, without an email, anyone with its link view it.
+        emailing them, or, without an email, anyone with its link view it,
+        returning the permission's ID.
         """
         permission: dict[str, Any]
         if email is not None:
@@ -1200,13 +1224,16 @@ class Client:
             timeout=30,
         )
         self._check(resp, "share the file")
+        return str(resp.json()["id"])
 
-    def unshare_file(self, file_id: str) -> None:
-        """Stop anyone with a file's link being able to view it, if they
-        could.
+    def unshare_file(
+        self, file_id: str, permission_id: str = "anyoneWithLink"
+    ) -> None:
+        """Take back a permission to reach a file, by default the one letting
+        anyone with its link view it, if it's there.
         """
         resp = self.http.delete(
-            f"{DRIVE_API_URL}/{file_id}/permissions/anyoneWithLink",
+            f"{DRIVE_API_URL}/{file_id}/permissions/{permission_id}",
             timeout=30,
         )
         if resp.status_code == 404:

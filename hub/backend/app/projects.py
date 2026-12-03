@@ -72,6 +72,7 @@ from app.models import (
     Project,
     ProjectDvcPush,
     ProjectGoogleFile,
+    ProjectGoogleFileGrant,
     Publication,
     User,
     UserOrgMembership,
@@ -2584,7 +2585,8 @@ def share_project_google_files(
     """Let users edit the Google files linked to a project, or only those in
     ``file_ids``, in Google, through the account of whoever linked each.
 
-    Failures are logged rather than raised, since a file someone can't
+    Access given is recorded, so it can be taken back when they leave, and
+    failures are logged rather than raised, since a file someone can't
     share, e.g., one shared with them, shouldn't stop anything else.
     """
     links = session.exec(
@@ -2617,12 +2619,86 @@ def share_project_google_files(
                 else user.email
             )
             try:
-                client.share_file(link.file_id, email)
+                permission_id = client.get_permission_id(link.file_id, email)
+                if permission_id is None:
+                    permission_id = client.share_file(link.file_id, email)
+                elif (
+                    session.exec(
+                        select(ProjectGoogleFileGrant)
+                        .where(ProjectGoogleFileGrant.file_id == link.file_id)
+                        .where(
+                            ProjectGoogleFileGrant.permission_id
+                            == permission_id
+                        )
+                    ).first()
+                    is None
+                ):
+                    # They could reach it already, so it isn't Calkit's to
+                    # take back
+                    continue
             except calkit.google.GoogleError as e:
                 logger.warning(
                     f"Failed to share Google file {link.file_id} with "
                     f"{user.email}: {e}"
                 )
+                continue
+            if (
+                session.get(
+                    ProjectGoogleFileGrant, (project.id, link.file_id, user.id)
+                )
+                is None
+            ):
+                session.add(
+                    ProjectGoogleFileGrant(
+                        project_id=project.id,
+                        file_id=link.file_id,
+                        user_id=user.id,
+                        permission_id=permission_id,
+                    )
+                )
+    session.commit()
+
+
+def revoke_google_file_grants(session: Session, user: User) -> list[str]:
+    """Take back the access to Google files that Calkit gave a user for
+    projects they can't reach anymore, unless another project still gives
+    it, returning the IDs of files it failed for.
+    """
+    failed = []
+    grants = session.exec(
+        select(ProjectGoogleFileGrant).where(
+            ProjectGoogleFileGrant.user_id == user.id
+        )
+    ).all()
+    for grant in grants:
+        file = grant.file
+        if any(
+            u.id == user.id
+            for u in get_project_users(session=session, project=file.project)
+        ):
+            continue
+        session.delete(grant)
+        # The same access, given for another project they're still in
+        if session.exec(
+            select(ProjectGoogleFileGrant)
+            .where(ProjectGoogleFileGrant.user_id == user.id)
+            .where(ProjectGoogleFileGrant.file_id == grant.file_id)
+            .where(ProjectGoogleFileGrant.permission_id == grant.permission_id)
+        ).first():
+            continue
+        try:
+            client = app.users.get_google_client(
+                session=session, user=file.user
+            )
+            client.unshare_file(grant.file_id, grant.permission_id)
+        except (HTTPException, calkit.google.GoogleError) as e:
+            logger.warning(
+                f"Failed to stop sharing Google file {grant.file_id} with "
+                f"{user.email}: {e}"
+            )
+            failed.append(grant.file_id)
+    session.commit()
+    return failed
 
 
 def set_project_google_files_public(

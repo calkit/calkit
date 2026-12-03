@@ -1922,6 +1922,37 @@ class ProjectGoogleFile(SQLModel, table=True):
     # Relationships
     project: Project = Relationship(back_populates="google_files")
     user: User = Relationship()
+    grants: list["ProjectGoogleFileGrant"] = Relationship(
+        back_populates="file", cascade_delete=True
+    )
+
+
+class ProjectGoogleFileGrant(SQLModel, table=True):
+    """Edit access to a project's Google file that Calkit gave one of its
+    users in Google Drive, so it can be taken back when they leave.
+
+    Access someone already had isn't recorded, so it's never taken away.
+    """
+
+    __table_args__ = (
+        sqlalchemy.ForeignKeyConstraint(
+            ["project_id", "file_id"],
+            ["projectgooglefile.project_id", "projectgooglefile.file_id"],
+            ondelete="CASCADE",
+        ),
+    )
+    project_id: uuid.UUID = Field(primary_key=True)
+    file_id: str = Field(primary_key=True, max_length=255)
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", primary_key=True, ondelete="CASCADE"
+    )
+    # Drive's ID for the permission, which is the same for every project
+    # sharing the file with that account
+    permission_id: str = Field(max_length=255)
+    created: datetime = Field(default_factory=utcnow)
+    # Relationships
+    file: ProjectGoogleFile = Relationship(back_populates="grants")
+    user: User = Relationship()
 
 
 class FileLock(SQLModel, table=True):

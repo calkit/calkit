@@ -257,6 +257,9 @@ but everyone with access to the project can use it.
   so they can open it in Google.
   It's shared with the email of the Google account they signed in to
   Calkit with, or otherwise their Calkit email.
+- Removing someone from the project takes that access back,
+  unless another of their projects uses the file.
+  Access they had before is left alone.
 - Running the pipeline goes through the Google account of whoever added the
   file to the project, so collaborators can export it, and put figures in
   a presentation, without connecting their own Google account.

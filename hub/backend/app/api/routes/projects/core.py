@@ -9771,6 +9771,17 @@ def delete_project_collaborator(
             )
         )
     session.commit()
+    failed = app.projects.revoke_google_file_grants(session=session, user=user)
+    if failed:
+        urls = ", ".join(
+            f"https://drive.google.com/file/d/{file_id}" for file_id in failed
+        )
+        raise HTTPException(
+            502,
+            f"{user.email} was removed from the project, but can still edit "
+            f"these Google files: {urls}. In Google Drive, open each one's "
+            "Share settings and remove them.",
+        )
     return Message(message="Success")
 
 
@@ -9870,6 +9881,19 @@ def delete_project_native_collaborator(
     row.invited_by_user_id = None
     session.add(row)
     session.commit()
+    failed = app.projects.revoke_google_file_grants(
+        session=session, user=row.user
+    )
+    if failed:
+        urls = ", ".join(
+            f"https://drive.google.com/file/d/{file_id}" for file_id in failed
+        )
+        raise HTTPException(
+            502,
+            f"{row.user.email} was removed from the project, but can still edit "
+            f"these Google files: {urls}. In Google Drive, open each one's "
+            "Share settings and remove them.",
+        )
     return Message(message="Success")
 
 

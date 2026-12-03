@@ -275,7 +275,7 @@ def test_client():
     # with the link view it, which can be undone
     permissions_url = f"{file_url}/permissions"
     routes[("post", permissions_url)] = FakeResponse(body={"id": "p1"})
-    client.share_file(pid, "a@example.com")
+    assert client.share_file(pid, "a@example.com") == "p1"
     client.share_file(pid)
     shares = [c for c in client.http.calls if c[1] == permissions_url]  # type: ignore[attr-defined]
     assert [(c[2]["json"], c[2]["params"]) for c in shares] == [
@@ -298,6 +298,23 @@ def test_client():
     # Not being shared already is fine
     routes[("delete", anyone_url)] = FakeResponse(404, {"error": {}})
     client.unshare_file(pid)
+    # Access given to someone is found by their email, on any page, so it
+    # can be taken back
+    pages = {
+        None: {
+            "permissions": [{"id": "o", "emailAddress": "owner@example.com"}],
+            "nextPageToken": "n",
+        },
+        "n": {"permissions": [{"id": "p1", "emailAddress": "A@example.com"}]},
+    }
+    routes[("get", permissions_url)] = lambda kw: FakeResponse(
+        body=pages[kw["params"].get("pageToken")]
+    )
+    assert client.get_permission_id(pid, "a@example.com") == "p1"
+    assert client.get_permission_id(pid, "b@example.com") is None
+    routes[("delete", f"{permissions_url}/p1")] = FakeResponse(204)
+    client.unshare_file(pid, "p1")
+    assert client.http.calls[-1][:2] == ("delete", f"{permissions_url}/p1")  # type: ignore[attr-defined]
 
 
 def test_is_same_export():

@@ -622,6 +622,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     import calkit.config
     import calkit.dvc
     import calkit.git
+    import calkit.google
     import calkit.hub
     import calkit.latex
     import calkit.markdown
@@ -639,11 +640,9 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
             return calkit.ryaml.load(f) or {}
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
-    # With the stages exporting images Markdown files show from Google
+    # With the stages exporting what documents show from Google
     try:
-        source_stages = calkit.markdown.get_image_source_stages(
-            ck_info, wdir=wdir
-        )
+        source_stages = calkit.google.get_document_stages(ck_info, wdir=wdir)
     except ValueError:
         source_stages = {}
     if source_stages:

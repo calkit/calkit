@@ -179,7 +179,7 @@ def record_edit_times(
     import requests
     from sqlitedict import SqliteDict
 
-    import calkit.markdown
+    import calkit.google
     from calkit.core import LOCAL_DIR, ensure_local_dir, is_tty
     from calkit.google import (
         STAGE_KINDS,
@@ -206,9 +206,7 @@ def record_edit_times(
     exporters: dict[str, dict[str, list[str]]] = {}
     for wdir, info in calkit.iter_projects(ck_info=ck_info):
         stages = (info.get("pipeline") or {}).get("stages") or {}
-        stages = stages | calkit.markdown.get_image_source_stages(
-            info, wdir=wdir
-        )
+        stages = stages | calkit.google.get_document_stages(info, wdir=wdir)
         for name, stage in stages.items():
             if not (
                 isinstance(stage, dict) and stage.get("kind") in STAGE_KINDS

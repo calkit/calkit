@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     # a type hint.
     import git
 
+    import calkit.google
+
 # Where revisions are checked out and the marked-up document is built.
 # Inside the project so a containerized TeX environment, which only sees
 # the working directory, can read them; under .calkit/local, which is
@@ -919,6 +921,75 @@ def read_ck_usage(
         )
     found.sort(key=lambda item: item[0])
     return True, list(dict.fromkeys(c for _, c in found))
+
+
+def parse_options(option: str) -> dict[str, str]:
+    """A LaTeX ``key=value`` option list's values by key, without the
+    braces around one, and with ``\\#`` and ``\\%`` read as ``#`` and ``%``,
+    e.g., in a URL.
+    """
+    parts = []
+    depth = 0
+    current = ""
+    for char in option:
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    parts.append(current)
+    options = {}
+    for part in parts:
+        key, sep, value = part.partition("=")
+        if not key.strip():
+            continue
+        value = value.strip()
+        if value.startswith("{") and value.endswith("}"):
+            value = value[1:-1].strip()
+        options[key.strip()] = (
+            value.replace("\\#", "#").replace("\\%", "%") if sep else ""
+        )
+    return options
+
+
+def find_google_figures(
+    document: str, wdir: str | None = None
+) -> list[calkit.google.Figure]:
+    """The figures a document, and the files it inputs, show with
+    ``\\ckfigure`` from Google files, by its options, e.g.,
+    ``\\ckfigure[google-slides=<URL>,slide=<ID>]{figures/setup.png}``,
+    with ``document`` relative to ``wdir``, as errors name it.
+    """
+    import calkit.google
+
+    lines = flatten(
+        document,
+        read=lambda path: _read_leniently(os.path.join(wdir or "", path)),
+    )
+    text = "\n".join(_strip_comments(line.text) for line in lines)
+    if not any(
+        "calkit" in (name.strip() for name in m.group(1).split(","))
+        for m in _PACKAGE_RE.finditer(text)
+    ):
+        return []
+    figures = []
+    for match in _CK_COMMAND_RE.finditer(text):
+        if match.group("kind") != "figure" or not match.group("option"):
+            continue
+        source = lines[text.count("\n", 0, match.start())]
+        path = match.group("first").strip()
+        try:
+            figure = calkit.google.get_figure(
+                path, parse_options(match.group("option"))
+            )
+        except ValueError as e:
+            raise calkit.google.FigureError(
+                f"{source.path}, line {source.lineno}: {e}"
+            )
+        if figure is not None:
+            figures.append(figure)
+    return figures
 
 
 def component_candidates(

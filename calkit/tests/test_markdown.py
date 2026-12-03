@@ -1955,6 +1955,9 @@ def test_image_sources(tmp_path, monkeypatch):
         "![Rig](<img/rig.png>)\n\n"
         f"<!-- calkit google-slides-export {deck}?slide=id.p#slide=id.p -->\n"
         "![Title](img/title.pdf)\n\n"
+        # Or with its ID, as Google names it
+        f"<!-- calkit google-slides-export {deck} slide=g9 -->\n"
+        "![Notes](img/notes.png)\n\n"
         f"<!-- calkit google-drawings-export {url} storage=none -->\n"
         "![Setup](img/setup.jpg)\n\n"
         # A link's path is read as renderers read it
@@ -2001,6 +2004,11 @@ def test_image_sources(tmp_path, monkeypatch):
                     "slide": "g2c_0_12",
                 },
                 {"path": "docs/img/title.pdf", "storage": "git", "slide": "p"},
+                {
+                    "path": "docs/img/notes.png",
+                    "storage": "git",
+                    "slide": "g9",
+                },
             ],
         },
     }
@@ -2082,6 +2090,7 @@ def test_image_sources(tmp_path, monkeypatch):
         ("a.docx", f"url={url}", "can't export"),
         ("../../a.png", f"url={url}", "a file in the project"),
         ("a.png", f"url={url} storage=s3", "'git', 'dvc', or 'none'"),
+        ("a.png", f"url={url} slide=g1", "Only a presentation"),
         ("a.png", f"url={url} width=3", "doesn't take width"),
         ("a.png", f"{url} width=3", "doesn't take width"),
         ("a.png", f"{url} url={url}", "given twice"),

@@ -166,7 +166,10 @@ A notebook a Quarto stage renders can use them in its Markdown cells too.
 Paths are relative to the project, as for `ckvalue`.
 `ckfigure` shows an image as a numbered figure,
 with Quarto's figure options and classes, e.g., `width`, `fig-pos`, or
-`.lightbox`.
+`.lightbox`,
+and can say which Google file it's exported from,
+e.g., `google-slides="<URL>"`;
+see [Google Workspace](google-workspace.md#showing-one-in-latex-quarto-or-myst).
 `cktable` shows a CSV or TSV file as a numbered table,
 up to `rows` rows (25 by default), read from the file as it renders.
 `ckinclude` includes a Markdown file's content,

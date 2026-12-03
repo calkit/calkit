@@ -260,6 +260,7 @@ Its path is relative to the Markdown file, as with the image itself.
   or an HTML `<img>` tag.
 - A presentation's URL open at a slide, i.e., ending in
   `#slide=id.<slide ID>` as it is in the address bar,
+  or a `slide=<slide ID>`,
   exports that slide alone, cropped to what's drawn on it,
   to a PNG or PDF.
 

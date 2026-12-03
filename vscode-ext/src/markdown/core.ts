@@ -393,7 +393,10 @@ export function findImageSources(text: string): ImageSource[] {
         names.set(fileId, name);
       }
       sources.push({
-        url: attrs.url,
+        // Opened at its slide, if it names one
+        url: attrs.slide
+          ? `${attrs.url.replace(/#.*$/, "")}#slide=id.${attrs.slide}`
+          : attrs.url,
         app: GOOGLE_APPS[google[1]],
         image: imagePath,
         name,

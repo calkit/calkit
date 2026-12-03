@@ -2770,7 +2770,7 @@ def pull(
 
 
 def _has_google_stages(ck_info: dict) -> bool:
-    import calkit.markdown
+    import calkit.google
     from calkit.google import STAGE_KINDS
 
     for wdir, info in calkit.iter_projects(ck_info=ck_info):
@@ -2780,9 +2780,9 @@ def _has_google_stages(ck_info: dict) -> bool:
             for s in stages.values()
         ):
             return True
-        # A Markdown file that can't be read is reported by compiling it
+        # A document that can't be read is reported by compiling it
         try:
-            if calkit.markdown.get_image_source_stages(info, wdir=wdir):
+            if calkit.google.get_document_stages(info, wdir=wdir):
                 return True
         except ValueError:
             pass

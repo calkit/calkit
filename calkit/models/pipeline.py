@@ -3777,6 +3777,15 @@ class GoogleExportStage(Stage):
         return get_file_id(self.url)
 
     @property
+    def canonical_url(self) -> str:
+        """Its URL without extras, e.g., '?usp=sharing', so the command
+        doesn't change with how it was copied.
+        """
+        from calkit.google import get_file_url
+
+        return get_file_url(self.file_kind, self.file_id)
+
+    @property
     def dvc_deps(self) -> list[str]:
         from calkit.google import get_edit_time_path
 
@@ -3807,16 +3816,16 @@ class GoogleExportStage(Stage):
     def dvc_cmd(self) -> str:
         from calkit.google import get_edit_time_path
 
-        cmd = f"calkit export google {shlex.quote(self.url)}"
+        cmd = f"calkit export google {quote_literal_arg(self.canonical_url)}"
         for out in self.outputs:
             path = out if isinstance(out, str) else out.path
-            cmd += f" -o {shlex.quote(path)}"
+            cmd += f" -o {quote_literal_arg(path)}"
         # It runs in the wdir, but records the edit under the project
         if self.wdir is not None:
             edit_time_path = self.path_from_wdir(
                 get_edit_time_path(self.file_id)
             )
-            cmd += f" --edit-time-path {shlex.quote(edit_time_path)}"
+            cmd += f" --edit-time-path {quote_literal_arg(edit_time_path)}"
         return cmd
 
 
@@ -3918,30 +3927,30 @@ class GoogleSlidesExportStage(GoogleExportStage):
     def dvc_cmd(self) -> str:
         from calkit.google import get_edit_time_path
 
-        cmd = f"calkit export google {shlex.quote(self.url)}"
+        cmd = f"calkit export google {quote_literal_arg(self.canonical_url)}"
         slides = self.slide_outputs
         for out in self.outputs:
             path = out if isinstance(out, str) else out.path
             if path in slides:
-                cmd += f" --slide {shlex.quote(path + '=' + slides[path])}"
+                cmd += (
+                    f" --slide {quote_literal_arg(path + '=' + slides[path])}"
+                )
             else:
-                cmd += f" -o {shlex.quote(path)}"
+                cmd += f" -o {quote_literal_arg(path)}"
         for figure in self.figure_paths:
-            cmd += f" --figure {shlex.quote(figure)}"
+            cmd += f" --figure {quote_literal_arg(figure)}"
         # Others, e.g., results files, whose values it may show
         for path in self.input_paths:
             if path not in self.figure_paths:
-                cmd += f" --input {shlex.quote(path)}"
+                cmd += f" --input {quote_literal_arg(path)}"
         # It runs in the wdir, but records the edit under the project
         if self.wdir is not None:
             edit_time_path = self.path_from_wdir(
                 get_edit_time_path(self.file_id)
             )
-            cmd += f" --edit-time-path {shlex.quote(edit_time_path)}"
+            cmd += f" --edit-time-path {quote_literal_arg(edit_time_path)}"
             if self.exports_whole:
-                cmd += (
-                    f" --components-path {shlex.quote(self.components_path)}"
-                )
+                cmd += f" --components-path {quote_literal_arg(self.components_path)}"
         return cmd
 
 
@@ -4464,6 +4473,26 @@ class Pipeline(Model):
                     f"'{stage_name}'"
                 )
             stage.name = stage_name
+        return self
+
+    @model_validator(mode="after")
+    def check_google_slides_exports(self) -> Pipeline:
+        """Check only one stage exports each presentation whole, since that
+        stage records what it shows.
+        """
+        whole: dict[str, str] = {}
+        for stage_name, stage in self.stages.items():
+            if not (
+                isinstance(stage, GoogleSlidesExportStage)
+                and stage.exports_whole
+            ):
+                continue
+            other = whole.setdefault(stage.file_id, stage_name)
+            if other != stage_name:
+                raise ValueError(
+                    f"Stages '{other}' and '{stage_name}' both export "
+                    f"{stage.url} whole; export it from one of them"
+                )
         return self
 
     def set_stage_scheduler_options(

@@ -1957,6 +1957,9 @@ def test_image_sources(tmp_path, monkeypatch):
         "![Title](img/title.pdf)\n\n"
         f"<!-- calkit google-drawings-export {url} storage=none -->\n"
         "![Setup](img/setup.jpg)\n\n"
+        # A link's path is read as renderers read it
+        f"<!-- calkit google-drawings-export {url} storage=none -->\n"
+        "![Setup](img/my%20setup.jpeg)\n\n"
         # Examples in code blocks aren't declarations
         "```markdown\n"
         "<!-- calkit google-drawings-export url=https://docs.google.com/drawings/d/x/edit -->\n"
@@ -1980,6 +1983,7 @@ def test_image_sources(tmp_path, monkeypatch):
                 {"path": "docs/img/setup.png", "storage": "git"},
                 {"path": "docs/img/setup.svg", "storage": "dvc"},
                 {"path": "docs/img/setup.jpg", "storage": None},
+                {"path": "docs/img/my setup.jpeg", "storage": None},
             ],
         },
         "docs/table": {
@@ -2040,7 +2044,8 @@ def test_image_sources(tmp_path, monkeypatch):
     assert stage.dvc_deps == [".calkit/google/abc123.json"]
     assert stage.dvc_cmd == (
         f"calkit export google {url} -o docs/img/setup.png "
-        "-o docs/img/setup.svg -o docs/img/setup.jpg"
+        "-o docs/img/setup.svg -o docs/img/setup.jpg "
+        '-o "docs/img/my setup.jpeg"'
     )
     stage = Pipeline.model_validate({"stages": stages}).stages["docs/rig"]
     assert stage.dvc_cmd.startswith(

@@ -254,6 +254,18 @@ const IMAGE_SOURCE_RE = new RegExp(
   `^\\s*calkit\\s+(?:${IMAGE_SOURCE_KEYWORDS.join("|")})(?:\\s+(.*))?$`,
   "s",
 );
+// A link's path as renderers read it, e.g., with '%20' for a space, like
+// Python's urllib.parse.unquote, which leaves malformed escapes alone
+function decodeImagePath(path: string): string {
+  return path.replace(/(?:%[0-9A-Fa-f]{2})+/g, (escapes) => {
+    try {
+      return decodeURIComponent(escapes);
+    } catch {
+      return escapes;
+    }
+  });
+}
+
 // An image, which may be a link, e.g., to its source, or an HTML <img>
 const SOURCED_IMAGE_RE =
   /^\s*\[?!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+["'(].*)?\)|^\s*<img\b[^>]*\bsrc=["']([^"']+)["']/i;
@@ -367,7 +379,7 @@ export function findImageSources(text: string): ImageSource[] {
     const image = SOURCED_IMAGE_RE.exec(lines[j] ?? "");
     const google = GOOGLE_URL_RE.exec(attrs.url ?? "");
     if (image && google) {
-      const imagePath = image[1] ?? image[2] ?? image[3];
+      const imagePath = decodeImagePath(image[1] ?? image[2] ?? image[3]);
       const fileId = google[2];
       let name = names.get(fileId);
       if (name === undefined) {

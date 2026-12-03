@@ -180,6 +180,8 @@ interface PendingExport {
   stageName: string;
   imagePaths: string[];
   openedAt: number;
+  // When coming back last exported nothing new, to wait before again
+  unchangedAt: number;
 }
 
 export interface ImageSourceRoundTripDeps {
@@ -198,6 +200,8 @@ export class ImageSourceRoundTrip {
   private static readonly WINDOW_MS = 30 * 60 * 1000;
   // Drive can take a few seconds to record an edit
   private static readonly RETRY_MS = 5000;
+  // Coming back without editing doesn't export again until this passes
+  private static readonly THROTTLE_MS = 60 * 1000;
   private readonly pending = new Map<string, PendingExport>();
   private exporting = false;
 
@@ -210,9 +214,13 @@ export class ImageSourceRoundTrip {
     if (!workspaceRoot || rel.startsWith("..") || path.isAbsolute(rel)) {
       return;
     }
+    // As the editor shows it, since its line numbers came from there
+    const open = vscode.workspace.textDocuments.find(
+      (d) => d.uri.fsPath === fsPath,
+    );
     let text: string;
     try {
-      text = await fs.promises.readFile(fsPath, "utf8");
+      text = open?.getText() ?? (await fs.promises.readFile(fsPath, "utf8"));
     } catch {
       return;
     }
@@ -244,6 +252,7 @@ export class ImageSourceRoundTrip {
         .filter((s) => s.name === source.name)
         .map((s) => path.resolve(mdDir, s.image)),
       openedAt: Date.now(),
+      unchangedAt: 0,
     });
   }
 
@@ -258,7 +267,10 @@ export class ImageSourceRoundTrip {
         this.pending.delete(key);
       }
     }
-    if (!this.pending.size) {
+    const due = [...this.pending].filter(
+      ([, item]) => now - item.unchangedAt > ImageSourceRoundTrip.THROTTLE_MS,
+    );
+    if (!due.length) {
       return;
     }
     this.exporting = true;
@@ -266,8 +278,14 @@ export class ImageSourceRoundTrip {
       await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Window, title: "Exporting" },
         async () => {
-          for (const item of this.pending.values()) {
-            await this.export(item);
+          for (const [key, item] of due) {
+            const result = await this.export(item);
+            // Each edit is exported on coming back, but coming back without
+            // one waits a while before asking again
+            item.unchangedAt = result === "unchanged" ? Date.now() : 0;
+            if (result === "failed") {
+              this.pending.delete(key);
+            }
           }
         },
       );
@@ -276,7 +294,9 @@ export class ImageSourceRoundTrip {
     }
   }
 
-  private async export(item: PendingExport): Promise<void> {
+  private async export(
+    item: PendingExport,
+  ): Promise<"changed" | "unchanged" | "failed"> {
     const getTimes = () =>
       item.imagePaths.map((p) => {
         try {
@@ -295,11 +315,12 @@ export class ImageSourceRoundTrip {
         void vscode.window.showWarningMessage(
           `Failed to export ${item.stageName}; see Calkit output`,
         );
-        return;
+        return "failed";
       }
       if (getTimes().join() !== before) {
-        return;
+        return "changed";
       }
     }
+    return "unchanged";
   }
 }

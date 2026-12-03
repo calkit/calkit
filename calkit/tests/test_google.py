@@ -146,6 +146,8 @@ def test_add_file():
         ((drawing, []), {}, "at least one"),
         ((deck, ["poster/poster.pdf"]), {"stage_name": "x"}, "already an"),
         ((deck, ["p.pdf"]), {"presentation_kind": "talk"}, "slides' or"),
+        # One stage exporting a presentation whole records what it shows
+        ((deck, ["handout.pdf"]), {"stage_name": "b"}, "both export"),
     ]:
         with pytest.raises(ValueError, match=match):
             gs.add_file(ck_info, *args, **kwargs)
@@ -376,6 +378,7 @@ def test_slide_figures(tmp_path):
     assert gs.get_slide_id(f"{url}#slide=id.g2c3a1b9_0_12") == "g2c3a1b9_0_12"
     assert gs.get_slide_id(f"{url}?usp=sharing#slide=id.p") == "p"
     assert gs.get_slide_id(url) is None
+    assert gs.get_slide_id(f"{url}?slide=id.g123") == "g123"
     assert gs.get_slide_export_format("figures/a.PNG") == "png"
     with pytest.raises(ValueError, match=".pdf or .png"):
         gs.get_slide_export_format("figures/a.svg")
@@ -389,6 +392,11 @@ def test_slide_figures(tmp_path):
                     "outputs": ["poster.pdf"],
                 },
                 "plot": {"kind": "python-script", "outputs": ["fig.pdf"]},
+                "plot2": {
+                    "kind": "python-script",
+                    "wdir": "figures",
+                    "outputs": ["d.pdf"],
+                },
             }
         }
     }
@@ -417,6 +425,7 @@ def test_slide_figures(tmp_path):
     ]
     for path, stage_name, match in [
         ("fig.pdf", "export-poster", "Stage 'plot' already makes"),
+        ("./figures/d.pdf", "export-poster", "Stage 'plot2' already makes"),
         ("figures/c.pdf", "plot", "doesn't export this presentation"),
         ("figures/c.svg", "export-poster", ".pdf or .png"),
     ]:

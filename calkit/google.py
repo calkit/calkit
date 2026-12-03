@@ -249,7 +249,9 @@ def add_file(
     Raises ``ValueError`` if it can't be added, e.g., if something is
     already at one of ``outputs``.
     """
-    from calkit.models.pipeline import GOOGLE_EXPORT_STAGES
+    from pydantic import ValidationError
+
+    from calkit.models.pipeline import GOOGLE_EXPORT_STAGES, Pipeline
     from calkit.pipeline import get_stage_for_output
 
     kind = info["kind"]
@@ -279,6 +281,20 @@ def add_file(
         other = get_stage_for_output(out, ck_info)
         if other is not None:
             raise ValueError(f"{out} is already an output of stage '{other}'")
+    # Only one stage may export a presentation whole
+    google_stages = {
+        name: s
+        for name, s in stages.items()
+        if isinstance(s, dict) and s.get("kind") == stage.kind
+    }
+    try:
+        Pipeline.model_validate(
+            {"stages": google_stages | {stage_name: stage.to_ck_dict()}}
+        )
+    except ValidationError as e:
+        raise ValueError(
+            e.errors()[0]["msg"].removeprefix("Value error, ")
+        ) from None
     if kind == "presentation":
         presentations = ck_info.get("presentations") or []
         for out in outputs:
@@ -412,7 +428,7 @@ def get_slide_id(url: str) -> str | None:
     """The ID of the slide a presentation URL shows, e.g., 'g2c3a1b9_0_12'
     for one ending '#slide=id.g2c3a1b9_0_12'.
     """
-    match = re.search(r"[#&]slide=id\.([A-Za-z0-9_-]+)", url)
+    match = re.search(r"[#&?]slide=id\.([A-Za-z0-9_-]+)", url)
     return match.group(1) if match is not None else None
 
 
@@ -460,6 +476,7 @@ def add_slide_figure(
     the figure.
     """
     from calkit.models.pipeline import GoogleSlidesExportStage
+    from calkit.pipeline import get_stage_for_output
 
     get_slide_export_format(path)
     stages = ck_info.setdefault("pipeline", {}).setdefault("stages", {})
@@ -471,15 +488,17 @@ def add_slide_figure(
         raise ValueError(
             f"Stage '{stage_name}' doesn't export this presentation"
         )
-    for name, other in stages.items():
-        if name == stage_name or not isinstance(other, dict):
-            continue
-        outs = [
-            o if isinstance(o, str) else o.get("path")
-            for o in other.get("outputs") or []
-        ]
-        if path in outs:
-            raise ValueError(f"Stage '{name}' already makes {path}")
+    # However another stage writes it, e.g., from its wdir
+    other = get_stage_for_output(
+        path,
+        {
+            "pipeline": {
+                "stages": {n: s for n, s in stages.items() if n != stage_name}
+            }
+        },
+    )
+    if other is not None:
+        raise ValueError(f"Stage '{other}' already makes {path}")
     if not stage:
         stage = {"kind": "google-slides-export", "url": info["url"]}
     outputs = [

@@ -329,6 +329,27 @@ def test_google_export_stages():
             GoogleSlidesExportStage(
                 **({"url": url, "outputs": ["p.pdf"]} | kwargs)
             )
+    # The command names the file by its plain URL, however it was copied,
+    # and quotes paths so cmd.exe reads them too
+    s = GoogleSlidesExportStage(
+        url=f"{url}?usp=sharing", outputs=["my talk.pdf"]
+    )
+    assert s.dvc_cmd.startswith(f'calkit export google {url} -o "my talk.pdf"')
+    # Only one stage may export a presentation whole, since it records what
+    # the presentation shows, but others may export figures from its slides
+    slide = {"path": "f.png", "slide": "p"}
+    stages = {
+        "a": {
+            "kind": "google-slides-export",
+            "url": url,
+            "outputs": ["a.pdf"],
+        },
+        "b": {"kind": "google-slides-export", "url": url, "outputs": [slide]},
+    }
+    Pipeline.model_validate({"stages": stages})
+    stages["c"] = stages["a"] | {"outputs": ["c.pdf", slide]}
+    with pytest.raises(ValidationError, match="'a' and 'c' both export"):
+        Pipeline.model_validate({"stages": stages})
 
 
 def test_manualstage():

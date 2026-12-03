@@ -712,12 +712,8 @@ def export_google(
                 f"Updated {resp['values']} value(s) and {resp['tables']} "
                 "table(s)"
             )
-    # Taken before exporting, since putting things in edited it, and so an
-    # edit made while exporting is seen as one next time
-    info = ask_hub("get", "", "check when it was last edited")
-    for path in outputs:
-        typer.echo(f"Exporting {path}")
-        write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
+    # Each slide's notes say which figure it makes, so editors can tell,
+    # which edits the presentation, so it's done before its edit time is read
     if slide_ids:
         layout = ask_hub("get", "/slides", "read the slides")
         by_id = {s["id"]: s for s in layout["slides"]}
@@ -742,14 +738,19 @@ def export_google(
                 f"The slide {path} is exported from ({slide_id}) is no "
                 f"longer in the presentation{hint}"
             )
-        # Each slide says in its notes which figure it makes, so someone
-        # editing the presentation can tell
         ask_hub(
             "post",
             "/slide-tags",
             "tag the slides",
             json={"tags": slide_ids},
         )
+    # Taken before exporting, since putting things in edited it, and so an
+    # edit made while exporting is seen as one next time
+    info = ask_hub("get", "", "check when it was last edited")
+    for path in outputs:
+        typer.echo(f"Exporting {path}")
+        write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
+    if slide_ids:
         import pypdfium2
 
         # If the PDF leaves skipped slides out, its pages are the others

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import os
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -422,9 +423,13 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
                     MarkdownBlock(
                         kind="image-source",
                         attrs=pending[1],
-                        content=image.group("angled")
-                        or image.group("path")
-                        or image.group("src"),
+                        # A link's path, as renderers read it, e.g., with
+                        # '%20' for a space
+                        content=urllib.parse.unquote(
+                            image.group("angled")
+                            or image.group("path")
+                            or image.group("src")
+                        ),
                         source="image",
                         line=pending_line,
                     )

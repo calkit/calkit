@@ -2540,12 +2540,9 @@ def get_stage_for_output(path: str, ck_info: dict) -> str | None:
         if not isinstance(stage, dict):
             continue
         wdir = stage.get("wdir") or ""
-        # Figures exported from Google Slides are outputs too
-        slides = stage.get("slides")
         declared = [
             out.get("path") if isinstance(out, dict) else out
-            for out in list(stage.get("outputs") or [])
-            + list(slides if isinstance(slides, dict) else [])
+            for out in stage.get("outputs") or []
         ]
         outs = [
             posixpath.normpath(posixpath.join(wdir, Path(p).as_posix()))

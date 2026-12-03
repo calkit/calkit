@@ -276,11 +276,21 @@ export interface ImageSource {
   line: number;
 }
 
-/** Read `key=value` attributes, quoted or not, from a directive. */
-function parseAttrs(text: string): Record<string, string> {
+/**
+ * Read `key=value` attributes, quoted or not, from a directive, where the
+ * first may be `positional`'s value without its name, as in Python, e.g.,
+ * a URL, which may itself contain "=".
+ */
+function parseAttrs(text: string, positional?: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  for (const m of text.matchAll(/([\w-]+)=("[^"]*"|'[^']*'|\S+)/g)) {
-    attrs[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2");
+  const tokens = text.matchAll(/([A-Za-z_][\w-]*=)?("[^"]*"|'[^']*'|\S+)/g);
+  for (const [i, m] of [...tokens].entries()) {
+    const value = m[2].replace(/^(["'])(.*)\1$/, "$2");
+    if (m[1]) {
+      attrs[m[1].slice(0, -1)] = value;
+    } else if (i === 0 && positional) {
+      attrs[positional] = value;
+    }
   }
   return attrs;
 }
@@ -345,7 +355,7 @@ export function findImageSources(text: string): ImageSource[] {
       i = Math.max(j, i + 1);
       continue;
     }
-    const attrs = parseAttrs(directive[1] ?? "");
+    const attrs = parseAttrs(directive[1] ?? "", "url");
     while (j < lines.length && !lines[j].trim()) {
       j += 1;
     }

@@ -22,7 +22,7 @@ An image can be exported from a Google Workspace file, e.g., a drawing,
 by a stage Calkit adds for it, which goes out of date when the file is
 edited::
 
-    <!-- calkit include url=https://docs.google.com/drawings/d/.../edit -->
+    <!-- calkit include https://docs.google.com/drawings/d/.../edit -->
     ![Setup](img/setup.png)
 """
 
@@ -205,6 +205,10 @@ def parse_attrs(text: str) -> dict[str, Any]:
     return attrs
 
 
+# An attribute given by name, e.g., ``storage=dvc``
+_ATTR_START_RE = re.compile(r"[A-Za-z_][\w-]*=")
+
+
 def parse_annotation(text: str) -> tuple[DirectiveKind, dict[str, Any]] | None:
     """Parse a ``calkit <kind> ...`` annotation, if ``text`` is one.
 
@@ -237,7 +241,20 @@ def parse_annotation(text: str) -> tuple[DirectiveKind, dict[str, Any]] | None:
         kind = "image-source"
     else:
         kind = "values"
-    return kind, parse_attrs(parts[1] if len(parts) > 1 else "")
+    attrs_text = parts[1].strip() if len(parts) > 1 else ""
+    # Where an image comes from may come first without its name, as in
+    # Python, and a URL may itself contain '=', e.g., '#slide=id.p'
+    if (
+        kind == "image-source"
+        and attrs_text
+        and not _ATTR_START_RE.match(attrs_text)
+    ):
+        raw, i = _split_value(attrs_text, 0)
+        attrs = parse_attrs(attrs_text[i:])
+        if "url" in attrs:
+            raise ValueError("URL is given twice")
+        return kind, {"url": _yaml.load(raw)} | attrs
+    return kind, parse_attrs(attrs_text)
 
 
 def _parse_fence_info(
@@ -824,7 +841,7 @@ def extract_image_sources(
             raise fail(
                 f"'calkit {IMAGE_SOURCE_KEYWORD}' needs the URL of where the "
                 "image comes from, e.g., "
-                "url=https://docs.google.com/drawings/d/.../edit"
+                "https://docs.google.com/drawings/d/.../edit"
             )
         try:
             kind = calkit.google.get_file_kind(url)

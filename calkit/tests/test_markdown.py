@@ -1939,19 +1939,20 @@ def test_image_sources(tmp_path, monkeypatch):
     url = "https://docs.google.com/drawings/d/abc123/edit"
     deck = "https://docs.google.com/presentation/d/deck1/edit"
     (tmp_path / "docs").mkdir()
+    # The URL may be given by name or first without it, as in Python
     (tmp_path / "docs" / "guide.md").write_text(
-        f"<!-- calkit include url={url} -->\n"
+        f"<!-- calkit include {url} -->\n"
         "![Setup](img/setup.png)\n\n"
         "The same drawing, as a linked SVG kept with DVC:\n\n"
-        f"<!-- calkit include url={url} storage=dvc -->\n"
+        f"<!-- calkit include {url} storage=dvc -->\n"
         f'[![Setup](img/setup.svg "Setup")]({url})\n\n'
         "<!-- calkit include "
         "url=https://docs.google.com/spreadsheets/d/s1/edit name=table -->\n"
         '<img src="../data/table.pdf" width="50%">\n\n'
         # A presentation's URL open at a slide exports that slide
-        f"<!-- calkit include url={deck}#slide=id.g2c_0_12 -->\n"
+        f"<!-- calkit include '{deck}#slide=id.g2c_0_12' -->\n"
         "![Rig](<img/rig.png>)\n\n"
-        f"<!-- calkit include url={deck}?slide=id.p#slide=id.p -->\n"
+        f"<!-- calkit include {deck}?slide=id.p#slide=id.p -->\n"
         "![Title](img/title.pdf)\n\n"
         # Examples in code blocks aren't declarations
         "```markdown\n"
@@ -2041,6 +2042,9 @@ def test_image_sources(tmp_path, monkeypatch):
         ("../../a.png", f"url={url}", "a file in the project"),
         ("a.png", f"url={url} storage=s3", "storage"),
         ("a.png", f"url={url} width=3", "doesn't take width"),
+        ("a.png", f"{url} width=3", "doesn't take width"),
+        ("a.png", f"{url} url={url}", "given twice"),
+        ("a.png", "storage=dvc", "needs the URL"),
         # A whole presentation can't be an image, only a slide of it
         ("a.png", f"url={deck}", "can't export"),
         ("a.svg", f"url={deck}#slide=id.p", "must be .pdf or .png"),

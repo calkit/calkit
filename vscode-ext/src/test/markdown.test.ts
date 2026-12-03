@@ -264,10 +264,10 @@ test("findImageSources finds images from Google files, named like their stages",
   const drawing = "https://docs.google.com/drawings/d/abc123/edit";
   const deck = "https://docs.google.com/presentation/d/deck1/edit";
   const text = [
-    `<!-- calkit include url=${drawing} -->`, // 0
+    `<!-- calkit include ${drawing} -->`, // 0
     "![Setup](img/setup.png)", // 1
     "", // 2
-    `<!-- calkit include url=${drawing} storage=dvc -->`, // 3
+    `<!-- calkit include ${drawing} storage=dvc -->`, // 3
     "", // 4
     `[![Setup](img/setup.svg "Setup")](${drawing})`, // 5
     "", // 6
@@ -286,7 +286,7 @@ test("findImageSources finds images from Google files, named like their stages",
     "<!-- just a comment -->", // 19
     "<!-- calkit include url=https://docs.google.com/drawings/d/e/2PACX/pub -->", // 20
     "![Published](pub.png)", // 21
-    "<!-- calkit include url=https://docs.google.com/document/u/1/d/doc1/edit -->", // 22
+    "<!-- calkit include https://docs.google.com/document/u/1/d/doc1/edit?usp=sharing -->", // 22
     "![Doc](doc.pdf)", // 23
   ].join("\n");
   assert.deepEqual(findImageSources(text), [
@@ -319,7 +319,7 @@ test("findImageSources finds images from Google files, named like their stages",
       line: 16,
     },
     {
-      url: "https://docs.google.com/document/u/1/d/doc1/edit",
+      url: "https://docs.google.com/document/u/1/d/doc1/edit?usp=sharing",
       app: "Google Docs",
       image: "doc.pdf",
       name: "doc",

@@ -235,7 +235,7 @@ An image exported from a Google Slides, Drawings, Docs, or Sheets file
 is kept up to date by naming the file's URL in a comment just before it:
 
 ```markdown
-<!-- calkit include url=https://docs.google.com/drawings/d/.../edit -->
+<!-- calkit include https://docs.google.com/drawings/d/.../edit -->
 
 ![Setup](img/setup.png)
 ```

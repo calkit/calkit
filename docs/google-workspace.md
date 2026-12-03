@@ -91,7 +91,7 @@ An image in a Markdown file can come straight from a Google file,
 with no stage to write, by naming the file's URL in a comment above it:
 
 ```markdown
-<!-- calkit google-drawings https://docs.google.com/drawings/d/.../edit -->
+<!-- calkit google-drawings-export https://docs.google.com/drawings/d/.../edit -->
 
 ![Setup](img/setup.png)
 ```

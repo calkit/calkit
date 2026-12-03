@@ -244,10 +244,10 @@ export function markdownStagePath(
 
 // Mirrors IMAGE_SOURCE_KEYWORDS in calkit/markdown.py, one per app
 export const IMAGE_SOURCE_KEYWORDS = [
-  "google-slides",
-  "google-drawings",
-  "google-docs",
-  "google-sheets",
+  "google-slides-export",
+  "google-drawings-export",
+  "google-docs-export",
+  "google-sheets-export",
 ];
 
 const IMAGE_SOURCE_RE = new RegExp(

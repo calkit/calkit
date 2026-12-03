@@ -22,7 +22,7 @@ An image can be exported from a Google Workspace file, e.g., a drawing,
 by a stage Calkit adds for it, which goes out of date when the file is
 edited::
 
-    <!-- calkit google-drawings https://docs.google.com/drawings/d/.../edit -->
+    <!-- calkit google-drawings-export https://docs.google.com/drawings/d/.../edit -->
     ![Setup](img/setup.png)
 """
 
@@ -42,9 +42,9 @@ from calkit.google import STAGE_KINDS
 DirectiveKind = Literal[
     "stage", "environment", "output", "value", "values", "image-source"
 ]
-# Directives naming where the image after them comes from, e.g.,
-# ``calkit google-drawings``, with the kind of stage that exports it
-IMAGE_SOURCE_KEYWORDS = {k.removesuffix("-export"): k for k in STAGE_KINDS}
+# The stage kinds that can make the image after them, each its own
+# directive, e.g., ``calkit google-drawings-export``
+IMAGE_SOURCE_KEYWORDS = STAGE_KINDS
 # ``output`` blocks are written to, never read: a stage's extracted script
 # must not include what that stage printed, or injecting output would make
 # the stage stale, which would rerun it, which would inject again.
@@ -845,18 +845,17 @@ def extract_image_sources(
         def fail(message: str) -> MarkdownParseError:
             return MarkdownParseError(message, path=path, line=block.line)
 
-        directive = block.attrs["kind"]
-        stage_kind = IMAGE_SOURCE_KEYWORDS[directive]
+        stage_kind = block.attrs["kind"]
         unknown = set(block.attrs) - {"kind", "url", "storage", "name"}
         if unknown:
             raise fail(
-                f"'calkit {directive}' doesn't take "
+                f"'calkit {stage_kind}' doesn't take "
                 + ", ".join(sorted(unknown))
             )
         url = block.attrs.get("url")
         if not isinstance(url, str) or not url:
             raise fail(
-                f"'calkit {directive}' needs the URL of the file the image "
+                f"'calkit {stage_kind}' needs the URL of the file the image "
                 "is exported from"
             )
         try:
@@ -868,7 +867,7 @@ def extract_image_sources(
         if file_kind.stage_kind != stage_kind:
             raise fail(
                 f"{url} is a {file_kind.app} URL, so its images come from "
-                f"'calkit {file_kind.stage_kind.removesuffix('-export')}'"
+                f"'calkit {file_kind.stage_kind}'"
             )
         image = block.content
         out_path = posixpath.normpath(posixpath.join(md_dir, image))
@@ -1641,7 +1640,7 @@ def expand_ck_info(
                 f"Markdown stage '{stage_name}' declares no stages; "
                 "annotate a code block with 'calkit stage name=<name>' "
                 "to define one, give an image's Google source, e.g., with "
-                "'calkit google-drawings', or build the file into a "
+                "'calkit google-drawings-export', or build the file into a "
                 "PDF with 'pdf'"
             )
         # A file declaring exactly one environment shouldn't have to name

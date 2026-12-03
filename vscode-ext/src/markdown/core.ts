@@ -243,7 +243,7 @@ export function markdownStagePath(
 }
 
 // Mirrors IMAGE_SOURCE_KEYWORD in calkit/markdown.py
-export const IMAGE_SOURCE_KEYWORD = "include";
+export const IMAGE_SOURCE_KEYWORD = "google-export";
 
 const IMAGE_SOURCE_RE = new RegExp(
   `^\\s*calkit\\s+${IMAGE_SOURCE_KEYWORD}(?:\\s+(.*))?$`,

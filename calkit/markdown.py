@@ -22,7 +22,7 @@ An image can be exported from a Google Workspace file, e.g., a drawing,
 by a stage Calkit adds for it, which goes out of date when the file is
 edited::
 
-    <!-- calkit include https://docs.google.com/drawings/d/.../edit -->
+    <!-- calkit google-export https://docs.google.com/drawings/d/.../edit -->
     ![Setup](img/setup.png)
 """
 
@@ -40,8 +40,8 @@ from pydantic import BaseModel
 DirectiveKind = Literal[
     "stage", "environment", "output", "value", "values", "image-source"
 ]
-# The word naming where an image comes from, e.g., ``calkit include``
-IMAGE_SOURCE_KEYWORD = "include"
+# The stage kind making the image after it, e.g., ``calkit google-export``
+IMAGE_SOURCE_KEYWORD = "google-export"
 # ``output`` blocks are written to, never read: a stage's extracted script
 # must not include what that stage printed, or injecting output would make
 # the stage stale, which would rerun it, which would inject again.

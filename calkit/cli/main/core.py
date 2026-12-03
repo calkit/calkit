@@ -2752,7 +2752,7 @@ def pull(
 
         typer.echo("Checking Google files")
         try:
-            edited = record_edit_times(ck_info)
+            edited = record_edit_times(ck_info, connect=True)
         except Exception as e:
             # Only a failure of what was asked for by name fails the pull
             msg = f"Failed to check whether Google files were edited: {e}"
@@ -4874,7 +4874,7 @@ def run(
 
             step("Checking Google files", "📽️")
             try:
-                record_edit_times(ck_info)
+                record_edit_times(ck_info, connect=True)
             except Exception as e:
                 warn(f"Failed to check whether Google files were edited: {e}")
         # The ignore files compiling and running change are staged with what

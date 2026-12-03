@@ -154,7 +154,9 @@ def link_file(file_id: str) -> None:
         warn(f"Failed to link the file to {project} on the hub: {e}")
 
 
-def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
+def record_edit_times(
+    ck_info: dict, quick: bool = False, connect: bool = False
+) -> list[str]:
     """Record when each Google Workspace file the pipeline, or a
     subproject's, exports was last edited, asking the hub, and return the
     stages an edit put out of date, e.g., 'sub/dvc.yaml:export-poster' in a
@@ -163,26 +165,30 @@ def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
     ``quick`` makes one short attempt per file, for checks that must
     not hold things up, e.g., in ``calkit status``. Times that could be
     fetched are recorded even if others couldn't, which are then raised as
-    a ``RuntimeError``.
+    a ``RuntimeError``. With ``connect``, someone in a terminal is asked to
+    log in, connect their Google account, or select a file, as needed.
     """
     from concurrent.futures import ThreadPoolExecutor
 
     import requests
 
     import calkit.markdown
+    from calkit.core import is_tty
     from calkit.google import (
         get_edit_time_path,
         get_file_id,
         write_edit_time,
     )
 
-    def get_modified_time(file_id: str, wdir: str) -> str:
+    def get_modified_time(
+        file_id: str, wdir: str, interactive: bool = False
+    ) -> str:
         info = get_file_response(
             "get",
             file_id,
             wdir=wdir,
-            connect=False,
-            allow_login=False,
+            connect=interactive,
+            allow_login=interactive,
             max_retries=0 if quick else 2,
             timeout=(2, 5) if quick else (10, 120),
         )
@@ -211,6 +217,9 @@ def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
             file_id: pool.submit(get_modified_time, file_id, next(iter(wdirs)))
             for file_id, wdirs in exporters.items()
         }
+    # Those that failed are asked for again one at a time, since connecting
+    # may take someone here, after which the rest go through
+    interactive = connect and is_tty()
     edited = []
     failures = []
     unreachable = False
@@ -221,8 +230,16 @@ def record_edit_times(ck_info: dict, quick: bool = False) -> list[str]:
             unreachable = True
             continue
         except Exception as e:
-            failures.append(f"{file_id}: {e}")
-            continue
+            if not interactive:
+                failures.append(f"{file_id}: {e}")
+                continue
+            try:
+                modified_time = get_modified_time(
+                    file_id, next(iter(exporters[file_id])), interactive=True
+                )
+            except Exception as e:
+                failures.append(f"{file_id}: {e}")
+                continue
         for wdir, labels in exporters[file_id].items():
             path = os.path.join(wdir, get_edit_time_path(file_id))
             if write_edit_time(path, modified_time):

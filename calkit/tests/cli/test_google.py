@@ -480,6 +480,38 @@ def test_google_files(tmp_dir, monkeypatch):
     with pytest.raises(requests.HTTPError):
         get_file_response("get", pid)
     assert not opened
+
+    # Checking for edits before running connects Google for someone at a
+    # terminal, after which the other files go through
+    def hub_get_unconnected(path, **kwargs):
+        if path == "/user/connected-accounts":
+            return {"google": bool(opened)}
+        resp = requests.Response()
+        if path.startswith("/projects/"):
+            resp.status_code = 404
+            raise requests.HTTPError("404: Not Found", response=resp)
+        if not opened:
+            resp.status_code = 403
+            raise requests.HTTPError("403: Connect Google", response=resp)
+        return {"modified_time": "t11"}
+
+    monkeypatch.setattr(calkit.hub, "get", hub_get_unconnected)
+    ck_info = calkit.load_calkit_info()
+    with pytest.raises(RuntimeError, match="403"):
+        record_edit_times(ck_info, connect=True)
+    with pytest.raises(RuntimeError, match="403"):
+        record_edit_times(ck_info)
+    assert not opened
+    monkeypatch.setattr("calkit.core.is_tty", lambda: True)
+    with pytest.raises(RuntimeError, match="403"):
+        record_edit_times(ck_info)
+    assert not opened
+    assert "export-poster" in record_edit_times(ck_info, connect=True)
+    assert opened == [
+        "http://hub/settings?tab=connected-accounts&connect=google"
+    ]
+    with open(edit_time_path) as f:
+        assert json.load(f) == {"modified_time": "t11"}
     # Adding one links it to the project on the hub, which a hub that
     # doesn't know the project quietly doesn't
     linked = []

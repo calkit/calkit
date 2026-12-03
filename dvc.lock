@@ -413,7 +413,7 @@ stages:
     deps:
     - path: .calkit/google/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4.json
       hash: md5
-      md5: 5927aec471990eb1f4257102f6bbf28b
+      md5: c8459d31de748be7652d86f4e7e6c0e6
       size: 50
     outs:
     - path: docs/tutorials/img/overleaf-connection-diagram.png

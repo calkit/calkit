@@ -3736,7 +3736,7 @@ class GoogleExportStage(Stage):
     # The kind of Google file it exports, as in ``calkit.google.FILE_KINDS``
     file_kind: ClassVar[str]
     url: str = Field(description="URL of the file.")
-    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+    outputs: list[str | PathOutput] = Field(
         default=[],
         description="Files to export it to, by extension, e.g., a PDF.",
     )
@@ -3963,13 +3963,10 @@ class GoogleSheetsExportStage(GoogleExportStage):
 
 # Each kind of Google file's export stage, by file kind, e.g., 'drawing'
 GOOGLE_EXPORT_STAGES: dict[str, type[GoogleExportStage]] = {
-    s.file_kind: s
-    for s in [
-        GoogleSlidesExportStage,
-        GoogleDrawingsExportStage,
-        GoogleDocsExportStage,
-        GoogleSheetsExportStage,
-    ]
+    "presentation": GoogleSlidesExportStage,
+    "drawing": GoogleDrawingsExportStage,
+    "document": GoogleDocsExportStage,
+    "spreadsheet": GoogleSheetsExportStage,
 }
 
 

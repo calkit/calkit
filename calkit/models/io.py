@@ -346,6 +346,7 @@ class GoogleSlideOutput(PathOutput):
     shows, if only one.
     """
 
+    # Named as Google names it, e.g., in a URL's '#slide=id.<ID>'
     slide: str | None = Field(
         default=None,
         description="ID of the slide it shows, cropped to what's drawn on "

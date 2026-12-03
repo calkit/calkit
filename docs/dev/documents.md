@@ -70,9 +70,7 @@ Options use the casing typical of their language:
 snake_case in Markdown directives, as in Calkit's YAML,
 and kebab-case in LaTeX keyval options, Quarto attributes, and MyST
 directive options.
-An option naming something in another app uses that app's name for it,
-e.g., `slide=` for a slide's ID, as in a Google Slides URL's
-`#slide=id.<ID>`, and as in a stage's `slide:` in YAML.
+An option naming something in another app uses that app's name for it.
 
 ## Sources outside the project
 

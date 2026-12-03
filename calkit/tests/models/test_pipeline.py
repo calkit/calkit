@@ -261,10 +261,11 @@ def test_google_export_stages():
         ],
     )
     sd = s.to_dvc()
+    # Only exporting slides, it doesn't record what the presentation shows,
+    # so other stages exporting slides of it, or all of it, can
     assert sd["outs"] == [
         {"figures/setup.pdf": {"cache": True, "persist": True}},
         {"figures/setup.png": {"cache": True, "persist": True}},
-        {components_path: {"cache": False, "persist": True}},
     ]
     assert sd["cmd"] == (
         f"calkit export google {url} --slide figures/setup.pdf=g2c3_0_12 "

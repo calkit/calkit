@@ -675,18 +675,20 @@ def export_google(
     )
     values: dict[str, str] = {}
     tables: dict[str, list[list[str]]] = {}
+    # Only files the project says the presentation shows are read, since
+    # anyone who can edit it can tag a text box with any path
+    declared = {posixpath.normpath(p) for p in inputs + figures}
     for c in components:
         if c["kind"] == "figure" or c["tag"] in values or c["tag"] in tables:
             continue
         where = f"a {'text box' if c['kind'] == 'value' else 'table'} tagged '{c['tag']}'"
-        if c["path"] not in inputs + figures:
-            # It's still filled in, but changing it won't put the
-            # presentation out of date
+        if posixpath.normpath(c["path"]) not in declared:
             warn(
                 f"{c['path']} isn't an input of the stage exporting the "
-                f"presentation, which shows it in {where}; add it to the "
-                "stage's inputs"
+                f"presentation, which shows it in {where}, so it was left "
+                "as it is; add it to the stage's inputs to fill it in"
             )
+            continue
         try:
             if c["kind"] == "value":
                 values[c["tag"]] = calkit.google.get_value_text(
@@ -781,8 +783,10 @@ def export_google(
         edit_time_path or calkit.google.get_edit_time_path(file_id),
         info["modified_time"],
     )
-    # What it shows, for the hub to list, in the order it shows them
-    calkit.google.write_components(
-        components_path or calkit.google.get_components_path(file_id),
-        components,
-    )
+    # What it shows, for the hub to list, in the order it shows them, by
+    # what exports it whole, so others only exporting slides don't share it
+    if outputs:
+        calkit.google.write_components(
+            components_path or calkit.google.get_components_path(file_id),
+            components,
+        )

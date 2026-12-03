@@ -6220,7 +6220,7 @@
     },
     "MarkdownStage": {
       "additionalProperties": false,
-      "description": "A stage sourced from a Markdown file's annotated code blocks.\n\nThis stands in for however many stages the file declares. It is\nreplaced by them at compile time (see\n``calkit.markdown.expand_ck_info``), so nothing downstream needs to\nknow Markdown was involved.\n\n``inputs``, ``always_run``, ``frozen``, and ``scheduler`` apply to\nevery stage the file declares. A file can't iterate or declare\noutputs as a whole, since those belong to the individual stages in\nit, and its stages always run in the project root, where the scripts\nextracted from it are written.",
+      "description": "A stage sourced from a Markdown file's annotated code blocks.\n\nThis stands in for however many stages the file declares. It is\nreplaced by them at compile time (see\n``calkit.markdown.expand_ck_info``), so nothing downstream needs to\nknow Markdown was involved.\n\n``inputs``, ``always_run``, ``frozen``, and ``scheduler`` apply to\nevery stage the file's code blocks declare, and ``always_run`` and\n``frozen`` to its images' exports too. A file can't iterate or declare\noutputs as a whole, since those belong to the individual stages in\nit, and its stages always run in the project root, where the scripts\nextracted from it are written.",
       "properties": {
         "always_run": {
           "default": false,

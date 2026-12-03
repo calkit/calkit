@@ -3888,11 +3888,22 @@ class GoogleSlidesExportStage(GoogleExportStage):
         ]
 
     @property
+    def exports_whole(self) -> bool:
+        """Whether it exports the whole presentation, e.g., to a PDF, rather
+        than only figures from its slides, which records what it shows.
+        """
+        return len(self.slide_outputs) < len(self.outputs)
+
+    @property
     def dvc_outs(self) -> list[str | dict]:
-        # What it shows, kept in Git for the hub to list
-        return super().dvc_outs + [
-            {self.components_path: dict(cache=False, persist=True)}
-        ]
+        # What it shows, kept in Git for the hub to list, by the stage that
+        # exports it whole, since several may export figures from its slides
+        outs = super().dvc_outs
+        if self.exports_whole:
+            outs.append(
+                {self.components_path: dict(cache=False, persist=True)}
+            )
+        return outs
 
     @property
     def components_path(self) -> str:
@@ -3927,7 +3938,10 @@ class GoogleSlidesExportStage(GoogleExportStage):
                 get_edit_time_path(self.file_id)
             )
             cmd += f" --edit-time-path {shlex.quote(edit_time_path)}"
-            cmd += f" --components-path {shlex.quote(self.components_path)}"
+            if self.exports_whole:
+                cmd += (
+                    f" --components-path {shlex.quote(self.components_path)}"
+                )
         return cmd
 
 
@@ -4321,7 +4335,8 @@ class MarkdownStage(Stage):
     know Markdown was involved.
 
     ``inputs``, ``always_run``, ``frozen``, and ``scheduler`` apply to
-    every stage the file declares. A file can't iterate or declare
+    every stage the file's code blocks declare, and ``always_run`` and
+    ``frozen`` to its images' exports too. A file can't iterate or declare
     outputs as a whole, since those belong to the individual stages in
     it, and its stages always run in the project root, where the scripts
     extracted from it are written.

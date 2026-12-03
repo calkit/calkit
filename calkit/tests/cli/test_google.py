@@ -347,6 +347,23 @@ def test_google_files(tmp_dir, monkeypatch):
             "rows": [["old"]],
         },
     ]
+    # Anyone who can edit it can tag a text box with any path, so only the
+    # stage's inputs are read, e.g., not a file outside the project
+    with open("../secret.json", "w") as f:
+        json.dump({"token": "s3cret"}, f)
+    for path in ["../secret.json", os.path.abspath("../secret.json")]:
+        components.append(
+            {
+                "kind": "value",
+                "path": path,
+                "key": "token",
+                "format": None,
+                "slide_id": "s2",
+                "element_id": "leak",
+                "tag": f"calkit:{path}#token",
+                "text": "",
+            }
+        )
     res = runner.invoke(
         export_app,
         [
@@ -359,14 +376,33 @@ def test_google_files(tmp_dir, monkeypatch):
         ],
     )
     assert res.exit_code == 0, res.output
+    assert put[-1][1] == {"values": {value_tag: "0.12"}, "tables": {}}
+    assert "Updated 1 value(s) and 0 table(s)" in res.output
+    assert "results/cases.csv isn't an input of the stage" in res.output
+    assert "../secret.json isn't an input of the stage" in res.output
+    assert "s3cret" not in json.dumps(put)
+    os.remove("../secret.json")
+    del components[-2:]
+    # Declared, it's filled in too
+    res = runner.invoke(
+        export_app,
+        [
+            "google",
+            url,
+            "-o",
+            "poster/poster.pdf",
+            "--input",
+            "results/wake.json",
+            "--input",
+            "./results/cases.csv",
+        ],
+    )
+    assert res.exit_code == 0, res.output
     assert put[-1][1] == {
         "values": {value_tag: "0.12"},
         "tables": {"calkit:results/cases.csv": [["case", "u"], ["A", "1.5"]]},
     }
     assert "Updated 1 value(s) and 1 table(s)" in res.output
-    # One that isn't an input is still filled in, but changing it wouldn't
-    # put the presentation out of date
-    assert "results/cases.csv isn't an input of the stage" in res.output
     with open(f".calkit/google/{pid}-components.json") as f:
         assert json.load(f) == [
             {
@@ -379,7 +415,17 @@ def test_google_files(tmp_dir, monkeypatch):
     # A key that isn't there says where it's shown
     components[1] = dict(components[1], tag="calkit:results/wake.json#nope")
     components[1]["key"] = "nope"
-    res = runner.invoke(export_app, ["google", url, "-o", "poster/poster.pdf"])
+    res = runner.invoke(
+        export_app,
+        [
+            "google",
+            url,
+            "-o",
+            "poster/poster.pdf",
+            "--input",
+            "results/wake.json",
+        ],
+    )
     assert res.exit_code != 0
     assert "results/wake.json has no nope" in res.output
     assert "text box tagged 'calkit:results/wake.json#nope'" in res.output

@@ -678,7 +678,8 @@ replaced by them at compile time (see
 know Markdown was involved.
 
 `inputs`, `always_run`, `frozen`, and `scheduler` apply to
-every stage the file declares. A file can't iterate or declare
+every stage the file's code blocks declare, and `always_run` and
+`frozen` to its images' exports too. A file can't iterate or declare
 outputs as a whole, since those belong to the individual stages in
 it, and its stages always run in the project root, where the scripts
 extracted from it are written.

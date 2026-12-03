@@ -2001,6 +2001,35 @@ def test_image_sources(tmp_path, monkeypatch):
         },
     }
     assert get_image_source_stages(ck_info) == stages
+    # Exporting only slides, its stage leaves what the deck shows to one
+    # exporting it whole, so both can be in the pipeline
+    whole = {"kind": "google-slides-export", "url": deck, "outputs": ["d.pdf"]}
+    both = expand_ck_info(
+        {
+            "pipeline": {
+                "stages": ck_info["pipeline"]["stages"] | {"deck": whole}
+            }
+        }
+    ).ck_info["pipeline"]["stages"]
+    out_paths = [
+        o if isinstance(o, str) else next(iter(o))
+        for s in Pipeline.model_validate({"stages": both}).stages.values()
+        for o in s.dvc_outs
+    ]
+    assert ".calkit/google/deck1-components.json" in out_paths
+    assert len(out_paths) == len(set(out_paths))
+    # Freezing the file freezes its exports, but its inputs and scheduler
+    # are for its code
+    md_cfg = ck_info["pipeline"]["stages"]["docs"] | {
+        "frozen": True,
+        "always_run": False,
+        "inputs": ["data/raw.csv"],
+        "scheduler": {"kind": "slurm"},
+    }
+    frozen = expand_ck_info({"pipeline": {"stages": {"docs": md_cfg}}})
+    for name in ["docs/setup", "docs/table", "docs/rig"]:
+        stage = frozen.ck_info["pipeline"]["stages"][name]
+        assert stage == stages[name] | {"frozen": True, "always_run": False}
     assert get_stage_names("docs/guide.md", "docs") == [
         "docs/setup",
         "docs/table",

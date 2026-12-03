@@ -274,8 +274,9 @@ your Google account, which exporting needs.
 ## File-level settings
 
 `inputs`, `always_run`, `frozen`, and `scheduler` set on the `markdown`
-stage in `calkit.yaml` apply to every stage the file declares
+stage in `calkit.yaml` apply to every stage the file's code blocks declare
 (a block's own `inputs` are added to the file's).
+`always_run` and `frozen` apply to its images from Google Workspace too.
 `outputs`, `iterate_over`, and `wdir` are not supported on the file as a
 whole; declare them on the blocks.
 

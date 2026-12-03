@@ -1746,7 +1746,13 @@ def expand_ck_info(
                     f"Stage '{sub_name}' from '{md_path}' conflicts with an "
                     "existing pipeline stage"
                 )
-            out_stages[sub_name] = source.stage
+            sub = source.stage
+            # Freezing the file, or always running it, applies to its
+            # exports too, but its inputs and scheduler are for its code
+            for key in ("always_run", "frozen"):
+                if md_cfg.get(key) is not None:
+                    sub[key] = md_cfg[key]
+            out_stages[sub_name] = sub
         if md_stage.pdf is not None:
             pdf_name = stage_name + STAGE_NAME_SEPARATOR + "pdf"
             if pdf_name in out_stages:

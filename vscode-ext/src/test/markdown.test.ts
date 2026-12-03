@@ -264,29 +264,29 @@ test("findImageSources finds images from Google files, named like their stages",
   const drawing = "https://docs.google.com/drawings/d/abc123/edit";
   const deck = "https://docs.google.com/presentation/d/deck1/edit";
   const text = [
-    `<!-- calkit google-drawings-export ${drawing} -->`, // 0
+    `<!-- calkit google-drawings ${drawing} -->`, // 0
     "![Setup](img/setup.png)", // 1
     "", // 2
-    `<!-- calkit google-drawings-export ${drawing} storage=dvc -->`, // 3
+    `<!-- calkit google-drawings ${drawing} storage=dvc -->`, // 3
     "", // 4
     `[![Setup](img/setup.svg "Setup")](${drawing})`, // 5
     "", // 6
-    `<!-- calkit google-slides-export url="${deck}#slide=id.g2c_0_12" name=rig -->`, // 7
+    `<!-- calkit google-slides url="${deck}#slide=id.g2c_0_12" name=rig -->`, // 7
     '<img src="img/My Rig.png" width="50%">', // 8
     "", // 9
     "```markdown", // 10
-    `<!-- calkit google-drawings-export url=${drawing} -->`, // 11
+    `<!-- calkit google-drawings url=${drawing} -->`, // 11
     "![Example](example.png)", // 12
     "```", // 13
-    "<!-- calkit google-drawings-export url=https://example.com/a.png -->", // 14
+    "<!-- calkit google-drawings url=https://example.com/a.png -->", // 14
     "![Not Google](a.png)", // 15
-    "<!-- calkit google-sheets-export", // 16
+    "<!-- calkit google-sheets", // 16
     `  url=https://docs.google.com/spreadsheets/d/s1/edit -->`, // 17
     "![Table](<../data/my table.pdf>)", // 18
     "<!-- just a comment -->", // 19
-    "<!-- calkit google-drawings-export url=https://docs.google.com/drawings/d/e/2PACX/pub -->", // 20
+    "<!-- calkit google-drawings url=https://docs.google.com/drawings/d/e/2PACX/pub -->", // 20
     "![Published](pub.png)", // 21
-    "<!-- calkit google-docs-export https://docs.google.com/document/u/1/d/doc1/edit?usp=sharing -->", // 22
+    "<!-- calkit google-docs https://docs.google.com/document/u/1/d/doc1/edit?usp=sharing -->", // 22
     "![Doc](doc.pdf)", // 23
   ].join("\n");
   assert.deepEqual(findImageSources(text), [

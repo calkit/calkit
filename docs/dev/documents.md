@@ -53,7 +53,13 @@ Stages generated from a document always store project paths.
 Options on a document's own syntax use the casing typical of its
 language, e.g., kebab-case keys in LaTeX keyval options, Quarto
 attributes, and MyST directive options,
-e.g., `google-drawings-export=...`.
+e.g., `google-drawings=...`.
+
+Options and directives are declarative: they say where a figure comes
+from, e.g., `\ckfigure[google-slides=figures/slides.gslides]{...}`,
+and its extension says the format.
+Stage kinds are actions, so they say what's done, e.g.,
+`google-slides-export`.
 
 ## Sources outside the project
 
@@ -69,7 +75,7 @@ on the hub and in VS Code, as Overleaf sync's is.
 There are two ways to use one, and importing it is optional:
 
 - **By URL, inline in a document**,
-  e.g., `<!-- calkit google-drawings-export https://... -->` in Markdown,
+  e.g., `<!-- calkit google-drawings https://... -->` in Markdown,
   or the same option on a figure in LaTeX, Quarto, or MyST.
   This needs no setup.
   The generated export stage records the URL,
@@ -85,7 +91,7 @@ There are two ways to use one, and importing it is optional:
   so Git lists it as modified, and committing it records which version
   the project used.
   A document names the pointer instead of the URL,
-  e.g., `<!-- calkit google-drawings-export setup.gdraw -->`.
+  e.g., `<!-- calkit google-drawings setup.gdraw -->`.
 
 Either way, an export stage depends on when its source was last edited,
 so editing it in Google puts the export out of date,

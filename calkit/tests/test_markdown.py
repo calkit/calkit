@@ -1939,9 +1939,10 @@ def test_image_sources(tmp_path, monkeypatch):
     url = "https://docs.google.com/drawings/d/abc123/edit"
     deck = "https://docs.google.com/presentation/d/deck1/edit"
     (tmp_path / "docs").mkdir()
-    # The URL may be given by name or first without it, as in Python
+    # The URL may be given by name or first without it, as in Python, and
+    # a blank line, as Prettier adds, may come before the image
     (tmp_path / "docs" / "guide.md").write_text(
-        f"<!-- calkit include {url} -->\n"
+        f"<!-- calkit include {url} -->\n\n"
         "![Setup](img/setup.png)\n\n"
         "The same drawing, as a linked SVG kept with DVC:\n\n"
         f"<!-- calkit include {url} storage=dvc -->\n"

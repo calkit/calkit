@@ -238,6 +238,7 @@ putting figures, values, and tables into presentations first.
 
 `calkit status` and `calkit pull` also check whether files were edited,
 so they show as out of date.
+`calkit status` checks each file at most every five minutes.
 To only check Google, run:
 
 ```sh
@@ -253,11 +254,13 @@ A file belongs to whoever created it in Google Drive,
 but everyone with access to the project can use it.
 
 - Each collaborator is given edit access to the file in Google Drive,
+  or view access if they can only read the project,
   when it's added to the project and when they join the project,
   so they can open it in Google.
   It's shared with the email of the Google account they signed in to
-  Calkit with, or otherwise their Calkit email.
-- Removing someone from the project takes that access back,
+  Calkit with, or otherwise their Calkit email, once it's verified.
+- Removing someone from the project, or deleting the project,
+  takes that access back,
   unless another of their projects uses the file.
   Access they had before is left alone.
 - Running the pipeline goes through the Google account of whoever added the
@@ -265,6 +268,9 @@ but everyone with access to the project can use it.
   a presentation, without connecting their own Google account.
   If that person disconnects Google from Calkit,
   the project can't reach the file until they connect it again.
+  If they leave the project,
+  the access given through their account is taken back,
+  and someone else can add the file again with theirs.
 
 ## Making a project public
 
@@ -275,4 +281,5 @@ check **Also let anyone with the link view its Google files**
 when making the project public.
 That includes a presentation's speaker notes and skipped slides,
 which aren't in the exported PDF.
-Making the project private again stops that.
+Making the project private again stops that,
+unless anyone with the link could view it before.

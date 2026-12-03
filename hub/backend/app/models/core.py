@@ -1919,6 +1919,9 @@ class ProjectGoogleFile(SQLModel, table=True):
     file_id: str = Field(primary_key=True, max_length=255)
     user_id: uuid.UUID = Field(foreign_key="user.id", ondelete="CASCADE")
     created: datetime = Field(default_factory=utcnow)
+    # Whether Calkit let anyone with its link view it, so only that sharing
+    # is stopped when the project is made private
+    made_public: bool = False
     # Relationships
     project: Project = Relationship(back_populates="google_files")
     user: User = Relationship()

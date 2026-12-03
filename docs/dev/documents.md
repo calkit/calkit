@@ -68,9 +68,11 @@ since it's part of making figures rather than of showing them.
 
 Options use the casing typical of their language:
 snake_case in Markdown directives, as in Calkit's YAML,
-e.g., `slide_id=`,
 and kebab-case in LaTeX keyval options, Quarto attributes, and MyST
-directive options, e.g., `slide-id=`.
+directive options.
+An option naming something in another app uses that app's name for it,
+e.g., `slide=` for a slide's ID, as in a Google Slides URL's
+`#slide=id.<ID>`, and as in a stage's `slide:` in YAML.
 
 ## Sources outside the project
 
@@ -104,7 +106,7 @@ There are two ways to use one, and importing it is optional:
   A document names the pointer instead of the URL,
   e.g., `<!-- calkit google-drawings-export figures/setup.gdraw -->`,
   or, for a slide, with its ID, e.g.,
-  `<!-- calkit google-slides-export presentations/main.gslides slide_id=g2c3_0_12 -->`.
+  `<!-- calkit google-slides-export presentations/main.gslides slide=g2c3_0_12 -->`.
 
 Either way, an export stage depends on when its source was last edited,
 so editing it in Google puts the export out of date,

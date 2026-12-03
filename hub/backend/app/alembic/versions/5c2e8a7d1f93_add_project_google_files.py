@@ -28,6 +28,7 @@ def upgrade():
         ),
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("created", sa.DateTime(), nullable=False),
+        sa.Column("made_public", sa.Boolean(), nullable=False),
         sa.ForeignKeyConstraint(["project_id"], ["project.id"]),
         sa.ForeignKeyConstraint(["user_id"], ["user.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("project_id", "file_id"),

@@ -666,7 +666,15 @@ class Client:
     def __init__(self, token: str) -> None:
         import requests
 
-        self.http = requests.Session()
+        class Session(requests.Session):
+            # Not reaching Google is a Google error too, so callers handle it
+            def request(self, *args: Any, **kwargs: Any) -> Any:
+                try:
+                    return super().request(*args, **kwargs)
+                except requests.RequestException as e:
+                    raise GoogleError(f"Failed to reach Google: {e}", 503)
+
+        self.http = Session()
         self.http.headers["Authorization"] = f"Bearer {token}"
 
     def _check(self, resp: Any, action: str) -> None:
@@ -1193,12 +1201,15 @@ class Client:
             "modified_time": info["modified_time"],
         }
 
-    def get_permission_id(self, file_id: str, email: str) -> str | None:
-        """The ID of the permission letting the Google account with
-        ``email`` reach a file, if any.
+    def get_permission(
+        self, file_id: str, email: str | None = None
+    ) -> dict | None:
+        """The permission letting the Google account with ``email`` reach a
+        file, or, without an email, anyone with its link, as its ``id`` and
+        ``role``, if there is one.
         """
         params: dict[str, Any] = {
-            "fields": "nextPageToken,permissions(id,emailAddress)",
+            "fields": "nextPageToken,permissions(id,type,emailAddress,role)",
             "pageSize": 100,
         }
         while True:
@@ -1210,22 +1221,28 @@ class Client:
             self._check(resp, "check who the file is shared with")
             data = resp.json()
             for p in data.get("permissions", []):
-                if (p.get("emailAddress") or "").lower() == email.lower():
-                    return str(p["id"])
+                if (
+                    p.get("type") == "anyone"
+                    if email is None
+                    else (p.get("emailAddress") or "").lower() == email.lower()
+                ):
+                    return {"id": str(p["id"]), "role": p.get("role")}
             if not data.get("nextPageToken"):
                 return None
             params["pageToken"] = data["nextPageToken"]
 
-    def share_file(self, file_id: str, email: str | None = None) -> str:
-        """Let the Google account with ``email`` edit a file, without
-        emailing them, or, without an email, anyone with its link view it,
-        returning the permission's ID.
+    def share_file(
+        self, file_id: str, email: str | None = None, role: str = "writer"
+    ) -> str:
+        """Let the Google account with ``email`` reach a file as ``role``,
+        e.g., 'writer' or 'reader', without emailing them, or, without an
+        email, anyone with its link view it, returning the permission's ID.
         """
         permission: dict[str, Any]
         if email is not None:
             permission = {
                 "type": "user",
-                "role": "writer",
+                "role": role,
                 "emailAddress": email,
             }
             params = {"sendNotificationEmail": "false"}
@@ -1245,16 +1262,33 @@ class Client:
         self._check(resp, "share the file")
         return str(resp.json()["id"])
 
+    def set_permission_role(
+        self, file_id: str, permission_id: str, role: str
+    ) -> None:
+        """Change what a permission lets its account do with a file, e.g.,
+        to 'writer'.
+        """
+        resp = self.http.patch(
+            f"{DRIVE_API_URL}/{file_id}/permissions/{permission_id}",
+            json={"role": role},
+            timeout=30,
+        )
+        self._check(resp, "change who can edit the file")
+
     def unshare_file(
         self, file_id: str, permission_id: str = "anyoneWithLink"
     ) -> None:
         """Take back a permission to reach a file, by default the one letting
         anyone with its link view it, if it's there.
+
+        Drive says a permission isn't there both when it's gone and when the
+        file can't be seen, so the second raises ``GoogleError``.
         """
         resp = self.http.delete(
             f"{DRIVE_API_URL}/{file_id}/permissions/{permission_id}",
             timeout=30,
         )
         if resp.status_code == 404:
+            self.get_file_info(file_id)
             return
         self._check(resp, "stop sharing the file")

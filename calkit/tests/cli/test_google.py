@@ -208,6 +208,11 @@ def test_google_files(tmp_dir, monkeypatch):
     assert record_edit_times(ck_info) == []
     decks[other]["modified_time"] = "t3"
     assert record_edit_times(ck_info) == ["export-talk"]
+    # A quick check, e.g., in calkit status, skips files checked recently
+    decks[other]["modified_time"] = "t5"
+    assert record_edit_times(ck_info, quick=True) == []
+    monkeypatch.setattr(calkit.cli.google, "QUICK_CHECK_TTL_SECONDS", 0)
+    assert record_edit_times(ck_info, quick=True) == ["export-talk"]
 
     # One that can't be checked doesn't stop the others being recorded
     def hub_get_failing(path, **kwargs):

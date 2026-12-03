@@ -12,6 +12,10 @@ import typer
 import calkit
 from calkit.cli import raise_error, warn
 
+# How long a quick check, e.g., in ``calkit status``, trusts the last time
+# a file was checked for edits, so it doesn't ask the hub every time
+QUICK_CHECK_TTL_SECONDS = 5 * 60
+
 
 def get_hub_response(kind: str, path: str, **kwargs: Any) -> Any:
     """Return the hub's response to a request that uses the user's Google
@@ -163,17 +167,20 @@ def record_edit_times(
     subproject.
 
     ``quick`` makes one short attempt per file, for checks that must
-    not hold things up, e.g., in ``calkit status``. Times that could be
+    not hold things up, e.g., in ``calkit status``, and skips files checked
+    in the last ``QUICK_CHECK_TTL_SECONDS``. Times that could be
     fetched are recorded even if others couldn't, which are then raised as
     a ``RuntimeError``. With ``connect``, someone in a terminal is asked to
     log in, connect their Google account, or select a file, as needed.
     """
+    import time
     from concurrent.futures import ThreadPoolExecutor
 
     import requests
+    from sqlitedict import SqliteDict
 
     import calkit.markdown
-    from calkit.core import is_tty
+    from calkit.core import LOCAL_DIR, ensure_local_dir, is_tty
     from calkit.google import (
         STAGE_KINDS,
         get_edit_time_path,
@@ -212,6 +219,18 @@ def record_edit_times(
             exporters.setdefault(file_id, {}).setdefault(wdir, []).append(
                 label
             )
+    # When each file was last checked on this machine, kept out of Git
+    ensure_local_dir()
+    checked_at = SqliteDict(
+        os.path.join(LOCAL_DIR, "google-checks.sqlite"), autocommit=True
+    )
+    if quick:
+        exporters = {
+            file_id: wdirs
+            for file_id, wdirs in exporters.items()
+            if time.time() - checked_at.get(file_id, 0)
+            > QUICK_CHECK_TTL_SECONDS
+        }
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {
             file_id: pool.submit(get_modified_time, file_id, next(iter(wdirs)))
@@ -223,27 +242,31 @@ def record_edit_times(
     edited = []
     failures = []
     unreachable = False
-    for file_id, future in futures.items():
-        try:
-            modified_time = future.result()
-        except (requests.ConnectionError, requests.Timeout):
-            unreachable = True
-            continue
-        except Exception as e:
-            if not interactive:
-                failures.append(f"{file_id}: {e}")
-                continue
+    with checked_at:
+        for file_id, future in futures.items():
             try:
-                modified_time = get_modified_time(
-                    file_id, next(iter(exporters[file_id])), interactive=True
-                )
-            except Exception as e:
-                failures.append(f"{file_id}: {e}")
+                modified_time = future.result()
+            except (requests.ConnectionError, requests.Timeout):
+                unreachable = True
                 continue
-        for wdir, labels in exporters[file_id].items():
-            path = os.path.join(wdir, get_edit_time_path(file_id))
-            if write_edit_time(path, modified_time):
-                edited += labels
+            except Exception as e:
+                if not interactive:
+                    failures.append(f"{file_id}: {e}")
+                    continue
+                try:
+                    modified_time = get_modified_time(
+                        file_id,
+                        next(iter(exporters[file_id])),
+                        interactive=True,
+                    )
+                except Exception as e:
+                    failures.append(f"{file_id}: {e}")
+                    continue
+            checked_at[file_id] = time.time()
+            for wdir, labels in exporters[file_id].items():
+                path = os.path.join(wdir, get_edit_time_path(file_id))
+                if write_edit_time(path, modified_time):
+                    edited += labels
     if unreachable:
         raise RuntimeError("couldn't reach the hub")
     if failures:

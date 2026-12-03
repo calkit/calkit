@@ -407,6 +407,11 @@ def delete_current_user(
     # TODO: If the user has a paid subscription, cancel it
     # TODO: If they user is the owner of any orgs, delete them and cancel
     # their subscriptions, if applicable
+    # Before their Google account is forgotten, since it may be how projects
+    # shared files with others; what fails is logged
+    app.projects.revoke_google_file_grants(
+        session=session, user=current_user, everywhere=True
+    )
     session.delete(current_user)
     session.commit()
     return Message(message="User deleted successfully")
@@ -560,6 +565,9 @@ def delete_user(
             status_code=403,
             detail="Super users are not allowed to delete themselves",
         )
+    app.projects.revoke_google_file_grants(
+        session=session, user=user, everywhere=True
+    )
     session.delete(user)
     session.commit()
     return Message(message="User deleted successfully")

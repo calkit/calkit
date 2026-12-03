@@ -9,6 +9,7 @@ import posixpath
 import re
 import threading
 import time
+import uuid
 from collections import OrderedDict
 from copy import deepcopy
 from typing import Any, Literal, NamedTuple, cast
@@ -2533,11 +2534,24 @@ def get_project_google_client(
     """A Google client that reaches a file linked to a project, through the
     Google account of whoever linked it, or, if nobody has, the user's own.
     """
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", file_id):
+        raise HTTPException(422, "Not a Google file ID")
     link = session.get(ProjectGoogleFile, (project.id, file_id))
     if link is None:
         if user is None:
             raise HTTPException(404, "That file isn't linked to the project")
         return app.users.get_google_client(session=session, user=user)
+    # Someone who left the project isn't a way into their Google account
+    if all(
+        u.id != link.user_id
+        for u, _ in get_project_user_levels(session=session, project=project)
+    ):
+        raise HTTPException(
+            403,
+            "The project reached this file through the Google account of "
+            "whoever linked it, who isn't in the project anymore. Someone "
+            "else can link the file with theirs.",
+        )
     try:
         return app.users.get_google_client(session=session, user=link.user)
     except HTTPException:
@@ -2550,54 +2564,104 @@ def get_project_google_client(
         )
 
 
-def get_project_users(session: Session, project: Project) -> list[User]:
-    """Everyone with access to a project: its owner, if a user, and those
-    granted access in Calkit or on GitHub.
+def get_project_user_levels(
+    session: Session, project: Project
+) -> list[tuple[User, str]]:
+    """Everyone with access to a project, with their level, e.g., 'read' or
+    'write': its owner, its org's members, and those granted access in
+    Calkit or on GitHub.
+
+    On a public project, GitHub gives anyone 'read', so that isn't counted.
     """
     # A subproject in its superproject's repo has the same users, but a
     # submodule is a repo of its own, which GitHub decides access to
     if project.superproject_id is not None and project.path is not None:
-        return get_project_users(session=session, project=project.root)
-    users = [project.owner] if isinstance(project.owner, User) else []
-    accesses = session.exec(
-        select(UserProjectAccess)
-        .where(UserProjectAccess.project_id == project.id)
-        .where(
-            or_(
-                UserProjectAccess.role_id != None,  # noqa: E711
-                UserProjectAccess.github_access != None,  # noqa: E711
+        return get_project_user_levels(session=session, project=project.root)
+    levels: dict[uuid.UUID, tuple[User, str]] = {}
+    owner = project.owner
+    if isinstance(owner, User):
+        levels[owner.id] = (owner, "owner")
+    elif isinstance(owner, Org):
+        # As get_project gives them access
+        for membership in owner.user_memberships:
+            levels[membership.user_id] = (
+                membership.user,
+                "owner"
+                if membership.role_name in ["admin", "owner"]
+                else "read",
             )
+    accesses = session.exec(
+        select(UserProjectAccess).where(
+            UserProjectAccess.project_id == project.id
         )
     ).all()
     for access in accesses:
+        if access.role_id is not None:
+            level = access.role_name
+        elif access.github_access in ROLE_IDS and not (
+            project.is_public and access.github_access == "read"
+        ):
+            level = access.github_access
+        else:
+            continue
         user = session.get(User, access.user_id)
-        if user is not None and user not in users:
-            users.append(user)
-    return users
+        if user is not None and (
+            user.id not in levels
+            or ROLE_IDS[str(level)] > ROLE_IDS[levels[user.id][1]]
+        ):
+            levels[user.id] = (user, str(level))
+    return list(levels.values())
+
+
+def get_google_email(session: Session, user: User) -> str | None:
+    """The email of the Google account a user is shared files with: the
+    one they signed in with, or otherwise their verified Calkit email.
+    """
+    credential = app.users.get_external_credential(
+        session=session, user=user, provider="google"
+    )
+    if credential is not None and credential.provider_account_id:
+        return credential.provider_account_id
+    return user.email if user.email_verified else None
 
 
 def share_project_google_files(
     session: Session,
     project: Project,
-    users: list[User],
+    user_ids: list[uuid.UUID] | None = None,
     file_ids: list[str] | None = None,
 ) -> None:
-    """Let users edit the Google files linked to a project, or only those in
-    ``file_ids``, in Google, through the account of whoever linked each.
+    """Let a project's users, or only those in ``user_ids``, reach the
+    Google files linked to it, or only those in ``file_ids``, through the
+    account of whoever linked each: readers can view them, and the rest
+    edit them.
 
-    Access given is recorded, so it can be taken back when they leave, and
-    failures are logged rather than raised, since a file someone can't
+    Files linked to its subprojects in the same repo are shared too, since
+    they have the same users. Access given is recorded, so it can be taken
+    back when they leave, and access they already had is left alone.
+    Failures are logged rather than raised, since a file someone can't
     share, e.g., one shared with them, shouldn't stop anything else.
     """
+    if project.superproject_id is not None and project.path is None:
+        projects = [project]
+    else:
+        projects = get_repo_projects(session, project.git_repo_url)
     links = session.exec(
         select(ProjectGoogleFile).where(
-            ProjectGoogleFile.project_id == project.id
+            col(ProjectGoogleFile.project_id).in_([p.id for p in projects])
         )
     ).all()
+    users = [
+        (u, level)
+        for u, level in get_project_user_levels(
+            session=session, project=project
+        )
+        if user_ids is None or u.id in user_ids
+    ]
     for link in links:
         if file_ids is not None and link.file_id not in file_ids:
             continue
-        others = [u for u in users if u.id != link.user_id]
+        others = [(u, level) for u, level in users if u.id != link.user_id]
         if not others:
             continue
         try:
@@ -2607,35 +2671,42 @@ def share_project_google_files(
         except HTTPException as e:
             logger.warning(f"Can't share Google file {link.file_id}: {e}")
             continue
-        for user in others:
-            # The address Google verified at sign-in is the Google account,
-            # and otherwise the Calkit one may be
-            credential = app.users.get_external_credential(
-                session=session, user=user, provider="google"
-            )
-            email = (
-                credential.provider_account_id
-                if credential is not None and credential.provider_account_id
-                else user.email
-            )
+        for user, level in others:
+            email = get_google_email(session=session, user=user)
+            if email is None:
+                logger.warning(
+                    f"Not sharing Google file {link.file_id} with "
+                    f"{user.email}, which isn't verified"
+                )
+                continue
+            role = "reader" if level == "read" else "writer"
             try:
-                permission_id = client.get_permission_id(link.file_id, email)
-                if permission_id is None:
-                    permission_id = client.share_file(link.file_id, email)
-                elif (
-                    session.exec(
-                        select(ProjectGoogleFileGrant)
-                        .where(ProjectGoogleFileGrant.file_id == link.file_id)
-                        .where(
-                            ProjectGoogleFileGrant.permission_id
-                            == permission_id
+                permission = client.get_permission(link.file_id, email)
+                if permission is None:
+                    permission_id = client.share_file(
+                        link.file_id, email, role=role
+                    )
+                else:
+                    permission_id = permission["id"]
+                    # Access they had already isn't Calkit's to change
+                    if (
+                        session.exec(
+                            select(ProjectGoogleFileGrant)
+                            .where(
+                                ProjectGoogleFileGrant.file_id == link.file_id
+                            )
+                            .where(
+                                ProjectGoogleFileGrant.permission_id
+                                == permission_id
+                            )
+                        ).first()
+                        is None
+                    ):
+                        continue
+                    if role == "writer" and permission["role"] == "reader":
+                        client.set_permission_role(
+                            link.file_id, permission_id, role
                         )
-                    ).first()
-                    is None
-                ):
-                    # They could reach it already, so it isn't Calkit's to
-                    # take back
-                    continue
             except calkit.google.GoogleError as e:
                 logger.warning(
                     f"Failed to share Google file {link.file_id} with "
@@ -2644,47 +2715,105 @@ def share_project_google_files(
                 continue
             if (
                 session.get(
-                    ProjectGoogleFileGrant, (project.id, link.file_id, user.id)
+                    ProjectGoogleFileGrant,
+                    (link.project_id, link.file_id, user.id),
                 )
                 is None
             ):
                 session.add(
                     ProjectGoogleFileGrant(
-                        project_id=project.id,
+                        project_id=link.project_id,
                         file_id=link.file_id,
                         user_id=user.id,
                         permission_id=permission_id,
                     )
                 )
-    session.commit()
+            # Recorded as it goes, so a failure later can't lose it
+            session.commit()
 
 
-def revoke_google_file_grants(session: Session, user: User) -> list[str]:
-    """Take back the access to Google files that Calkit gave a user for
-    projects they can't reach anymore, unless another project still gives
-    it, returning the IDs of files it failed for.
+def unlink_google_files(
+    session: Session, links: list[ProjectGoogleFile]
+) -> list[str]:
+    """Take back the access Calkit gave to Google files for the projects
+    they're linked to, e.g., before deleting a project, and delete the
+    links, returning the IDs of files it failed for.
+
+    Access another link to the same file still gives is kept.
     """
+    failed = []
+    removing = {(link.project_id, link.file_id) for link in links}
+    for link in links:
+        others = [
+            other
+            for other in session.exec(
+                select(ProjectGoogleFile).where(
+                    ProjectGoogleFile.file_id == link.file_id
+                )
+            ).all()
+            if (other.project_id, other.file_id) not in removing
+        ]
+        kept_permission_ids = {
+            g.permission_id for other in others for g in other.grants
+        }
+        try:
+            client = app.users.get_google_client(
+                session=session, user=link.user
+            )
+            for grant in link.grants:
+                if grant.permission_id not in kept_permission_ids:
+                    client.unshare_file(link.file_id, grant.permission_id)
+            if link.made_public and not any(
+                o.made_public and o.project.is_public for o in others
+            ):
+                client.unshare_file(link.file_id)
+        except (HTTPException, calkit.google.GoogleError) as e:
+            logger.warning(
+                f"Failed to stop sharing Google file {link.file_id}: {e}"
+            )
+            failed.append(link.file_id)
+        session.delete(link)
+    session.commit()
+    return failed
+
+
+def revoke_google_file_grants(
+    session: Session, user: User, everywhere: bool = False
+) -> list[str]:
+    """Take back the access to Google files that Calkit gave a user for
+    projects they can't reach anymore, or, with ``everywhere``, e.g., when
+    their account is deleted, for every project, unless another project
+    still gives it, and unlink the files the projects reached through their
+    Google account, returning the IDs of files it failed for.
+
+    A grant it fails to take back is kept, so it can be tried again.
+    """
+
+    def left(project: Project) -> bool:
+        return everywhere or all(
+            u.id != user.id
+            for u, _ in get_project_user_levels(
+                session=session, project=project
+            )
+        )
+
     failed = []
     grants = session.exec(
         select(ProjectGoogleFileGrant).where(
             ProjectGoogleFileGrant.user_id == user.id
         )
     ).all()
-    for grant in grants:
+    gone = [g for g in grants if left(g.file.project)]
+    for grant in gone:
         file = grant.file
-        if any(
-            u.id == user.id
-            for u in get_project_users(session=session, project=file.project)
-        ):
-            continue
-        session.delete(grant)
         # The same access, given for another project they're still in
-        if session.exec(
-            select(ProjectGoogleFileGrant)
-            .where(ProjectGoogleFileGrant.user_id == user.id)
-            .where(ProjectGoogleFileGrant.file_id == grant.file_id)
-            .where(ProjectGoogleFileGrant.permission_id == grant.permission_id)
-        ).first():
+        if any(
+            g not in gone
+            and g.file_id == grant.file_id
+            and g.permission_id == grant.permission_id
+            for g in grants
+        ):
+            session.delete(grant)
             continue
         try:
             client = app.users.get_google_client(
@@ -2697,37 +2826,69 @@ def revoke_google_file_grants(session: Session, user: User) -> list[str]:
                 f"{user.email}: {e}"
             )
             failed.append(grant.file_id)
+            continue
+        session.delete(grant)
     session.commit()
+    linked = session.exec(
+        select(ProjectGoogleFile).where(ProjectGoogleFile.user_id == user.id)
+    ).all()
+    failed += unlink_google_files(
+        session=session, links=[link for link in linked if left(link.project)]
+    )
     return failed
 
 
 def set_project_google_files_public(
-    session: Session, project: Project, is_public: bool
+    session: Session, projects: list[Project], is_public: bool
 ) -> list[str]:
-    """Let anyone with its link view each Google file linked to a project,
+    """Let anyone with its link view each Google file linked to projects,
     or stop that, returning the IDs of files it failed for.
+
+    Only sharing Calkit set is stopped, so a file that was public already
+    stays public.
     """
     links = session.exec(
         select(ProjectGoogleFile).where(
-            ProjectGoogleFile.project_id == project.id
+            col(ProjectGoogleFile.project_id).in_([p.id for p in projects])
         )
     ).all()
     failed = []
     for link in links:
+        if not is_public and not link.made_public:
+            continue
         try:
             client = app.users.get_google_client(
                 session=session, user=link.user
             )
             if is_public:
-                client.share_file(link.file_id)
-            else:
+                if client.get_permission(link.file_id) is None:
+                    client.share_file(link.file_id)
+                    link.made_public = True
+            # Another public project may still show it
+            elif not session.exec(
+                select(ProjectGoogleFile)
+                .join(Project)
+                .where(ProjectGoogleFile.file_id == link.file_id)
+                .where(ProjectGoogleFile.made_public)
+                .where(
+                    col(ProjectGoogleFile.project_id).not_in(
+                        [p.id for p in projects]
+                    )
+                )
+                .where(Project.is_public)
+            ).first():
                 client.unshare_file(link.file_id)
+                link.made_public = False
+            else:
+                link.made_public = False
         except (HTTPException, calkit.google.GoogleError) as e:
             logger.warning(
                 f"Failed to change who can view Google file {link.file_id}: "
                 f"{e}"
             )
             failed.append(link.file_id)
+        session.add(link)
+    session.commit()
     return failed
 
 
@@ -2738,6 +2899,8 @@ def link_project_google_file(
     Google account, unless it already reaches it through someone else's
     that's still connected, and share it with the project's users.
     """
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", file_id):
+        raise HTTPException(422, "Not a Google file ID")
     link = session.get(ProjectGoogleFile, (project.id, file_id))
     if link is None:
         session.add(
@@ -2753,8 +2916,5 @@ def link_project_google_file(
             session.add(link)
     session.commit()
     share_project_google_files(
-        session=session,
-        project=project,
-        users=get_project_users(session=session, project=project),
-        file_ids=[file_id],
+        session=session, project=project, file_ids=[file_id]
     )

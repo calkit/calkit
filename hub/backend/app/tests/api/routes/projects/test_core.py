@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
@@ -1365,7 +1366,7 @@ def test_google_slides_presentations(
         with (
             patch(
                 "app.api.routes.projects.core.app.projects.get_project",
-                return_value=SimpleNamespace(),
+                return_value=SimpleNamespace(path=None),
             ),
             patch("app.api.routes.projects.core.get_repo", return_value=repo),
             patch(
@@ -1429,11 +1430,22 @@ def test_google_slides_presentations(
 def test_project_google_presentations(client: TestClient, db: Session) -> None:
     import calkit.google as gs
 
+    def create_verified_user():
+        # Only a verified email is shared files
+        user = create_random_user(db)
+        user.email_verified_at = datetime.now(timezone.utc)
+        db.add(user)
+        db.commit()
+        return user
+
     project, owner_headers = _make_owner_with_project(db, client)
     owner = project.owner_account.user
+    owner.email_verified_at = datetime.now(timezone.utc)
+    db.add(owner)
+    db.commit()
     base = f"/projects/{project.owner_account.name}/{project.name}"
     pid = "1AbCdEfGhIjKlMnOpQrStUv"
-    collab = create_random_user(db)
+    collab = create_verified_user()
     collab_headers = authentication_token_from_email(
         client=client, email=collab.email, db=db
     )
@@ -1469,27 +1481,42 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             self.calls.append(("tags", file_id))
             return len(tags)
 
-        def get_permission_id(self, file_id, email):
-            return drive.setdefault(file_id, {}).get(email)
+        def get_permission(self, file_id, email=None):
+            return drive.setdefault(file_id, {}).get(email or "anyone")
 
-        def share_file(self, file_id, email=None):
+        def share_file(self, file_id, email=None, role="writer"):
             self.calls.append(("share", file_id, email))
             if email is None:
+                drive.setdefault(file_id, {})["anyone"] = {
+                    "id": "anyoneWithLink",
+                    "role": "reader",
+                }
                 return "anyoneWithLink"
-            drive.setdefault(file_id, {})[email] = f"perm-{email}"
+            drive.setdefault(file_id, {})[email] = {
+                "id": f"perm-{email}",
+                "role": role,
+            }
             return f"perm-{email}"
+
+        def set_permission_role(self, file_id, permission_id, role):
+            self.calls.append(("role", file_id, permission_id, role))
+            for p in drive[file_id].values():
+                if p["id"] == permission_id:
+                    p["role"] = role
 
         def unshare_file(self, file_id, permission_id="anyoneWithLink"):
             if permission_id == "anyoneWithLink":
                 self.calls.append(("unshare", file_id))
-                return
-            self.calls.append(("revoke", file_id, permission_id))
+            else:
+                self.calls.append(("revoke", file_id, permission_id))
             drive[file_id] = {
-                e: p for e, p in drive[file_id].items() if p != permission_id
+                k: p
+                for k, p in drive.get(file_id, {}).items()
+                if p["id"] != permission_id
             }
 
-    # Who each file is shared with in Google Drive, by email
-    drive: dict[str, dict[str, str]] = {}
+    # Who each file is shared with in Google Drive, by email, or "anyone"
+    drive: dict[str, dict[str, dict]] = {}
     # Only the owner has connected Google so far
     clients = {owner.id: FakeClient()}
 
@@ -1525,7 +1552,7 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         assert r.status_code == 403
         assert "Connect Google Drive" in r.json()["detail"]
         # Someone without access to the project can't reach it at all
-        other = create_random_user(db)
+        other = create_verified_user()
         other_headers = authentication_token_from_email(
             client=client, email=other.email, db=db
         )
@@ -1540,7 +1567,7 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         assert r.status_code == 200, r.text
         assert ("share", pid, other.email) in clients[owner.id].calls
         # Making the project public lets anyone with the link view it only
-        # when asked to, and making it private again stops that
+        # when asked to, and making it private again stops only that
         with (
             patch(
                 "app.api.routes.projects.core.users.get_github_token",
@@ -1564,11 +1591,7 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             for c in clients[owner.id].calls
             if c in [("share", pid, None)] or c[0] == "unshare"
         ]
-        assert visibility == [
-            ("unshare", pid),
-            ("share", pid, None),
-            ("unshare", pid),
-        ]
+        assert visibility == [("share", pid, None), ("unshare", pid)]
         # While it's public, anyone can see when it was edited, but only the
         # project's users can export it, since that shows its speaker notes
         with (
@@ -1668,10 +1691,23 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         )
         db.add_all([nested, submodule])
         db.commit()
-        nested_users = projects_module.get_project_users(db, nested)
-        assert {u.id for u in nested_users} >= {owner.id, collab.id}
-        submodule_users = projects_module.get_project_users(db, submodule)
-        assert collab.id not in {u.id for u in submodule_users}
+        nested_users = projects_module.get_project_user_levels(db, nested)
+        assert {u.id for u, _ in nested_users} >= {owner.id, collab.id}
+        submodule_users = projects_module.get_project_user_levels(
+            db, submodule
+        )
+        assert collab.id not in {u.id for u, _ in submodule_users}
+        # So a subproject's files are shared with the project's users
+        db.add(
+            ProjectGoogleFile(
+                project_id=nested.id, file_id="nestedfile", user_id=owner.id
+            )
+        )
+        db.commit()
+        projects_module.share_project_google_files(
+            db, project, user_ids=[collab.id]
+        )
+        assert drive["nestedfile"][collab.email]["role"] == "writer"
         # If the owner disconnects Google, the project can't reach it until
         # someone links it with theirs
         del clients[owner.id]
@@ -1708,8 +1744,8 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         r = client.post(f"{base2}/google/files/{pid}", headers=owner_headers)
         assert r.status_code == 200, r.text
         assert ("share", pid, other.email) not in clients[owner.id].calls
-        had_it = create_random_user(db)
-        drive[pid][had_it.email] = "perm-own"
+        had_it = create_verified_user()
+        drive[pid][had_it.email] = {"id": "perm-own", "role": "writer"}
         for user in [had_it, collab]:
             r = client.post(
                 f"{base}/collaborators/by-email",
@@ -1735,8 +1771,8 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
                 f"{b}/collaborators/by-user/{user.id}", headers=owner_headers
             )
             assert r.status_code == 200, r.text
-        assert drive[pid][other.email] == f"perm-{other.email}"
-        assert drive[pid][had_it.email] == "perm-own"
+        assert drive[pid][other.email]["id"] == f"perm-{other.email}"
+        assert drive[pid][had_it.email]["id"] == "perm-own"
         r = client.delete(
             f"{base2}/collaborators/by-user/{other.id}", headers=owner_headers
         )
@@ -1755,7 +1791,7 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             == []
         )
         # If Google refuses, they're still removed, but told what's left
-        third = create_random_user(db)
+        third = create_verified_user()
         r = client.post(
             f"{base}/collaborators/by-email",
             headers=owner_headers,
@@ -1769,6 +1805,73 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
         assert r.status_code == 502
         assert f"https://drive.google.com/file/d/{pid}" in r.text
         assert third.email in r.text
+        # A grant it couldn't take back is kept, to try again
+        db.expire_all()
+        assert db.get(ProjectGoogleFileGrant, (project.id, pid, third.id))
+        del clients[collab.id].unshare_file
+        # Someone who can only read is shared it to read, and to edit once
+        # they can
+        reader = create_verified_user()
+        db.add(
+            UserProjectAccess(
+                user_id=reader.id, project_id=project.id, role_id=0
+            )
+        )
+        db.commit()
+        projects_module.share_project_google_files(
+            db, project, user_ids=[reader.id]
+        )
+        assert drive[pid][reader.email]["role"] == "reader"
+        access = db.get(UserProjectAccess, (reader.id, project.id))
+        access.role_id = 1
+        db.add(access)
+        db.commit()
+        projects_module.share_project_google_files(
+            db, project, user_ids=[reader.id]
+        )
+        assert drive[pid][reader.email]["role"] == "writer"
+        # When whoever linked a file leaves, the project stops reaching it
+        # through their Google account, and takes back what it shared
+        # through it
+        r = client.delete(
+            f"{base}/collaborators/by-user/{collab.id}", headers=owner_headers
+        )
+        assert r.status_code == 200, r.text
+        db.expire_all()
+        assert db.get(ProjectGoogleFile, (project.id, pid)) is None
+        assert set(drive[pid]) == {had_it.email}
+        # Deleting a project takes back what it shared, and a file that was
+        # public before stays public
+        drive[pid]["anyone"] = {"id": "anyoneWithLink", "role": "reader"}
+        fourth = create_verified_user()
+        r = client.post(
+            f"{base2}/collaborators/by-email",
+            headers=owner_headers,
+            json={"email": fourth.email},
+        )
+        assert r.status_code == 200, r.text
+        assert drive[pid][fourth.email]["role"] == "writer"
+        with (
+            patch(
+                "app.api.routes.projects.core.users.get_github_token",
+                return_value="token",
+            ),
+            patch(
+                "app.api.routes.projects.core.requests.patch",
+                return_value=SimpleNamespace(status_code=200, text=""),
+            ),
+        ):
+            for req in [
+                {"is_public": True, "share_google_files": True},
+                {"is_public": False},
+            ]:
+                r = client.patch(base2, headers=owner_headers, json=req)
+                assert r.status_code == 200, r.text
+        assert "anyone" in drive[pid]
+        r = client.delete(base2, headers=owner_headers)
+        assert r.status_code == 200, r.text
+        assert fourth.email not in drive[pid]
+        assert "anyone" in drive[pid]
 
 
 def _make_owner_with_project(

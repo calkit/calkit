@@ -1,6 +1,8 @@
 import json
+from unittest.mock import patch
 
 import pytest
+import requests
 
 import calkit.google as gs
 
@@ -38,6 +40,9 @@ class FakeHttp:
 
     def delete(self, url, **kwargs):
         return self._respond("delete", url, **kwargs)
+
+    def patch(self, url, **kwargs):
+        return self._respond("patch", url, **kwargs)
 
 
 def test_paths_and_ids(tmp_path):
@@ -297,26 +302,62 @@ def test_client():
     anyone_url = f"{permissions_url}/anyoneWithLink"
     routes[("delete", anyone_url)] = FakeResponse(204)
     client.unshare_file(pid)
-    # Not being shared already is fine
+    # Not being shared already is fine, but not seeing the file isn't, since
+    # Drive says the same of both
     routes[("delete", anyone_url)] = FakeResponse(404, {"error": {}})
+    routes[("get", file_url)] = info
     client.unshare_file(pid)
-    # Access given to someone is found by their email, on any page, so it
-    # can be taken back
+    routes[("get", file_url)] = FakeResponse(404, {"error": {}})
+    with pytest.raises(gs.GoogleError, match="it created"):
+        client.unshare_file(pid)
+    # Who it's shared with is found by email, or anyone with the link, on
+    # any page, so it can be changed or taken back
     pages = {
         None: {
-            "permissions": [{"id": "o", "emailAddress": "owner@example.com"}],
+            "permissions": [
+                {"id": "o", "type": "user", "emailAddress": "o@example.com"},
+                {"id": "anyoneWithLink", "type": "anyone", "role": "reader"},
+            ],
             "nextPageToken": "n",
         },
-        "n": {"permissions": [{"id": "p1", "emailAddress": "A@example.com"}]},
+        "n": {
+            "permissions": [
+                {
+                    "id": "p1",
+                    "type": "user",
+                    "emailAddress": "A@example.com",
+                    "role": "reader",
+                }
+            ]
+        },
     }
     routes[("get", permissions_url)] = lambda kw: FakeResponse(
         body=pages[kw["params"].get("pageToken")]
     )
-    assert client.get_permission_id(pid, "a@example.com") == "p1"
-    assert client.get_permission_id(pid, "b@example.com") is None
+    assert client.get_permission(pid, "a@example.com") == {
+        "id": "p1",
+        "role": "reader",
+    }
+    assert client.get_permission(pid, "b@example.com") is None
+    assert client.get_permission(pid)["id"] == "anyoneWithLink"  # type: ignore[index]
+    routes[("patch", f"{permissions_url}/p1")] = FakeResponse(body={})
+    client.set_permission_role(pid, "p1", "writer")
+    assert client.http.calls[-1][2]["json"] == {"role": "writer"}  # type: ignore[attr-defined]
     routes[("delete", f"{permissions_url}/p1")] = FakeResponse(204)
     client.unshare_file(pid, "p1")
     assert client.http.calls[-1][:2] == ("delete", f"{permissions_url}/p1")  # type: ignore[attr-defined]
+    # Readers are shared it as readers
+    client.share_file(pid, "r@example.com", role="reader")
+    assert client.http.calls[-1][2]["json"]["role"] == "reader"  # type: ignore[attr-defined]
+    # Not reaching Google is a Google error
+    client = gs.Client("token")
+    with patch.object(
+        requests.Session,
+        "request",
+        side_effect=requests.ConnectionError("down"),
+    ):
+        with pytest.raises(gs.GoogleError, match="Failed to reach Google"):
+            client.get_file_info(pid)
 
 
 def test_is_same_export():

@@ -1781,6 +1781,9 @@ class Component:
     provenance: bool = True
     # As given, e.g., google-slides=<URL> for where a figure is exported from
     options: tuple[tuple[str, str], ...] = ()
+    # The file it's written in, relative to the project, if not the
+    # document, e.g., one MyST includes
+    document: str = ""
 
 
 def has_components(text: str) -> bool:

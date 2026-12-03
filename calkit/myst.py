@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import posixpath
 import re
@@ -708,6 +709,7 @@ def extract_document(
                 continue
             component = get_component(name, arg, options, line=i + 1)
             if component is not None:
+                component = dataclasses.replace(component, document=chain[-1])
                 components.append(component)
                 # Markdown it includes is read as part of the document
                 if (

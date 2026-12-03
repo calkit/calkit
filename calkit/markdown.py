@@ -1553,7 +1553,8 @@ def expand_ck_info(
     out = deepcopy(ck_info)
     out_stages = out["pipeline"]["stages"]
     for name, stage in figure_stages.items():
-        if name in out_stages:
+        # The same stage is this expansion's own, e.g., expanding again
+        if name in out_stages and out_stages[name] != stage:
             raise ValueError(
                 f"Stage '{name}', which exports a figure a document shows, "
                 "conflicts with an existing pipeline stage"

@@ -863,6 +863,17 @@ def test_get_figure_stages(tmp_path: Path) -> None:
         f"\\ckfigure[google-slides={deck}, slide=g2]{{figures/rig.pdf}}\n"
         f"\\fbox{{\\ckfigure[google-drawings={drawing}\\#x]"
         "{figures/sketch.svg}}\n"
+        # A macro's parameter is only known where it's used
+        "\\newcommand{\\myfig}[1]"
+        f"{{\\ckfigure[google-drawings={drawing}]{{#1}}}}\n"
+    )
+    # Another document showing the same figure from the same source depends
+    # on the first's export rather than exporting it again
+    (tmp_path / "talk").mkdir()
+    (tmp_path / "talk" / "main.tex").write_text(
+        "\\documentclass{beamer}\n"
+        "\\usepackage{calkit}\n"
+        f"\\ckfigure[google-slides={deck},slide=g1]{{figures/setup.png}}\n"
     )
     (tmp_path / "report.qmd").write_text(
         "# Report\n\n"
@@ -874,11 +885,18 @@ def test_get_figure_stages(tmp_path: Path) -> None:
     )
     (tmp_path / "site").mkdir()
     (tmp_path / "site" / "myst.yml").write_text("version: 1\nproject: {}\n")
-    (tmp_path / "site" / "index.md").write_text(
+    # Figures in a file an entry only includes are found, as are those in
+    # one with a named value
+    (tmp_path / "site" / "index.md").write_text(":::{include} part.md\n:::\n")
+    (tmp_path / "site" / "part.md").write_text(
         "# Site\n\n"
+        "We ran {ckvalue}`metrics n` trials.\n\n"
         "```{ckfigure} figures/doc.pdf\n"
         f":google-docs: {doc}\n"
         "```\n"
+    )
+    (tmp_path / "calkit.yaml").write_text(
+        "results:\n  - name: metrics\n    path: results/metrics.json\n"
     )
     ck_info = {
         "pipeline": {
@@ -888,6 +906,11 @@ def test_get_figure_stages(tmp_path: Path) -> None:
                     "environment": "_system",
                     "target_path": "paper/main.tex",
                     "frozen": True,
+                },
+                "talk": {
+                    "kind": "latex",
+                    "environment": "_system",
+                    "target_path": "talk/main.tex",
                 },
                 "report": {
                     "kind": "quarto",
@@ -937,6 +960,19 @@ def test_get_figure_stages(tmp_path: Path) -> None:
     ]
     assert {k: stages[k] for k in expected} == expected
     assert "paper" in stages
+    # Expanding again finds the same stages
+    again = expand_ck_info(
+        {"pipeline": {"stages": stages}}, wdir=str(tmp_path)
+    )
+    assert again.ck_info["pipeline"]["stages"] == stages
+    # But not one from another source
+    talk = (tmp_path / "talk" / "main.tex").read_text()
+    (tmp_path / "talk" / "main.tex").write_text(talk.replace("g1", "g3"))
+    with pytest.raises(
+        ValueError, match="Stage 'talk': .* different source by stage 'paper'"
+    ):
+        gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+    (tmp_path / "talk" / "main.tex").write_text(talk)
     # What's wrong with one is said where it's written
     main = (tmp_path / "paper" / "main.tex").read_text()
     for option, match in [
@@ -977,13 +1013,13 @@ def test_get_figure_stages(tmp_path: Path) -> None:
     ):
         gs.get_figure_stages(ck_info, wdir=str(tmp_path))
     (tmp_path / "report.qmd").write_text(report)
-    index = (tmp_path / "site" / "index.md").read_text()
-    (tmp_path / "site" / "index.md").write_text(
-        index.replace(":google-docs:", ":slide: g1\n:google-docs:")
+    part = (tmp_path / "site" / "part.md").read_text()
+    (tmp_path / "site" / "part.md").write_text(
+        part.replace(":google-docs:", ":slide: g1\n:google-docs:")
     )
-    with pytest.raises(ValueError, match="site/index.md, line 3: Only a"):
+    with pytest.raises(ValueError, match="site/part.md, line 5: Only a"):
         gs.get_figure_stages(ck_info, wdir=str(tmp_path))
-    (tmp_path / "site" / "index.md").write_text(index)
+    (tmp_path / "site" / "part.md").write_text(part)
     # A stage of the same name is a conflict
     ck_info["pipeline"]["stages"]["paper/sketch"] = {"kind": "shell-command"}
     with pytest.raises(ValueError, match="conflicts with an existing"):

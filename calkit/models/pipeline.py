@@ -2336,7 +2336,7 @@ class MystStage(Stage):
         """
         import calkit.myst
         import calkit.quarto
-        from calkit.markdown import MarkdownParseError
+        from calkit.markdown import MarkdownParseError, results_by_name
 
         def read_text(p: str) -> str | None:
             return calkit.quarto.read_document_text(
@@ -2354,13 +2354,20 @@ class MystStage(Stage):
             else calkit.myst.find_documents(myst_dir, wdir=project_dir)
         )
         figures = []
+        results = None
         for document in documents:
+            # Even with no components, it may include files that have them
             text = read_text(document)
-            if text is None or not calkit.quarto.has_components(text):
+            if text is None:
                 continue
+            # For its values, which are read too
+            if results is None:
+                results = results_by_name(
+                    calkit.load_calkit_info(wdir=project_dir, read_only=True)
+                )
             try:
                 components, _, _ = calkit.myst.extract_document(
-                    text, document, read_text=read_text
+                    text, document, read_text=read_text, results=results
                 )
             except (MarkdownParseError, ValueError, OSError):
                 continue
@@ -2373,7 +2380,7 @@ class MystStage(Stage):
                     )
                 except calkit.google.FigureError as e:
                     raise calkit.google.FigureError(
-                        f"{document}, line {c.line}: {e}", c.line
+                        f"{c.document or document}, line {c.line}: {e}", c.line
                     )
                 if figure is not None:
                     figures.append(figure)

@@ -977,6 +977,12 @@ def find_google_figures(
     for match in _CK_COMMAND_RE.finditer(text):
         if match.group("kind") != "figure" or not match.group("option"):
             continue
+        # A macro's parameter, e.g., #1, is only known where it's used, as
+        # for components
+        if re.search(
+            r"(?<!\\)#\d", match.group("first") + match.group("option")
+        ):
+            continue
         source = lines[text.count("\n", 0, match.start())]
         path = match.group("first").strip()
         try:

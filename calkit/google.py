@@ -660,6 +660,9 @@ def get_figure_stages(
     if not isinstance(stages, dict):
         return {}
     out = {}
+    # Each figure's stage and source, so one shown by several documents is
+    # exported once, which each depends on
+    exported: dict[str, tuple[str, str, str | None]] = {}
     for stage_name, cfg in stages.items():
         if not isinstance(cfg, dict) or cfg.get("kind") not in classes:
             continue
@@ -670,9 +673,26 @@ def get_figure_stages(
         except ValidationError:
             # Reported when the pipeline is
             continue
+        figures = []
         try:
-            exports = get_figure_exports(stage.get_google_figures(wdir))
-        except FigureError as e:
+            for figure in stage.get_google_figures(wdir):
+                path = posixpath.normpath(figure.path)
+                source = (
+                    get_file_id(figure.url),
+                    figure.slide or get_slide_id(figure.url),
+                )
+                if path not in exported:
+                    exported[path] = (stage_name, *source)
+                elif exported[path][1:] != source:
+                    raise FigureError(
+                        f"{figure.path} is shown with a different source by "
+                        f"stage '{exported[path][0]}'",
+                        figure.line,
+                    )
+                if exported[path][0] == stage_name:
+                    figures.append(figure)
+            exports = get_figure_exports(figures)
+        except ValueError as e:
             raise ValueError(f"Stage '{stage_name}': {e}")
         for export in exports.values():
             sub = export.stage

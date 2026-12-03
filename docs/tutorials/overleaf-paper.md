@@ -31,7 +31,7 @@ You'll gain full control and understanding of all of the information
 in your research project, where each part lives, how they relate,
 and how to quickly evolve and improve the entire system.
 
-<!-- calkit include https://docs.google.com/drawings/d/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4/edit -->
+<!-- calkit google-drawings-export https://docs.google.com/drawings/d/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4/edit -->
 
 ![Overleaf diagram](img/overleaf-connection-diagram.png)
 

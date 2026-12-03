@@ -792,7 +792,7 @@ class ImageSourceSpec:
     name: str
     url: str
     # Each image, by its path in the project, and where it's stored
-    outputs: list[dict[str, str]]
+    outputs: list[dict[str, str | None]]
     line: int = 0
 
     @property
@@ -812,8 +812,8 @@ def extract_image_sources(
     has a ``name``.
 
     Image paths are relative to the Markdown file, as it shows them, and
-    are stored with Git unless ``storage=dvc``, so they show wherever the
-    file is rendered, e.g., on GitHub. A presentation's URL open at a slide,
+    are stored with Git unless ``storage=dvc`` or ``storage=none``, so they
+    show wherever the file is rendered, e.g., on GitHub. A presentation's URL open at a slide,
     e.g., ``.../edit#slide=id.g2c3a1b9_0_12``, exports that slide alone.
     """
     import posixpath
@@ -867,12 +867,16 @@ def extract_image_sources(
                 calkit.google.get_export_mime_type(kind, out_path)
         except ValueError as e:
             raise fail(str(e))
+        # 'none' leaves the image untracked, i.e., made where it's needed
         storage = block.attrs.get("storage", "git")
-        if storage not in ("git", "dvc"):
+        if storage == "none":
+            storage = None
+        if storage not in ("git", "dvc", None):
             raise fail(
-                f"An image's storage is 'git' or 'dvc', not {storage!r}"
+                "An image's storage is 'git', 'dvc', or 'none', not "
+                f"{storage!r}"
             )
-        output = {"path": out_path, "storage": str(storage)}
+        output: dict[str, str | None] = {"path": out_path, "storage": storage}
         if slide is not None:
             output["slide"] = slide
         # One image can't come from two places

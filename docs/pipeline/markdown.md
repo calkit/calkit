@@ -248,7 +248,8 @@ PNG, JPEG, SVG, or PDF.
 Its path is relative to the Markdown file, as with the image itself.
 
 - Images are kept in Git, so they show wherever the file is rendered,
-  e.g., on GitHub; add `storage=dvc` to keep one with DVC instead.
+  e.g., on GitHub; add `storage=dvc` to keep one with DVC instead,
+  or `storage=none` to leave it untracked.
 - Images from the same Google file are exported by one stage.
   Give the comment a `name` to call that stage something else.
 - The image can be a link, e.g., to the Google file,

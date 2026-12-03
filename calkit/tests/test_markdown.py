@@ -1955,6 +1955,8 @@ def test_image_sources(tmp_path, monkeypatch):
         "![Rig](<img/rig.png>)\n\n"
         f"<!-- calkit include {deck}?slide=id.p#slide=id.p -->\n"
         "![Title](img/title.pdf)\n\n"
+        f"<!-- calkit include {url} storage=none -->\n"
+        "![Setup](img/setup.jpg)\n\n"
         # Examples in code blocks aren't declarations
         "```markdown\n"
         "<!-- calkit include url=https://docs.google.com/drawings/d/x/edit -->\n"
@@ -1977,6 +1979,7 @@ def test_image_sources(tmp_path, monkeypatch):
             "outputs": [
                 {"path": "docs/img/setup.png", "storage": "git"},
                 {"path": "docs/img/setup.svg", "storage": "dvc"},
+                {"path": "docs/img/setup.jpg", "storage": None},
             ],
         },
         "docs/table": {
@@ -2008,7 +2011,7 @@ def test_image_sources(tmp_path, monkeypatch):
     assert stage.dvc_deps == [".calkit/google/abc123.json"]
     assert stage.dvc_cmd == (
         f"calkit export google {url} -o docs/img/setup.png "
-        "-o docs/img/setup.svg"
+        "-o docs/img/setup.svg -o docs/img/setup.jpg"
     )
     stage = Pipeline.model_validate({"stages": stages}).stages["docs/rig"]
     assert stage.dvc_cmd.startswith(
@@ -2041,7 +2044,7 @@ def test_image_sources(tmp_path, monkeypatch):
         ),
         ("a.docx", f"url={url}", "can't export"),
         ("../../a.png", f"url={url}", "a file in the project"),
-        ("a.png", f"url={url} storage=s3", "storage"),
+        ("a.png", f"url={url} storage=s3", "'git', 'dvc', or 'none'"),
         ("a.png", f"url={url} width=3", "doesn't take width"),
         ("a.png", f"{url} width=3", "doesn't take width"),
         ("a.png", f"{url} url={url}", "given twice"),

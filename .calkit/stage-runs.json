@@ -182,6 +182,24 @@
       "memory_gb": 15.6
     }
   },
+  "overleaf-paper-tutorial/overleaf-connection-diagram": {
+    "start_time": "2026-12-03T02:12:43.541000",
+    "end_time": "2026-12-03T02:12:48.915000",
+    "git_rev": "53b10787c5f582568f059e98f29c697a44e94d63",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:91e2efa2dfd95caf7095f00a4c350f1c9e06141915c2377ab42d92eb5da47a92",
+    "calkit_version": "0.54.1.dev7+g505d5030f",
+    "calkit_git_rev": "4c29f6a1cb18b4de3d3abf48d76ad01eb8e4b4a7",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
   "research-flow": {
     "start_time": "2026-11-28T04:07:27.040000",
     "end_time": "2026-11-28T04:12:11.674000",

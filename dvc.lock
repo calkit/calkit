@@ -212,7 +212,7 @@ stages:
       md5: 6141101d8803251a8bdb41076253a7e9
       size: 340477
   budget-2027:
-    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25 
+    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
       --supported=60 --indirect-rate=0
     deps:
     - path: docs/one-pager/2027-budget.csv
@@ -388,8 +388,8 @@ stages:
       size: 335
   latex-word-round-trip-docx-pdf:
     cmd: calkit xenv -n libreoffice --no-check -- sh -c "soffice 
-      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless --convert-to
-      pdf --outdir results/latex-word-round-trip 
+      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless 
+      --convert-to pdf --outdir results/latex-word-round-trip 
       results/latex-word-round-trip/review.docx"
     deps:
     - path: .calkit/env-locks/libreoffice
@@ -406,3 +406,17 @@ stages:
       hash: md5
       md5: ed60c486654e622178e28387c4ff286a
       size: 125636
+  overleaf-paper-tutorial/overleaf-connection-diagram:
+    cmd: calkit export google 
+      https://docs.google.com/drawings/d/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4/edit
+      -o docs/tutorials/img/overleaf-connection-diagram.png
+    deps:
+    - path: .calkit/google/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4.json
+      hash: md5
+      md5: 5927aec471990eb1f4257102f6bbf28b
+      size: 50
+    outs:
+    - path: docs/tutorials/img/overleaf-connection-diagram.png
+      hash: md5
+      md5: d999827a2ab2d276ebaefe3bed5c2a72
+      size: 145428

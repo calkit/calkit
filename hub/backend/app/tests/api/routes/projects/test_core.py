@@ -1607,6 +1607,50 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
                 base, headers=owner_headers, json={"is_public": False}
             )
             assert r.status_code == 200, r.text
+            # If Google refuses to stop sharing it, making the project
+            # private still does, but says which files are still public
+            r = client.patch(
+                base,
+                headers=owner_headers,
+                json={"is_public": True, "share_google_files": True},
+            )
+            assert r.status_code == 200, r.text
+
+            def refuse(file_id):
+                raise gs.GoogleError("Forbidden", 403)
+
+            clients[owner.id].unshare_file = refuse
+            r = client.patch(
+                base, headers=owner_headers, json={"is_public": False}
+            )
+            assert r.status_code == 502
+            assert f"https://drive.google.com/file/d/{pid}" in r.text
+            assert "Restricted" in r.text
+            db.expire_all()
+            assert not db.get(Project, project.id).is_public
+        # A subproject in the same repo has the project's users, but a
+        # submodule's are its own
+        nested = Project(
+            subproject_name="notes",
+            title="Notes",
+            git_repo_url=project.git_repo_url,
+            path="notes",
+            owner_account_id=project.owner_account_id,
+            superproject_id=project.id,
+        )
+        submodule = Project(
+            subproject_name="solver",
+            title="Solver",
+            git_repo_url=project.git_repo_url + "-solver",
+            owner_account_id=project.owner_account_id,
+            superproject_id=project.id,
+        )
+        db.add_all([nested, submodule])
+        db.commit()
+        nested_users = projects_module.get_project_users(db, nested)
+        assert {u.id for u in nested_users} >= {owner.id, collab.id}
+        submodule_users = projects_module.get_project_users(db, submodule)
+        assert collab.id not in {u.id for u in submodule_users}
         # If the owner disconnects Google, the project can't reach it until
         # someone links it with theirs
         del clients[owner.id]

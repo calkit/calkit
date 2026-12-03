@@ -2553,6 +2553,10 @@ def get_project_users(session: Session, project: Project) -> list[User]:
     """Everyone with access to a project: its owner, if a user, and those
     granted access in Calkit or on GitHub.
     """
+    # A subproject in its superproject's repo has the same users, but a
+    # submodule is a repo of its own, which GitHub decides access to
+    if project.superproject_id is not None and project.path is not None:
+        return get_project_users(session=session, project=project.root)
     users = [project.owner] if isinstance(project.owner, User) else []
     accesses = session.exec(
         select(UserProjectAccess)
@@ -2623,15 +2627,16 @@ def share_project_google_files(
 
 def set_project_google_files_public(
     session: Session, project: Project, is_public: bool
-) -> None:
+) -> list[str]:
     """Let anyone with its link view each Google file linked to a project,
-    or stop that, logging what fails.
+    or stop that, returning the IDs of files it failed for.
     """
     links = session.exec(
         select(ProjectGoogleFile).where(
             ProjectGoogleFile.project_id == project.id
         )
     ).all()
+    failed = []
     for link in links:
         try:
             client = app.users.get_google_client(
@@ -2646,6 +2651,8 @@ def set_project_google_files_public(
                 f"Failed to change who can view Google file {link.file_id}: "
                 f"{e}"
             )
+            failed.append(link.file_id)
+    return failed
 
 
 def link_project_google_file(

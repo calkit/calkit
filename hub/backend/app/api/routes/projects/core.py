@@ -1769,6 +1769,8 @@ def patch_project(
     changes_visibility = (
         req.is_public is not None and req.is_public != project.is_public
     )
+    # Google files left public when the project was made private
+    still_public: list[str] = []
     if changes_visibility and (project.path or project.superproject_id):
         root = next(
             (
@@ -1908,9 +1910,13 @@ def patch_project(
             )
             session.add(sub)
         if req.share_google_files or not req.is_public:
-            app.projects.set_project_google_files_public(
+            failed = app.projects.set_project_google_files_public(
                 session=session, project=project, is_public=req.is_public
             )
+            # Failing to share only leaves them as they were, but failing to
+            # stop sharing leaves a private project's files public
+            if not req.is_public:
+                still_public = failed
         mixpanel.user_changed_project_visibility(
             current_user,
             owner_name,
@@ -1920,6 +1926,17 @@ def patch_project(
         )
     session.commit()
     session.refresh(project)
+    if still_public:
+        urls = ", ".join(
+            f"https://drive.google.com/file/d/{file_id}"
+            for file_id in still_public
+        )
+        raise HTTPException(
+            502,
+            "The project is private, but anyone with the link can still view "
+            f"these Google files: {urls}. In Google Drive, open each one's "
+            "Share settings and set General access to Restricted.",
+        )
     return ProjectPublic.model_validate(project)
 
 

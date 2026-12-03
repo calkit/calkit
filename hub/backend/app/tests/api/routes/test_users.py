@@ -2305,6 +2305,26 @@ def test_user_google_presentations(
     assert google_connected()
     save_google_token(None)
     assert google_connected()
+    # One saved before scopes were recorded has them looked up in Google
+    # once, which tells Drive from signing in alone
+    credential = users.get_external_credential(
+        session=db, user=user, provider="google", label="default"
+    )
+    assert credential
+    for granted, connected in [
+        ("openid email profile", False),
+        (f"openid {users.GOOGLE_DRIVE_SCOPE}", True),
+    ]:
+        credential.scopes = None
+        db.add(credential)
+        db.commit()
+        tokeninfo = SimpleNamespace(ok=True, json=lambda: {"scope": granted})
+        with patch("app.users.requests.get", return_value=tokeninfo) as get:
+            assert google_connected() == connected
+            assert google_connected() == connected
+        assert get.call_count == 1
+        db.refresh(credential)
+        assert credential.scopes == granted
     # Object storage is kept in memory, and its presigned URLs faked
     memory_fs = fsspec.filesystem("memory", skip_instance_cache=True)
 

@@ -1148,9 +1148,34 @@ def get_google_scopes(session: Session, user: User) -> set[str]:
     """The scopes a user has granted the hub's Google token, e.g.,
     ``GOOGLE_DRIVE_SCOPE``, which signing in with Google alone doesn't.
     """
-    credential = get_external_credential(
-        session=session, user=user, provider="google", label="default"
-    )
+
+    def get_credential() -> UserExternalCredential | None:
+        return get_external_credential(
+            session=session, user=user, provider="google", label="default"
+        )
+
+    credential = get_credential()
+    if credential is None:
+        return set()
+    # One saved before the hub recorded scopes has them looked up once,
+    # refreshing it first if needed, which records them itself
+    if not credential.scopes:
+        token = get_google_token(session=session, user=user)
+        credential = get_credential()
+        if credential is not None and not credential.scopes:
+            try:
+                resp = requests.get(
+                    "https://oauth2.googleapis.com/tokeninfo",
+                    params={"access_token": token},
+                    timeout=15,
+                )
+                scopes = resp.json().get("scope") if resp.ok else None
+            except (requests.RequestException, ValueError):
+                scopes = None
+            if scopes:
+                credential.scopes = scopes
+                session.add(credential)
+                session.commit()
     if credential is None or not credential.scopes:
         return set()
     return set(credential.scopes.split())

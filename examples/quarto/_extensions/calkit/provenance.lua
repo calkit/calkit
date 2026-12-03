@@ -318,7 +318,13 @@ local KINDS = {ckfigure = "figure", cktable = "table", ckinclude = "include"}
 local MARKDOWN_EXTS = {[".md"] = true, [".qmd"] = true}
 local TABLE_READERS = {[".csv"] = "csv", [".tsv"] = "tsv"}
 -- What a component takes for itself rather than passing to its figure
-local OWN_ATTRIBUTES = {src = true, rows = true, provenance = true}
+-- Calkit's, rather than the image's, including where a figure is exported
+-- from, e.g., google-slides="<URL>", and its slide
+local OWN_ATTRIBUTES = {
+  src = true, rows = true, provenance = true, slide = true,
+  ["google-slides"] = true, ["google-drawings"] = true,
+  ["google-docs"] = true, ["google-sheets"] = true,
+}
 
 local function is_off(value)
   value = (value or ""):lower()

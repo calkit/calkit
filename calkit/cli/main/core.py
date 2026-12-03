@@ -5830,6 +5830,22 @@ def run(
                     warn(message)
         except Exception as e:
             warn(f"Couldn't check where the stages' outputs are stored: {e}")
+    # When each Google file was last edited, which its export stage depends
+    # on, so dvc.lock's hashes for them match what's committed
+    if not dry and _has_google_stages(ck_info):
+        try:
+            if calkit.dvc.autostage_enabled():
+                edit_time_dirs = [
+                    path
+                    for wdir, _ in calkit.iter_projects(ck_info=ck_info)
+                    if os.path.isdir(
+                        path := os.path.join(wdir, ".calkit", "google")
+                    )
+                ]
+                if edit_time_dirs:
+                    repo.git.add(["-A", "--", *edit_time_dirs])
+        except Exception as e:
+            warn(f"Failed to stage when Google files were last edited: {e}")
     # Matplotlib only logs a font it can't find, and draws with another
     for stage_name, messages in _get_matplotlib_font_warnings_by_stage(
         log_content

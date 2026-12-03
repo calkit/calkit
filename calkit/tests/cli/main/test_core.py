@@ -2461,6 +2461,66 @@ def test_status_in_subdir_uses_the_parent_dvc_repo(tmp_dir):
     assert os.path.isfile(os.path.join("sub", ".dvc", "config"))
 
 
+def test_run_stages_google_edit_times(tmp_dir, monkeypatch):
+    from typer.testing import CliRunner
+
+    import calkit.cli.google
+    import calkit.google
+
+    subprocess.check_call(["calkit", "init"])
+    file_id = "1AbCdEfGhIjKlMnOpQrStUv"
+    edit_time_path = f".calkit/google/{file_id}.json"
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "export-drawing": {
+                "kind": "google-export",
+                "url": f"https://docs.google.com/drawings/d/{file_id}/edit",
+                "outputs": [{"path": "drawing.png", "storage": "git"}],
+            },
+            "hello": {
+                "kind": "shell-command",
+                "command": "echo hi > hello.txt",
+                "environment": "_system",
+                "outputs": [{"path": "hello.txt", "storage": "git"}],
+            },
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    edit_times = ["t1"]
+
+    def record_edit_times(ck_info, quick=False, connect=False):
+        calkit.google.write_edit_time(edit_time_path, edit_times[-1])
+        return []
+
+    monkeypatch.setattr(
+        calkit.cli.google, "record_edit_times", record_edit_times
+    )
+    runner = CliRunner()
+    repo = git.Repo()
+
+    def get_staged() -> list[str]:
+        return repo.git.diff("--cached", "--name-only").split()
+
+    # Recorded before running, it's staged with what the run changed, since
+    # dvc.lock records its hash
+    res = runner.invoke(calkit_app, ["run", "hello"])
+    assert res.exit_code == 0, res.output
+    assert edit_time_path in get_staged()
+    # A later edit is staged too, but not with autostage off
+    repo.git.commit(["-m", "Run"])
+    edit_times.append("t2")
+    subprocess.check_call(["dvc", "config", "core.autostage", "false"])
+    res = runner.invoke(calkit_app, ["run", "hello"])
+    assert res.exit_code == 0, res.output
+    assert edit_time_path not in get_staged()
+    subprocess.check_call(["dvc", "config", "core.autostage", "true"])
+    res = runner.invoke(calkit_app, ["run", "hello"])
+    assert res.exit_code == 0, res.output
+    assert edit_time_path in get_staged()
+
+
 def test_run_ignore_errors(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     # Create a pipeline with a failing stage and an independent stage

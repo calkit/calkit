@@ -13,7 +13,10 @@ from pydantic import ValidationError
 from calkit.models.io import PathOutput
 from calkit.models.pipeline import (
     GimpExportStage,
-    GoogleExportStage,
+    GoogleDocsExportStage,
+    GoogleDrawingsExportStage,
+    GoogleSheetsExportStage,
+    GoogleSlidesExportStage,
     InkscapeExportStage,
     JsonToLatexStage,
     JuliaCommandStage,
@@ -198,9 +201,9 @@ def test_wordtopdfstage():
     )
 
 
-def test_googleexportstage():
+def test_google_export_stages():
     url = "https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUv/edit"
-    s = GoogleExportStage(
+    s = GoogleSlidesExportStage(
         name="export-poster",
         url=url,
         inputs=["figures/rates.png", "data/rates.csv"],
@@ -228,19 +231,19 @@ def test_googleexportstage():
         {"poster/poster.pptx": {"persist": True}},
         {components_path: {"cache": False, "persist": True}},
     ]
-    s2 = GoogleExportStage(
+    s2 = GoogleSlidesExportStage(
         url=url, outputs=[{"path": "poster.pdf", "storage": "git"}]
     )
     assert s2.dvc_outs[0] == {"poster.pdf": {"cache": False, "persist": True}}
     assert s.to_ck_dict() == {
-        "kind": "google-export",
+        "kind": "google-slides-export",
         "name": "export-poster",
         "url": url,
         "inputs": ["figures/rates.png", "data/rates.csv"],
         "outputs": ["poster/poster.pdf", "poster/poster.pptx"],
     }
     # Run from a wdir, it still records the edit under the project
-    s = GoogleExportStage(url=url, outputs=["poster.pdf"], wdir="poster")
+    s = GoogleSlidesExportStage(url=url, outputs=["poster.pdf"], wdir="poster")
     edit_time_path = "../.calkit/google/1AbCdEfGhIjKlMnOpQrStUv.json"
     assert s.dvc_deps == [edit_time_path]
     assert s.dvc_cmd.endswith(
@@ -248,7 +251,7 @@ def test_googleexportstage():
         "../.calkit/google/1AbCdEfGhIjKlMnOpQrStUv-components.json"
     )
     # Slides exported as figures are outputs with their slides
-    s = GoogleExportStage(
+    s = GoogleSlidesExportStage(
         name="export-figures",
         url=url,
         inputs=["figures/rates.png"],
@@ -272,7 +275,7 @@ def test_googleexportstage():
     drawing_url = (
         "https://docs.google.com/drawings/d/1DrAwInGiDdDdDdDdDdDdD/edit"
     )
-    s = GoogleExportStage(
+    s = GoogleDrawingsExportStage(
         url=drawing_url,
         inputs=["figures/rates.png"],
         outputs=["docs/img/overview.png", "docs/img/overview.svg"],
@@ -289,7 +292,28 @@ def test_googleexportstage():
     sheet_url = (
         "https://docs.google.com/spreadsheets/d/1ShEeTsSsSsSsSsSsSsSsS/edit"
     )
-    assert GoogleExportStage(url=sheet_url, outputs=["data/cases.csv"])
+    assert GoogleSheetsExportStage(url=sheet_url, outputs=["data/cases.csv"])
+    doc_url = "https://docs.google.com/document/d/1DoCuMeNtTtTtTtTtTtTtT/edit"
+    assert GoogleDocsExportStage(url=doc_url, outputs=["notes.md"])
+    # Each kind takes only its own app's files, and only a presentation's
+    # outputs can be slides
+    for cls, kwargs, match in [
+        (GoogleDrawingsExportStage, dict(url=url), "'google-slides-export'"),
+        (
+            GoogleSlidesExportStage,
+            dict(url=drawing_url, outputs=["d.png"]),
+            "Google Drawings URL, so it's exported by a "
+            "'google-drawings-export'",
+        ),
+        (
+            GoogleDrawingsExportStage,
+            dict(url=drawing_url, outputs=[{"path": "f.png", "slide": "p"}]),
+            "valid string",
+        ),
+        (GoogleDocsExportStage, dict(url=doc_url, outputs=["d.png"]), "can't"),
+    ]:
+        with pytest.raises(ValidationError, match=match):
+            cls(**({"outputs": ["p.pdf"]} | kwargs))
     for kwargs, match in [
         (dict(url="https://example.com"), "Not a Google Slides"),
         (dict(outputs=[{"path": "f.svg", "slide": "p"}]), ".pdf or .png"),
@@ -299,14 +323,11 @@ def test_googleexportstage():
         ),
         (dict(outputs=[]), "needs an output"),
         (dict(outputs=["p.docx"]), "outputs must be .pdf, .pptx"),
-        (dict(url=drawing_url, outputs=["d.csv"]), "Google Drawings can't"),
-        (
-            dict(url=drawing_url, outputs=[{"path": "f.png", "slide": "p"}]),
-            "Only a presentation has slides",
-        ),
     ]:
         with pytest.raises(ValidationError, match=match):
-            GoogleExportStage(**({"url": url, "outputs": ["p.pdf"]} | kwargs))
+            GoogleSlidesExportStage(
+                **({"url": url, "outputs": ["p.pdf"]} | kwargs)
+            )
 
 
 def test_manualstage():

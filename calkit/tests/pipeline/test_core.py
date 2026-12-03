@@ -370,8 +370,13 @@ def test_to_dvc_calkit_commands_exist(
             "output_dir": "site",
         },
         "proc": {"kind": "procedure", "procedure_name": "prep"},
+        "google-slides": {
+            "kind": "google-slides-export",
+            "url": "https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUv",
+            "outputs": ["deck.pdf"],
+        },
         "google": {
-            "kind": "google-export",
+            "kind": "google-drawings-export",
             "url": "https://docs.google.com/drawings/d/1AbCdEfGhIjKlMnOpQrStUv",
             "outputs": ["drawing.png"],
         },

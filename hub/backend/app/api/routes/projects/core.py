@@ -7523,7 +7523,7 @@ def get_project_presentations(
             ck_stage = ck_stages.get(pres["stage"])
             if (
                 isinstance(ck_stage, dict)
-                and ck_stage.get("kind") == "google-export"
+                and ck_stage.get("kind") == "google-slides-export"
             ):
                 pres["edit_url"] = ck_stage.get("url")
                 pres["components"] = _get_google_slides_components(

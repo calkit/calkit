@@ -91,7 +91,7 @@ An image in a Markdown file can come straight from a Google file,
 with no stage to write, by naming the file's URL in a comment above it:
 
 ```markdown
-<!-- calkit google-export https://docs.google.com/drawings/d/.../edit -->
+<!-- calkit google-drawings-export https://docs.google.com/drawings/d/.../edit -->
 
 ![Setup](img/setup.png)
 ```
@@ -114,7 +114,7 @@ presentations:
 pipeline:
   stages:
     export-poster:
-      kind: google-export
+      kind: google-slides-export
       url: https://docs.google.com/presentation/d/.../edit
       inputs:
         - figures/rates.png
@@ -177,7 +177,7 @@ so the presentation goes out of date when they change:
 pipeline:
   stages:
     export-poster:
-      kind: google-export
+      kind: google-slides-export
       url: https://docs.google.com/presentation/d/.../edit
       inputs:
         - results/wake.json
@@ -208,7 +208,7 @@ then exports the slide too:
 pipeline:
   stages:
     export-diagrams:
-      kind: google-export
+      kind: google-slides-export
       url: https://docs.google.com/presentation/d/.../edit
       outputs:
         - path: figures/setup.pdf

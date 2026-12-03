@@ -106,7 +106,7 @@ def test_google_files(tmp_dir, monkeypatch):
         }
     ]
     assert ck_info["pipeline"]["stages"]["export-poster"] == {
-        "kind": "google-export",
+        "kind": "google-slides-export",
         "url": url,
         "inputs": ["figures/rates.png"],
         "outputs": ["poster/poster.pdf", "poster/poster.pptx"],
@@ -230,7 +230,7 @@ def test_google_files(tmp_dir, monkeypatch):
                 "pipeline": {
                     "stages": {
                         "export-sub": {
-                            "kind": "google-export",
+                            "kind": "google-slides-export",
                             "url": url,
                             "outputs": ["sub.pdf"],
                         }
@@ -271,7 +271,7 @@ def test_google_files(tmp_dir, monkeypatch):
         {"path": "docs/img/overview.png", "title": "Overview"}
     ]
     assert ck_info["pipeline"]["stages"]["export-overview"] == {
-        "kind": "google-export",
+        "kind": "google-drawings-export",
         "url": drawing_url,
         "outputs": ["docs/img/overview.png"],
     }
@@ -615,7 +615,7 @@ def test_google_slide_figures(tmp_dir, monkeypatch):
         assert res.exit_code == 0, res.output
     ck_info = calkit.load_calkit_info()
     assert ck_info["pipeline"]["stages"]["export-diagrams"] == {
-        "kind": "google-export",
+        "kind": "google-slides-export",
         "url": url,
         "outputs": [
             {"path": "figures/setup.pdf", "slide": "s2"},

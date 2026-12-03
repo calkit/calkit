@@ -2771,11 +2771,12 @@ def pull(
 
 def _has_google_stages(ck_info: dict) -> bool:
     import calkit.markdown
+    from calkit.google import STAGE_KINDS
 
     for wdir, info in calkit.iter_projects(ck_info=ck_info):
         stages = (info.get("pipeline") or {}).get("stages") or {}
         if any(
-            isinstance(s, dict) and s.get("kind") == "google-export"
+            isinstance(s, dict) and s.get("kind") in STAGE_KINDS
             for s in stages.values()
         ):
             return True

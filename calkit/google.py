@@ -26,6 +26,8 @@ class FileKind(NamedTuple):
     url_part: str
     # What it can be exported to, by extension
     export_mime_types: dict[str, str]
+    # The kind of stage that exports it
+    stage_kind: str
 
 
 FILE_KINDS = {
@@ -33,6 +35,7 @@ FILE_KINDS = {
         app="Google Slides",
         mime_type="application/vnd.google-apps.presentation",
         url_part="presentation",
+        stage_kind="google-slides-export",
         export_mime_types={
             ".pdf": "application/pdf",
             ".pptx": (
@@ -45,6 +48,7 @@ FILE_KINDS = {
         app="Google Drawings",
         mime_type="application/vnd.google-apps.drawing",
         url_part="drawings",
+        stage_kind="google-drawings-export",
         export_mime_types={
             ".pdf": "application/pdf",
             ".png": "image/png",
@@ -57,6 +61,7 @@ FILE_KINDS = {
         app="Google Docs",
         mime_type="application/vnd.google-apps.document",
         url_part="document",
+        stage_kind="google-docs-export",
         export_mime_types={
             ".pdf": "application/pdf",
             ".docx": (
@@ -71,6 +76,7 @@ FILE_KINDS = {
         app="Google Sheets",
         mime_type="application/vnd.google-apps.spreadsheet",
         url_part="spreadsheets",
+        stage_kind="google-sheets-export",
         export_mime_types={
             ".xlsx": (
                 "application/vnd.openxmlformats-officedocument."
@@ -83,6 +89,8 @@ FILE_KINDS = {
     ),
 }
 APPS = "Google Slides, Drawings, Docs, or Sheets"
+# Each file kind's export stage kind, e.g., 'google-drawings-export'
+STAGE_KINDS = tuple(k.stage_kind for k in FILE_KINDS.values())
 # What Slides can show
 FIGURE_MIME_TYPES = {
     ".png": "image/png",
@@ -138,7 +146,7 @@ def get_file_id(url: str) -> str:
     """The ID of a Google Workspace file, from its URL or the ID itself."""
     match = _match_url(url)
     if match is not None:
-        return match.group("id")
+        return str(match.group("id"))
     if re.fullmatch(r"[A-Za-z0-9_-]{20,}", url.strip()):
         return url.strip()
     raise ValueError(f"Not a {APPS} URL: {url}")
@@ -241,7 +249,7 @@ def add_file(
     Raises ``ValueError`` if it can't be added, e.g., if something is
     already at one of ``outputs``.
     """
-    from calkit.models.pipeline import GoogleExportStage
+    from calkit.models.pipeline import GOOGLE_EXPORT_STAGES
     from calkit.pipeline import get_stage_for_output
 
     kind = info["kind"]
@@ -259,10 +267,8 @@ def add_file(
     for figure in figures:
         get_figure_mime_type(figure)
     try:
-        stage = GoogleExportStage(
-            url=info["url"],
-            inputs=figures,  # type: ignore[arg-type]
-            outputs=outputs,  # type: ignore[arg-type]
+        stage = GOOGLE_EXPORT_STAGES[kind].model_validate(
+            {"url": info["url"], "inputs": figures, "outputs": outputs}
         )
     except Exception as e:
         raise ValueError(f"Invalid stage specification: {e}")
@@ -431,7 +437,7 @@ def get_export_stage_name(
     for name, stage in stages.items():
         if (
             isinstance(stage, dict)
-            and stage.get("kind") == "google-export"
+            and stage.get("kind") in STAGE_KINDS
             and get_file_id(stage.get("url", "")) == file_id
         ):
             return str(name)
@@ -453,13 +459,13 @@ def add_slide_figure(
     Raises ``ValueError`` if it can't, e.g., if another stage already makes
     the figure.
     """
-    from calkit.models.pipeline import GoogleExportStage
+    from calkit.models.pipeline import GoogleSlidesExportStage
 
     get_slide_export_format(path)
     stages = ck_info.setdefault("pipeline", {}).setdefault("stages", {})
     stage = dict(stages.get(stage_name) or {})
     if stage and (
-        stage.get("kind") != "google-export"
+        stage.get("kind") != "google-slides-export"
         or get_file_id(stage.get("url", "")) != info["id"]
     ):
         raise ValueError(
@@ -475,7 +481,7 @@ def add_slide_figure(
         if path in outs:
             raise ValueError(f"Stage '{name}' already makes {path}")
     if not stage:
-        stage = {"kind": "google-export", "url": info["url"]}
+        stage = {"kind": "google-slides-export", "url": info["url"]}
     outputs = [
         o
         for o in stage.get("outputs") or []
@@ -483,7 +489,7 @@ def add_slide_figure(
     ]
     stage["outputs"] = outputs + [{"path": path, "slide": slide_id}]
     try:
-        GoogleExportStage.model_validate(stage)
+        GoogleSlidesExportStage.model_validate(stage)
     except Exception as e:
         raise ValueError(f"Invalid stage specification: {e}")
     stages[stage_name] = stage

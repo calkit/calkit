@@ -2423,7 +2423,10 @@ def test_user_google_presentations(
         )
     # Google's file picker gets the user's token, the picker's key, and the
     # Cloud project's number, once the hub has a key for it
-    r = client.get("/user/google/picker", headers=normal_user_token_headers)
+    with patch("app.api.routes.users.settings.GOOGLE_PICKER_API_KEY", None):
+        r = client.get(
+            "/user/google/picker", headers=normal_user_token_headers
+        )
     assert r.status_code == 503
     with (
         patch(

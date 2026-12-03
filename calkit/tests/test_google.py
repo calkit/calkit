@@ -112,7 +112,7 @@ def test_add_file():
         {"path": "poster/poster.pdf", "title": "Poster", "kind": "poster"}
     ]
     assert ck_info["pipeline"]["stages"]["export-poster"] == {
-        "kind": "google-export",
+        "kind": "google-slides-export",
         "url": deck["url"],
         "inputs": ["a.png"],
         "outputs": ["poster/poster.pdf", "poster/poster.pptx"],
@@ -367,7 +367,7 @@ def test_slide_figures(tmp_path):
         "pipeline": {
             "stages": {
                 "export-poster": {
-                    "kind": "google-export",
+                    "kind": "google-slides-export",
                     "url": url,
                     "outputs": ["poster.pdf"],
                 },
@@ -389,7 +389,7 @@ def test_slide_figures(tmp_path):
         {"path": "figures/a.pdf", "slide": "s1"},
     ]
     assert stages["new-stage"] == {
-        "kind": "google-export",
+        "kind": "google-slides-export",
         "url": url,
         "outputs": [{"path": "figures/b.png", "slide": "s2"}],
     }

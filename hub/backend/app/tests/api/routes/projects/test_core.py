@@ -1311,7 +1311,7 @@ def test_google_slides_presentations(
                 "pipeline": {
                     "stages": {
                         "export-poster": {
-                            "kind": "google-export",
+                            "kind": "google-slides-export",
                             "url": url,
                             "outputs": ["poster.pdf"],
                         }

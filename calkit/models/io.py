@@ -341,9 +341,9 @@ class SlideOutput(PathOutput):
     )
 
 
-class GoogleOutput(PathOutput):
-    """A file exported from a Google Workspace file, and, from a
-    presentation, which slide it shows.
+class GoogleSlideOutput(PathOutput):
+    """A file exported from a Google Slides presentation, and which slide it
+    shows, if only one.
     """
 
     slide: str | None = Field(

@@ -235,12 +235,16 @@ An image exported from a Google Slides, Drawings, Docs, or Sheets file
 is kept up to date by naming the file's URL in a comment just before it:
 
 ```markdown
-<!-- calkit google-export https://docs.google.com/drawings/d/.../edit -->
+<!-- calkit google-drawings-export https://docs.google.com/drawings/d/.../edit -->
 
 ![Setup](img/setup.png)
 ```
 
-Calkit adds a stage that exports the file to the image,
+The comment names the kind of stage that exports the image,
+which is the file's app:
+`google-slides-export`, `google-drawings-export`, `google-docs-export`,
+or `google-sheets-export`.
+Calkit adds that stage,
 named for the image, e.g., `README.md/setup`,
 and that stage goes out of date when the file is edited in Google.
 The image's extension says the format, e.g., a drawing can be exported to

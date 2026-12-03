@@ -175,6 +175,7 @@ def record_edit_times(
     import calkit.markdown
     from calkit.core import is_tty
     from calkit.google import (
+        STAGE_KINDS,
         get_edit_time_path,
         get_file_id,
         write_edit_time,
@@ -203,8 +204,7 @@ def record_edit_times(
         )
         for name, stage in stages.items():
             if not (
-                isinstance(stage, dict)
-                and stage.get("kind") == "google-export"
+                isinstance(stage, dict) and stage.get("kind") in STAGE_KINDS
             ):
                 continue
             file_id = get_file_id(stage["url"])

@@ -23,13 +23,10 @@ STAGE_KIND_SYSTEMS = {
     "inkscape-export": "inkscape",
     "gimp-export": "gimp",
     "word-to-pdf": "word",
-}
-# The app a Google Workspace file is edited in, by its kind
-GOOGLE_FILE_KIND_SYSTEMS = {
-    "presentation": "google-slides",
-    "drawing": "google-drawings",
-    "document": "google-docs",
-    "spreadsheet": "google-sheets",
+    "google-slides-export": "google-slides",
+    "google-drawings-export": "google-drawings",
+    "google-docs-export": "google-docs",
+    "google-sheets-export": "google-sheets",
 }
 # calkit.yaml's lists whose entries say what kind of thing a path is
 ARTIFACT_LIST_KINDS = {
@@ -305,15 +302,12 @@ def get_graph(
             for out in outs:
                 if get_path_kind(out) in ("publication", "presentation"):
                     kind = get_path_kind(out)
-        system, url = STAGE_KIND_SYSTEMS.get(stage_kind), None
-        if stage_kind == "google-export" and isinstance(stage.get("url"), str):
+        system = STAGE_KIND_SYSTEMS.get(stage_kind)
+        url = None
+        if stage_kind in calkit.google.STAGE_KINDS and isinstance(
+            stage.get("url"), str
+        ):
             url = stage["url"]
-            try:
-                system = GOOGLE_FILE_KIND_SYSTEMS[
-                    calkit.google.get_file_kind(url)
-                ]
-            except ValueError:
-                pass
         component_ids[name] = add_node(
             f"stage:{name}",
             role="component",

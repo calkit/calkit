@@ -242,11 +242,16 @@ export function markdownStagePath(
   return stage.target_path.replace(/\\/g, "/");
 }
 
-// Mirrors IMAGE_SOURCE_KEYWORD in calkit/markdown.py
-export const IMAGE_SOURCE_KEYWORD = "google-export";
+// Mirrors IMAGE_SOURCE_KEYWORDS in calkit/markdown.py, one per app
+export const IMAGE_SOURCE_KEYWORDS = [
+  "google-slides-export",
+  "google-drawings-export",
+  "google-docs-export",
+  "google-sheets-export",
+];
 
 const IMAGE_SOURCE_RE = new RegExp(
-  `^\\s*calkit\\s+${IMAGE_SOURCE_KEYWORD}(?:\\s+(.*))?$`,
+  `^\\s*calkit\\s+(?:${IMAGE_SOURCE_KEYWORDS.join("|")})(?:\\s+(.*))?$`,
   "s",
 );
 // An image, which may be a link, e.g., to its source, or an HTML <img>

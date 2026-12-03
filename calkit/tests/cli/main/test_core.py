@@ -1904,7 +1904,7 @@ def test_status(tmp_dir):
     ck_info["pipeline"] = {
         "stages": {
             "export-poster": {
-                "kind": "google-export",
+                "kind": "google-slides-export",
                 "url": (
                     "https://docs.google.com/presentation/d/"
                     "1AbCdEfGhIjKlMnOpQrStUv/edit"
@@ -2474,7 +2474,7 @@ def test_run_stages_google_edit_times(tmp_dir, monkeypatch):
     ck_info["pipeline"] = {
         "stages": {
             "export-drawing": {
-                "kind": "google-export",
+                "kind": "google-drawings-export",
                 "url": f"https://docs.google.com/drawings/d/{file_id}/edit",
                 "outputs": [{"path": "drawing.png", "storage": "git"}],
             },

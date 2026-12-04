@@ -798,16 +798,14 @@ def test_delete_user_me(client: TestClient, db: Session) -> None:
     )
     # A paid plan is canceled first, so they stop being charged, and the
     # account is kept if it can't be, so they can try again
-    db.add(
-        UserSubscription(
-            user_id=user_id,
-            period_months=1,
-            price=10,
-            plan_id=1,
-            paid_until=datetime(2100, 1, 1),
-            processor="stripe",
-        )
+    subscription = db.get(UserSubscription, user_id) or UserSubscription(
+        user_id=user_id, period_months=1, price=0, plan_id=0
     )
+    subscription.price = 10
+    subscription.plan_id = 1
+    subscription.paid_until = datetime(2100, 1, 1)
+    subscription.processor = "stripe"
+    db.add(subscription)
     db.commit()
     subs = [
         SimpleNamespace(id="sub_own", metadata={}),

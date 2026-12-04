@@ -191,7 +191,7 @@ stages:
     desc: Automatically generated from the 'latex-image-readme/sizes' stage in
       calkit.yaml. Changes made here will be overwritten.
   overleaf-paper-tutorial/overleaf-connection-diagram:
-    cmd: calkit export google
+    cmd: calkit export google-drawings
       https://docs.google.com/drawings/d/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4/edit
       -o docs/tutorials/img/overleaf-connection-diagram.png
     deps:

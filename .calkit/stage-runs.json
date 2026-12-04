@@ -183,13 +183,13 @@
     }
   },
   "overleaf-paper-tutorial/overleaf-connection-diagram": {
-    "start_time": "2026-12-03T16:44:41.170000",
-    "end_time": "2026-12-03T16:44:46.267000",
-    "git_rev": "91e46f25d9b77dd149904e522bb8944f662eb465",
+    "start_time": "2026-12-04T15:49:10.768000",
+    "end_time": "2026-12-04T15:49:45.747000",
+    "git_rev": "e1dbe79419823b62efd0276ca8e047531120b4f6",
     "git_dirty": true,
-    "dvc_lock_hash": "sha256:75776dd72b6cf230926ce80d89580ac1e2bf58f426bec18b3b1577c41be98ec7",
-    "calkit_version": "0.54.1.dev7+g505d5030f",
-    "calkit_git_rev": "fff7681e748c2b613750eb8cd020f3dcd9df1bcd",
+    "dvc_lock_hash": "sha256:823b2905410808c6e2932958eeff7889b70ef43b17dc9680a05fbe1183e5b37c",
+    "calkit_version": "0.55.1.dev1+g21e3c29c7",
+    "calkit_git_rev": "21e3c29c7d2be7b9a0db5d3f1a8ee4fe56db9b05",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",

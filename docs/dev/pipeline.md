@@ -76,3 +76,55 @@ So a run records only that each was set, never its value or a hash of it,
 since a hash of a weak secret can be checked against guesses.
 A value that changes outputs belongs in a parameter or an input file,
 where it's tracked.
+
+## What each command does
+
+<!-- TODO: needs human review -->
+
+Each command does only what its moment in the workflow needs,
+so the cheap, frequent ones stay cheap and never surprise anyone.
+
+`calkit status` only reads.
+It's fast, works offline, never builds an environment,
+and never prompts or installs.
+It says which stages are out of date and why:
+
+- DVC sees their inputs, command, or outputs changed
+- an environment's spec changed since it was locked
+- a run had an app version its requirements no longer allow
+
+For a stage that's out of date, it also says whether this machine can
+run it, from lookups that are quick and local,
+e.g., `can't run here: needs R 4.4.1`.
+For stages that are up to date, it says once per environment if this
+machine couldn't build it, e.g.,
+`stages using 'r' can't run on this machine: needs R 4.4.1`,
+so nobody finds out only when they need to run one.
+It names what's needed, e.g., the language, never a tool that installs
+it or a command to run, since installing is offered where it's done.
+
+`calkit run` does the work:
+it builds and relocks environments, which may need the network,
+and offers to install what's missing, on a terminal.
+When something can't be done, e.g., building an environment offline,
+it says what and why in its own words, e.g.,
+`building environment 'py' needs the internet`,
+rather than passing on a tool's error.
+
+`calkit check env` and `calkit check reqs` are the explicit checks,
+which do everything an environment or requirement needs,
+including building, and say how each is met.
+
+## What an environment records
+
+<!-- TODO: needs human review -->
+
+Status can only judge an environment without checking it if every kind
+records, when it's locked, what the lock was made from,
+in a file committed with the project.
+Each kind says what its spec is:
+for conda, the environment file;
+for a uv project, its `pyproject.toml`, which `uv.lock` is resolved from;
+for Docker, the image it names and its Dockerfile.
+A spec that's changed since its lock was written puts the environment's
+stages out of date, as editing an input would.

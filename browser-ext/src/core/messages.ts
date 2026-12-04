@@ -227,6 +227,7 @@ export type Request =
   | { type: "overleaf.sync"; owner: string; project: string; path: string }
   | { type: "overleaf.setToken"; token: string }
   | { type: "overleaf.connectSession" }
+  | { type: "overleaf.connected" }
   | { type: "overleaf.giveLocalSession" }
   | { type: "overleaf.openTokenSettings" }
   | { type: "overleaf.tokenTab" }
@@ -323,6 +324,12 @@ export type Request =
       path: string;
       kind: string;
       hubUrl: string;
+    }
+  | {
+      /** What creating a project on this machine is doing. */
+      type: "local.createProgress";
+      owner: string;
+      name: string;
     }
   | {
       /** Everything in a project's checkout here saved, as 'calkit save -a'. */
@@ -423,6 +430,8 @@ export interface ResponseMap {
   "overleaf.sync": OverleafSyncResponse;
   "overleaf.setToken": { message: string };
   "overleaf.connectSession": { message: string };
+  /** Where Overleaf credentials are; this machine's only checked without the hub's. */
+  "overleaf.connected": { hub: boolean; local: boolean };
   "overleaf.giveLocalSession": { saved: boolean };
   "overleaf.openTokenSettings": null;
   "overleaf.tokenTab": { requested: boolean };
@@ -455,6 +464,7 @@ export interface ResponseMap {
     warning: string | null;
   };
   "local.createProject": { path: string; project: string };
+  "local.createProgress": string | null;
   "local.openConnect": null;
   "local.installEditor": null;
   /**

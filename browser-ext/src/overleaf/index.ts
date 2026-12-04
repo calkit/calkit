@@ -2282,6 +2282,7 @@ async function renderAttachForm(
     );
   clear(container).append(loading("Checking your GitHub connection"));
   let githubName: string;
+  let overleafOnHub = false;
   try {
     const auth = await send({ type: "auth.state" });
     if (!auth.user?.github_username) {
@@ -2302,6 +2303,14 @@ async function renderAttachForm(
       );
       return;
     }
+    // Before the project's made, rather than when its paper is imported,
+    // which leaves it half done
+    const overleaf = await send({ type: "overleaf.connected" });
+    if (!overleaf.hub && !overleaf.local) {
+      renderTokenForm(clear(container), "", retry);
+      return;
+    }
+    overleafOnHub = overleaf.hub;
   } catch (e) {
     // The hub's GitHub token can be expired or revoked even with a GitHub
     // username on the account, which reconnecting fixes
@@ -2482,21 +2491,49 @@ async function renderAttachForm(
       if (existsOnGithub.checked && !chosenRepo) {
         throw new Error("Select a GitHub repo");
       }
+      // The hub imports a project it makes, so it needs its own
+      if (!analysisFolder && !overleafOnHub) {
+        renderTokenForm(clear(container), "", retry);
+        return;
+      }
       // Made on this machine, which signs in to the hub if it needs to
       if (analysisFolder) {
         clear(message).append(loading("Creating project"));
-        const made = await send({
-          type: "local.createProject",
-          owner: githubName,
-          name,
-          title: titleInput.value.trim() || name,
-          isPublic: isPublic.checked,
-          folder: analysisFolder,
-          overleafProjectUrl: `https://www.overleaf.com/project/${overleafProjectId}`,
-          path: doc.folder(),
-          kind: doc.kind.value,
-          hubUrl: hubWebUrl,
-        });
+        // Each step as it starts, since it can take minutes
+        const showStep = async () => {
+          const step = await send({
+            type: "local.createProgress",
+            owner: githubName,
+            name,
+          }).catch(() => null);
+          if (step && attach.disabled) {
+            clear(message).append(
+              loading(
+                step === "Signing in"
+                  ? "Signing in: authorize in the tab that opened"
+                  : step,
+              ),
+            );
+          }
+        };
+        const stepTimer = setInterval(() => void showStep(), 2000);
+        let made: { path: string; project: string };
+        try {
+          made = await send({
+            type: "local.createProject",
+            owner: githubName,
+            name,
+            title: titleInput.value.trim() || name,
+            isPublic: isPublic.checked,
+            folder: analysisFolder,
+            overleafProjectUrl: `https://www.overleaf.com/project/${overleafProjectId}`,
+            path: doc.folder(),
+            kind: doc.kind.value,
+            hubUrl: hubWebUrl,
+          });
+        } finally {
+          clearInterval(stepTimer);
+        }
         await send({
           type: "settings.set",
           update: { activeProject: made.project },

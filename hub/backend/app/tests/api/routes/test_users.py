@@ -786,10 +786,22 @@ def test_delete_user_me(client: TestClient, db: Session) -> None:
     tokens = r.json()
     a_token = tokens["access_token"]
     headers = {"Authorization": f"Bearer {a_token}"}
-    r = client.delete(
-        "/user",
-        headers=headers,
+    # Calkit's access to their Google account is revoked at Google too
+    users.save_google_token(
+        session=db,
+        user=user,
+        google_resp={
+            "access_token": "google-access",
+            "refresh_token": "google-refresh",
+            "expires_in": 3600,
+        },
     )
+    with patch("app.users.requests.post") as revoke:
+        r = client.delete(
+            "/user",
+            headers=headers,
+        )
+    assert revoke.call_args.kwargs["data"] == {"token": "google-refresh"}
     assert r.status_code == 200
     deleted_user = r.json()
     assert deleted_user["message"] == "User deleted successfully"
@@ -2445,6 +2457,15 @@ def test_user_google_presentations(
         "api_key": "picker-key",
         "app_id": "123456",
     }
+    # Disconnecting revokes Calkit's access at Google too
+    with patch("app.users.requests.post") as revoke:
+        r = client.delete(
+            "/user/external-credentials/google",
+            headers=normal_user_token_headers,
+        )
+    assert r.status_code == 200
+    assert revoke.call_args.kwargs["data"] == {"token": "google-token"}
+    assert not google_connected()
 
 
 def test_huggingface_login_keeps_storage_account(

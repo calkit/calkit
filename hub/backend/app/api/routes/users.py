@@ -412,6 +412,10 @@ def delete_current_user(
     app.projects.revoke_google_file_grants(
         session=session, user=current_user, everywhere=True
     )
+    if credential := users.get_external_credential(
+        session=session, user=current_user, provider="google"
+    ):
+        users.revoke_google_token(credential)
     session.delete(current_user)
     session.commit()
     return Message(message="User deleted successfully")
@@ -568,6 +572,10 @@ def delete_user(
     app.projects.revoke_google_file_grants(
         session=session, user=user, everywhere=True
     )
+    if credential := users.get_external_credential(
+        session=session, user=user, provider="google"
+    ):
+        users.revoke_google_token(credential)
     session.delete(user)
     session.commit()
     return Message(message="User deleted successfully")
@@ -1945,6 +1953,8 @@ def disconnect_account(
     if credential:
         if provider == "box":
             users.revoke_box_token(credential)
+        elif provider == "google":
+            users.revoke_google_token(credential)
         session.delete(credential)
     # Also delete legacy tokens if they exist
     if provider == "zenodo" and user.zenodo_token:

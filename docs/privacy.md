@@ -14,8 +14,8 @@ the information described here. Questions and requests go to
 The short version: we keep what's needed to run your account, count
 anonymous page views to see how the site is used, and, only if you allow
 it, keep a record of which features you use so we can make Calkit better.
-Your data is never sold, never used for advertising, and never shared with
-anyone for their own purposes.
+Your data is never sold, never used for advertising, never used to train
+AI models, and never shared with anyone for their own purposes.
 
 ## How usage information is used
 
@@ -83,10 +83,11 @@ Sheets.
   AI models.
 
 Disconnecting Google under Settings → Connected accounts deletes your
-tokens.
-Deleting your account also takes back the access Calkit gave others to
-your files, and deletes the record of which files are linked to projects.
-To also remove Calkit's access from your Google account, use
+tokens and revokes Calkit's access to your Google account.
+Deleting your account does the same, takes back the access Calkit gave
+others to your files, and deletes the record of which files are linked to
+projects.
+You can also remove Calkit's access on
 [Google's third-party access page](https://myaccount.google.com/connections).
 
 Calkit's use and transfer of information received from Google APIs

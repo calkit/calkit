@@ -94,8 +94,14 @@ This guide will help you get started.
   - Type hints required for all functions
   - NumPy-style docstrings
   - A subclass lives in the module of the class it extends, unless that
-    class is written to be subclassed, e.g., `calkit.models.base.Model`,
-    or comes from another package
+  class is written to be subclassed, e.g., `calkit.models.base.Model`,
+  or comes from another package
+  <!-- TODO: needs human review -->
+  - Keep hierarchies shallow, e.g., CLI commands, modules, and doc pages,
+    unless a level helps people understand or find things:
+    `calkit myst`, not `calkit doc myst`, is where someone looks first.
+    The docs nav can group pages without moving their files.
+    [`docs/dev/cli.md`](docs/dev/cli.md) has the CLI's reasons.
 - Commit your changes
   (use the imperative mood and capitalize the first letter,
   but don't use punctuation):
@@ -133,6 +139,15 @@ secrets (an OAuth client for the Web Store API, authorized for the
 publishing account).
 Until that variable exists the upload step is skipped and the zip on the
 release is uploaded by hand.
+
+<!-- TODO: needs human review -->
+
+It also submits the release to Firefox Add-ons, with the source archive
+attached to the release (Firefox Add-ons reviews bundled code against its
+source), once the `AMO_API_KEY` repository variable (the JWT issuer) and
+`AMO_API_SECRET` secret are set.
+Firefox Add-ons refuses a version it already has, so each release needs a
+new one there too.
 
 `make browser-ext` builds and packages the same zip locally.
 The packaged manifest drops the local development hub's host permission,

@@ -7,7 +7,6 @@ type Child = Node | string | null | undefined | false;
 interface ElementOptions {
   class?: string;
   text?: string;
-  html?: string;
   title?: string;
   href?: string;
   type?: string;
@@ -27,7 +26,6 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   const node = document.createElement(tag);
   if (options.class) node.className = options.class;
   if (options.text !== undefined) node.textContent = options.text;
-  if (options.html !== undefined) node.innerHTML = options.html;
   if (options.title) node.title = options.title;
   if (options.href && node instanceof HTMLAnchorElement) {
     node.href = options.href;

@@ -1176,6 +1176,14 @@ def clean_notebook(nb: dict) -> dict:
     return nb
 
 
+def get_cleaned_notebook_text(nb: dict) -> str:
+    """Return a notebook's cleaned copy as written, which a notebook stage
+    depends on, so a hub computing its hash agrees with ``calkit run``.
+    """
+    # Sorted, since editors write keys in their own orders
+    return json.dumps(clean_notebook(nb), indent=2, sort_keys=True)
+
+
 def clean_notebook_outputs(path: str):
     """Clean the outputs of a notebook and put it in the cleaned notebooks
     dir.
@@ -1192,8 +1200,7 @@ def clean_notebook_outputs(path: str):
         except json.JSONDecodeError as e:
             raise ValueError(f"Error decoding JSON from notebook: {e}")
     with open(fpath_out, "w", encoding="utf-8", newline="\n") as f:
-        # Sorted, since editors write keys in their own orders
-        json.dump(clean_notebook(nb), f, indent=2, sort_keys=True)
+        f.write(get_cleaned_notebook_text(nb))
 
 
 def clean_all_in_pipeline(ck_info: dict | None = None) -> list[str]:

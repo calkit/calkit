@@ -17,9 +17,11 @@ from pydantic import BaseModel, Field
 from pydantic.networks import EmailStr
 from sqlalchemy import exists, func
 from sqlalchemy.exc import DataError
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, and_, col, or_, select
 from starlette.requests import Request
 
+import app.projects
 import app.tasks
 from app import arxiv, mixpanel, version
 from app.api.deps import (
@@ -386,7 +388,8 @@ def get_hub_stats(
     ).one()
     # Projects
     project_filter = [
-        col(Project.parent_project_id).is_(None),
+        col(Project.derived_from_project_id).is_(None),
+        app.projects.top_level_clause(),
         col(Project.owner_account_id).not_in(excluded_account_ids),
     ]
     n_public = count_projects(col(Project.is_public))
@@ -554,7 +557,7 @@ async def post_github_event(request: Request) -> Message:
         ).all()
         # Read the names while the session is still open: the owner's name
         # comes off a relationship, and the objects are detached after this.
-        slugs = [(p.owner_account_name, p.name) for p in projects]
+        slugs = [(p.owner_account_name, p.address) for p in projects]
         # Warming is queued; this makes the push visible to the next read
         # without waiting for it. "refs/heads/main" -> "main".
         branch = str(payload.get("ref") or "").removeprefix("refs/heads/")
@@ -694,15 +697,16 @@ def global_search(
     pattern = f"%{q}%"
     results: list[SearchResultItem] = []
     # Projects
-    if current_user is None:
-        proj_where = Project.is_public
-    else:
-        proj_where = or_(
-            Project.is_public,
-            Project.owner_account_id == current_user.account.id,
+
+    def get_readable_clause(model: Any) -> Any:
+        if current_user is None:
+            return model.is_public
+        return or_(
+            model.is_public,
+            model.owner_account_id == current_user.account.id,
             # Native Calkit grant (invite) or GitHub-derived access; a row with
             # both null is a cached "no access" result.
-            Project.user_access_records.any(  # type: ignore
+            model.user_access_records.any(
                 and_(
                     UserProjectAccess.user_id == current_user.id,
                     or_(
@@ -711,7 +715,7 @@ def global_search(
                     ),
                 )
             ),
-            Project.owner_account.has(  # type: ignore
+            model.owner_account.has(
                 and_(
                     Account.org_id.is_not(None),  # type: ignore
                     select(UserOrgMembership)
@@ -723,10 +727,28 @@ def global_search(
                 )
             ),
         )
+
+    # A subproject can be read by whoever can read the top-level project
+    # it's nested in, at any depth, except a private submodule, which GitHub
+    # decides for each user, so it isn't searched
+    readable = (
+        select(col(Project.id).label("id"))
+        .where(col(Project.superproject_id).is_(None))
+        .where(get_readable_clause(Project))
+        .cte("readable", recursive=True)
+    )
+    child = aliased(Project)
+    readable = readable.union_all(
+        select(child.id)
+        .where(child.superproject_id == readable.c.id)
+        .where(or_(col(child.path).is_not(None), col(child.is_public)))
+    )
+    proj_where = col(Project.id).in_(select(readable.c.id))
     proj_where = and_(
         proj_where,
         or_(
             Project.name.ilike(pattern),  # type: ignore
+            Project.subproject_name.ilike(pattern),  # type: ignore
             Project.title.ilike(pattern),  # type: ignore
             Project.description.ilike(pattern),  # type: ignore
         ),
@@ -742,7 +764,7 @@ def global_search(
         results.append(
             SearchResultItem(
                 kind="project",
-                name=p.name,
+                name=p.address,
                 title=p.title,
                 description=p.description,
                 owner_name=p.owner_account_name,
@@ -793,7 +815,7 @@ def global_search(
                 title=d.title,
                 description=d.description,
                 owner_name=d.project.owner_account_name,
-                project_name=d.project.name,
+                project_name=d.project.address,
             )
         )
     return SearchResults(results=results)

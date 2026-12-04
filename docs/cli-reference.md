@@ -16,7 +16,7 @@
 | [`add`](#top-command-add)                        | Add paths to the repo.                                                                                       |
 | [`commit`](#top-command-commit)                  | Commit a change to the repo.                                                                                 |
 | [`save\|sv`](#top-command-save-sv)               | Save paths by committing and pushing.                                                                        |
-| [`pull`](#top-command-pull)                      | Pull with both Git and DVC.                                                                                  |
+| [`pull`](#top-command-pull)                      | Pull with Git and DVC, and check whether Google files the pipeline exports were edited.                      |
 | [`push`](#top-command-push)                      | Push to Git, DVC, and any Docker registries.                                                                 |
 | [`ignore`](#top-command-ignore)                  | Ignore a file, i.e., keep it out of version control.                                                         |
 | [`run`](#top-command-run)                        | Check requirements and run the pipeline.                                                                     |
@@ -51,7 +51,6 @@
 | [`check`](#command-group-check)                  | Check things.                                                                                                |
 | [`fix`](#command-group-fix)                      | Fix things.                                                                                                  |
 | [`latex\|tex`](#command-group-latex-tex)         | Work with LaTeX.                                                                                             |
-| [`quarto`](#command-group-quarto)                | Work with Quarto.                                                                                            |
 | [`overleaf\|ol`](#command-group-overleaf-ol)     | Interact with Overleaf.                                                                                      |
 | [`hub\|cloud`](#command-group-hub-cloud)         | Interact with a Calkit hub.                                                                                  |
 | [`scheduler\|sch`](#command-group-scheduler-sch) | Work with a job scheduler (SLURM or PBS).                                                                    |
@@ -254,13 +253,19 @@ Options:
 
 ### `calkit pull`
 
-Pull with both Git and DVC.
+Pull with Git and DVC, and check whether Google files the pipeline exports were edited.
 
 Usage:
 
 ```text
-calkit pull [OPTIONS]
+calkit pull [OPTIONS] [TARGETS...]
 ```
+
+Arguments:
+
+| Argument  | Type      | Required | Default | Description                                                                                                              |
+| --------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `targets` | list[str] | no       |         | What to pull: 'git', 'dvc', 'google' (whether Google files the pipeline exports were edited), or 'all'. Defaults to all. |
 
 Options:
 
@@ -427,7 +432,7 @@ Options:
 | ------------------ | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--name`, `-n`     | str       | no       |         | Environment name in which to run. Only necessary if there are multiple in this project and path is not provided.                                                                                                                    |
 | `--env-path`, `-p` | str       | no       |         | Path of spec of environment in which to run. Will be added to the project if it doesn't exist.                                                                                                                                      |
-| `--wdir`           | str       | no       |         | Working directory. By default will run current working directory.                                                                                                                                                                   |
+| `--wdir`           | str       | no       |         | Directory to run the command in (default: current). The environment is always the nearest calkit.yaml's.                                                                                                                            |
 | `--no-check`       | boolean   | no       | False   | Don't check the environment is valid before running in it.                                                                                                                                                                          |
 | `--relaxed`        | boolean   | no       | False   | Check the environment in a relaxed way, if applicable.                                                                                                                                                                              |
 | `--setup`          | list[str] | no       |         | Shell command to run before the command, in the same shell (repeat for multiple). A pipeline stage gets these from its own 'setup' and its environment's 'default_setup', already combined when the pipeline is compiled.           |
@@ -892,7 +897,9 @@ Create a new Calkit object.
 | [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                              |
 | [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                             |
 | [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                       |
+| [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.      |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                               |
+| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                  |
 | [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                        |
 | [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX or Markdown document, printing its ID. |
 | [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                               |
@@ -919,6 +926,7 @@ Create a new Calkit object.
 | [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                         |
 | [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                             |
 | [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one. |
+| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                         |
 
 <a id="subcommand-new-create-project"></a>
 
@@ -973,21 +981,22 @@ Arguments:
 
 Options:
 
-| Option                   | Type      | Required | Default | Description                                                                               |
-| ------------------------ | --------- | -------- | ------- | ----------------------------------------------------------------------------------------- |
-| `--title`                | str       | yes      |         |                                                                                           |
-| `--description`          | str       | yes      |         |                                                                                           |
-| `--stage`                | str       | no       |         | Name of the pipeline stage that generates this figure.                                    |
-| `--cmd`                  | str       | no       |         | Command to add to the stage, if specified.                                                |
-| `--dep`                  | list[str] | no       |         | Path to stage dependency.                                                                 |
-| `--out`                  | list[str] | no       |         | Path to stage output. Figure path will be added automatically.                            |
-| `--deps-from-stage-outs` | str       | no       |         | Stage name from which to add outputs as dependencies.                                     |
-| `--created-by-email`     | str       | no       |         | Email of whoever made this figure, for one drawn by hand rather than produced by a stage. |
-| `--created-by-name`      | str       | no       |         | Their name.                                                                               |
-| `--created-by-orcid`     | str       | no       |         | ORCID of whoever made this figure.                                                        |
-| `--created-with-ai`      | list[str] | no       |         | Generative AI tool they used, e.g. 'Claude Opus 5'. Repeat for several.                   |
-| `--no-commit`            | boolean   | no       | False   |                                                                                           |
-| `--overwrite`, `-f`      | boolean   | no       | False   | Overwrite existing figure if one exists.                                                  |
+| Option                   | Type      | Required | Default | Description                                                                                             |
+| ------------------------ | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| `--title`                | str       | yes      |         |                                                                                                         |
+| `--description`          | str       | no       |         |                                                                                                         |
+| `--stage`                | str       | no       |         | Name of the pipeline stage that generates this figure.                                                  |
+| `--cmd`                  | str       | no       |         | Command to add to the stage, if specified.                                                              |
+| `--dep`                  | list[str] | no       |         | Path to stage dependency.                                                                               |
+| `--out`                  | list[str] | no       |         | Path to stage output. Figure path will be added automatically.                                          |
+| `--deps-from-stage-outs` | str       | no       |         | Stage name from which to add outputs as dependencies.                                                   |
+| `--created-by-email`     | str       | no       |         | Email of whoever made this figure, for one drawn by hand rather than produced by a stage.               |
+| `--created-by-name`      | str       | no       |         | Their name.                                                                                             |
+| `--created-by-orcid`     | str       | no       |         | ORCID of whoever made this figure.                                                                      |
+| `--created-with-ai`      | list[str] | no       |         | Generative AI tool they used, e.g. 'Claude Opus 5'. Repeat for several.                                 |
+| `--google-slide`         | str       | no       |         | URL of a Google Slides slide to export the figure from, cropped to what's drawn on it, e.g., a diagram. |
+| `--no-commit`            | boolean   | no       | False   |                                                                                                         |
+| `--overwrite`, `-f`      | boolean   | no       | False   | Overwrite existing figure if one exists.                                                                |
 
 <a id="subcommand-new-create-result"></a>
 
@@ -1048,6 +1057,30 @@ Options:
 | `--no-commit`       | boolean | no       | False   |                                                              |
 | `--overwrite`, `-f` | boolean | no       | False   | Overwrite existing presentation if one exists.               |
 
+<a id="subcommand-new-create-google-slides"></a>
+
+#### `calkit new|create google-slides`
+
+Create a Google Slides presentation and add it to the project, with a stage that exports it.
+
+Usage:
+
+```text
+calkit new|create google-slides [OPTIONS]
+```
+
+Options:
+
+| Option        | Type      | Required | Default | Description                                                                  |
+| ------------- | --------- | -------- | ------- | ---------------------------------------------------------------------------- |
+| `--title`     | str       | yes      |         | Its title.                                                                   |
+| `--path`      | str       | yes      |         | PDF to export it to, e.g., 'poster/poster.pdf'.                              |
+| `--kind`      | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                           |
+| `--stage`     | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the PDF's name. |
+| `--figure`    | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                            |
+| `--no-pptx`   | boolean   | no       | False   | Don't keep a PowerPoint copy in the project.                                 |
+| `--no-commit` | boolean   | no       | False   |                                                                              |
+
 <a id="subcommand-new-create-question"></a>
 
 #### `calkit new|create question`
@@ -1071,6 +1104,35 @@ Options:
 | Option     | Type    | Required | Default | Description |
 | ---------- | ------- | -------- | ------- | ----------- |
 | `--commit` | boolean | no       | False   |             |
+
+<a id="subcommand-new-create-subproject"></a>
+
+#### `calkit new|create subproject`
+
+Create a subproject in a folder of this project.
+
+A subproject's pipeline runs and is checked with this project's, and it shares this project's Git repo and DVC storage. A folder that already holds a project is made a subproject, keeping its calkit.yaml.
+
+Usage:
+
+```text
+calkit new|create subproject [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                 |
+| -------- | ---- | -------- | ------- | ------------------------------------------- |
+| `path`   | str  | yes      |         | Folder for the subproject, in this project. |
+
+Options:
+
+| Option                | Type    | Required | Default | Description                                             |
+| --------------------- | ------- | -------- | ------- | ------------------------------------------------------- |
+| `--name`, `-n`        | str     | no       |         | Name, unique in this project; defaults to the folder's. |
+| `--title`, `-t`       | str     | no       |         | Title; defaults to the folder's name.                   |
+| `--description`, `-d` | str     | no       |         | Description.                                            |
+| `--no-commit`         | boolean | no       | False   | Do not commit the changes.                              |
 
 <a id="subcommand-new-create-ref-value"></a>
 
@@ -1836,6 +1898,7 @@ Options:
 | `--description`, `--desc` | str       | no       |         | A description of the release. Will be auto-generated if not provided.                                                                                                                                 |
 | `--date`                  | str       | no       |         | Release date. Will default to today.                                                                                                                                                                  |
 | `--pipeline`              | boolean   | no       | False   | Include everything needed to reproduce the released path, i.e., the pipeline, its lock file, and the stages, inputs, and environments the path depends on. Stages unrelated to the path are left out. |
+| `--kit`                   | boolean   | no       | False   | Embed a kit in the released file (what makes it, so it can be unpacked into a project); see 'calkit new kit'.                                                                                         |
 | `--no-docker-images`      | boolean   | no       | False   | Do not archive the project's Docker images in the release.                                                                                                                                            |
 | `--dry-run`               | boolean   | no       | False   | Only print actions that would be taken but don't take them.                                                                                                                                           |
 | `--no-commit`             | boolean   | no       | False   | Do not commit changes to Git repo.                                                                                                                                                                    |
@@ -1873,6 +1936,39 @@ Options:
 | -------- | ---- | -------- | ------- | ---------------------------------------------------------------------------- |
 | `--path` | str  | no       |         | Where to put it; defaults to beside this one, named after it and the branch. |
 | `--from` | str  | no       |         | What to start a new branch from, e.g., another branch.                       |
+
+<a id="subcommand-new-create-kit"></a>
+
+#### `calkit new|create kit`
+
+Write a copy of a figure or document with a kit embedded.
+
+The kit holds what makes the file (stages, scripts, environments, and data that fits) so anyone with the copy can see what made it with 'calkit describe', open it as a project with 'calkit open kit', or rerun it with 'calkit check kit'. Works with PNG, PDF, SVG, and HTML files.
+
+It's recorded as a Git tag at the commit it came from, which is pushed, so 'calkit list kits' shows what's been shared and the commit stays available.
+
+Usage:
+
+```text
+calkit new|create kit [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                            |
+| -------- | ---- | -------- | ------- | -------------------------------------- |
+| `path`   | str  | yes      |         | Path of a figure or document to share. |
+
+Options:
+
+| Option                 | Type    | Required | Default | Description                                                                                                                                |
+| ---------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o`       | str     | no       |         | Where to write the copy; defaults to NAME.calkit.EXT here.                                                                                 |
+| `--max-size`           | str     | no       |         | Largest the kit may grow, e.g., 500KB or 20MB; data that doesn't fit is left out. Defaults to the file's size or 1MB, whichever is bigger. |
+| `--no-data`            | boolean | no       | False   | Leave out all data, so the kit holds only the recipe.                                                                                      |
+| `--force`, `-f`        | boolean | no       | False   | Create it even if the pipeline is out of date or there are uncommitted changes, which leave it unrecorded.                                 |
+| `--no-record`          | boolean | no       | False   | Don't record it as a Git tag, or push that tag.                                                                                            |
+| `--to-clipboard`, `-c` | boolean | no       | False   | Copy it to the clipboard, to paste into a chat or email.                                                                                   |
 
 <a id="command-group-delete-rm"></a>
 
@@ -2183,6 +2279,7 @@ List Calkit objects.
 | [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                              |
 | [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                  |
 | [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                          |
+| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                   |
 | [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                  |
 | [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                        |
 | [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                 |
@@ -2191,6 +2288,7 @@ List Calkit objects.
 | [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                           |
 | [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                      |
 | [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                               |
+| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                         |
 
 <a id="subcommand-list-ls-notebooks-nb"></a>
 
@@ -2470,6 +2568,27 @@ Options:
 | `--kind`, `-k` | str     | no       |         | Only show templates of one kind. |
 | `--json`       | boolean | no       | False   | Output result as JSON.           |
 
+<a id="subcommand-list-ls-installed"></a>
+
+#### `calkit list|ls installed`
+
+List apps installed on this machine that Calkit can install.
+
+What's reported is whether the app is on this machine, not whether Calkit put it there, since an app installed another way satisfies a requirement just the same. `installed_by_calkit` says which ones Calkit installed, so this doubles as a record of what it changed here. The resolved path is reported rather than a yes, because which copy is found is usually the thing worth seeing, e.g., a system Julia ahead of the one a project's environment loads.
+
+Usage:
+
+```text
+calkit list|ls installed [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description                         |
+| -------- | ------- | -------- | ------- | ----------------------------------- |
+| `--all`  | boolean | no       | False   | Include apps that aren't installed. |
+| `--json` | boolean | no       | False   | Output result as JSON.              |
+
 <a id="subcommand-list-ls-installers"></a>
 
 #### `calkit list|ls installers`
@@ -2622,6 +2741,26 @@ Options:
 | -------- | ------- | -------- | ------- | ---------------------- |
 | `--json` | boolean | no       | False   | Output result as JSON. |
 
+<a id="subcommand-list-ls-kits"></a>
+
+#### `calkit list|ls kits`
+
+List the kits created from this project, newest first.
+
+Read from the tags 'calkit new kit' records, so fetch tags first, e.g., with 'git fetch --tags', to see those others created.
+
+Usage:
+
+```text
+calkit list|ls kits [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
 <a id="command-group-show"></a>
 
 ### `calkit show`
@@ -2767,6 +2906,8 @@ Describe things.
 | [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                       |
 | [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                            |
 | [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                             |
+| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                  |
+| [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.      |
 
 <a id="subcommand-describe-desc-system"></a>
 
@@ -2880,9 +3021,56 @@ calkit describe|desc schema [OPTIONS]
 
 Options:
 
-| Option           | Type | Required | Default | Description                                               |
-| ---------------- | ---- | -------- | ------- | --------------------------------------------------------- |
-| `--output`, `-o` | str  | no       |         | Path at which to write the schema instead of printing it. |
+| Option           | Type    | Required | Default | Description                                               |
+| ---------------- | ------- | -------- | ------- | --------------------------------------------------------- |
+| `--output`, `-o` | str     | no       |         | Path at which to write the schema instead of printing it. |
+| `--kit`          | boolean | no       | False   | Print the schema for kit manifests instead.               |
+
+<a id="subcommand-describe-desc-connections"></a>
+
+#### `calkit describe|desc connections`
+
+Describe components and connections between them.
+
+Lists scripts, notebooks, and documents in pipeline, what each makes and uses, and what's shown with no origin defined.
+
+Usage:
+
+```text
+calkit describe|desc connections [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-file"></a>
+
+#### `calkit describe|desc file`
+
+Describe a file, what made it, and whether it's reproducible.
+
+Says what kind of artifact it is, which stage makes it, whether that's up to date, and which inputs have no recorded origin. Reads the kit embedded in it, if it has one, so this works for a file shared from another project; otherwise, describes it as part of this project.
+
+Usage:
+
+```text
+calkit describe|desc file [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description     |
+| -------- | ---- | -------- | ------- | --------------- |
+| `path`   | str  | yes      |         | Path of a file. |
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
 
 <a id="command-group-import"></a>
 
@@ -2890,13 +3078,17 @@ Options:
 
 Import objects.
 
-| Command                                         | Description                                                   |
-| ----------------------------------------------- | ------------------------------------------------------------- |
-| [`dataset`](#subcommand-import-dataset)         | Import a dataset.                                             |
-| [`path`](#subcommand-import-path)               | Import a file from elsewhere, recording where it came from.   |
-| [`figure`](#subcommand-import-figure)           | Import a figure from elsewhere, e.g., another Calkit project. |
-| [`environment`](#subcommand-import-environment) | Import an environment from another project.                   |
-| [`zenodo`](#subcommand-import-zenodo)           | Import files from a Zenodo record.                            |
+| Command                                                 | Description                                                                                               |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| [`dataset`](#subcommand-import-dataset)                 | Import a dataset.                                                                                         |
+| [`path`](#subcommand-import-path)                       | Import a file from elsewhere, recording where it came from.                                               |
+| [`figure`](#subcommand-import-figure)                   | Import a figure from elsewhere, e.g., another Calkit project.                                             |
+| [`environment`](#subcommand-import-environment)         | Import an environment from another project.                                                               |
+| [`zenodo`](#subcommand-import-zenodo)                   | Import files from a Zenodo record.                                                                        |
+| [`google-slides`](#subcommand-import-google-slides)     | Add a Google Slides presentation to the project, with a stage that exports it, its PDFs as presentations. |
+| [`google-drawings`](#subcommand-import-google-drawings) | Add a Google Drawings drawing to the project, with a stage that exports it, its exports as figures.       |
+| [`google-docs`](#subcommand-import-google-docs)         | Add a Google Docs document to the project, with a stage that exports it.                                  |
+| [`google-sheets`](#subcommand-import-google-sheets)     | Add a Google Sheets spreadsheet to the project, with a stage that exports it.                             |
 
 <a id="subcommand-import-dataset"></a>
 
@@ -3050,6 +3242,112 @@ Options:
 | `--storage`       | str       | no       |         | Storage backend to use (Git or DVC). If not specified, will be chosen based on size. |
 | `--no-commit`     | boolean   | no       | False   | Do not commit changes to project.                                                    |
 
+<a id="subcommand-import-google-slides"></a>
+
+#### `calkit import google-slides`
+
+Add a Google Slides presentation to the project, with a stage that exports it, its PDFs as presentations.
+
+Usage:
+
+```text
+calkit import google-slides [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                     |
+| `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+
+<a id="subcommand-import-google-drawings"></a>
+
+#### `calkit import google-drawings`
+
+Add a Google Drawings drawing to the project, with a stage that exports it, its exports as figures.
+
+Usage:
+
+```text
+calkit import google-drawings [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+
+<a id="subcommand-import-google-docs"></a>
+
+#### `calkit import google-docs`
+
+Add a Google Docs document to the project, with a stage that exports it.
+
+Usage:
+
+```text
+calkit import google-docs [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+
+<a id="subcommand-import-google-sheets"></a>
+
+#### `calkit import google-sheets`
+
+Add a Google Sheets spreadsheet to the project, with a stage that exports it.
+
+Usage:
+
+```text
+calkit import google-sheets [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+
 <a id="command-group-office"></a>
 
 ### `calkit office`
@@ -3147,6 +3445,7 @@ Open things.
 | Command                               | Description                                                  |
 | ------------------------------------- | ------------------------------------------------------------ |
 | [`project`](#subcommand-open-project) | Open a project on this machine in its editor, from anywhere. |
+| [`kit`](#subcommand-open-kit)         | Open the project in a file's calkit.                         |
 
 <a id="subcommand-open-project"></a>
 
@@ -3177,6 +3476,37 @@ Options:
 | `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default, e.g., 'jupyterlab', or a command that takes the folder.                              |
 | `--checkout`   | str     | no       |         | Checkout to open, e.g., one of its Git worktrees, rather than finding one.                                                          |
 | `--hub`        | str     | no       |         | Hub to clone it from if it isn't here, e.g., https://calkit.example.edu, or localhost for a development hub. Defaults to calkit.io. |
+
+<a id="subcommand-open-kit"></a>
+
+#### `calkit open kit`
+
+Open the project in a file's calkit.
+
+Unpacks the kit into a project in the folder given, unless that's been done already, and opens it in the default editor. A kit has no Git history, so with '--clone', opens the project it came from instead, finding it on this machine or cloning it from its hub or Git remote, and says what's changed there since, e.g., whether the file has been remade. With '--hub', opens that project on the hub at the commit the kit came from.
+
+Usage:
+
+```text
+calkit open kit [OPTIONS] PATH [DEST-DIR]
+```
+
+Arguments:
+
+| Argument   | Type | Required | Default | Description                                                                                                |
+| ---------- | ---- | -------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `path`     | str  | yes      |         | Path of a file with a calkit.                                                                              |
+| `dest_dir` | str  | no       |         | Directory to unpack it into, or where it was unpacked before; needed unless opening with --clone or --hub. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                                                                                         |
+| --------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--hub`         | boolean | no       | False   | Open its project on the hub, at the commit it came from.                                                                                            |
+| `--clone`       | boolean | no       | False   | Open the project it came from, with its history, instead: the copy on this machine, or one cloned into ~/calkit, saying what's changed there since. |
+| `--yes`, `-y`   | boolean | no       | False   | With --clone, clone it without asking if it isn't here.                                                                                             |
+| `--unpack-only` | boolean | no       | False   | Unpack it without opening an editor, e.g., for scripts.                                                                                             |
+| `--with`, `-w`  | str     | no       |         | Editor to open it with instead of the default.                                                                                                      |
 
 <a id="command-group-browser-link"></a>
 
@@ -3229,8 +3559,14 @@ Check whether the browser extension can reach Calkit on this machine.
 Usage:
 
 ```text
-calkit browser-link status
+calkit browser-link status [OPTIONS]
 ```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
 
 <a id="command-group-export"></a>
 
@@ -3238,11 +3574,15 @@ calkit browser-link status
 
 Export data and artifacts from various applications.
 
-| Command                                   | Description                                         |
-| ----------------------------------------- | --------------------------------------------------- |
-| [`inkscape`](#subcommand-export-inkscape) | Export a figure from an SVG.                        |
-| [`gimp`](#subcommand-export-gimp)         | Export a flattened figure from an XCF file.         |
-| [`pptx`](#subcommand-export-pptx)         | Export slides from a PowerPoint file to PDF or PNG. |
+| Command                                                 | Description                                                                                                                  |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| [`inkscape`](#subcommand-export-inkscape)               | Export a figure from an SVG.                                                                                                 |
+| [`gimp`](#subcommand-export-gimp)                       | Export a flattened figure from an XCF file.                                                                                  |
+| [`pptx`](#subcommand-export-pptx)                       | Export slides from a PowerPoint file to PDF or PNG.                                                                          |
+| [`google-slides`](#subcommand-export-google-slides)     | Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides. |
+| [`google-drawings`](#subcommand-export-google-drawings) | Export a Google Drawings drawing.                                                                                            |
+| [`google-docs`](#subcommand-export-google-docs)         | Export a Google Docs document.                                                                                               |
+| [`google-sheets`](#subcommand-export-google-sheets)     | Export a Google Sheets spreadsheet.                                                                                          |
 
 <a id="subcommand-export-inkscape"></a>
 
@@ -3319,6 +3659,110 @@ Options:
 | `--dpi`               | int       | no       |         | Resolution of a PNG (default 300).                                                                                                   |
 | `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several).                                                             |
 | `--env`, `-e`         | str       | no       |         | Environment whose app exports them (default the system).                                                                             |
+
+<a id="subcommand-export-google-slides"></a>
+
+#### `calkit export google-slides`
+
+Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides.
+
+Usage:
+
+```text
+calkit export google-slides [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option              | Type      | Required | Default | Description                                                                                                                            |
+| ------------------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `--output`, `-o`    | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv.                                                                          |
+| `--figure`          | list[str] | no       |         | Project figure to put in first, replacing the images tagged with its path, or added to the first slide.                                |
+| `--slide`           | list[str] | no       |         | Figure to export from a slide, as its path and the slide's ID, e.g., 'figures/setup.pdf=g2c3a1b9_0_12', cropped to what's drawn on it. |
+| `--input`           | list[str] | no       |         | Other input of the stage, e.g., a results file, whose values and tables the presentation may show.                                     |
+| `--edit-time-path`  | str       | no       |         | Where to record when it was last edited.                                                                                               |
+| `--components-path` | str       | no       |         | Where to record the figures, values, and tables it shows.                                                                              |
+
+<a id="subcommand-export-google-drawings"></a>
+
+#### `calkit export google-drawings`
+
+Export a Google Drawings drawing.
+
+Usage:
+
+```text
+calkit export google-drawings [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option             | Type      | Required | Default | Description                                                   |
+| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------- |
+| `--output`, `-o`   | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv. |
+| `--edit-time-path` | str       | no       |         | Where to record when it was last edited.                      |
+
+<a id="subcommand-export-google-docs"></a>
+
+#### `calkit export google-docs`
+
+Export a Google Docs document.
+
+Usage:
+
+```text
+calkit export google-docs [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option             | Type      | Required | Default | Description                                                   |
+| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------- |
+| `--output`, `-o`   | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv. |
+| `--edit-time-path` | str       | no       |         | Where to record when it was last edited.                      |
+
+<a id="subcommand-export-google-sheets"></a>
+
+#### `calkit export google-sheets`
+
+Export a Google Sheets spreadsheet.
+
+Usage:
+
+```text
+calkit export google-sheets [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option             | Type      | Required | Default | Description                                                   |
+| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------- |
+| `--output`, `-o`   | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv. |
+| `--edit-time-path` | str       | no       |         | Where to record when it was last edited.                      |
 
 <a id="command-group-update"></a>
 
@@ -3440,7 +3884,7 @@ Options:
 
 Update a project's GitHub Actions to match this version of Calkit's recommendations.
 
-An existing workflow that runs the Calkit action is updated in place, pinning the action to this version of Calkit, so this is safe to rerun after upgrading.
+Every existing workflow that uses a Calkit action is updated in place, pinning the action to this version of Calkit, so this is safe to rerun after upgrading. A project without one that runs the pipeline gets one.
 
 Usage:
 
@@ -3887,7 +4331,7 @@ Connect this project to a Calkit hub.
 
 Creates the project on the hub if it isn't there, then points DVC at the hub's storage so data and outputs have somewhere to go. This is what 'calkit new project --hub' does at creation time, for a project that was created without it.
 
-A project that already has a Git remote keeps it: the hub adopts that repository rather than creating a second one for the same work. One with no remote is offered a new repository, since otherwise there is nowhere to push code.
+A project that already has a Git remote keeps it: the hub adopts that repository rather than creating a second one for the same work. One with no remote is offered a new repository, since otherwise there is nowhere to push code, unless it's in a folder of a larger repo, which has to get a remote of its own first.
 
 Usage:
 
@@ -3965,6 +4409,7 @@ Check things.
 | [`call`](#subcommand-check-call)                            | Check that a command succeeds and run an alternate if not.                                                   |
 | [`questions`](#subcommand-check-questions)                  | Check that answered questions are backed by current evidence.                                                |
 | [`references\|refs`](#subcommand-check-references-refs)     | Check that the references a document cites are real.                                                         |
+| [`kit`](#subcommand-check-kit)                              | Unpack the kit embedded in a file, rerun its pipeline, and check the file comes out the same.                |
 
 <a id="subcommand-check-repro"></a>
 
@@ -4046,7 +4491,7 @@ Options:
 
 Check that the project's environments are up to date.
 
-Subprojects' environments are checked too, as 'calkit run' does.
+Subprojects' environments are checked too, as 'calkit run' does, and so are those that stages' scripts declare.
 
 Usage:
 
@@ -4098,9 +4543,10 @@ Arguments:
 
 Options:
 
-| Option      | Type    | Required | Default | Description           |
-| ----------- | ------- | -------- | ------- | --------------------- |
-| `--verbose` | boolean | no       | False   | Print verbose output. |
+| Option        | Type    | Required | Default | Description                             |
+| ------------- | ------- | -------- | ------- | --------------------------------------- |
+| `--verbose`   | boolean | no       | False   | Print verbose output.                   |
+| `--r-version` | str     | no       |         | R version; defaults to the lock file's. |
 
 <a id="subcommand-check-docker-env"></a>
 
@@ -4224,7 +4670,7 @@ Options:
 
 Check that this machine meets the project's requirements.
 
-That's the project's own, and those of every stage and environment, so this says whether the whole project can run here. Subprojects' are checked too. On a terminal, what's missing is offered, as by 'calkit run'. Those of an environment on another machine are checked there, by 'calkit run'.
+That's the project's own, and those of every stage and environment, including the app each environment is built with, e.g., Conda, so this says whether the whole project can run here. Subprojects' are checked too. On a terminal, what's missing is offered, as by 'calkit run'. Those of an environment on another machine are checked there, by 'calkit run'. Docker isn't checked for Docker and MATLAB environments, since 'calkit run' offers to install or start it.
 
 Usage:
 
@@ -4399,6 +4845,33 @@ Options:
 | `--offline`       | boolean | no       | False   | Use only cached answers instead of calling out to Crossref, DataCite, OpenAlex, and arXiv.                                                   |
 | `--refresh`       | boolean | no       | False   | Ignore cached answers and ask the services again.                                                                                            |
 | `--responses`     | str     | no       |         | Reuse the services' responses from this file instead of the local cache, and record there the ones this check used, so it can be reproduced. |
+
+<a id="subcommand-check-kit"></a>
+
+#### `calkit check kit`
+
+Unpack the kit embedded in a file, rerun its pipeline, and check the file comes out the same.
+
+Inputs left out of the kit are pulled from the original project's storage first, which needs access to it. The pipeline is code, so look at what it runs before running a kit from someone you don't trust.
+
+Usage:
+
+```text
+calkit check kit [OPTIONS] PATH [DEST-DIR]
+```
+
+Arguments:
+
+| Argument   | Type | Required | Default | Description                                                                                                                   |
+| ---------- | ---- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `path`     | str  | yes      |         | Path of a file with a calkit.                                                                                                 |
+| `dest_dir` | str  | no       |         | Directory to unpack it into, or where it was unpacked before; defaults to a temporary one, removed if the file is reproduced. |
+
+Options:
+
+| Option        | Type    | Required | Default | Description                            |
+| ------------- | ------- | -------- | ------- | -------------------------------------- |
+| `--yes`, `-y` | boolean | no       | False   | Run without asking first what it runs. |
 
 <a id="command-group-fix"></a>
 
@@ -4612,7 +5085,7 @@ Options:
 
 Build a PDF of a LaTeX document with latexmk.
 
-If a Calkit environment is not specified, latexmk will be run in the system environment if available. If not available, a TeX Live Docker container will be used.
+A document a pipeline stage builds is built as that stage does, i.e., in its environment, with its options, and from its working directory, unless an environment, latexmkrc, or output or aux directory is given. Otherwise, if no environment is given, latexmk runs with TeX installed on this machine if available, or else in a TeX Live Docker container.
 
 Usage:
 
@@ -4628,18 +5101,17 @@ Arguments:
 
 Options:
 
-| Option               | Type      | Required | Default | Description                                                                                                                                                                                                               |
-| -------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--env`, `-e`        | str       | no       |         | Environment in which to run latexmk, if applicable.                                                                                                                                                                       |
-| `--as-stage`         | boolean   | no       | False   | Build as the pipeline's latex stage for the document does (its environment, options, and working directory), or in the project's only TeX Live environment if no stage builds it. Other options are added to the stage's. |
-| `--no-check`         | boolean   | no       | False   | Don't check the environment is valid before running latexmk.                                                                                                                                                              |
-| `--latexmk-rc`, `-r` | str       | no       |         | Path to a latexmkrc file to use for compilation.                                                                                                                                                                          |
-| `--output-dir`       | str       | no       |         | Directory for the compiled PDF, relative to the current directory. Passed to latexmk as -outdir.                                                                                                                          |
-| `--aux-dir`          | str       | no       |         | Directory for auxiliary files, relative to the current directory. Passed to latexmk as -auxdir.                                                                                                                           |
-| `--latexmk-arg`      | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.                                                                                                                                       |
-| `--no-synctex`       | boolean   | no       | False   | Don't generate synctex file for source-to-pdf mapping.                                                                                                                                                                    |
-| `--force`, `-f`      | boolean   | no       | False   | Force latexmk to recompile all files, even if they are up to date.                                                                                                                                                        |
-| `--verbose`, `-v`    | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                                     |
+| Option               | Type      | Required | Default | Description                                                                                      |
+| -------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `--env`, `-e`        | str       | no       |         | Environment in which to run latexmk, if applicable.                                              |
+| `--no-check`         | boolean   | no       | False   | Don't check the environment is valid before running latexmk.                                     |
+| `--latexmk-rc`, `-r` | str       | no       |         | Path to a latexmkrc file to use for compilation.                                                 |
+| `--output-dir`       | str       | no       |         | Directory for the compiled PDF, relative to the current directory. Passed to latexmk as -outdir. |
+| `--aux-dir`          | str       | no       |         | Directory for auxiliary files, relative to the current directory. Passed to latexmk as -auxdir.  |
+| `--latexmk-arg`      | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.              |
+| `--no-synctex`       | boolean   | no       | False   | Don't generate synctex file for source-to-pdf mapping.                                           |
+| `--force`, `-f`      | boolean   | no       | False   | Force latexmk to recompile all files, even if they are up to date.                               |
+| `--verbose`, `-v`    | boolean   | no       | False   | Print verbose output.                                                                            |
 
 <a id="subcommand-latex-tex-diff"></a>
 
@@ -4746,46 +5218,6 @@ Options:
 | `--no-comments` | boolean | no       | False   | Don't write comments to the .tex.                                                                             |
 | `--log`, `-l`   | boolean | no       | False   | Also keep the merge record in the project, under .calkit/latex/docx-merges, rather than only on this machine. |
 
-<a id="command-group-quarto"></a>
-
-### `calkit quarto`
-
-Work with Quarto.
-
-| Command                               | Description                                 |
-| ------------------------------------- | ------------------------------------------- |
-| [`render`](#subcommand-quarto-render) | Render a Quarto document in an environment. |
-
-<a id="subcommand-quarto-render"></a>
-
-#### `calkit quarto render`
-
-Render a Quarto document in an environment.
-
-Quarto has to come from the environment, so every machine renders with the same version, unless the project lists 'quarto' as a requirement or the environment is `_system`, i.e., this machine. The values the document shows with the 'ckvalue' shortcode are checked first, and the Quarto extension that reads them from their results files is written.
-
-Usage:
-
-```text
-calkit quarto render [OPTIONS] TARGET-PATH [QUARTO-ARGS...]
-```
-
-Arguments:
-
-| Argument      | Type      | Required | Default | Description                                                            |
-| ------------- | --------- | -------- | ------- | ---------------------------------------------------------------------- |
-| `target_path` | str       | yes      |         | Path to the Quarto document to render.                                 |
-| `quarto_args` | list[str] | no       |         | Extra arguments for 'quarto render', after '--', e.g., '-- --execute'. |
-
-Options:
-
-| Option                   | Type    | Required | Default | Description                                                                                                                   |
-| ------------------------ | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `--environment`, `-e`    | str     | no       |         | Environment to render in, which should provide Quarto, or `_system` for Quarto installed on this machine. There's no default. |
-| `--allow-machine-quarto` | boolean | no       | False   | Allow Quarto installed on this machine rather than in the environment, e.g., for a stage listing it as a requirement.         |
-| `--to`                   | str     | no       |         | Output format, passed to 'quarto render'.                                                                                     |
-| `--no-check`             | boolean | no       | False   | Don't check the environment is valid before rendering.                                                                        |
-
 <a id="command-group-overleaf-ol"></a>
 
 ### `calkit overleaf|ol`
@@ -4807,6 +5239,8 @@ Interact with Overleaf.
 #### `calkit overleaf|ol login`
 
 Sign in with a browser session to sync without Overleaf Premium.
+
+Without --session, Overleaf opens in the browser, and the Calkit browser extension connects the session there.
 
 Usage:
 
@@ -4859,25 +5293,27 @@ Options:
 
 Link a folder in the project to an Overleaf project, pushing its files there.
 
-Like 'import --push-only', for a document that starts in the project.
+Like 'import --push-only', for a document that starts in the project. With --new, the Overleaf project is created first.
 
 Usage:
 
 ```text
-calkit overleaf|ol link [OPTIONS] FOLDER PROJECT-URL
+calkit overleaf|ol link [OPTIONS] FOLDER [PROJECT-URL]
 ```
 
 Arguments:
 
-| Argument      | Type | Required | Default | Description                                                                    |
-| ------------- | ---- | -------- | ------- | ------------------------------------------------------------------------------ |
-| `folder`      | str  | yes      |         | Folder in the project, e.g., 'paper'.                                          |
-| `project_url` | str  | yes      |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. |
+| Argument      | Type | Required | Default | Description                                                                                     |
+| ------------- | ---- | -------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `folder`      | str  | yes      |         | Folder in the project, e.g., 'paper'.                                                           |
+| `project_url` | str  | no       |         | Overleaf project URL, e.g., https://www.overleaf.com/project/6800005973cb2e35. Omit with --new. |
 
 Options:
 
 | Option              | Type      | Required | Default | Description                                                    |
 | ------------------- | --------- | -------- | ------- | -------------------------------------------------------------- |
+| `--new`             | boolean   | no       | False   | Create Overleaf project to link.                               |
+| `--name`, `-n`      | str       | no       |         | Name for new Overleaf project (default: title or folder).      |
 | `--title`, `-t`     | str       | no       |         | Title, if the publication isn't in calkit.yaml yet.            |
 | `--target`, `-T`    | str       | no       |         | Target TeX file in the folder.                                 |
 | `--push-path`, `-p` | list[str] | no       |         | Paths in the folder to only push to Overleaf, e.g., 'figures'. |

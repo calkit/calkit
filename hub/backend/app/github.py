@@ -53,6 +53,42 @@ def parse_github_repo(url: str) -> str | None:
     return f"{match.group(1)}/{match.group(2)}".lower()
 
 
+def repo_is_public(repo: str) -> bool | None:
+    """Whether anyone can read the GitHub repo *repo*, as "owner/repo", or
+    None if GitHub couldn't say.
+
+    Asked as Git asks, with no credentials, which the API's limit on
+    anonymous requests doesn't apply to, and cached briefly, since it's
+    asked on reads.
+    """
+    from app import cache
+
+    key = cache.make_key("github-repo-public", repo.lower())
+    cached = cache.get_json(key)
+    if isinstance(cached, bool):
+        return cached
+    try:
+        with requests.get(
+            f"https://github.com/{repo}.git/info/refs",
+            params={"service": "git-upload-pack"},
+            timeout=10,
+            stream=True,
+        ) as resp:
+            status = resp.status_code
+    except requests.RequestException:
+        return None
+    # GitHub answers a private repo as it does a missing one, asking for
+    # credentials
+    if status == 200:
+        public = True
+    elif status in (401, 403, 404):
+        public = False
+    else:
+        return None
+    cache.set_json(key, public, ttl=600)
+    return public
+
+
 def create_app_token() -> str:
     client_id = os.environ["GH_CLIENT_ID"]
     signing_key = _load_app_signing_key()

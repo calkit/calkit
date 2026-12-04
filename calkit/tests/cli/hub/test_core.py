@@ -236,7 +236,7 @@ def test_git_credential(monkeypatch):
         assert result.exit_code == 0
         return result.output
 
-    token = "ghu_from_hub"
+    token: str | None = "ghu_from_hub"
     assert ask("get") == "username=x-access-token\npassword=ghu_from_hub\n"
     # Only GitHub's, and nothing to store or erase
     calls.clear()

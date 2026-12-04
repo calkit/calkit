@@ -41,7 +41,7 @@ import {
   provenanceFor,
   projectValues,
   projectPrintedNumbers,
-  startRun,
+  renderRunButtons,
   projectTables,
   citationProvenance,
   linkKey,
@@ -442,13 +442,7 @@ function renderTyped(
             class: "small",
             text: `Saving ${name} on each run. Once saved, link the number here.`,
           }),
-          el("div", { class: "actions" }, [
-            el("button", {
-              class: "action",
-              text: "Run and sync",
-              onClick: () => void startRun(link),
-            }),
-          ]),
+          el("div", { class: "actions" }, [renderRunButtons(link)]),
         );
       } catch (e) {
         useIt.disabled = false;

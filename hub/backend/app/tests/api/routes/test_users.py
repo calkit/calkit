@@ -3,14 +3,15 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import fsspec
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app import mixpanel, users
+from app import mixpanel, storage, users
 from app.config import settings
-from app.models import User, UserCreate
+from app.models import User, UserCreate, UserSubscription
 from app.security import verify_password
 from app.tests import (
     authentication_token_from_email,
@@ -182,7 +183,7 @@ def test_retrieve_users(
             Project(
                 name=f"proj-{uuid.uuid4().hex[:8]}",
                 title="Project",
-                git_repo_url="https://github.com/someone/proj",
+                git_repo_url=f"https://github.com/someone/proj-{uuid.uuid4().hex[:8]}",
                 owner_account_id=owner.account.id,
                 is_public=is_public,
             )
@@ -785,10 +786,59 @@ def test_delete_user_me(client: TestClient, db: Session) -> None:
     tokens = r.json()
     a_token = tokens["access_token"]
     headers = {"Authorization": f"Bearer {a_token}"}
-    r = client.delete(
-        "/user",
-        headers=headers,
+    # Calkit's access to their Google account is revoked at Google too
+    users.save_google_token(
+        session=db,
+        user=user,
+        google_resp={
+            "access_token": "google-access",
+            "refresh_token": "google-refresh",
+            "expires_in": 3600,
+        },
     )
+    # A paid plan is canceled first, so they stop being charged, and the
+    # account is kept if it can't be, so they can try again
+    subscription = db.get(UserSubscription, user_id) or UserSubscription(
+        user_id=user_id, period_months=1, price=0, plan_id=0
+    )
+    subscription.price = 10
+    subscription.plan_id = 1
+    subscription.paid_until = datetime(2100, 1, 1)
+    subscription.processor = "stripe"
+    db.add(subscription)
+    db.commit()
+    subs = [
+        SimpleNamespace(id="sub_own", metadata={}),
+        SimpleNamespace(id="sub_org", metadata={"org_id": "org"}),
+    ]
+    with (
+        patch(
+            "app.stripe.get_user_customers",
+            return_value=[SimpleNamespace(id="cus")],
+        ),
+        patch("app.stripe.get_customer_subscriptions", return_value=subs),
+        patch(
+            "app.stripe.cancel_subscription", side_effect=RuntimeError("down")
+        ),
+    ):
+        r = client.delete("/user", headers=headers)
+    assert r.status_code == 502
+    assert db.get(User, user_id) is not None
+    with (
+        patch(
+            "app.stripe.get_user_customers",
+            return_value=[SimpleNamespace(id="cus")],
+        ),
+        patch("app.stripe.get_customer_subscriptions", return_value=subs),
+        patch("app.stripe.cancel_subscription") as cancel,
+        patch("app.users.requests.post") as revoke,
+    ):
+        r = client.delete(
+            "/user",
+            headers=headers,
+        )
+    cancel.assert_called_once_with("sub_own")
+    assert revoke.call_args.kwargs["data"] == {"token": "google-refresh"}
     assert r.status_code == 200
     deleted_user = r.json()
     assert deleted_user["message"] == "User deleted successfully"
@@ -1383,7 +1433,7 @@ def test_onboarding_flags_round_trip(
     project = Project(
         name=f"onboarding-{uuid.uuid4().hex[:8]}",
         title="Onboarding flags project",
-        git_repo_url="https://github.com/someone/onboarding",
+        git_repo_url=f"https://github.com/someone/onboarding-{uuid.uuid4().hex[:8]}",
         owner_account_id=owner.account.id,
         owner_account=owner.account,
         is_public=True,
@@ -1460,7 +1510,7 @@ def test_onboarding_flags_round_trip(
     private = Project(
         name=f"private-{uuid.uuid4().hex[:8]}",
         title="Private project",
-        git_repo_url="https://github.com/someone/private",
+        git_repo_url=f"https://github.com/someone/private-{uuid.uuid4().hex[:8]}",
         owner_account_id=owner.account.id,
         owner_account=owner.account,
         is_public=False,
@@ -2190,6 +2240,278 @@ def test_end_other_sessions(
     assert live == []
 
 
+def test_user_google_presentations(
+    client: TestClient, normal_user_token_headers: dict[str, str], db: Session
+) -> None:
+    import calkit.google as gs
+
+    pid = "1AbCdEfGhIjKlMnOpQrStUv"
+    info = {
+        "id": pid,
+        "title": "Poster",
+        "kind": "presentation",
+        "url": gs.get_file_url("presentation", pid),
+        "modified_time": "2026-11-09T00:00:00.000Z",
+    }
+    calls = []
+
+    class Client:
+        def __init__(self, token):
+            calls.append(("token", token))
+
+        def create_presentation(self, title):
+            calls.append(("create", title))
+            return info
+
+        def get_file_info(self, file_id):
+            if file_id != pid:
+                raise gs.GoogleError("Not found", 404)
+            return info
+
+        def put_figure(self, presentation_id, path, url):
+            # Held in object storage only while Slides copies it
+            fs = storage.get_object_fs()
+            held = fs.find(figures_dir)
+            calls.append(("figure", path, [fs.cat(p) for p in held], url))
+            return {"replaced": 2, "added": False, "modified_time": "t2"}
+
+        def get_slides(self, presentation_id):
+            return {
+                "page_size": [720.0, 405.0],
+                "slides": [
+                    {
+                        "id": "p",
+                        "notes": "",
+                        "notes_id": "n1",
+                        "is_skipped": False,
+                        "bounds": [1.0, 2.0, 3.0, 4.0],
+                    }
+                ],
+            }
+
+        def tag_slides(self, presentation_id, tags):
+            calls.append(("tags", tags))
+            return len(tags)
+
+        def get_components(self, presentation_id):
+            return [
+                {
+                    "kind": "value",
+                    "path": "results/wake.json",
+                    "key": "u",
+                    "format": ".2f",
+                    "slide_id": "s1",
+                    "element_id": "box",
+                    "tag": "calkit:results/wake.json#u:.2f",
+                    "text": "1.20",
+                }
+            ]
+
+        def put_components(self, presentation_id, values, tables):
+            calls.append(("components", values, tables))
+            return {
+                "values": len(values),
+                "tables": len(tables),
+                "modified_time": "t3",
+            }
+
+        def export_file(self, file_id, mime_type):
+            pptx = gs.FILE_KINDS["presentation"].export_mime_types[".pptx"]
+            if mime_type == pptx:
+                raise gs.GoogleError("Google is down", 503)
+            return b"%PDF"
+
+    figures_dir = (
+        f"{storage.get_storage_root()}/{storage.GOOGLE_SLIDES_FIGURES_DIR}"
+    )
+    base = "/user/google/files"
+    r = client.get("/user", headers=normal_user_token_headers)
+    user = db.get(User, uuid.UUID(r.json()["id"]))
+    assert user
+
+    def save_google_token(scope):
+        resp = {"access_token": "google-token", "expires_in": 3600}
+        if scope is not None:
+            resp["scope"] = scope
+        users.save_google_token(session=db, user=user, google_resp=resp)
+
+    def google_connected():
+        r = client.get(
+            "/user/connected-accounts", headers=normal_user_token_headers
+        )
+        return r.json()["google"]
+
+    # Signing in with Google alone can't reach Drive, so the user is told
+    # how to connect it
+    save_google_token("openid email profile")
+    assert not google_connected()
+    r = client.get(f"{base}/{pid}", headers=normal_user_token_headers)
+    assert r.status_code == 403
+    assert "Connect Google Drive" in r.json()["detail"]
+    # Connecting Drive gives a token with both, which a later save that
+    # doesn't list its scopes, e.g., a refresh, keeps
+    save_google_token(f"openid email {users.GOOGLE_DRIVE_SCOPE}")
+    assert google_connected()
+    save_google_token(None)
+    assert google_connected()
+    # One saved before scopes were recorded has them looked up in Google
+    # once, which tells Drive from signing in alone
+    credential = users.get_external_credential(
+        session=db, user=user, provider="google", label="default"
+    )
+    assert credential
+    for granted, connected in [
+        ("openid email profile", False),
+        (f"openid {users.GOOGLE_DRIVE_SCOPE}", True),
+    ]:
+        credential.scopes = None
+        db.add(credential)
+        db.commit()
+        tokeninfo = SimpleNamespace(ok=True, json=lambda: {"scope": granted})
+        with patch("app.users.requests.get", return_value=tokeninfo) as get:
+            assert google_connected() == connected
+            assert google_connected() == connected
+        assert get.call_count == 1
+        db.refresh(credential)
+        assert credential.scopes == granted
+    # Object storage is kept in memory, and its presigned URLs faked
+    memory_fs = fsspec.filesystem("memory", skip_instance_cache=True)
+
+    def get_object_url(fpath, expires=None, fs=None, **kwargs):
+        return f"https://objects.test/{fpath}?Signature=x&Expires={expires}"
+
+    with (
+        patch("app.api.routes.users.calkit.google.Client", Client),
+        patch("app.storage.get_object_fs", return_value=memory_fs),
+        patch("app.storage.get_object_url", get_object_url),
+    ):
+        r = client.post(
+            "/user/google/presentations",
+            headers=normal_user_token_headers,
+            json={"title": "Poster"},
+        )
+        assert r.status_code == 200
+        assert r.json() == info
+        assert ("token", "google-token") in calls
+        assert ("create", "Poster") in calls
+        r = client.get(f"{base}/{pid}", headers=normal_user_token_headers)
+        assert r.json() == info
+        r = client.get(f"{base}/missing", headers=normal_user_token_headers)
+        assert r.status_code == 404
+        r = client.post(
+            f"{base}/{pid}/figures",
+            headers=normal_user_token_headers,
+            params={"path": "figures/rates.png"},
+            files={"file": ("rates.png", b"png", "image/png")},
+        )
+        assert r.json() == {
+            "replaced": 2,
+            "added": False,
+            "modified_time": "t2",
+        }
+        _, path, held, url = calls[-1]
+        assert (path, held) == ("figures/rates.png", [b"png"])
+        assert "rates.png" in url and "Signature" in url
+        assert not storage.get_object_fs().find(figures_dir)
+        # A figure Slides can't show is refused before reaching Google
+        r = client.post(
+            f"{base}/{pid}/figures",
+            headers=normal_user_token_headers,
+            params={"path": "figures/rates.pdf"},
+            files={"file": ("rates.pdf", b"pdf", "application/pdf")},
+        )
+        assert r.status_code == 422
+        assert calls[-1][0] == "figure" and calls[-1][1].endswith(".png")
+        r = client.get(
+            f"{base}/{pid}/slides", headers=normal_user_token_headers
+        )
+        assert r.json()["slides"][0]["bounds"] == [1.0, 2.0, 3.0, 4.0]
+        r = client.post(
+            f"{base}/{pid}/slide-tags",
+            headers=normal_user_token_headers,
+            json={"tags": {"figures/setup.pdf": "p"}},
+        )
+        assert r.json() == {"tagged": 1}
+        assert calls[-1] == ("tags", {"figures/setup.pdf": "p"})
+        r = client.get(
+            f"{base}/{pid}/export",
+            headers=normal_user_token_headers,
+            params={"format": "pdf"},
+        )
+        assert r.content == b"%PDF"
+        assert r.headers["content-type"] == "application/pdf"
+        # Google failing is the hub failing to reach it
+        r = client.get(
+            f"{base}/{pid}/export",
+            headers=normal_user_token_headers,
+            params={"format": "pptx"},
+        )
+        assert r.status_code == 502
+        r = client.get(
+            f"{base}/{pid}/export",
+            headers=normal_user_token_headers,
+            params={"format": "docx"},
+        )
+        assert r.status_code == 422
+        # What it shows can be found, and values and tables put in
+        r = client.get(
+            f"{base}/{pid}/components", headers=normal_user_token_headers
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()[0]["tag"] == "calkit:results/wake.json#u:.2f"
+        r = client.put(
+            f"{base}/{pid}/components",
+            headers=normal_user_token_headers,
+            json={"values": {"calkit:results/wake.json#u:.2f": "1.50"}},
+        )
+        assert r.json() == {"values": 1, "tables": 0, "modified_time": "t3"}
+        assert calls[-1] == (
+            "components",
+            {"calkit:results/wake.json#u:.2f": "1.50"},
+            {},
+        )
+    # Google's file picker gets the user's token, the picker's key, and the
+    # Cloud project's number, once the hub has a key for it
+    with patch("app.api.routes.users.settings.GOOGLE_PICKER_API_KEY", None):
+        r = client.get(
+            "/user/google/picker", headers=normal_user_token_headers
+        )
+    assert r.status_code == 503
+    with (
+        patch(
+            "app.api.routes.users.settings.GOOGLE_PICKER_API_KEY", "picker-key"
+        ),
+        patch(
+            "app.api.routes.users.settings.GOOGLE_CLIENT_ID",
+            "123456-abc.apps.googleusercontent.com",
+        ),
+    ):
+        r = client.get(
+            "/user/google/picker", headers=normal_user_token_headers
+        )
+    assert r.json() == {
+        "access_token": "google-token",
+        "api_key": "picker-key",
+        "app_id": "123456",
+    }
+    # Disconnecting takes back what Calkit shared of the files it linked,
+    # while it still can, then revokes Calkit's access at Google too
+    with (
+        patch("app.projects.unlink_google_files") as unlink,
+        patch("app.users.requests.post") as revoke,
+    ):
+        r = client.delete(
+            "/user/external-credentials/google",
+            headers=normal_user_token_headers,
+        )
+    assert r.status_code == 200
+    assert all(
+        link.user_id == user.id for link in unlink.call_args.kwargs["links"]
+    )
+    assert revoke.call_args.kwargs["data"] == {"token": "google-token"}
+    assert not google_connected()
+
+
 def test_huggingface_login_keeps_storage_account(
     client: TestClient, db: Session
 ) -> None:
@@ -2318,7 +2640,7 @@ def test_disconnect_huggingface_with_storage(
         project = Project(
             name=f"hf-{uuid.uuid4().hex[:8]}",
             title="HF project",
-            git_repo_url="https://github.com/someone/hf",
+            git_repo_url=f"https://github.com/someone/hf-{uuid.uuid4().hex[:8]}",
             owner_account_id=user.account.id,
             owner_account=user.account,
         )
@@ -2403,13 +2725,13 @@ def test_disconnect_huggingface_with_storage(
                 url, headers=headers, params={"storage_action": "transfer"}
             )
         assert response.status_code == 200
-        q.assert_called_once_with(str(user.id), "huggingface")
+        q.assert_called_once_with(str(user.id), "huggingface", label="default")
     assert is_connected()
     assert db.get(StorageResource, resource_id) is not None
     # One at a time
     with patch(
         "app.tasks.get_storage_transfer_status",
-        return_value=("running", None, "huggingface"),
+        return_value=("running", None, "huggingface", "default"),
     ):
         response = client.delete(
             url, headers=headers, params={"storage_action": "transfer"}
@@ -2571,3 +2893,93 @@ def test_connect_box(client: TestClient, db: Session) -> None:
     )
     assert login("7") == 409
     assert login("8") == 200
+
+
+def test_s3_connections(client: TestClient, db: Session) -> None:
+    from app.models import StorageResource
+
+    email = random_email()
+    headers = authentication_token_from_email(
+        client=client, email=email, db=db
+    )
+    user = users.get_user_by_email(session=db, email=email)
+    assert user is not None
+    keys = {
+        "endpoint_url": "http://minio:9000/",
+        "access_key_id": "key-id",
+        "secret_access_key": "secret",
+    }
+    url = "/user/s3-connections"
+    assert client.get(url, headers=headers).json() == []
+    for body in (
+        keys | {"name": "Bad_Name"},
+        keys | {"name": "x"},
+        keys | {"name": "osn", "endpoint_url": "https://host:abc"},
+    ):
+        response = client.post(url, headers=headers, json=body)
+        assert response.status_code == 422, body
+    # Only saved connections can have their keys replaced
+    response = client.put(f"{url}/osn", headers=headers, json=keys)
+    assert response.status_code == 404
+    response = client.post(url, headers=headers, json=keys | {"name": "osn"})
+    assert response.status_code == 200
+    response = client.post(url, headers=headers, json=keys | {"name": "osn"})
+    assert response.status_code == 409
+    listed = client.get(url, headers=headers).json()
+    assert [
+        (c["name"], c["endpoint_url"], c["access_key_id"]) for c in listed
+    ] == [("osn", "http://minio:9000", "key-id")]
+    # Secrets never go back out
+    assert "secret" not in str(listed)
+    # Storage is found at its connection's endpoint, so that can't change
+    # under it, but the keys can
+    credential = users.get_external_credential(
+        session=db, user=user, provider="s3", label="osn"
+    )
+    assert credential is not None
+    resource = StorageResource(
+        owner_account_id=user.account.id,
+        name="osn",
+        kind="s3-bucket",
+        bucket="bucket",
+        credential_user_id=user.id,
+        credential_id=credential.id,
+    )
+    db.add(resource)
+    db.commit()
+    resource_id = resource.id
+    response = client.put(
+        f"{url}/osn",
+        headers=headers,
+        json=keys | {"endpoint_url": "http://elsewhere:9000"},
+    )
+    assert response.status_code == 409
+    response = client.put(
+        f"{url}/osn", headers=headers, json=keys | {"access_key_id": "new-id"}
+    )
+    assert response.status_code == 200
+    assert response.json()["access_key_id"] == "new-id"
+    db.expire_all()
+    assert db.get(StorageResource, resource_id) is not None
+    # Removing it needs a choice for its storage, which is only its own
+    response = client.get(
+        "/user/storage/s3", headers=headers, params={"connection": "other"}
+    )
+    assert response.json() == []
+    response = client.get(
+        "/user/storage/s3", headers=headers, params={"connection": "osn"}
+    )
+    assert [r["id"] for r in response.json()] == [str(resource_id)]
+    # It's removed by name, not as the account's only S3 credential
+    response = client.delete("/user/external-credentials/s3", headers=headers)
+    assert response.status_code == 404
+    assert client.delete(f"{url}/nope", headers=headers).status_code == 404
+    response = client.delete(f"{url}/osn", headers=headers)
+    assert response.status_code == 409
+    response = client.delete(
+        f"{url}/osn", headers=headers, params={"storage_action": "orphan"}
+    )
+    assert response.status_code == 200
+    assert client.get(url, headers=headers).json() == []
+    db.expire_all()
+    assert db.get(StorageResource, resource_id) is None

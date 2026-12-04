@@ -21,6 +21,12 @@ The purpose of the datasets section is to list those that might be useful
 to others in their project and to note which were not produced as part of
 yours, i.e., they were imported from elsewhere.
 
+<!-- TODO: needs human review -->
+
+Declaring a dataset here is also how others find it:
+searching a [Calkit hub](hub/index.md#searching) only finds datasets
+that projects declare.
+
 ## Importing or reusing a dataset from another project
 
 A dataset can be imported with the CLI like:

@@ -303,3 +303,149 @@ def test_split_command():
         "/opt/My Editor/ed",
         "-n",
     ]
+
+
+def test_open_kit(kit_project, tmp_path, monkeypatch):
+    import urllib.parse
+
+    from typer.testing import CliRunner
+
+    import calkit.cli.main.core
+    import calkit.hub
+    import calkit.kits
+    from calkit.cli.main import app
+
+    runner = CliRunner()
+
+    kit_path = str(tmp_path / "fig.png")
+    calkit.kits.write_copy("figures/fig.png", kit_path, up_to_date=True)
+    small_path = str(tmp_path / "small.png")
+    calkit.kits.write_copy(
+        "figures/fig.png", small_path, up_to_date=True, max_size=1000
+    )
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    # Opening unpacks it into the folder given, says what's left out, and
+    # opens it in an editor, reusing it next time
+    opened = []
+    monkeypatch.setattr(
+        "calkit.cli.open_.open_project",
+        lambda **kwargs: opened.append(kwargs),
+    )
+    res = runner.invoke(app, ["open", "kit", small_path])
+    assert res.exit_code != 0
+    assert "Give a folder" in res.stdout + str(res.stderr)
+    res = runner.invoke(app, ["open", "kit", small_path, "here"])
+    assert res.exit_code == 0, res.stdout
+    assert "Unpacked into here" in res.stdout
+    assert "Left out of calkit: 4 files" in res.stdout
+    assert opened[-1]["checkout"] == "here"
+    assert opened[-1]["file_path"] == "figures/fig.png"
+    assert os.path.isfile("here/scripts/make.py")
+    assert not os.path.exists("here/data/raw.csv")
+    res = runner.invoke(app, ["open", "kit", small_path, "here"])
+    assert res.exit_code == 0, res.stdout
+    assert "Unpacked" not in res.stdout
+    assert opened[-1]["checkout"] == "here"
+    # It can be unpacked without opening an editor
+    n_opened = len(opened)
+    res = runner.invoke(
+        app, ["open", "kit", kit_path, "headless", "--unpack-only"]
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Unpacked into headless" in res.stdout
+    assert os.path.isfile("headless/data/raw.csv")
+    assert len(opened) == n_opened
+    res = runner.invoke(
+        app, ["open", "kit", kit_path, "x", "--unpack-only", "--clone"]
+    )
+    assert res.exit_code != 0
+    # A folder with anything else in it, even a project, isn't used
+    for dest in ["here", "."]:
+        res = runner.invoke(app, ["open", "kit", kit_path, dest])
+        assert res.exit_code != 0
+        assert "isn't empty" in res.stdout + str(res.stderr)
+    res = runner.invoke(app, ["open", "kit", "scripts/make.py", "x"])
+    assert res.exit_code != 0
+    assert "has no kit" in res.stdout + str(res.stderr)
+    # Or the original on the hub at the commit it came from, if it's there,
+    # which is when its DVC storage is
+    launched = []
+    monkeypatch.setattr(
+        "calkit.cli.open_.typer.launch", lambda url: launched.append(url)
+    )
+    res = runner.invoke(app, ["open", "kit", small_path, "--hub"])
+    assert res.exit_code != 0
+    assert "names no hub project" in res.stdout + str(res.stderr)
+    # Without one, --clone clones it from its Git remote, without the token
+    cloned = []
+    monkeypatch.setattr(
+        calkit.cli.main.core,
+        "clone",
+        lambda url, location: cloned.append((url, location)),
+    )
+    monkeypatch.setattr(
+        "calkit.get_project_checkouts", lambda *args, **kwargs: {}
+    )
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone"])
+    assert res.exit_code != 0
+    assert "Rerun with --yes" in res.stdout + str(res.stderr)
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone", "--yes"])
+    assert res.exit_code == 0, res.stdout
+    default_path = os.path.join(str(home), "calkit", "kit-test")
+    assert cloned == [
+        ("https://github.com/someone/kit-test.git", default_path)
+    ]
+    assert opened[-1]["checkout"] == os.path.realpath(default_path)
+    subprocess.check_call(
+        [
+            "dvc",
+            "remote",
+            "add",
+            "calkit",
+            calkit.hub.get_base_url() + "/projects/someone/kit-test/dvc",
+        ]
+    )
+    for p in [kit_path, small_path]:
+        calkit.kits.write_copy(
+            "figures/fig.png",
+            p,
+            up_to_date=True,
+            max_size=None if p == kit_path else 1000,
+        )
+    res = runner.invoke(app, ["open", "kit", small_path, "--hub"])
+    assert res.exit_code == 0, res.stdout
+    assert launched[-1].startswith(
+        calkit.hub.get_hub_url().rstrip("/")
+        + "/someone/kit-test/files?path=figures%2Ffig.png&ref="
+    )
+    # With --clone, the project it came from, with its history, is found
+    # on this machine, saying what's changed there since, or cloned
+    project_dir = os.path.realpath(".")
+    monkeypatch.setattr(
+        "calkit.get_project_checkouts",
+        lambda name, owner="", warn=None: (
+            {project_dir: owner}
+            if (owner, name) == ("someone", "kit-test")
+            else {}
+        ),
+    )
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone"])
+    assert res.exit_code == 0, res.stdout
+    assert "From this project, at HEAD" in res.stdout
+    assert "No newer figures/fig.png here" in res.stdout
+    assert opened[-1]["checkout"] == project_dir
+    assert opened[-1]["file_path"] == "figures/fig.png"
+    monkeypatch.setattr(
+        "calkit.get_project_checkouts", lambda *args, **kwargs: {}
+    )
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone", "--yes"])
+    assert res.exit_code == 0, res.stdout
+    assert len(cloned) == 1
+    assert opened[-1]["project"] == "someone/kit-test"
+    assert opened[-1]["yes"]
+    hub = urllib.parse.urlparse(calkit.hub.get_hub_url())
+    assert opened[-1]["hub"] == f"{hub.scheme}://{hub.netloc}"
+    res = runner.invoke(app, ["open", "kit", kit_path, "--clone", "--hub"])
+    assert res.exit_code != 0

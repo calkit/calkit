@@ -91,6 +91,11 @@ The restore step first looks for the
 most recent cache for the current branch and then falls back to the default
 branch cache if the current branch cache doesn't exist yet.
 
+<!-- TODO: needs human review -->
+
+For a repo that holds several projects, set `working_directory` to the folder
+of the one to run, using the action once for each.
+
 ## System dependencies
 
 System dependencies like `uv`, `pixi`, `conda`, `juliaup` will be installed

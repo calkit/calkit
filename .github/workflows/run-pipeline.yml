@@ -4,6 +4,8 @@ name: Run pipeline
 # size, so a pull request that makes one stale gets it rerun and committed
 # back, e.g., the one pinning a newly published image. The stages that
 # collect data once a day are skipped, since update-data.yml runs them.
+# The example projects, which are neighbors of this one rather than part of
+# it, are then run too, so what they show on the hub is up to date.
 on:
   pull_request:
   workflow_dispatch:
@@ -12,21 +14,34 @@ permissions:
   contents: write
   id-token: write
 
-# One per branch, so two runs don't race to push to it
+# One per branch, so two runs don't race to push to it, with a fork's kept
+# apart from one of the same name here. A new commit ends the run for the
+# one before it, whose results it would replace anyway.
 concurrency:
-  group: run-pipeline-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: false
+  group: run-pipeline-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  # The examples in this repo, not those in submodules, which have workflows
+  # of their own, nor multi-hpc, whose stages need a cluster
+  EXAMPLES: '["latex-word","markdown","markdown-python","myst","quarto","subprojects"]'
 
 jobs:
   run:
     name: run
     # A fork's branch can't be pushed to with this repo's token, and
-    # Dependabot's runs get a read-only one and no OIDC token to log in with
+    # Dependabot's runs get a read-only one and no OIDC token to log in with.
+    # A run the bot's own push starts can't log in as it either, and the run
+    # that pushed has already run everything.
+    # update-data.yml's pull request already ran what its data feeds, and its
+    # bot actor has no Calkit account to log in as.
     if: >-
       github.event_name == 'workflow_dispatch'
       || (
         github.event.pull_request.head.repo.full_name == github.repository
         && github.actor != 'dependabot[bot]'
+        && github.actor != 'github-actions[bot]'
+        && github.head_ref != 'data-update'
       )
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -48,6 +63,11 @@ jobs:
             '41898282+github-actions[bot]@users.noreply.github.com'
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # A cache of its own, since installing Calkit as a tool resolves
+          # other versions than the lock file, which a cache shared with
+          # jobs that sync from it never holds, and one found is never saved
+          cache-suffix: tool-install
       # Stages use what this branch's Calkit can do, not the last release,
       # and the action only installs Calkit when it isn't already there
       - name: Install Calkit from this branch
@@ -76,3 +96,121 @@ jobs:
           run_args: >-
             --skip find-calkit-projects --skip find-calkit-papers
             --skip traction
+
+  # Which examples a pull request could make stale: all of them if it changes
+  # Calkit itself, apart from its tests, or how they're run, and otherwise
+  # only those whose own files it changes
+  changes:
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+      && github.actor != 'github-actions[bot]'
+      && github.head_ref != 'data-update'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      examples: ${{ steps.find.outputs.examples }}
+    steps:
+      - name: Find examples to run
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          files=$(gh api "$FILES_URL" --paginate \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          shared='^(pyproject\.toml|uv\.lock|actions/run/|\.github/workflows/run-pipeline\.yml)'
+          if echo "$files" | grep -qE "$shared" \
+            || echo "$files" | grep -E '^calkit/' | grep -qvE '^calkit/tests/'
+          then
+            examples=$EXAMPLES
+          else
+            examples=$(echo "$files" | sed -n 's|^examples/\([^/]*\)/.*|\1|p' \
+              | sort -u | jq -R . \
+              | jq -sc --argjson all "$EXAMPLES" 'map(select(. as $e | $all | index($e)))')
+          fi
+          echo "examples=$examples" >> "$GITHUB_OUTPUT"
+
+  # Each example a pull request could make stale, or all of them when run by
+  # hand, one after another in one job, since each pushes to the branch, and
+  # so they're set up for once
+  examples:
+    name: examples
+    needs: [run, changes]
+    if: >-
+      !cancelled()
+      && (
+        github.event_name == 'workflow_dispatch'
+        || (
+          needs.changes.outputs.examples != ''
+          && needs.changes.outputs.examples != '[]'
+        )
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SELECTED: ${{ needs.changes.outputs.examples }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The branch as it is now, with what the job before this pushed,
+          # and all of history, as above
+          ref: ${{ github.head_ref || github.ref_name }}
+          fetch-depth: 0
+      - name: Configure Git credentials
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email \
+            '41898282+github-actions[bot]@users.noreply.github.com'
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # A cache of its own, since installing Calkit as a tool resolves
+          # other versions than the lock file, which a cache shared with
+          # jobs that sync from it never holds, and one found is never saved
+          cache-suffix: tool-install
+      - name: Install Calkit from this branch
+        id: install
+        run: |
+          uv tool install --editable .
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # One failing doesn't stop the rest, but none run without this branch's
+      # Calkit, since the action would install the last release instead
+      - name: Run latex-word
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(fromJSON(env.SELECTED || env.EXAMPLES), 'latex-word') }}
+        uses: ./actions/run
+        with:
+          working_directory: examples/latex-word
+          login_ghcr: "false"
+      - name: Run markdown
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(fromJSON(env.SELECTED || env.EXAMPLES), 'markdown') }}
+        uses: ./actions/run
+        with:
+          working_directory: examples/markdown
+          login_ghcr: "false"
+      - name: Run markdown-python
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(fromJSON(env.SELECTED || env.EXAMPLES), 'markdown-python') }}
+        uses: ./actions/run
+        with:
+          working_directory: examples/markdown-python
+          login_ghcr: "false"
+      - name: Run myst
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(fromJSON(env.SELECTED || env.EXAMPLES), 'myst') }}
+        uses: ./actions/run
+        with:
+          working_directory: examples/myst
+          login_ghcr: "false"
+      - name: Run quarto
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(fromJSON(env.SELECTED || env.EXAMPLES), 'quarto') }}
+        uses: ./actions/run
+        with:
+          working_directory: examples/quarto
+          login_ghcr: "false"
+      - name: Run subprojects
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && contains(fromJSON(env.SELECTED || env.EXAMPLES), 'subprojects') }}
+        uses: ./actions/run
+        with:
+          working_directory: examples/subprojects
+          login_ghcr: "false"

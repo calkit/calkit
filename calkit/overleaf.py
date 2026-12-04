@@ -6,9 +6,7 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
-import sys
 import tempfile
 import warnings
 from contextlib import contextmanager
@@ -58,21 +56,6 @@ def _disable_credential_store(repo: git.Repo) -> None:
     """
     repo.git.config("credential.helper", "")
     repo.git.config("credential.interactive", "false")
-
-
-def rmtree(path: str) -> None:
-    """Remove a directory, including Git's read-only object files, which
-    Windows won't delete otherwise.
-    """
-
-    def make_writable(func: Callable, p: str, _: Any) -> None:
-        os.chmod(p, stat.S_IWRITE)
-        func(p)
-
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=make_writable)
-    else:
-        shutil.rmtree(path, onerror=make_writable)
 
 
 def get_project_dir(project_id: str) -> str:
@@ -171,13 +154,13 @@ def get_repo(project_id: str, token: str) -> git.Repo:
     # Re-clone a cache missing its own .git, since opening it would find the
     # main project repo in a parent directory instead
     if os.path.isdir(dest) and not os.path.exists(os.path.join(dest, ".git")):
-        rmtree(dest)
+        calkit.git.rmtree(dest)
     # A mirror kept by session sync has no remote to pull from
     if os.path.isdir(dest):
         with git.Repo(dest) as existing:
             is_mirror_dir = not existing.remotes
         if is_mirror_dir:
-            rmtree(dest)
+            calkit.git.rmtree(dest)
     if not os.path.isdir(dest):
         return clone(project_id, token)
     repo = git.Repo(dest)
@@ -294,6 +277,25 @@ class WebClient:
         content: bytes = resp.content
         return content
 
+    def create_project(self, name: str) -> str:
+        """Create a project with only a ``main.tex``, as the dashboard's
+        "Blank Project" does, and return its ID.
+        """
+        resp = self.http.post(
+            f"{self.url}/project/new",
+            json={"projectName": name, "template": "none"},
+            headers={"X-CSRF-Token": self.csrf_token},
+            timeout=60,
+        )
+        self._check(resp, "create a project")
+        try:
+            project_id = resp.json().get("project_id")
+        except ValueError:
+            project_id = None
+        if not project_id:
+            raise RuntimeError("Overleaf didn't say which project it created")
+        return str(project_id)
+
     def get_root_folder(self, project_id: str) -> dict:
         """Get the project's file tree, which has the IDs needed to upload
         and delete files.
@@ -402,7 +404,7 @@ def get_mirror(project_id: str, dest: str | None = None) -> git.Repo:
     # Opening a directory without its own .git would find the main project
     # repo in a parent directory instead
     if os.path.isdir(dest) and not os.path.exists(os.path.join(dest, ".git")):
-        rmtree(dest)
+        calkit.git.rmtree(dest)
     if not os.path.isdir(dest):
         return git.Repo.init(dest)
     return git.Repo(dest)
@@ -1003,7 +1005,8 @@ class OverleafSyncPaths:
         synced folder, returning them relative to ``path_in_project``.
         """
         prefix = Path(self.path_in_project).as_posix().rstrip("/")
-        prefix_slash = (prefix + "/") if prefix else ""
+        # The project's own folder holds everything
+        prefix_slash = (prefix + "/") if prefix not in ("", ".") else ""
         res = set()
         for p in paths:
             pp = Path(p).as_posix()

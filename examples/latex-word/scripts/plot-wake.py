@@ -1,5 +1,6 @@
 """Plot a wake velocity deficit profile for the paper."""
 
+import json
 import os
 
 import matplotlib.pyplot as plt
@@ -16,3 +17,8 @@ if __name__ == "__main__":
     fig.tight_layout()
     os.makedirs("figures", exist_ok=True)
     fig.savefig("figures/wake-deficit.pdf")
+    # For the paper's table of parameters
+    os.makedirs("results", exist_ok=True)
+    with open("results/wake-model.json", "w") as f:
+        json.dump({"thrust_coefficient": c_t, "growth_rate": k}, f, indent=2)
+        f.write("\n")

@@ -2434,6 +2434,92 @@ def runs_elsewhere(env: dict) -> bool:
     return False
 
 
+# The app each kind of environment is built and run with, which a stage
+# using one needs whether or not the project says so. Docker and MATLAB
+# aren't here, since Docker offers itself when it's needed, nor is renv, whose
+# app depends on the R version.
+KIND_APPS = {
+    "conda": "conda",
+    "julia": "julia",
+    "nix": "nix",
+    "pixi": "pixi",
+    "uv": "uv",
+    "uv-venv": "uv",
+}
+
+
+def describe_missing_app(env_name: str, app: str, env: dict) -> str:
+    """Why an environment can't be built without an app it needs."""
+    from calkit.environments.renv import get_wanted_r_version
+
+    if app == "rig":
+        # What's missing is R; rig only installs it
+        wanted = get_wanted_r_version(
+            os.path.dirname(str(env.get("path") or "")) or ".", env.get("r")
+        )
+        return (
+            f"environment '{env_name}' needs R {wanted}, which isn't installed"
+        )
+    return (
+        f"environment '{env_name}' is built with {app}, which isn't installed"
+    )
+
+
+def get_implied_requirements(
+    stage: dict, used: list[tuple[str, dict]], project_requirements: list
+) -> dict[str, str]:
+    """Get the apps a stage needs here to build its environments, e.g.,
+    Conda, by the name of the environment needing each.
+
+    ``used`` is the stage's environments, with what a switch picks here. A
+    Python script's own environment, named by the script's path, needs uv.
+    A stage sent to another machine needs none here. An app declared where
+    the stage runs, i.e., by the project, or by the stage or its
+    environments unless one is another machine, is left out, so it's
+    checked and offered as declared, e.g., with a ``version_spec``. So is
+    one a declared app provides, e.g., ``Rscript`` with ``R``.
+    """
+    from calkit.core import _normalize_requirement
+    from calkit.environments.inline import get_stage_script_path
+    from calkit.environments.renv import get_required_app
+    from calkit.install import NAME_ALIASES, PROVIDES
+
+    def get_app(env: dict) -> str | None:
+        kind = str(env.get("kind"))
+        return get_required_app(env) if kind == "renv" else KIND_APPS.get(kind)
+
+    elsewhere = any(runs_elsewhere(env) for _, env in used)
+    if elsewhere and stage.get("kind") in STAGE_KINDS_SENT_TO_OUTER_ENV:
+        return {}
+    declared = list(project_requirements)
+    if not elsewhere:
+        declared += stage.get("requirements") or []
+        for _, env in used:
+            declared += env.get("requirements") or []
+    declared_names: set[str] = set()
+    for raw in declared:
+        try:
+            req = _normalize_requirement(raw)
+        except ValueError:
+            # Reported where it's checked
+            continue
+        if req["kind"] != "app":
+            continue
+        name = NAME_ALIASES.get(req["name"], req["name"])
+        declared_names.add(name)
+        declared_names.update(PROVIDES.get(name, []))
+    # Those composed in with 'with' are TeX Live, which Calkit installs
+    built = list(used)
+    script_path = get_stage_script_path(stage)
+    if script_path is not None:
+        built.append((script_path, {"kind": "uv"}))
+    return {
+        env_name: app
+        for env_name, env in built
+        if (app := get_app(env)) and app not in declared_names
+    }
+
+
 def get_pipeline_env_names(
     ck_info: dict | None = None,
     wdir: str | None = None,
@@ -2629,6 +2715,7 @@ def check_all_in_pipeline(
     from contextlib import contextmanager
     from typing import IO
 
+    import calkit.environments.inline
     import calkit.progress
     from calkit.cli.check import check_environment
 
@@ -2719,6 +2806,28 @@ def check_all_in_pipeline(
                     res[env_name]["output"] = "\n".join(
                         lines[-FAILED_CHECK_OUTPUT_LINES:]
                     )
+    # Scripts that declare their own environments, keyed by path
+    for stage in stages.values():
+        script_path = calkit.environments.inline.get_stage_script_path(stage)
+        if script_path is None or script_path in res:
+            continue
+        if not os.path.isfile(script_path):
+            continue
+        current = calkit.environments.inline.lock_is_current(script_path)
+        if current and not force:
+            res[script_path] = {"success": True, "cached": True}
+            continue
+        if progress is not None:
+            progress(f"Locking environment of {script_path}")
+        try:
+            calkit.environments.inline.lock(script_path, force=True)
+            res[script_path] = {"success": True}
+        except (ValueError, RuntimeError) as e:
+            res[script_path] = {
+                "success": False,
+                "error": str(e),
+                "output": str(e),
+            }
     return res
 
 
@@ -2836,11 +2945,17 @@ def get_venv_activate_cmd(prefix: str, system: str | None = None) -> str:
     of a switch, so it takes ``.calkit/envs/x/.venv`` for a command named
     ``.calkit``. Hand Windows native separators instead.
     """
+    import shlex
+
     if system is None:
         system = platform.system()
     if system == "Windows":
-        return prefix.replace("/", "\\") + "\\Scripts\\activate"
-    return f". {prefix}/bin/activate"
+        script_path = prefix.replace("/", "\\") + "\\Scripts\\activate"
+        # Quoted only when needed, e.g., a project in "My Drive"
+        if any(c in script_path for c in " &()^"):
+            return f'"{script_path}"'
+        return script_path
+    return f". {shlex.quote(prefix + '/bin/activate')}"
 
 
 def env_from_name_or_path(

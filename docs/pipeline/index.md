@@ -163,10 +163,14 @@ and can specify `inputs` and `outputs`.
 The different kinds of stages and their unique attributes are listed below.
 For more details, see `calkit.models.pipeline`.
 
+<!-- TODO: needs human review -->
+
 ### `python-script`
 
 - `script_path`
 - `args` (list, optional)
+- `environment` (optional; without it, the script runs in the environment
+  it [declares itself](../environments.md#scripts-that-declare-their-own))
 
 ### `shell-command`
 
@@ -674,7 +678,8 @@ replaced by them at compile time (see
 know Markdown was involved.
 
 `inputs`, `always_run`, `frozen`, and `scheduler` apply to
-every stage the file declares. A file can't iterate or declare
+every stage the file's code blocks declare, and `always_run` and
+`frozen` to its images' exports too. A file can't iterate or declare
 outputs as a whole, since those belong to the individual stages in
 it, and its stages always run in the project root, where the scripts
 extracted from it are written.
@@ -704,6 +709,33 @@ Model class: `MatlabScriptStage`
 | ----------------------- | ----------- | -------- | ------- | ------------------------------------------------ |
 | `script_path`           | str         | yes      |         | Path to the MATLAB script to run.                |
 | `matlab_path`           | str \| None | no       | null    | Directory added to the MATLAB path, recursively. |
+
+### `myst`
+
+Model class: `MystStage`
+
+A stage that builds a MyST project, or one document in it.
+
+Its target is the project's folder, i.e., where its `myst.yml` is,
+the `myst.yml` itself, or a document in the project, which builds
+only that document's exports, as `myst build` does given a file.
+It builds with `calkit myst build`, which checks MyST comes from the
+stage's environment, or is a declared requirement, and works out the
+values its documents show and where what they show came from first.
+Its documents, their `myst.yml`, and the files they show or include
+are found when the pipeline compiles, so they're inputs without being
+listed, and Calkit's MyST plugin is written then too.
+
+Its outputs are what `myst build` writes with its arguments, e.g.,
+`_build/site` for a site, and its exports where `myst.yml` or a
+document's front matter puts them, or `_build/exports`, stored as
+`output_storage` says, unless `outputs` lists others.
+
+| Kind-specific parameter | Type                          | Required | Default | Description                                                                                            |
+| ----------------------- | ----------------------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| `target_path`           | str                           | yes      |         | Path to the MyST project's folder, its myst.yml, or a document in it to build alone.                   |
+| `args`                  | list[str]                     | no       |         | Extra arguments passed to 'myst build', e.g., ['--site'].                                              |
+| `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store what it builds, unless outputs lists what it builds, or nowhere, as no output, if null. |
 
 ### `procedure`
 
@@ -735,10 +767,11 @@ writes something else too, e.g., a file the instrument saves.
 
 Model class: `PythonScriptStage`
 
-| Kind-specific parameter | Type      | Required | Default | Description                                             |
-| ----------------------- | --------- | -------- | ------- | ------------------------------------------------------- |
-| `script_path`           | str       | yes      |         | Path to the Python script to run.                       |
-| `args`                  | list[str] | no       |         | Arguments passed to the script, each item one argument. |
+| Kind-specific parameter | Type      | Required | Default    | Description                                                                                                                                                                               |
+| ----------------------- | --------- | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str       | no       | '\_inline' | Name of the environment in which to run this stage. Omit it to run the script with uv in the environment its '# /// script' block declares (PEP 723), locked in a '.lock' file beside it. |
+| `script_path`           | str       | yes      |            | Path to the Python script to run.                                                                                                                                                         |
+| `args`                  | list[str] | no       |            | Arguments passed to the script, each item one argument.                                                                                                                                   |
 
 ### `quarto`
 
@@ -778,9 +811,9 @@ Model class: `QuestionsToLatexStage`
 
 The project's questions and answers, rendered for a LaTeX document.
 
-Its inputs are `calkit.yaml` and every file the questions cite as
-evidence, added when the pipeline is compiled, so the output reruns
-when an answer or a value it reads changes.
+Its inputs are the questions from `calkit.yaml` and every file they
+cite as evidence, added when the pipeline is compiled, so the output
+reruns when an answer or a value it reads changes.
 
 | Kind-specific parameter | Type | Required | Default     | Description                                                                                                        |
 | ----------------------- | ---- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |

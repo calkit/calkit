@@ -4,6 +4,8 @@ import base64
 import json
 import os
 import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
 
@@ -24,7 +26,13 @@ from app.api.routes.projects.core import (
 )
 from app.config import settings
 from app.core import ryaml
-from app.models import OverleafLink, Project, UserCreate
+from app.models import (
+    OverleafLink,
+    Project,
+    ProjectGoogleFile,
+    ProjectGoogleFileGrant,
+    UserCreate,
+)
 from app.models.core import (
     ROLE_IDS,
     Account,
@@ -38,7 +46,7 @@ from app.tests import authentication_token_from_email, create_random_user
 
 
 def test_get_project_contents_forwards_ref(client: TestClient) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace()
     with (
         patch(
@@ -105,7 +113,7 @@ def test_get_project_contents_forwards_ref(client: TestClient) -> None:
 def test_get_project_content_paths_merges_git_and_dvc(
     client: TestClient,
 ) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace(
         git=SimpleNamespace(
             ls_files=lambda: (
@@ -148,7 +156,7 @@ def test_get_project_content_paths_merges_git_and_dvc(
 
 
 def test_get_project_file_history_endpoint(client: TestClient) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace()
     fake_history = [
         {
@@ -367,8 +375,10 @@ def _make_fake_blob(path: str) -> SimpleNamespace:
 
 def test_get_project_figures_paginates(client: TestClient) -> None:
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -450,8 +460,10 @@ def test_get_project_figures_search_content_and_single(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -553,8 +565,10 @@ def test_get_project_figures_autodetects_deeply_nested(
 ) -> None:
     """Figures inside a 'figures' dir at any depth must be auto-detected."""
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -648,8 +662,10 @@ def test_get_project_figures_autodetects_dvc_stored(
 ) -> None:
     """Figures stored with DVC (in dvc_lock_outs) must be auto-detected."""
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -732,8 +748,10 @@ def test_get_project_figures_dvc_no_duplicates_with_git(
 ) -> None:
     """A figure tracked in both git tree and DVC lock outs must appear once."""
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -805,8 +823,10 @@ def test_get_project_figures_autodetects_dvc_pointer_files(
     checked and added as a figure if it passes the extension/directory filter.
     """
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -895,8 +915,10 @@ def test_get_project_figures_dvc_pointer_no_duplicates_with_dvc_lock(
     corresponding .dvc blob in the git tree must not produce a duplicate.
     """
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -966,7 +988,7 @@ def test_get_project_pipeline_reads_at_ref(client: TestClient) -> None:
     the working tree would silently return the default branch's pipeline.
     The endpoint must therefore read through get_repo_tree_for_ref.
     """
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace()
 
     files = {
@@ -1011,7 +1033,7 @@ def test_get_project_pipeline_reads_at_ref(client: TestClient) -> None:
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
     # ...and to get_repo_tree_for_ref so files are read at that snapshot
     # rather than from the live working-tree checkout
-    mock_get_tree.assert_called_once_with(fake_repo, "some-branch")
+    mock_get_tree.assert_called_once_with(fake_repo, "some-branch", path=None)
     # ...and to the Calkit metadata read for the same reason
     assert mock_get_ck_info.call_args.kwargs["ref"] == "some-branch"
 
@@ -1019,7 +1041,7 @@ def test_get_project_pipeline_reads_at_ref(client: TestClient) -> None:
 def test_get_project_pipeline_reports_invalid_pipeline(
     client: TestClient,
 ) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     fake_repo = SimpleNamespace()
     # Two stages writing overlapping outputs: valid YAML, but DVC rejects it
     # when it builds the graph. That's the user's pipeline to fix, so the
@@ -1080,11 +1102,19 @@ class _EmptyTree:
 
 
 def _get_declared_at_ref(
-    client: TestClient, endpoint: str, ck_key: str, declared: list
+    client: TestClient,
+    endpoint: str,
+    ck_key: str,
+    declared: list,
+    extra: dict | None = None,
 ):
-    """GET an artifact listing at a ref with ``declared`` in calkit.yaml."""
+    """GET an artifact listing at a ref with ``declared`` in calkit.yaml,
+    along with anything else in ``extra``.
+    """
     fake_project = SimpleNamespace(
+        path=None,
         owner_account_name="o",
+        address="p",
         name="p",
         owner_github_name="o",
         git_repo_url="https://github.com/o/p",
@@ -1109,7 +1139,8 @@ def _get_declared_at_ref(
                 ck_key: [
                     dict(d) if isinstance(d, dict) else d for d in declared
                 ]
-            },
+            }
+            | (extra or {}),
         ) as mock_ck_for_ref,
         patch(
             "app.api.routes.projects.core.app.projects"
@@ -1178,9 +1209,9 @@ def _ref_aware_endpoint_reads_declared_at_ref(
     # the working tree
     assert mock_ck_for_ref.call_args.kwargs["ref"] == "some-branch"
     pipeline_args = mock_pipeline_for_ref.call_args
-    assert (pipeline_args.args + tuple(pipeline_args.kwargs.values()))[
-        -1
-    ] == "some-branch"
+    assert pipeline_args.kwargs.get("ref", pipeline_args.args[1]) == (
+        "some-branch"
+    )
 
 
 def test_get_project_publications_reads_declared_at_ref(
@@ -1257,6 +1288,610 @@ def test_get_project_presentations_tolerates_odd_declarations(
     assert pres["slides/legacy.pdf"]["kind"] == "slides"
     # "talk" was a hub-only kind the CLI refuses, so it's no longer one here
     assert pres["slides/odd.pdf"]["kind"] is None
+
+
+def test_google_slides_presentations(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path,
+) -> None:
+    import calkit.google as gs
+
+    pid = "1AbCdEfGhIjKlMnOpQrStUv"
+    url = gs.get_file_url("presentation", pid)
+    # A presentation exported from Google Slides says where it's edited,
+    # its stage found from the pipeline's outputs, and what it shows
+    shown = [{"kind": "value", "path": "results/wake.json", "key": "u"}]
+    with patch(
+        "app.api.routes.projects.core._get_google_slides_components",
+        return_value=shown,
+    ):
+        response, _, _, _ = _get_declared_at_ref(
+            client,
+            "presentations",
+            "presentations",
+            [
+                {"path": "poster.pdf"},
+                {"path": "slides/talk.pdf"},
+            ],
+            extra={
+                "pipeline": {
+                    "stages": {
+                        "export-poster": {
+                            "kind": "google-slides-export",
+                            "url": url,
+                            "outputs": ["poster.pdf"],
+                        }
+                    }
+                }
+            },
+        )
+    assert response.status_code == 200, response.text
+    pres = {p["path"]: p for p in response.json()}
+    assert pres["poster.pdf"]["stage"] == "export-poster"
+    assert pres["poster.pdf"]["edit_url"] == url
+    assert pres["poster.pdf"]["components"] == [
+        {
+            "kind": "value",
+            "path": "results/wake.json",
+            "key": "u",
+            "format": None,
+            "slide_id": None,
+        }
+    ]
+    assert pres["slides/talk.pdf"]["components"] == []
+    assert pres["slides/talk.pdf"]["edit_url"] is None
+    # Creating one adds it and its stage to the project, and commits
+    repo = git.Repo.init(tmp_path)
+    ryaml.dump(
+        {"presentations": [{"path": "taken.pdf"}]}, tmp_path / "calkit.yaml"
+    )
+    repo.git.add("calkit.yaml")
+    repo.git.commit(["-m", "Init"])
+    created = []
+    linked = []
+
+    class Client:
+        def create_presentation(self, title):
+            created.append(title)
+            return {
+                "id": pid,
+                "title": title,
+                "kind": "presentation",
+                "url": url,
+                "modified_time": "2026-11-09T00:00:00.000Z",
+            }
+
+    def post(path):
+        with (
+            patch(
+                "app.api.routes.projects.core.app.projects.get_project",
+                return_value=SimpleNamespace(path=None),
+            ),
+            patch("app.api.routes.projects.core.get_repo", return_value=repo),
+            patch(
+                "app.api.routes.projects.core.push_and_expire"
+            ) as push_and_expire,
+            patch(
+                "app.api.routes.projects.core.users.get_google_client",
+                return_value=Client(),
+            ),
+            patch(
+                "app.api.routes.projects.core.app.projects."
+                "link_project_google_file"
+            ) as link,
+        ):
+            r = client.post(
+                "/projects/o/p/presentations/google-slides",
+                headers=normal_user_token_headers,
+                json={"title": "My poster", "path": path, "kind": "poster"},
+            )
+        linked.extend(c.kwargs["file_id"] for c in link.call_args_list)
+        return r, push_and_expire
+
+    r, push_and_expire = post("poster/poster.pdf")
+    assert r.status_code == 200, r.text
+    assert r.json()["stage"] == "export-poster"
+    assert r.json()["edit_url"] == url
+    push_and_expire.assert_called_once()
+    with open(tmp_path / "calkit.yaml") as f:
+        ck_info = ryaml.load(f)
+    assert ck_info["presentations"][-1] == {
+        "path": "poster/poster.pdf",
+        "title": "My poster",
+        "kind": "poster",
+    }
+    assert ck_info["pipeline"]["stages"]["export-poster"]["url"] == url
+    assert (tmp_path / gs.get_edit_time_path(pid)).is_file()
+    assert (
+        repo.head.commit.message.strip()
+        == "Add presentation poster/poster.pdf"
+    )
+    # What it shows is read from what its export recorded, if anything
+    from app.api.routes.projects.core import _get_google_slides_components
+
+    assert _get_google_slides_components(repo, None, url) == []
+    components_path = tmp_path / gs.get_components_path(pid)
+    components_path.write_text(json.dumps(shown))
+    repo.git.add(str(components_path))
+    repo.git.commit(["-m", "Export"])
+    assert _get_google_slides_components(repo, None, url) == shown
+    assert not repo.is_dirty(untracked_files=True)
+    # Whatever else the file holds is left out, e.g., after a bad merge
+    for content, expected in [
+        (shown + [{"kind": "image", "path": None}, "x"], shown),
+        ({"kind": "figure"}, []),
+    ]:
+        components_path.write_text(json.dumps(content))
+        repo.git.add(str(components_path))
+        repo.git.commit(["-m", "Export"])
+        assert _get_google_slides_components(repo, None, url) == expected
+    components_path.write_text(json.dumps(shown))
+    repo.git.add(str(components_path))
+    repo.git.commit(["-m", "Export"])
+    # It's linked to the project, so collaborators reach it
+    assert linked == [pid]
+    # One that can't be added is refused before it's created in Drive
+    for path in ["taken.pdf", "poster/poster.png"]:
+        r, _ = post(path)
+        assert r.status_code == 422, r.text
+    assert created == ["My poster"]
+    assert linked == [pid]
+
+
+def test_project_google_presentations(client: TestClient, db: Session) -> None:
+    import calkit.google as gs
+
+    def create_verified_user():
+        # Only a verified email is shared files
+        user = create_random_user(db)
+        user.email_verified_at = datetime.now(timezone.utc)
+        db.add(user)
+        db.commit()
+        return user
+
+    project, owner_headers = _make_owner_with_project(db, client)
+    owner = project.owner_account.user
+    owner.email_verified_at = datetime.now(timezone.utc)
+    db.add(owner)
+    db.commit()
+    base = f"/projects/{project.owner_account.name}/{project.name}"
+    pid = "1AbCdEfGhIjKlMnOpQrStUv"
+    collab = create_verified_user()
+    collab_headers = authentication_token_from_email(
+        client=client, email=collab.email, db=db
+    )
+    r = client.post(
+        f"{base}/collaborators/by-email",
+        headers=owner_headers,
+        json={"email": collab.email},
+    )
+    assert r.status_code == 200, r.text
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        def get_file_info(self, file_id):
+            self.calls.append(("info", file_id))
+            return {
+                "id": file_id,
+                "title": "Poster",
+                "kind": "presentation",
+                "url": gs.get_file_url("presentation", file_id),
+                "modified_time": "t1",
+            }
+
+        def export_file(self, file_id, mime_type):
+            self.calls.append(("export", file_id))
+            return b"%PDF"
+
+        def get_slides(self, file_id):
+            return {"page_size": [720.0, 405.0], "slides": []}
+
+        def tag_slides(self, file_id, tags):
+            self.calls.append(("tags", file_id))
+            return len(tags)
+
+        def get_permission(self, file_id, email=None):
+            return drive.setdefault(file_id, {}).get(email or "anyone")
+
+        def share_file(self, file_id, email=None, role="writer"):
+            self.calls.append(("share", file_id, email))
+            if email is None:
+                drive.setdefault(file_id, {})["anyone"] = {
+                    "id": "anyoneWithLink",
+                    "role": "reader",
+                }
+                return "anyoneWithLink"
+            drive.setdefault(file_id, {})[email] = {
+                "id": f"perm-{email}",
+                "role": role,
+            }
+            return f"perm-{email}"
+
+        def set_permission_role(self, file_id, permission_id, role):
+            self.calls.append(("role", file_id, permission_id, role))
+            for p in drive[file_id].values():
+                if p["id"] == permission_id:
+                    p["role"] = role
+
+        def unshare_file(self, file_id, permission_id="anyoneWithLink"):
+            if permission_id == "anyoneWithLink":
+                self.calls.append(("unshare", file_id))
+            else:
+                self.calls.append(("revoke", file_id, permission_id))
+            drive[file_id] = {
+                k: p
+                for k, p in drive.get(file_id, {}).items()
+                if p["id"] != permission_id
+            }
+
+    # Who each file is shared with in Google Drive, by email, or "anyone"
+    drive: dict[str, dict[str, dict]] = {}
+    # Only the owner has connected Google so far
+    clients = {owner.id: FakeClient()}
+
+    def get_client(session, user):
+        if user.id not in clients:
+            raise HTTPException(403, gs.CONNECT_ADVICE)
+        return clients[user.id]
+
+    with patch("app.users.get_google_client", side_effect=get_client):
+        # Linking it records whose Google account reaches it, and shares it
+        # with the project's collaborators in Google, without emailing them
+        r = client.post(f"{base}/google/files/{pid}", headers=owner_headers)
+        assert r.status_code == 200, r.text
+        link = db.get(ProjectGoogleFile, (project.id, pid))
+        assert link is not None and link.user_id == owner.id
+        assert ("share", pid, collab.email) in clients[owner.id].calls
+        assert ("share", pid, owner.email) not in clients[owner.id].calls
+        # A collaborator without Google connected reaches it through the
+        # owner's
+        r = client.get(f"{base}/google/files/{pid}", headers=collab_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["modified_time"] == "t1"
+        r = client.get(
+            f"{base}/google/files/{pid}/export",
+            headers=collab_headers,
+            params={"format": "pdf"},
+        )
+        assert r.status_code == 200, r.text
+        assert r.content == b"%PDF"
+        # A presentation nobody linked is reached through their own, which
+        # they need to connect
+        r = client.get(f"{base}/google/files/other", headers=collab_headers)
+        assert r.status_code == 403
+        assert "Connect Google Drive" in r.json()["detail"]
+        # Someone without access to the project can't reach it at all
+        other = create_verified_user()
+        other_headers = authentication_token_from_email(
+            client=client, email=other.email, db=db
+        )
+        r = client.get(f"{base}/google/files/{pid}", headers=other_headers)
+        assert r.status_code == 403
+        # A collaborator added later is shared it too
+        r = client.post(
+            f"{base}/collaborators/by-email",
+            headers=owner_headers,
+            json={"email": other.email},
+        )
+        assert r.status_code == 200, r.text
+        assert ("share", pid, other.email) in clients[owner.id].calls
+        # Making the project public lets anyone with the link view it only
+        # when asked to, and making it private again stops only that
+        with (
+            patch(
+                "app.api.routes.projects.core.users.get_github_token",
+                return_value="token",
+            ),
+            patch(
+                "app.api.routes.projects.core.requests.patch",
+                return_value=SimpleNamespace(status_code=200, text=""),
+            ),
+        ):
+            for req in [
+                {"is_public": True},
+                {"is_public": False},
+                {"is_public": True, "share_google_files": True},
+                {"is_public": False},
+            ]:
+                r = client.patch(base, headers=owner_headers, json=req)
+                assert r.status_code == 200, r.text
+        visibility = [
+            c
+            for c in clients[owner.id].calls
+            if c in [("share", pid, None)] or c[0] == "unshare"
+        ]
+        assert visibility == [("share", pid, None), ("unshare", pid)]
+        # While it's public, anyone can see when it was edited, but only the
+        # project's users can export it, since that shows its speaker notes
+        with (
+            patch(
+                "app.api.routes.projects.core.users.get_github_token",
+                return_value="token",
+            ),
+            patch(
+                "app.api.routes.projects.core.requests.patch",
+                return_value=SimpleNamespace(status_code=200, text=""),
+            ),
+        ):
+            r = client.patch(
+                base, headers=owner_headers, json={"is_public": True}
+            )
+            assert r.status_code == 200, r.text
+            outsider = create_random_user(db)
+            outsider_headers = authentication_token_from_email(
+                client=client, email=outsider.email, db=db
+            )
+            for headers in [{}, outsider_headers]:
+                r = client.get(f"{base}/google/files/{pid}", headers=headers)
+                assert r.status_code == 200, r.text
+                r = client.get(
+                    f"{base}/google/files/{pid}/export",
+                    headers=headers,
+                    params={"format": "pptx"},
+                )
+                assert r.status_code == 403
+                r = client.get(
+                    f"{base}/google/files/{pid}/slides", headers=headers
+                )
+                assert r.status_code == 403
+                r = client.post(
+                    f"{base}/google/files/{pid}/slide-tags",
+                    headers=headers,
+                    json={"tags": {"f.png": "p"}},
+                )
+                assert r.status_code in (401, 403, 404)
+            r = client.get(
+                f"{base}/google/files/{pid}/export",
+                headers=collab_headers,
+                params={"format": "pptx"},
+            )
+            assert r.status_code == 200
+            r = client.get(
+                f"{base}/google/files/{pid}/slides", headers=collab_headers
+            )
+            assert r.status_code == 200, r.text
+            r = client.post(
+                f"{base}/google/files/{pid}/slide-tags",
+                headers=collab_headers,
+                json={"tags": {"f.png": "p"}},
+            )
+            assert r.json() == {"tagged": 1}
+            r = client.patch(
+                base, headers=owner_headers, json={"is_public": False}
+            )
+            assert r.status_code == 200, r.text
+            # If Google refuses to stop sharing it, making the project
+            # private still does, but says which files are still public
+            r = client.patch(
+                base,
+                headers=owner_headers,
+                json={"is_public": True, "share_google_files": True},
+            )
+            assert r.status_code == 200, r.text
+
+            def refuse(file_id, permission_id="anyoneWithLink"):
+                raise gs.GoogleError("Forbidden", 403)
+
+            clients[owner.id].unshare_file = refuse
+            r = client.patch(
+                base, headers=owner_headers, json={"is_public": False}
+            )
+            assert r.status_code == 502
+            assert f"https://drive.google.com/file/d/{pid}" in r.text
+            assert "Restricted" in r.text
+            db.expire_all()
+            assert not db.get(Project, project.id).is_public
+        # A subproject in the same repo has the project's users, but a
+        # submodule's are its own
+        nested = Project(
+            subproject_name="notes",
+            title="Notes",
+            git_repo_url=project.git_repo_url,
+            path="notes",
+            owner_account_id=project.owner_account_id,
+            superproject_id=project.id,
+        )
+        submodule = Project(
+            subproject_name="solver",
+            title="Solver",
+            git_repo_url=project.git_repo_url + "-solver",
+            owner_account_id=project.owner_account_id,
+            superproject_id=project.id,
+        )
+        db.add_all([nested, submodule])
+        db.commit()
+        nested_users = projects_module.get_project_user_levels(db, nested)
+        assert {u.id for u, _ in nested_users} >= {owner.id, collab.id}
+        submodule_users = projects_module.get_project_user_levels(
+            db, submodule
+        )
+        assert collab.id not in {u.id for u, _ in submodule_users}
+        # So a subproject's files are shared with the project's users
+        db.add(
+            ProjectGoogleFile(
+                project_id=nested.id, file_id="nestedfile", user_id=owner.id
+            )
+        )
+        db.commit()
+        projects_module.share_project_google_files(
+            db, project, user_ids=[collab.id]
+        )
+        assert drive["nestedfile"][collab.email]["role"] == "writer"
+        # If the owner disconnects Google, the project can't reach it until
+        # someone links it with theirs
+        del clients[owner.id]
+        r = client.get(f"{base}/google/files/{pid}", headers=collab_headers)
+        assert r.status_code == 403
+        assert "whoever linked it" in r.json()["detail"]
+        clients[collab.id] = FakeClient()
+        r = client.post(f"{base}/google/files/{pid}", headers=collab_headers)
+        assert r.status_code == 200, r.text
+        db.expire_all()
+        link = db.get(ProjectGoogleFile, (project.id, pid))
+        assert link is not None and link.user_id == collab.id
+        r = client.get(f"{base}/google/files/{pid}", headers=other_headers)
+        assert r.status_code == 200, r.text
+        # Removing a collaborator takes back the access Calkit gave them,
+        # unless another project still gives it, but not access they
+        # already had
+        clients[owner.id] = FakeClient()
+        project2 = Project(
+            name=f"{project.name}-2",
+            title="Second",
+            git_repo_url=f"{project.git_repo_url}-2",
+            owner_account_id=project.owner_account_id,
+        )
+        db.add(project2)
+        db.commit()
+        base2 = f"/projects/{project.owner_account.name}/{project2.name}"
+        r = client.post(
+            f"{base2}/collaborators/by-email",
+            headers=owner_headers,
+            json={"email": other.email},
+        )
+        assert r.status_code == 200, r.text
+        r = client.post(f"{base2}/google/files/{pid}", headers=owner_headers)
+        assert r.status_code == 200, r.text
+        assert ("share", pid, other.email) not in clients[owner.id].calls
+        had_it = create_verified_user()
+        drive[pid][had_it.email] = {"id": "perm-own", "role": "writer"}
+        for user in [had_it, collab]:
+            r = client.post(
+                f"{base}/collaborators/by-email",
+                headers=owner_headers,
+                json={"email": user.email},
+            )
+            assert r.status_code == 200, r.text
+        assert ("share", pid, had_it.email) not in clients[collab.id].calls
+        db.expire_all()
+        grants = {
+            (g.project_id, g.user_id): g.permission_id
+            for g in db.exec(
+                select(ProjectGoogleFileGrant).where(
+                    ProjectGoogleFileGrant.file_id == pid
+                )
+            ).all()
+        }
+        assert grants[(project.id, other.id)] == f"perm-{other.email}"
+        assert grants[(project2.id, other.id)] == f"perm-{other.email}"
+        assert (project.id, had_it.id) not in grants
+        for b, user in [(base, other), (base, had_it)]:
+            r = client.delete(
+                f"{b}/collaborators/by-user/{user.id}", headers=owner_headers
+            )
+            assert r.status_code == 200, r.text
+        assert drive[pid][other.email]["id"] == f"perm-{other.email}"
+        assert drive[pid][had_it.email]["id"] == "perm-own"
+        r = client.delete(
+            f"{base2}/collaborators/by-user/{other.id}", headers=owner_headers
+        )
+        assert r.status_code == 200, r.text
+        assert ("revoke", pid, f"perm-{other.email}") in clients[
+            owner.id
+        ].calls
+        assert other.email not in drive[pid]
+        db.expire_all()
+        assert (
+            db.exec(
+                select(ProjectGoogleFileGrant).where(
+                    ProjectGoogleFileGrant.user_id == other.id
+                )
+            ).all()
+            == []
+        )
+        # If Google refuses, they're still removed, but told what's left
+        third = create_verified_user()
+        r = client.post(
+            f"{base}/collaborators/by-email",
+            headers=owner_headers,
+            json={"email": third.email},
+        )
+        assert r.status_code == 200, r.text
+        clients[collab.id].unshare_file = refuse
+        r = client.delete(
+            f"{base}/collaborators/by-user/{third.id}", headers=owner_headers
+        )
+        assert r.status_code == 502
+        assert f"https://drive.google.com/file/d/{pid}" in r.text
+        assert third.email in r.text
+        # A grant it couldn't take back is kept, to try again
+        db.expire_all()
+        assert db.get(ProjectGoogleFileGrant, (project.id, pid, third.id))
+        del clients[collab.id].unshare_file
+        # Someone who can only read is shared it to read, and to edit once
+        # they can
+        reader = create_verified_user()
+        db.add(
+            UserProjectAccess(
+                user_id=reader.id, project_id=project.id, role_id=0
+            )
+        )
+        db.commit()
+        projects_module.share_project_google_files(
+            db, project, user_ids=[reader.id]
+        )
+        assert drive[pid][reader.email]["role"] == "reader"
+        access = db.get(UserProjectAccess, (reader.id, project.id))
+        access.role_id = 1
+        db.add(access)
+        db.commit()
+        projects_module.share_project_google_files(
+            db, project, user_ids=[reader.id]
+        )
+        assert drive[pid][reader.email]["role"] == "writer"
+        # And only to read again once they can no longer write
+        access.role_id = 0
+        db.add(access)
+        db.commit()
+        projects_module.share_project_google_files(
+            db, project, user_ids=[reader.id]
+        )
+        assert drive[pid][reader.email]["role"] == "reader"
+        # When whoever linked a file leaves, the project stops reaching it
+        # through their Google account, and takes back what it shared
+        # through it
+        r = client.delete(
+            f"{base}/collaborators/by-user/{collab.id}", headers=owner_headers
+        )
+        assert r.status_code == 200, r.text
+        db.expire_all()
+        assert db.get(ProjectGoogleFile, (project.id, pid)) is None
+        assert set(drive[pid]) == {had_it.email}
+        # Deleting a project takes back what it shared, and a file that was
+        # public before stays public
+        drive[pid]["anyone"] = {"id": "anyoneWithLink", "role": "reader"}
+        fourth = create_verified_user()
+        r = client.post(
+            f"{base2}/collaborators/by-email",
+            headers=owner_headers,
+            json={"email": fourth.email},
+        )
+        assert r.status_code == 200, r.text
+        assert drive[pid][fourth.email]["role"] == "writer"
+        with (
+            patch(
+                "app.api.routes.projects.core.users.get_github_token",
+                return_value="token",
+            ),
+            patch(
+                "app.api.routes.projects.core.requests.patch",
+                return_value=SimpleNamespace(status_code=200, text=""),
+            ),
+        ):
+            for req in [
+                {"is_public": True, "share_google_files": True},
+                {"is_public": False},
+            ]:
+                r = client.patch(base2, headers=owner_headers, json=req)
+                assert r.status_code == 200, r.text
+        assert "anyone" in drive[pid]
+        r = client.delete(base2, headers=owner_headers)
+        assert r.status_code == 200, r.text
+        assert fourth.email not in drive[pid]
+        assert "anyone" in drive[pid]
 
 
 def _make_owner_with_project(
@@ -1388,25 +2023,27 @@ def test_redeem_revoked_invitation_fails(
 def test_get_project_results_autodetects_and_reads_ref(
     client: TestClient,
 ) -> None:
-    """Results under a results-style dir are auto-detected, and declared
-    results plus the tree are read at the requested ref."""
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000002",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
     )
+    # Object-like files under a results-style directory, or named results.*
     detected_paths = [
         "results/summary.json",
-        "results/data.csv",
-        "results/deep/nested/out.parquet",
-        "result/single.yaml",
-        "results.json",  # top-level file named results.<ext>
+        "results/deep/nested/out.yaml",
+        "result/single.toml",
+        "results.json",
     ]
     ignored_paths = [
-        "data/output.csv",  # parent dir not a results dir
+        "data/output.json",  # parent dir not a results dir
         "summary.json",  # no results directory and not named results.*
         ".results/hidden.json",  # hidden directory
         "results/plot.png",  # not a result extension
+        "results/data.csv",  # rows are a table, not a result
+        "results/runs.parquet",
     ]
     blobs = [_make_fake_blob(p) for p in detected_paths + ignored_paths]
     fake_commit = SimpleNamespace(
@@ -1470,7 +2107,13 @@ def test_get_project_results_autodetects_and_reads_ref(
         )
     assert response.status_code == 200, response.text
     body = response.json()
-    paths = {res["path"] for res in body}
+    paths = [res["path"] for res in body]
+    # Declared ones lead, in the order they're declared
+    assert paths[:3] == [
+        "results/stats.json",
+        "results/mean-velocity.json",
+        "results/rmse.json",
+    ]
     for path in detected_paths:
         assert path in paths, f"Expected {path!r} to be detected"
     for path in ignored_paths:
@@ -1481,13 +2124,13 @@ def test_get_project_results_autodetects_and_reads_ref(
     assert titles["results/stats.json"] == "R squared"
     assert titles["results/mean-velocity.json"] == "Mean velocity"
     assert titles["results/rmse.json"] == "RMSE by run"
-    assert titles["results/data.csv"] == "Data"
+    assert titles["results/deep/nested/out.yaml"] == "Out"
     assert mock_get_repo.call_args.kwargs["ref"] == "some-branch"
     assert mock_ck_for_ref.call_args.kwargs["ref"] == "some-branch"
     by_path = {res["path"]: res for res in body}
     assert by_path["results/summary.json"]["stage"] == "summarize"
     assert by_path["results/summary.json"]["stage_status"]["status"] == "stale"
-    assert by_path["results/data.csv"]["stage_status"] is None
+    assert by_path["results/rmse.json"]["stage_status"] is None
 
 
 def test_get_project_questions_without_an_index(
@@ -3680,7 +4323,7 @@ def test_normalize_artifact_file_path_rejects_out_of_repo_paths() -> None:
 
 
 def test_get_project_apps(client: TestClient) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     ck_info = {
         "apps": {
             "naca0012": {
@@ -3757,7 +4400,7 @@ def test_get_project_apps(client: TestClient) -> None:
 
 
 def test_get_project_apps_skips_unusable_paths(client: TestClient) -> None:
-    fake_project = SimpleNamespace()
+    fake_project = SimpleNamespace(path=None)
     ck_info = {
         "apps": {
             # The declared path becomes a serving root that file reads join
@@ -3894,7 +4537,9 @@ def test_get_project_notebooks_finds_marimo_notebook(
         patch(
             "app.api.routes.projects.core.app.projects.get_project",
             return_value=SimpleNamespace(
+                path=None,
                 owner_account_name="test-owner",
+                address="test-project",
                 name="test-project",
                 is_public=True,
                 file_locks=[],
@@ -3950,7 +4595,9 @@ def test_get_project_notebooks_respects_ref(
             patch(
                 "app.api.routes.projects.core.app.projects.get_project",
                 return_value=SimpleNamespace(
+                    path=None,
                     owner_account_name="test-owner",
+                    address="test-project",
                     name="test-project",
                     is_public=True,
                     file_locks=[],
@@ -3979,8 +4626,10 @@ def test_get_project_tables_declares_detects_and_resolves(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        path=None,
         id="00000000-0000-0000-0000-000000000003",
         owner_account_name="test-owner",
+        address="test-project",
         name="test-project",
         file_locks=[],
     )
@@ -4010,9 +4659,15 @@ def test_get_project_tables_declares_detects_and_resolves(
         "table/one.ndjson",
         "tables/summary.tex",  # a bare tabular fragment
         "tables/standalone.tex",  # one table in its own standalone document
+        "data/output.csv",  # data, not just outputs, can be a table
+        "data/events.parquet",
+        "results/runs.h5",
     ]
     ignored_paths = [
-        "data/output.csv",  # not under a tables or results directory
+        # A subfolder of data is a collection of raw files, not tables
+        "data/github/repo-1.csv",
+        "scripts/output.csv",  # not under a tables, results, or data directory
+        "data/notes.tex",  # TeX only counts in a tables or results directory
         "tables/notes.md",  # not a tabular format
         ".tables/hidden.csv",  # hidden directory
         "tables/notes.tex",  # TeX with no tabular environment
@@ -4118,7 +4773,11 @@ def test_get_project_tables_declares_detects_and_resolves(
         assert path not in paths, f"Expected {path!r} to be ignored"
     # Nothing is listed twice, however many ways it was found
     assert len(paths) == len(set(paths))
-    assert all(tbl["content"] == "Y29sCjEK" for tbl in tables)
+    # Binary tables are read by the dataset viewer, not inlined as text
+    binary = {"data/events.parquet", "results/runs.h5"}
+    for tbl in tables:
+        expected = None if tbl["path"] in binary else "Y29sCjEK"
+        assert tbl["content"] == expected, tbl["path"]
     assert resolved_calls == len(paths)
     # Metadata-only listings cover the same tables without touching storage
     assert [tbl["path"] for tbl in metadata_only.json()] == paths
@@ -4816,7 +5475,11 @@ def test_tables_listing_skips_evidence_at_another_ref() -> None:
     ):
         tables = _build_tables(
             project=SimpleNamespace(
-                owner_account_name="someone", name="proj", file_locks=[]
+                path=None,
+                owner_account_name="someone",
+                address="proj",
+                name="proj",
+                file_locks=[],
             ),
             repo=SimpleNamespace(),
             ref=None,
@@ -4940,7 +5603,9 @@ def test_figures_listing_skips_map_paths_copies(tmp_path) -> None:
     ):
         ctx = _discover_figures(
             project=SimpleNamespace(
+                path=None,
                 owner_account_name="o",
+                address="p",
                 name="p",
                 owner_github_name="o",
                 git_repo_url="https://github.com/o/p",
@@ -5005,7 +5670,9 @@ def test_figures_listing_includes_images_with_origins(tmp_path) -> None:
     ):
         ctx = _discover_figures(
             project=SimpleNamespace(
+                path=None,
                 owner_account_name="o",
+                address="p",
                 name="p",
                 owner_github_name="o",
                 git_repo_url="https://github.com/o/p",
@@ -5045,7 +5712,11 @@ def test_tables_listing_skips_map_paths_copies(tmp_path) -> None:
     ):
         tables = _build_tables(
             project=SimpleNamespace(
-                owner_account_name="o", name="p", file_locks=[]
+                path=None,
+                owner_account_name="o",
+                address="p",
+                name="p",
+                file_locks=[],
             ),
             repo=repo,
             ref=None,
@@ -5425,6 +6096,276 @@ def test_post_project_org_repo_collaborator(
             )
         assert resp.status_code == 200, resp.text
         assert [p["name"] for p in resp.json()["data"]] == expected
+
+
+def test_post_project_in_repo_subfolder(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    gh_name = f"mono{suffix}"
+    user = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"mono-{suffix}@example.com",
+            password="testpassword123",
+            account_name=gh_name,
+            github_username=gh_name,
+        ),
+    )
+    headers = authentication_token_from_email(
+        client=client, email=user.email, db=db
+    )
+    # The repo's calkit.yaml files, by folder; the root lists one subproject
+    ck_files = {
+        "": "name: root\nsubprojects:\n  - path: paper\n",
+        "paper/": "name: paper\ntitle: The paper\ndescription: What we found\n",
+        "examples/demo/": "name: demo\n",
+    }
+
+    def fake_get(url: str, headers: dict, timeout: int | None = None):
+        # A symlink, or a file, which GitHub describes on its own rather than
+        # listing what's in it
+        if url.endswith("/contents/a-link"):
+            return SimpleNamespace(
+                status_code=200, text="", json=lambda: {"type": "symlink"}
+            )
+        if "/contents/" in url:
+            folder = url.split("/contents/", 1)[1].removesuffix("calkit.yaml")
+            if folder in ck_files:
+                return SimpleNamespace(
+                    status_code=200,
+                    text=ck_files[folder],
+                    json=lambda: {},
+                )
+            return SimpleNamespace(status_code=404, text="", json=lambda: {})
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "owner": {"login": gh_name, "type": "User"},
+                "private": False,
+                "description": "A repo of projects",
+            },
+        )
+
+    def post(
+        name: str,
+        path: str | None,
+        git_repo_exists: bool = True,
+        repo_name: str = "repo",
+    ):
+        with (
+            patch(
+                "app.api.routes.projects.core.users.get_github_token",
+                return_value="gh-token",
+            ),
+            patch(
+                "app.api.routes.projects.core.requests.get",
+                side_effect=fake_get,
+            ),
+            patch("app.projects.requests.get", side_effect=fake_get),
+        ):
+            return client.post(
+                "/projects",
+                headers=headers,
+                json={
+                    "name": name,
+                    "title": f"Project {name}",
+                    "git_repo_url": f"https://github.com/{gh_name}/{repo_name}",
+                    "git_repo_exists": git_repo_exists,
+                    "path": path,
+                },
+            )
+
+    # The root and two subfolders can each hold a project
+    resp = post("paper", "paper/")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["path"] == "paper"
+    # Called what its calkit.yaml says, over the form's guess, and without a
+    # description of its own, the repo's
+    assert resp.json()["title"] == "The paper"
+    assert resp.json()["description"] == "What we found"
+    resp = post("root", None)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["path"] is None
+    resp = post("demo", "./examples/demo")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["path"] == "examples/demo"
+    assert resp.json()["title"] == "Project demo"
+    assert resp.json()["description"] == "A repo of projects"
+    # But only one per folder
+    for name, path in [("root-again", "."), ("demo-again", "examples/demo")]:
+        resp = post(name, path)
+        assert resp.status_code == 409, resp.text
+    # And a name is in a project's URL, so its owner can use it only once
+    resp = post("demo", "elsewhere")
+    assert resp.status_code == 409, resp.text
+    assert "already used" in resp.json()["detail"]
+    # A folder has to be in the repo, and a project in a subfolder can't be
+    # scaffolded into a new repo
+    for name, path, exists, detail in [
+        ("upward", "../elsewhere", True, "isn't a folder"),
+        ("linked", "a-link", True, "isn't a folder"),
+        ("abs", "/paper", True, "relative"),
+        ("new", "fresh", False, "existing repo"),
+    ]:
+        resp = post(name, path, git_repo_exists=exists)
+        assert resp.status_code == 400, resp.text
+        assert detail in resp.json()["detail"]
+    # The paper was added before the root that lists it, and is nested once
+    # another folder's project reads the root's calkit.yaml, which frees its
+    # name; the example is a neighbor in the same repo, not a part
+    db.expire_all()
+    projects = {
+        p.address: p
+        for p in db.exec(
+            select(Project).where(
+                Project.git_repo_url == f"https://github.com/{gh_name}/repo"
+            )
+        ).all()
+    }
+    assert set(projects) == {"root", "root~paper", "demo"}
+    assert projects["root~paper"].superproject_id == projects["root"].id
+    assert projects["demo"].superproject_id is None
+    # Added after its superproject, a subproject is linked right away
+    ck_files["paper/figs/"] = "name: figs\n"
+    ck_files["paper/"] = "name: paper\nsubprojects:\n  - path: figs\n"
+    resp = post("figs", "paper/figs")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["superproject_id"] == str(projects["root~paper"].id)
+    assert resp.json()["name"] == "root~paper~figs"
+    # A subproject nested in the root is named after it, which the routes
+    # address it by, and is listed on the root's page with the root's own
+    # subprojects of their own, but not among the owner's projects
+    nested = Project(
+        subproject_name="notes",
+        title="Notes",
+        description="Lab notes",
+        git_repo_url=f"https://github.com/{gh_name}/repo",
+        path="notes",
+        owner_account_id=projects["root"].owner_account_id,
+        superproject_id=projects["root"].id,
+        is_public=projects["root"].is_public,
+    )
+    # So is a submodule whose repo isn't a project of its own, at its folder
+    solver = Project(
+        subproject_name="solver",
+        title="Solver",
+        git_repo_url=f"https://github.com/{gh_name}/solver",
+        owner_account_id=projects["root"].owner_account_id,
+        superproject_id=projects["root"].id,
+        is_public=projects["root"].is_public,
+    )
+    db.add_all([nested, solver])
+    db.commit()
+    repo = git.Repo.init(tmp_path / "checkout")
+    repo.git.config(["user.name", "CI Test"])
+    repo.git.config(["user.email", "ci-test@example.com"])
+    (tmp_path / "checkout" / "calkit.yaml").write_text(
+        "name: root\nsubprojects:\n  - path: vendor/solver\n"
+    )
+    (tmp_path / "checkout" / ".gitmodules").write_text(
+        '[submodule "solver"]\n\tpath = vendor/solver\n'
+        f"\turl = git@github.com:{gh_name}/solver.git\n"
+    )
+    repo.git.add(["calkit.yaml", ".gitmodules"])
+    repo.git.commit(["-m", "Start"])
+
+    def get_extended(name: str) -> dict:
+        with (
+            patch("app.api.routes.projects.core.get_repo", return_value=repo),
+            patch("app.github.repo_is_public", return_value=True),
+        ):
+            resp = client.get(
+                f"/projects/{gh_name}/{name}",
+                headers=headers,
+                params={"get_extended_info": True},
+            )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    root = get_extended("root")
+    assert root["repo_project"] is None
+    assert [
+        (s["name"], s["title"], s["project"], s["nested"], s["path"])
+        for s in root["subprojects"]
+    ] == [
+        ("notes", "Notes", f"{gh_name}/root~notes", True, "notes"),
+        ("paper", "The paper", f"{gh_name}/root~paper", True, "paper"),
+        ("solver", "Solver", f"{gh_name}/root~solver", True, "vendor/solver"),
+    ]
+    notes = get_extended("root~notes")
+    assert (notes["superproject"], notes["repo_project"]) == (
+        f"{gh_name}/root",
+        f"{gh_name}/root",
+    )
+    # A project in a folder names the repo's root project, and a subproject
+    # its superproject too; a neighbor names only the root
+    paper = get_extended("root~paper")
+    assert (paper["superproject"], paper["repo_project"]) == (
+        f"{gh_name}/root",
+        f"{gh_name}/root",
+    )
+    demo = get_extended("demo")
+    assert (demo["superproject"], demo["repo_project"]) == (
+        None,
+        f"{gh_name}/root",
+    )
+    listed = {
+        p["name"]
+        for p in client.get("/user/projects", headers=headers).json()["data"]
+    }
+    assert "root~notes" not in listed and "root" in listed
+    found = client.get(
+        "/projects",
+        headers=headers,
+        params={"github_repo": f"{gh_name}/repo"},
+    ).json()["data"]
+    assert "root~notes" in {p["name"] for p in found}
+    # Its collaborators are its top-level project's
+    for route, body in [
+        ("invitations", {"role": "read"}),
+        ("collaborators/by-email", {"email": user.email}),
+    ]:
+        resp = client.post(
+            f"/projects/{gh_name}/root~notes/{route}",
+            headers=headers,
+            json=body,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "which subprojects share" in resp.json()["detail"]
+    # Its top-level project's owner can delete a submodule nested in it,
+    # though GitHub may not let them write to its repo, which only removes
+    # the hub's view of it
+    vendored = Project(
+        subproject_name="vendored",
+        title="Vendored",
+        git_repo_url=f"https://github.com/other{suffix}/vendored",
+        owner_account_id=projects["root"].owner_account_id,
+        superproject_id=projects["root"].id,
+    )
+    db.add(vendored)
+    db.commit()
+    vendored_id = vendored.id
+    resp = client.delete(f"/projects/{gh_name}/root~vendored", headers=headers)
+    assert resp.status_code == 200, resp.text
+    db.expire_all()
+    assert db.get(Project, vendored_id) is None
+    # Its repo added as a project, the submodule's row becomes it, keeping
+    # its data, and its superproject finds it when shown
+    resp = post("solver", None, repo_name="solver")
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["id"], resp.json()["name"]) == (
+        str(solver.id),
+        "solver",
+    )
+    assert resp.json()["superproject_id"] is None
+    assert [
+        (s["name"], s["project"], s["nested"], s["path"])
+        for s in get_extended("root")["subprojects"]
+    ][-1] == ("solver", f"{gh_name}/solver", False, "vendor/solver")
+    # And nobody can name a project like one
+    resp = post("odd~name", "odd")
+    assert resp.status_code == 400, resp.text
 
 
 def test_post_project_dataset_provenance(
@@ -5825,7 +6766,7 @@ def test_get_project_environments_stays_inside_repo(
         "climb": {"kind": "uv", "path": "../secret.txt"},
     }
     fake_project = SimpleNamespace(
-        owner_account_name="o", name="p", file_locks=[]
+        path=None, owner_account_name="o", address="p", name="p", file_locks=[]
     )
     fake_repo = SimpleNamespace(working_dir=str(repo_dir))
     with (
@@ -6269,12 +7210,111 @@ def test_get_user_overleaf_sync_scans_lazily(
     assert resp.json()["projects_scanned"] == 1
 
 
+def test_patch_project_commits_title_and_description(
+    client: TestClient, db: Session, tmp_path
+) -> None:
+    def load(rel: str) -> dict:
+        return ryaml.load((repo_dir / rel).read_text())
+
+    def pushed_head() -> str:
+        return remote.commit(branch).hexsha
+
+    project, headers = _make_owner_with_project(db, client)
+    base = f"/projects/{project.owner_account_name}/{project.name}"
+    repo_dir = tmp_path / uuid.uuid4().hex[:8]
+    os.makedirs(repo_dir / "sub")
+    repo = git.Repo.init(path=repo_dir)
+    _set_identity(repo)
+    ryaml.dump(
+        {"title": "Old", "description": "Keep me"}, repo_dir / "calkit.yaml"
+    )
+    ryaml.dump({"title": "Sub"}, repo_dir / "sub" / "calkit.yaml")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Initial commit"])
+    remote_dir = tmp_path / f"{uuid.uuid4().hex[:8]}-remote"
+    remote = git.Repo.init(path=remote_dir, bare=True)
+    repo.git.remote(["add", "origin", str(remote_dir)])
+    branch = repo.active_branch.name
+    repo.git.push(["-u", "origin", branch])
+    with patch("app.api.routes.projects.core.get_repo", return_value=repo):
+        # A new title is committed to calkit.yaml and pushed, and the
+        # description, not sent, is left alone
+        resp = client.patch(base, headers=headers, json={"title": "New"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["title"] == "New"
+        assert load("calkit.yaml") == {
+            "title": "New",
+            "description": "Keep me",
+        }
+        assert repo.head.commit.message.strip() == "Update title"
+        assert pushed_head() == repo.head.commit.hexsha
+        # Sending the same values commits nothing
+        head = repo.head.commit.hexsha
+        resp = client.patch(
+            base,
+            headers=headers,
+            json={"title": "New", "description": "Keep me"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert repo.head.commit.hexsha == head
+        # An empty description removes it
+        resp = client.patch(base, headers=headers, json={"description": ""})
+        assert resp.status_code == 200, resp.text
+        assert load("calkit.yaml") == {"title": "New"}
+        assert repo.head.commit.message.strip() == "Update description"
+        # A project in a folder edits that folder's calkit.yaml, not the root's
+        project.path = "sub"
+        db.add(project)
+        db.commit()
+        resp = client.patch(base, headers=headers, json={"title": "Sub 2"})
+        assert resp.status_code == 200, resp.text
+        assert load("sub/calkit.yaml") == {"title": "Sub 2"}
+        assert load("calkit.yaml") == {"title": "New"}
+        assert pushed_head() == repo.head.commit.hexsha
+        # A push the repo refuses, e.g., to a protected branch, is a clear
+        # refusal, with the commit dropped, rather than a server error
+        head = repo.head.commit.hexsha
+        with patch(
+            "app.api.routes.projects.core.push_and_expire",
+            side_effect=git.GitCommandError("push", 1),
+        ):
+            resp = client.patch(base, headers=headers, json={"title": "No"})
+        assert resp.status_code == 409, resp.text
+        assert "refused the push" in resp.json()["detail"]
+        assert repo.head.commit.hexsha == head
+        # A folder that's gone from the checkout, or is a symlink, is a 404
+        project.path = "gone"
+        db.add(project)
+        db.commit()
+        resp = client.patch(base, headers=headers, json={"title": "Gone"})
+        assert resp.status_code == 404, resp.text
+        os.symlink(tmp_path, repo_dir / "link")
+        project.path = "link"
+        db.add(project)
+        db.commit()
+        resp = client.patch(base, headers=headers, json={"title": "Link"})
+        assert resp.status_code == 404, resp.text
+
+
 def test_project_storage_follows_project(
     client: TestClient, db: Session
 ) -> None:
     project, headers = _make_owner_with_project(db, client)
     base = f"/projects/{project.owner_account.name}/{project.name}"
     project_id = project.id
+    # A project in a folder of the same repo, which is public or private
+    # with the rest of it
+    neighbor = Project(
+        name=f"{project.name}-demo",
+        title="Demo",
+        git_repo_url=project.git_repo_url,
+        path="examples/demo",
+        owner_account_id=project.owner_account_id,
+    )
+    db.add(neighbor)
+    db.commit()
+    neighbor_id = neighbor.id
+    neighbor_base = f"/projects/{project.owner_account.name}/{neighbor.name}"
     # Its buckets change visibility with it, before GitHub does
     github = SimpleNamespace(status_code=200, text="")
     with (
@@ -6285,14 +7325,30 @@ def test_project_storage_follows_project(
         ) as gh_patch,
         patch("app.storage.set_project_bucket_visibility") as set_visibility,
     ):
+        # Set for the whole repo, so not from a project in a folder of it
+        response = client.patch(
+            neighbor_base, headers=headers, json={"is_public": True}
+        )
+        assert response.status_code == 409, response.text
+        assert project.name in response.json()["detail"]
+        gh_patch.assert_not_called()
         response = client.patch(
             base, headers=headers, json={"is_public": True}
         )
         assert response.status_code == 200, response.text
         assert set_visibility.call_args.args[2] is True
         gh_patch.assert_called_once()
+        db.expire_all()
+        assert db.get(Project, neighbor_id).is_public
         # Not just a title change, or a visibility it already has
-        client.patch(base, headers=headers, json={"title": "New title"})
+        with (
+            patch("app.api.routes.projects.core.get_repo"),
+            patch(
+                "app.projects.get_ck_info_from_repo",
+                return_value={"title": "New title"},
+            ),
+        ):
+            client.patch(base, headers=headers, json={"title": "New title"})
         client.patch(base, headers=headers, json={"is_public": True})
         set_visibility.assert_called_once()
         # A bucket that can't be reached stops GitHub changing too
@@ -6350,6 +7406,29 @@ def test_project_storage_follows_project(
         db.expire_all()
         project_after = db.get(Project, project_id)
         assert project_after is not None and project_after.is_public
+    # Its subprojects, nested under it, go with it, while a project that
+    # only shares its repo stays
+    figs = Project(
+        subproject_name="figs",
+        title="Figures",
+        git_repo_url=project.git_repo_url,
+        path="figs",
+        owner_account_id=project.owner_account_id,
+        superproject_id=project_id,
+    )
+    db.add(figs)
+    db.commit()
+    panel = Project(
+        subproject_name="panel",
+        title="Panel",
+        git_repo_url=project.git_repo_url,
+        path="figs/panel",
+        owner_account_id=project.owner_account_id,
+        superproject_id=figs.id,
+    )
+    db.add(panel)
+    db.commit()
+    nested_ids = [figs.id, panel.id]
     # Deleting it deletes its storage only when asked, and if that fails,
     # the project stays so it can be tried again
     with patch("app.storage.delete_project_objects") as delete_objects:
@@ -6378,6 +7457,10 @@ def test_project_storage_follows_project(
         }
         db.expire_all()
         assert db.get(Project, project_id) is None
+        assert all(db.get(Project, i) is None for i in nested_ids)
+        assert db.get(Project, neighbor_id) is not None
+    db.delete(db.get(Project, neighbor_id))
+    db.commit()
     other, headers = _make_owner_with_project(db, client)
     with patch("app.storage.delete_project_objects") as delete_objects:
         response = client.delete(

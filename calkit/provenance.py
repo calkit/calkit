@@ -913,12 +913,14 @@ def get_imports_with_updates(ck_info: dict) -> list[str]:
     ]
 
 
-def has_provenance(artifact: dict) -> bool:
+def has_provenance(artifact: dict, ck_info: dict | None = None) -> bool:
     """Return whether an artifact entry records where it came from.
 
-    A stage and an import are the stronger forms, but ``created_by`` counts
-    too: a dataset someone measured, or a schematic someone drew, is
-    accounted for even though there's nothing upstream to point at. It
+    A stage and an import are the stronger forms, where the stage is
+    either named on the entry or, given ``ck_info``, one whose outputs
+    include its path. ``created_by`` counts too: a dataset someone
+    measured, or a schematic someone drew, is accounted for even though
+    there's nothing upstream to point at. It
     doesn't for a format that's exported rather than made, e.g., a PNG.
     The field names in ``calkit.reproducibility.ReproCheck`` predate
     attribution and are kept so callers reading them keep working.
@@ -927,6 +929,11 @@ def has_provenance(artifact: dict) -> bool:
         return True
     if artifact.get("imported_from") is not None:
         return True
+    if ck_info is not None and artifact.get("path"):
+        from calkit.pipeline import get_stage_for_output
+
+        if get_stage_for_output(str(artifact["path"]), ck_info) is not None:
+            return True
     return artifact.get("created_by") is not None and can_be_created_by_person(
         str(artifact.get("path", ""))
     )
@@ -1163,13 +1170,31 @@ def source_from_location(
             source["git_ref"] = ref
         return source
     stripped = re.sub(
-        r"^(https?://(dx\.)?doi\.org/|doi:)", "", location.strip(), flags=re.I
+        r"^(https?://((dx|www)\.)?doi\.org/|doi:\s*)",
+        "",
+        location.strip(),
+        flags=re.I,
     )
     if re.fullmatch(r"10\.\d{4,9}/\S+", stripped):
         # Recognized rather than downloaded: a DOI resolves to a landing
         # page, so treating it as a plain URL would save the HTML and call
         # it the data. 'fetch' says what to use instead.
         return {"doi": stripped}
+    # A link to a Zenodo record is that record, not a file. Read as the
+    # DOI it stands for, since the two name the same thing and a record
+    # is a landing page: downloading it would save the HTML and call it
+    # the data, which is the mistake the DOI branch above exists to
+    # prevent. Zenodo's version DOI is its record ID, which is how
+    # 'calkit import zenodo' reads one in the other direction. Its /doi/
+    # links, to all versions of a record, carry the DOI already.
+    record_match = re.match(
+        r"^(https?://)?(www\.)?zenodo\.org/(records?/|doi/10\.5281/zenodo\.)"
+        r"(?P<id>\d+)(?![\w.])",
+        location.strip(),
+        flags=re.I,
+    )
+    if record_match is not None:
+        return {"doi": f"10.5281/zenodo.{record_match.group('id')}"}
     hub_source = _project_source_from_hub_url(location, ref=ref)
     if hub_source is not None:
         return hub_source
@@ -1177,19 +1202,6 @@ def source_from_location(
         git_source = _git_source_from_url(location, ref=ref)
         if git_source is not None:
             return git_source
-        # A link to a Zenodo record is that record, not a file. Read as the
-        # DOI it stands for, since the two name the same thing and a record
-        # is a landing page: downloading it would save the HTML and call it
-        # the data, which is the mistake the DOI branch above exists to
-        # prevent. Zenodo's version DOI is its record ID, which is how
-        # 'calkit import zenodo' reads one in the other direction.
-        record_match = re.match(
-            r"^https?://(www\.)?zenodo\.org/records?/(?P<id>\d+)",
-            location,
-            flags=re.I,
-        )
-        if record_match is not None:
-            return {"doi": f"10.5281/zenodo.{record_match.group('id')}"}
         return {"url": location}
     ssh_source = _git_source_from_ssh_url(location, ref=ref)
     if ssh_source is not None:
@@ -1669,7 +1681,7 @@ class ProvenanceGap:
 
 #: Where Calkit writes the values documents quote from references, as
 #: ``calkit.references.values.VALUES_DIR`` names it
-REF_VALUES_DIR = ".calkit/reference-values"
+REF_VALUES_DIR = ".calkit/local/file-parts/calkit.yaml/reference-values"
 
 
 def find_provenance_gaps(
@@ -1691,18 +1703,10 @@ def find_provenance_gaps(
     ``dvc.yaml`` where they haven't, except for matrix stages, whose
     expansions aren't known until they run.
     """
+    from calkit.pipeline import get_stage_inputs_and_outputs
 
     def norm(path: str, wdir: str = "") -> str:
         return posixpath.normpath(posixpath.join(wdir, path))
-
-    def stage_paths(items: list | None, wdir: str) -> list[str]:
-        out = []
-        for item in items or []:
-            if isinstance(item, dict):
-                item = item.get("path") or next(iter(item), None)
-            if isinstance(item, str) and "${" not in item:
-                out.append(norm(item, wdir))
-        return out
 
     def under(path: str, parent: str) -> bool:
         return path == parent or path.startswith(parent.rstrip("/") + "/")
@@ -1768,29 +1772,7 @@ def find_provenance_gaps(
                 continue
             walk(dep, trail + [ProvenanceStep(path, stage)])
 
-    yaml_stages = dvc_yaml.get("stages") or {}
-    lock_stages = dvc_lock.get("stages") or {}
-    # Each stage's inputs and outputs, relative to the project
-    stages: dict[str, tuple[list[str], list[str]]] = {}
-    for name, stage in lock_stages.items():
-        base = (yaml_stages.get(name.split("@")[0]) or {}).get("wdir") or ""
-        stages[name] = (
-            stage_paths((stage or {}).get("deps"), base),
-            stage_paths((stage or {}).get("outs"), base),
-        )
-    for name, stage in yaml_stages.items():
-        if (
-            not isinstance(stage, dict)
-            or name in stages
-            or "matrix" in stage
-            or "foreach" in stage
-        ):
-            continue
-        wdir = stage.get("wdir") or ""
-        stages[name] = (
-            stage_paths(stage.get("deps"), wdir),
-            stage_paths(stage.get("outs"), wdir),
-        )
+    stages = get_stage_inputs_and_outputs(dvc_yaml, dvc_lock)
     entries = [
         entry
         for items in ck_info.values()
@@ -1852,6 +1834,7 @@ def find_project_provenance_gaps(
 ) -> list[ProvenanceGap]:
     """:func:`find_provenance_gaps` for a project on disk."""
     import calkit
+    from calkit.pipeline import get_live_lock_stages
 
     def read_yaml(name: str) -> dict:
         fpath = os.path.join(wdir, name)
@@ -1862,11 +1845,20 @@ def find_project_provenance_gaps(
 
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
+    dvc_yaml = read_yaml("dvc.yaml")
+    # dvc.lock keeps entries for stages since removed or renamed, which
+    # account for nothing
+    dvc_lock = {
+        "stages": get_live_lock_stages(
+            read_yaml("dvc.lock").get("stages") or {},
+            dvc_yaml.get("stages") or {},
+        )
+    }
     return find_provenance_gaps(
         paths,
         ck_info=ck_info,
-        dvc_yaml=read_yaml("dvc.yaml"),
-        dvc_lock=read_yaml("dvc.lock"),
+        dvc_yaml=dvc_yaml,
+        dvc_lock=dvc_lock,
         is_data=lambda path: is_data_path(
             path,
             is_file=lambda p: os.path.isfile(os.path.join(wdir, p)),
@@ -1917,6 +1909,7 @@ def get_path_provenance(
     import json
 
     import calkit.environments
+    import calkit.environments.inline
     import calkit.export
     import calkit.notebooks
     import calkit.pipeline
@@ -1946,9 +1939,10 @@ def get_path_provenance(
         )
 
     def get_ck_stage(stage: str) -> dict | None:
-        # A matrix stage's expansions share one definition
+        # A matrix stage's expansions share one definition, and a stage one
+        # generates, e.g., a Markdown file's `name/pdf`, is from that one
         stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-        ck_stage = stages.get(stage.split("@")[0])
+        ck_stage = stages.get(stage.split("@")[0].split("/")[0])
         return ck_stage if isinstance(ck_stage, dict) else None
 
     def get_value() -> tuple[object, str | None]:
@@ -2009,6 +2003,7 @@ def get_path_provenance(
         "message": None,
         "inputs": [],
         "input_to_stages": [],
+        "used_in": [],
         "stage_status": None,
         "stale_reason": None,
         "copied_from": None,
@@ -2150,6 +2145,23 @@ def get_path_provenance(
                 out["input_to_stages"].append(base)
                 break
     out["input_to_stages"] = list(dict.fromkeys(out["input_to_stages"]))
+    # What those stages make, e.g., a figure from this data
+    for name in list(lock_stages) + list(yaml_stages):
+        base = name.split("@")[0]
+        if base not in out["input_to_stages"]:
+            continue
+        dvc_wdir = (yaml_stages.get(base) or {}).get("wdir") or ""
+        outs = (lock_stages.get(name) or {}).get("outs") or (
+            yaml_stages.get(name) or {}
+        ).get("outs")
+        for stage_out in outs or []:
+            if isinstance(stage_out, dict):
+                stage_out = stage_out.get("path")
+            if not isinstance(stage_out, str) or "${" in stage_out:
+                continue
+            stage_out = posixpath.normpath(posixpath.join(dvc_wdir, stage_out))
+            if all(u["path"] != stage_out for u in out["used_in"]):
+                out["used_in"].append({"path": stage_out, "stage": base})
     if stage is None:
         return out
     out["stage"] = stage
@@ -2219,10 +2231,23 @@ def get_path_provenance(
             env_files.add(
                 posixpath.join(posixpath.dirname(spec), ".python-version")
             )
-    for dep in deps:
-        if not isinstance(dep, str):
-            continue
-        dep = posixpath.normpath(posixpath.join(dvc_wdir, dep))
+    dep_paths = [
+        posixpath.normpath(posixpath.join(dvc_wdir, dep))
+        for dep in deps
+        if isinstance(dep, str)
+    ]
+    # A script's own environment: its lock, beside it, and the
+    # .python-version uv picks its interpreter with
+    if calkit.environments.inline.get_stage_script_path(ck_stage or {}):
+        for dep in dep_paths:
+            if (
+                dep.endswith(".lock")
+                and dep.removesuffix(".lock") in dep_paths
+            ):
+                env_files.add(dep)
+            elif posixpath.basename(dep) == ".python-version":
+                env_files.add(dep)
+    for dep in dep_paths:
         # Calkit's own bookkeeping, e.g., environment locks, and the source
         # shown on its own
         if (

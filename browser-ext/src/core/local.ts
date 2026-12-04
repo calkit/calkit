@@ -277,6 +277,18 @@ export function forgetLocalStatus(): void {
   knownStatus = null;
 }
 
+/** Stop Calkit here, failing what's waiting on it, once disconnected. */
+export function disconnectLocal(): void {
+  knownStatus = null;
+  port?.disconnect();
+  port = null;
+  for (const [id, waiting] of pending) {
+    clearTimeout(waiting.timer);
+    waiting.reject(new Error("Disconnected from Calkit on this machine"));
+    pending.delete(id);
+  }
+}
+
 /** The editor's name, as a button would say it. */
 export function getEditorLabel(editor: string | undefined): string {
   const names: Record<string, string> = {

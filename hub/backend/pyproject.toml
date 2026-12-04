@@ -20,7 +20,7 @@ dependencies = [
   # Pin bcrypt until passlib supports the latest
   "bcrypt==4.0.1",
   "pydantic-settings<3.0.0,>=2.2.1",
-  "sentry-sdk[fastapi]<2.0.0,>=1.40.6",
+  "sentry-sdk[fastapi]>=1.40.6,<4.0.0",
   "pyjwt<3.0.0,>=2.8.0",
   # Beyond template dependencies
   "s3fs==2026.9.0",
@@ -29,7 +29,7 @@ dependencies = [
   "gitpython>=3.1.47",
   "ruamel-yaml==0.19.1",
   "bibtexparser==1.4.1",
-  "filelock==3.16.0",
+  "filelock==4.1.0",
   "stripe==10.11.0",
   "mixpanel==4.10.1",
   "gcsfs==2026.4.0",
@@ -64,7 +64,7 @@ dev = [
   "pytest>=7.4.3",
   "mypy<2.0.0,>=1.8.0",
   "ruff<1.0.0,>=0.2.2",
-  "pre-commit<4.0.0,>=3.6.2",
+  "pre-commit>=3.6.2,<5.0.0",
   "pytest-test-utils", # For tmp_dir fixture
   "types-passlib<2.0.0.0,>=1.7.7.20240106",
   # So mypy sees cachetools the way Pylance already does

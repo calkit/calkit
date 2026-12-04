@@ -49,6 +49,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, col, func, not_, or_, select
 from TexSoup import TexSoup
 
@@ -62,6 +63,7 @@ import calkit.core
 import calkit.detect
 import calkit.environments
 import calkit.environments.texlive
+import calkit.google
 import calkit.latex
 import calkit.pipeline
 import calkit.provenance
@@ -114,9 +116,11 @@ from app.git import (
     get_commit_history,
     get_file_history,
     get_overleaf_repo,
+    get_project_dir,
     get_repo,
     get_repo_tree_for_ref,
     get_zip_path_map_from_repo,
+    iter_blobs,
     push_and_expire,
     read_overleaf_title,
     record_project_update,
@@ -133,6 +137,14 @@ from app.models import (
     Figure,
     FileLock,
     GitRef,
+    GoogleComponent,
+    GoogleComponentsPut,
+    GoogleComponentsPutResponse,
+    GoogleFigurePut,
+    GoogleFile,
+    GoogleSlides,
+    GoogleSlideTagsPost,
+    GoogleSlideTagsResponse,
     LatexComponents,
     LatexComponentsRequest,
     Message,
@@ -150,6 +162,7 @@ from app.models import (
     PipelineStagePut,
     PipelineYaml,
     Presentation,
+    PresentationKind,
     Project,
     ProjectComment,
     ProjectCommentPatch,
@@ -179,7 +192,12 @@ from app.models import (
     UserOrgMembership,
     UserProjectAccess,
 )
-from app.models.core import ROLE_IDS, ROLE_NAMES
+from app.models.core import (
+    ROLE_IDS,
+    ROLE_NAMES,
+    SUBPROJECT_SEP,
+    ArtifactComponent,
+)
 from app.models.projects import (
     Showcase,
     ShowcaseAppInput,
@@ -235,21 +253,9 @@ FULL_HISTORY_REPO_TTL = 10 * 60  # Seconds; history changes infrequently
 FIGURE_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".gif", ".pdf"}
 FIGURE_DIRS = {"figures", "figure", "figs", "fig", "plots", "images"}
 
-# Mirrors calkit-python's result detection (calkit/detect.py): data-like files
-# under a results-style directory that aren't already figures.
-RESULT_EXTS = {
-    ".json",
-    ".csv",
-    ".tsv",
-    ".yaml",
-    ".yml",
-    ".toml",
-    ".parquet",
-    ".h5",
-    ".hdf5",
-    ".txt",
-    ".html",
-}
+# A result is an object-like file in a results-style directory; data in
+# rows is a table
+RESULT_EXTS = {".json", ".yaml", ".yml", ".toml"}
 RESULT_DIRS = {"results", "result"}
 
 
@@ -280,8 +286,12 @@ def _normalize_artifact_file_path(path: str) -> str:
 # and results are detected. HTML tables (great_tables and friends) are
 # deliberately left out for now: they are a rendered document rather than
 # data, so they need a different viewer than the row/column one.
-TABLE_EXTS = {".csv", ".tsv", ".jsonl", ".ndjson"}
+TABLE_EXTS = {".csv", ".tsv", ".jsonl", ".ndjson", ".parquet", ".h5", ".hdf5"}
+# Read by the dataset viewer's paged endpoints rather than inlined as text
+BINARY_TABLE_EXTS = {".parquet", ".h5", ".hdf5"}
 TABLE_DIRS = {"tables", "table"}
+# Where data files usually live; tables only directly in one, and not .tex
+DATA_DIRS = {"data"}
 # A .tex file only counts if it actually contains a tabular environment, so
 # unlike the extensions above it's detected by content rather than name.
 # ``\begin{table}`` is deliberately not here: a table float can hold a
@@ -368,6 +378,10 @@ def get_projects(
             func.lower(Project.git_repo_url) == f"{repo_url.lower()}.git",
         )
         where_clause = and_(where_clause, repo_clause)
+    else:
+        # Subprojects nested in another are listed on its page, not here;
+        # a lookup by repo still finds them, so a folder's is recognized
+        where_clause = and_(where_clause, app.projects.top_level_clause())
     if search_for is not None:
         search_for = f"%{search_for}%"
         where_clause = and_(
@@ -412,7 +426,7 @@ def get_projects(
                 project = app.projects.get_project(
                     session=session,
                     owner_name=project.owner_account_name,
-                    project_name=project.name,
+                    project_name=project.address,
                     current_user=current_user,
                     min_access_level=min_access_level,
                 )
@@ -648,7 +662,7 @@ def post_project_upload(
     ck_info = calkit.load_calkit_info(wdir=str(repo.working_dir))
     ck_info |= {
         "owner": project.owner_account_name,
-        "name": project.name,
+        "name": project.address,
         "title": project.title,
         "description": project.description,
         "hub": settings.frontend_host,
@@ -681,9 +695,9 @@ def post_project_upload(
         repo_dir=str(repo.working_dir),
         target=get_project_storage(session, project),
         owner_name=project.owner_account_name,
-        project_name=project.name,
+        project_name=project.address,
     )
-    logger.info(f"Uploaded {n_objects} DVC objects for {project.name}")
+    logger.info(f"Uploaded {n_objects} DVC objects for {project.address}")
     repo.git.add(["-A"])
     if repo.git.diff("--staged"):
         repo.git.commit(["-m", "Import existing project files"])
@@ -691,7 +705,7 @@ def post_project_upload(
     mixpanel.user_uploaded_project(
         user=current_user,
         owner_name=project.owner_account_name,
-        project_name=project.name,
+        project_name=project.address,
         n_bytes=len(zip_bytes),
         n_dvc_objects=n_objects,
     )
@@ -725,7 +739,7 @@ def get_featured_projects(
         )
     )
     by_slug = {
-        f"{project.owner_account_name}/{project.name}": project
+        f"{project.owner_account_name}/{project.address}": project
         for project in session.exec(query).all()
     }
     # Sorting in Python keeps the configured order, which a SQL ORDER BY
@@ -776,6 +790,8 @@ def get_owned_projects(
                 Project.git_repo_url.ilike(search_for),  # type: ignore
             ),
         )
+    # Subprojects nested in another are listed on its page
+    where_clause = and_(where_clause, app.projects.top_level_clause())
     count_statement = (
         select(func.count()).select_from(Project).where(where_clause)
     )
@@ -846,6 +862,19 @@ def _resolve_project_template(
     return None, known.git_repo_url
 
 
+def _commit_new_project(session: Session) -> None:
+    """Commit a new project, as a 409 if another request added one with its
+    name or folder first.
+    """
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(
+            409, "A project with this name or folder was just added"
+        )
+
+
 @router.post("/projects")
 def post_project(
     *,
@@ -862,6 +891,11 @@ def post_project(
             "A linked GitHub account is required to create or own projects.",
         )
     project_in.name = project_in.name.lower()
+    if SUBPROJECT_SEP in project_in.name:
+        raise HTTPException(
+            400,
+            f"Project names can't contain '{SUBPROJECT_SEP}'",
+        )
     # Starting from Overleaf, the title is in the paper already, so asking
     # for it again is asking the user to copy it across.
     if not project_in.title and project_in.overleaf_project_url:
@@ -920,6 +954,16 @@ def post_project(
         )
     owner_name, repo_name = repo_match.groups()
     project_in.git_repo_url = f"https://github.com/{owner_name}/{repo_name}"
+    try:
+        project_in.path = app.projects.normalize_project_path(project_in.path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    # Creating one means scaffolding a calkit.yaml and DVC config, which
+    # only know how to go at the repo root
+    if project_in.path is not None and not project_in.git_repo_exists:
+        raise HTTPException(
+            400, "A project in a repo subfolder must be in an existing repo"
+        )
     # Validate that the owner is either the current user or an org they belong
     # to before retrieving their GitHub token
     # This prevents users from using their token to make API calls for repos
@@ -1013,13 +1057,36 @@ def post_project(
     repo_html_url = f"https://github.com/{owner_name}/{repo_name}"
     repo_api_url = f"https://api.github.com/repos/{owner_name}/{repo_name}"
     resp = requests.get(repo_api_url, headers=headers)
-    # Check if the repo is already associated with a project
-    query = select(Project).where(Project.git_repo_url == repo_html_url)
-    project = session.exec(query).first()
-    git_repo_url_is_occupied = project is not None
-    if git_repo_url_is_occupied:
-        logger.info("Git repo is already occupied by another project")
-        raise HTTPException(409, "Repos can only be associated with 1 project")
+    # A repo can hold several projects, e.g., examples in subfolders, but
+    # each folder only one
+    occupied = any(
+        p.path == project_in.path
+        for p in app.projects.get_repo_projects(session, repo_html_url)
+    )
+    if occupied:
+        logger.info("Git repo folder is already occupied by another project")
+        where = f"'{project_in.path}'" if project_in.path else "the repo root"
+        raise HTTPException(409, f"A project already exists at {where}")
+    # A name is in the project's URL, so its owner can use it only once
+    if is_user_org:
+        name_org = orgs.get_org_by_github_name(
+            session=session, github_name=owner_name
+        )
+        name_account_id = name_org.account.id if name_org else None
+    else:
+        name_account_id = current_user.account.id
+    if (
+        name_account_id is not None
+        and session.exec(
+            select(Project).where(
+                Project.owner_account_id == name_account_id,
+                Project.name == project_in.name,
+            )
+        ).first()
+    ):
+        raise HTTPException(
+            409, f"Name '{project_in.name}' is already used by another project"
+        )
     elif resp.status_code == 404:
         if project_in.git_repo_exists:
             raise HTTPException(404, "GitHub repo not found")
@@ -1083,11 +1150,11 @@ def post_project(
         if template_project is not None:
             # Only a template hosted here can be a parent: the column is a
             # foreign key into this hub's projects.
-            add_info["parent_project_id"] = template_project.id
+            add_info["derived_from_project_id"] = template_project.id
         project = Project.model_validate(project_in, update=add_info)
         logger.info("Adding project to database")
         session.add(project)
-        session.commit()
+        _commit_new_project(session)
         session.refresh(project)
         # The client pushes its own history, which already has everything
         # the scaffold below would write
@@ -1141,7 +1208,7 @@ def post_project(
             # the working example, and the new project reproduces the answer
             ck_info |= {
                 "owner": owner_name,
-                "name": project.name,
+                "name": project.address,
                 "title": project.title,
                 "description": project.description,
                 # The hub this project belongs to; makes bare ck:// paths
@@ -1328,16 +1395,109 @@ def post_project(
             owner_account_id = org.account.id
         else:
             owner_account_id = current_user.account.id
+        # A folder's calkit.yaml isn't checked for on GitHub: connecting
+        # from the CLI comes before it's pushed to the default branch, and
+        # the project's pages read it from the repo whenever it's there. But
+        # what's there already has to be a folder, not, e.g., a symlink.
+        if project_in.path:
+            try:
+                contents = requests.get(
+                    f"{repo_api_url}/contents/{project_in.path}",
+                    headers=headers,
+                    timeout=15,
+                )
+            except requests.RequestException:
+                contents = None
+            if (
+                contents is not None
+                and contents.status_code == 200
+                and not isinstance(contents.json(), list)
+            ):
+                raise HTTPException(
+                    400, f"'{project_in.path}' isn't a folder in the repo"
+                )
         # Make public visibility match that on GitHub
         project_in.is_public = not repo.get("private", True)
+        # The project's calkit.yaml is the source of truth for what it's
+        # called, over the form, which only guesses from the repo
+        ck_yaml_path = (
+            f"{project_in.path}/calkit.yaml"
+            if project_in.path
+            else "calkit.yaml"
+        )
+        try:
+            ck_resp = requests.get(
+                f"{repo_api_url}/contents/{ck_yaml_path}",
+                headers={**headers, "Accept": "application/vnd.github.raw"},
+                timeout=15,
+            )
+            ck_info = (
+                load_yaml_fast(ck_resp.text)
+                if ck_resp.status_code == 200
+                else None
+            )
+        except Exception as e:
+            logger.info(f"Can't read {ck_yaml_path} from GitHub: {e}")
+            ck_info = None
+        if isinstance(ck_info, dict):
+            if isinstance(ck_info.get("title"), str) and ck_info["title"]:
+                project_in.title = ck_info["title"]
+            if isinstance(ck_info.get("description"), str):
+                project_in.description = ck_info["description"] or None
         if not project_in.description:
             project_in.description = repo.get("description", None)
-        project = Project.model_validate(
-            project_in, update={"owner_account_id": owner_account_id}
+        # The owner's submodule nested under one of its projects, on the hub
+        # only as part of that, becomes this project, keeping its data, if
+        # whoever adds it runs that project, whose discussion it takes. One
+        # nested under another owner's stays theirs.
+        repo_key = github.parse_github_repo(project_in.git_repo_url)
+        nested = (
+            [
+                p
+                for p in session.exec(
+                    select(Project)
+                    .where(Project.owner_account_id == owner_account_id)
+                    .where(col(Project.superproject_id).is_not(None))
+                    .where(col(Project.path).is_(None))
+                ).all()
+                if github.parse_github_repo(p.git_repo_url) == repo_key
+            ]
+            if project_in.path is None
+            else []
         )
+        if len(nested) == 1:
+            try:
+                app.projects.get_project(
+                    session=session,
+                    owner_name=nested[0].root.owner_account_name,
+                    project_name=nested[0].root.address,
+                    current_user=current_user,
+                    min_access_level="admin",
+                )
+            except HTTPException:
+                nested = []
+        if len(nested) == 1:
+            project = nested[0]
+            project.name = project_in.name
+            project.subproject_name = None
+            project.superproject_id = None
+            project.title = project_in.title
+            project.description = project_in.description
+            project.is_public = project_in.is_public
+            # Access worked out for it as a submodule, which it isn't now
+            for access in session.exec(
+                select(UserProjectAccess).where(
+                    UserProjectAccess.project_id == project.id
+                )
+            ).all():
+                session.delete(access)
+        else:
+            project = Project.model_validate(
+                project_in, update={"owner_account_id": owner_account_id}
+            )
         logger.info("Adding project to database")
         session.add(project)
-        session.commit()
+        _commit_new_project(session)
         session.refresh(project)
         # Recorded up front so a collaborator outside the org sees it listed
         if github_access is not None:
@@ -1349,6 +1509,7 @@ def post_project(
                 )
             )
             session.commit()
+        app.projects.scan_superprojects(session, project, headers)
     return project  # type: ignore
 
 
@@ -1397,9 +1558,31 @@ def _clear_template_pipeline_outputs(repo_dir: str) -> list[str]:
     return removed
 
 
+class SubprojectPublic(BaseModel):
+    """A project's subproject, nested under it or a project of its own."""
+
+    # Its folder from the top of its superproject's repo
+    path: str | None = None
+    # Its own name, without its superproject's
+    name: str
+    title: str
+    description: str | None = None
+    # As "owner/name", the name on the hub, which a nested one's page is at
+    project: str
+    # Whether it's nested under the superproject, rather than its own
+    nested: bool
+
+
 class ProjectOptionalExtended(ProjectPublic):
     calkit_info_keys: list[str] | None = None
     readme_content: str | None = None
+    # As "owner/name", from the superproject's calkit.yaml; a project that
+    # only shares a repo with others has neither
+    superproject: str | None = None
+    subprojects: list[SubprojectPublic] | None = None
+    # As "owner/name", the project at the root of the repo this one is in a
+    # folder of, if it's on the hub
+    repo_project: str | None = None
 
 
 @router.get("/projects/{owner_name}/{project_name}")
@@ -1445,8 +1628,95 @@ def get_project(
             ref=ref,
         )
         resp.calkit_info_keys = list(ck_info.keys())
+
+        def get_readable_name(other: Project | None) -> str | None:
+            # Named only to someone who can open it
+            if other is None:
+                return None
+            try:
+                app.projects.get_project(
+                    session=session,
+                    owner_name=other.owner_account_name,
+                    project_name=other.address,
+                    current_user=current_user,
+                    min_access_level="read",
+                )
+            except HTTPException:
+                return None
+            return f"{other.owner_account_name}/{other.address}"
+
+        if project.superproject is not None:
+            resp.superproject = get_readable_name(project.superproject)
+        if project.path is not None:
+            resp.repo_project = get_readable_name(
+                next(
+                    (
+                        p
+                        for p in app.projects.get_repo_projects(
+                            session, project.git_repo_url
+                        )
+                        if p.path is None
+                    ),
+                    None,
+                )
+            )
+        # Nested ones first, then submodules that are projects of their own
+        sha = repo.commit(ref).hexsha if ref else repo.head.commit.hexsha
+        submodule_urls = app.projects.get_submodule_urls(repo, sha)
+        # A nested submodule's row has no folder, being its own repo's root
+        submodule_folders = {
+            github.parse_github_repo(url): full
+            for full, url in submodule_urls.items()
+        }
+        subprojects: list[SubprojectPublic] = []
+        for other in session.exec(
+            select(Project).where(Project.superproject_id == project.id)
+        ).all():
+            name = get_readable_name(other)
+            if name is None or other.subproject_name is None:
+                continue
+            subprojects.append(
+                SubprojectPublic(
+                    path=(
+                        other.path
+                        if other.path is not None
+                        else submodule_folders.get(
+                            github.parse_github_repo(other.git_repo_url)
+                        )
+                    ),
+                    name=other.subproject_name,
+                    title=other.title,
+                    description=other.description,
+                    project=name,
+                    nested=True,
+                )
+            )
+        nested_folders = {sub.path for sub in subprojects}
+        for folder, other in app.projects.get_submodule_subprojects(
+            session, project, ck_info, submodule_urls
+        ):
+            # One nested before its repo was added to the hub is shown
+            # instead, until it's deleted
+            name = get_readable_name(other)
+            if name is None or folder in nested_folders:
+                continue
+            subprojects.append(
+                SubprojectPublic(
+                    path=folder,
+                    name=other.address,
+                    title=other.title,
+                    description=other.description,
+                    project=name,
+                    nested=False,
+                )
+            )
+        resp.subprojects = sorted(
+            subprojects, key=lambda sub: (not sub.nested, sub.path or "")
+        )
         # Read status if present
-        status_fpath = os.path.join(repo.working_dir, ".calkit", "status.csv")
+        status_fpath = os.path.join(
+            get_project_dir(repo, project.path), ".calkit", "status.csv"
+        )
         if os.path.isfile(status_fpath):
             logger.info("Reading latest status")
             last_line = app.read_last_line_from_csv(status_fpath)
@@ -1468,6 +1738,9 @@ class ProjectPatch(BaseModel):
     title: str | None = None
     description: str | None = None
     is_public: bool | None = None
+    # Whether making it public lets anyone with their links view its Google
+    # files too, whose speaker notes and skipped slides an export leaves out
+    share_google_files: bool = False
 
 
 @router.patch("/projects/{owner_name}/{project_name}")
@@ -1493,9 +1766,87 @@ def patch_project(
         current_user=current_user,
         min_access_level="write",
     )
-    if req.title is not None:
-        project.title = req.title
-    project.description = req.description
+    # calkit.yaml is the source of truth, so a new title or description is
+    # committed there and pushed before the database follows. Only fields
+    # sent count, so making a project public doesn't clear its description.
+    edits = {
+        key: getattr(req, key)
+        for key in ("title", "description")
+        if key in req.model_fields_set
+        and not (key == "title" and req.title is None)
+    }
+    # A repo is public or private as a whole, so its visibility is set from
+    # the project at its root, and every project on it follows
+    changes_visibility = (
+        req.is_public is not None and req.is_public != project.is_public
+    )
+    # Google files left public when the project was made private
+    still_public: list[str] = []
+    if changes_visibility and (project.path or project.superproject_id):
+        root = next(
+            (
+                p
+                for p in app.projects.get_repo_projects(
+                    session, project.git_repo_url
+                )
+                if p.path is None
+            ),
+            None,
+        )
+        where = (
+            f"on {root.owner_account_name}/{root.address}"
+            if root is not None
+            else "on its repo"
+        )
+        raise HTTPException(
+            409,
+            "Visibility is set for the whole repo this project is in; "
+            f"change it {where}",
+        )
+    if edits:
+        repo = get_repo(
+            project=project, user=current_user, session=session, ttl=None
+        )
+        project_dir = get_project_dir(repo, project.path)
+        if not os.path.isdir(project_dir):
+            raise HTTPException(404, "Project folder not found in its repo")
+        ck_info = app.projects.get_ck_info_from_repo(
+            repo=repo, path=project.path
+        )
+        # An empty description is the same as none
+        changed = [
+            key
+            for key, value in edits.items()
+            if (ck_info.get(key) or None) != (value or None)
+        ]
+        if changed:
+            for key in changed:
+                if edits[key]:
+                    ck_info[key] = edits[key]
+                else:
+                    ck_info.pop(key, None)
+            ck_path = PurePosixPath(project.path or ".", "calkit.yaml")
+            ryaml.dump(ck_info, Path(project_dir, "calkit.yaml"))
+            repo.git.add(str(ck_path))
+            repo.git.commit(["-m", f"Update {' and '.join(changed)}"])
+            try:
+                push_and_expire(project, repo, in_folder=True)
+            except GitCommandError as e:
+                logger.info(
+                    f"Push of {project.address}'s calkit.yaml refused: {e}"
+                )
+                try:
+                    repo.git.reset(["--hard", "@{u}"])
+                except GitCommandError:
+                    pass
+                raise HTTPException(
+                    409,
+                    "The repo refused the push, e.g., since the branch is "
+                    "protected or you can't push to it; edit calkit.yaml in "
+                    "the repo instead",
+                )
+        for key, value in edits.items():
+            setattr(project, key, value)
     if req.is_public is not None and req.is_public != project.is_public:
         was_public = project.is_public
         # Buckets dedicated to the project follow its visibility, and go
@@ -1548,6 +1899,41 @@ def patch_project(
             logger.exception("Failed to change GitHub repo visibility")
             raise HTTPException(502, "Failed to change GitHub repo visibility")
         project.is_public = req.is_public
+        repo_projects = app.projects.get_repo_projects(
+            session, project.git_repo_url
+        )
+        for other in repo_projects:
+            if other.is_public != req.is_public:
+                other.is_public = req.is_public
+                session.add(other)
+        # A submodule nested under one is public only if its repo is too,
+        # and the projects whose visibility changed have their files changed
+        visibility_changed = list(repo_projects)
+        for sub in session.exec(
+            select(Project)
+            .where(
+                col(Project.superproject_id).in_([p.id for p in repo_projects])
+            )
+            .where(col(Project.path).is_(None))
+        ).all():
+            sub.is_public = bool(
+                req.is_public
+                and sub.github_repo
+                and github.repo_is_public(sub.github_repo)
+            )
+            session.add(sub)
+            if sub.is_public == req.is_public:
+                visibility_changed.append(sub)
+        if req.share_google_files or not req.is_public:
+            failed = app.projects.set_project_google_files_public(
+                session=session,
+                projects=visibility_changed,
+                is_public=req.is_public,
+            )
+            # Failing to share only leaves them as they were, but failing to
+            # stop sharing leaves a private project's files public
+            if not req.is_public:
+                still_public = failed
         mixpanel.user_changed_project_visibility(
             current_user,
             owner_name,
@@ -1557,6 +1943,11 @@ def patch_project(
         )
     session.commit()
     session.refresh(project)
+    _raise_for_google_files_left_shared(
+        still_public,
+        "The project is private, but anyone with the link can still view",
+        "set General access to Restricted",
+    )
     return ProjectPublic.model_validate(project)
 
 
@@ -1571,25 +1962,82 @@ def delete_project(
     """Delete a project, and optionally its DVC objects in the hub's own
     storage. Connected storage, e.g., an HF bucket, is left alone.
     """
-    project = app.projects.get_project(
+    project = app.projects.find_project(session, owner_name, project_name)
+    if project is None:
+        raise HTTPException(404)
+    # Whoever owns a subproject's top-level project owns it, even a submodule
+    # whose repo GitHub won't let them write to, since deleting it only
+    # removes the hub's view of that
+    app.projects.get_project(
         session=session,
         owner_name=owner_name,
-        project_name=project_name,
+        project_name=project.root.address,
         current_user=current_user,
         min_access_level="owner",
     )
-    if delete_hub_storage:
+    # A subproject's objects are its superproject's, so they stay
+    if delete_hub_storage and project.superproject_id is None:
         _delete_project_objects(project)
     mixpanel.user_deleted_project(
         current_user,
         project.owner_account_name,
-        project.name,
+        project.address,
         delete_hub_storage=delete_hub_storage,
         n_external_storage=len(project.storage_history),
     )
+    _delete_with_subprojects(session, project)
+    return Message(message="success")
+
+
+def _raise_for_google_files_left_shared(
+    file_ids: list[str], done: str, advice: str
+) -> None:
+    """Say which Google files Calkit couldn't stop sharing, after ``done``,
+    e.g., removing someone, and what to do about it in Google Drive.
+    """
+    if not file_ids:
+        return
+    urls = ", ".join(
+        f"https://drive.google.com/file/d/{file_id}"
+        for file_id in dict.fromkeys(file_ids)
+    )
+    raise HTTPException(
+        502,
+        f"{done} these Google files: {urls}. In Google Drive, open each "
+        f"one's Share settings and {advice}.",
+    )
+
+
+def _delete_with_subprojects(session: Session, project: Project) -> None:
+    """Delete a project and the subprojects nested under it, first taking
+    back the access Calkit gave to their Google files.
+
+    Nested ones are only reachable through their superproject, so leaving
+    them would hide them from every listing while they kept their folders.
+    Their data is the superproject's, so it goes, or stays, with it.
+    """
+    nested: list[Project] = []
+    queue = [project]
+    while queue:
+        parent = queue.pop(0)
+        for child in session.exec(
+            select(Project).where(Project.superproject_id == parent.id)
+        ).all():
+            nested.append(child)
+            queue.append(child)
+    failed = app.projects.unlink_google_files(
+        session=session,
+        links=[link for p in [project, *nested] for link in p.google_files],
+    )
+    for child in reversed(nested):
+        session.delete(child)
     session.delete(project)
     session.commit()
-    return Message(message="success")
+    _raise_for_google_files_left_shared(
+        failed,
+        "The project was deleted, but Calkit couldn't stop sharing",
+        "remove whoever shouldn't have access",
+    )
 
 
 def _delete_project_objects(project: Project) -> None:
@@ -1597,7 +2045,7 @@ def _delete_project_objects(project: Project) -> None:
     try:
         app.storage.delete_project_objects(project)
     except Exception:
-        logger.exception(f"Failed to delete storage for {project.name}")
+        logger.exception(f"Failed to delete storage for {project.address}")
         raise HTTPException(502, "Failed to delete project storage")
 
 
@@ -1617,17 +2065,17 @@ def delete_project_by_id(
     # TODO: Check for collaborator access
     if project.owner != current_user:
         raise HTTPException(403)
-    if delete_hub_storage:
+    # A subproject's objects are its superproject's, so they stay
+    if delete_hub_storage and project.superproject_id is None:
         _delete_project_objects(project)
     mixpanel.user_deleted_project(
         current_user,
         project.owner_account_name,
-        project.name,
+        project.address,
         delete_hub_storage=delete_hub_storage,
         n_external_storage=len(project.storage_history),
     )
-    session.delete(project)
-    session.commit()
+    _delete_with_subprojects(session, project)
     return Message(message="success")
 
 
@@ -2098,7 +2546,7 @@ def get_project_dvc_outputs(
         ttl=ttl,
         ref=ref,
     )
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     zip_path_map = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project=project, tree=tree
@@ -2112,7 +2560,7 @@ def get_project_dvc_outputs(
         if md5 and not is_dir:
             found = find_md5_object(
                 owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 md5=md5,
                 storage_locations=storage_locations,
             )
@@ -2173,7 +2621,9 @@ def get_project_dvc_output_text_diff(
         try:
             data = app.projects.read_project_file(
                 project,
-                app.projects.get_repo_tree_for_ref(repo, ref),
+                app.projects.get_repo_tree_for_ref(
+                    repo, ref, path=project.path
+                ),
                 path,
                 pdftext.MAX_PDF_BYTES,
                 dvc_only=True,
@@ -2229,7 +2679,7 @@ def get_project_content_paths(
         ref=ref,
         read_only=True,
     )
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project=project, tree=tree
     ).dvc_lock_outs
@@ -2954,7 +3404,7 @@ def _build_questions_public(
         stage_statuses: dict[str, PipelineStageStatus] = {}
         frozen_stages: set[str] = set()
         try:
-            tree = get_repo_tree_for_ref(repo, ev_ref)
+            tree = get_repo_tree_for_ref(repo, ev_ref, path=project.path)
             if tree.is_file("dvc.lock"):
                 dvc_lock = load_yaml_fast(tree.read_bytes("dvc.lock")) or {}
             if tree.is_file("dvc.yaml"):
@@ -2964,7 +3414,7 @@ def _build_questions_public(
                 dvc_lock=dvc_lock,
                 tree=tree,
                 owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 storage_locations=app.projects.get_storage_locations_for_project(
                     project
                 ),
@@ -3016,7 +3466,7 @@ def _build_questions_public(
         }
         if cited_paths:
             try:
-                tree = get_repo_tree_for_ref(repo, ev_ref)
+                tree = get_repo_tree_for_ref(repo, ev_ref, path=project.path)
                 present_paths = _get_present_paths(
                     cited_paths,
                     tree,
@@ -3210,7 +3660,7 @@ def post_project_question(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = app.projects.get_ck_info_from_repo(repo=repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo=repo, path=project.path)
     ck_questions = ck_info.get("questions", [])
     # A bare string is the compact form for a question with nothing else
     # attached; only expand to a mapping when there's a hypothesis to hold.
@@ -3337,7 +3787,7 @@ def put_project_question(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = app.projects.get_ck_info_from_repo(repo=repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo=repo, path=project.path)
     ck_questions = ck_info.get("questions", [])
     if number < 1 or number > len(ck_questions):
         raise HTTPException(404, "Question not found")
@@ -3396,7 +3846,7 @@ def delete_project_question(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = app.projects.get_ck_info_from_repo(repo=repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo=repo, path=project.path)
     ck_questions = ck_info.get("questions", [])
     if number < 1 or number > len(ck_questions):
         raise HTTPException(404, "Question not found")
@@ -3444,7 +3894,9 @@ def _looks_like_figure(path: str) -> bool:
     )
 
 
-def _tree_figure_paths(repo: git.Repo, ref: str | None) -> list[str]:
+def _tree_figure_paths(
+    repo: git.Repo, ref: str | None, path: str | None = None
+) -> list[str]:
     """Figure-looking paths in the tree, including via `.dvc` pointers.
 
     A full tree walk plus a YAML parse of every `.dvc` file, which is tens
@@ -3452,18 +3904,14 @@ def _tree_figure_paths(repo: git.Repo, ref: str | None) -> list[str]:
     of a commit, so it is cached against that commit and warmed on push.
     """
     sha = resolve_commit_sha(repo, ref)
-    key = cache.make_key("figpaths", sha) if sha else None
+    key = cache.make_key("figpaths", sha, path or "") if sha else None
     if key is not None:
         cached = cache.get_json(key)
         if isinstance(cached, list):
             return cached
     paths: list[str] = []
     try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            blob_path: str = blob.path  # type: ignore[union-attr]
+        for blob_path, blob in iter_blobs(repo, ref, path):
             if _looks_like_figure(blob_path):
                 paths.append(blob_path)
             # Figures stored via standalone `.dvc` pointer files (tracked
@@ -3472,7 +3920,7 @@ def _tree_figure_paths(repo: git.Repo, ref: str | None) -> list[str]:
                 continue
             actual_path = blob_path[:-4]
             try:
-                dvc_data = yaml.safe_load(blob.data_stream.read())  # type: ignore[union-attr]
+                dvc_data = yaml.safe_load(blob.data_stream.read())
                 outs = (
                     dvc_data.get("outs")
                     if isinstance(dvc_data, dict)
@@ -3545,7 +3993,7 @@ def _discover_figures(
     declared_paths = {fig["path"] for fig in figures}
     # Pre-compute calkit.yaml / dvc.lock metadata once for the tree so we
     # don't re-read and re-expand on every iteration.
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     (
         ck_info_full,
         dvc_lock_outs,
@@ -3568,7 +4016,7 @@ def _discover_figures(
             figures.append({"path": path, "title": title_from_path(path)})
             declared_paths.add(path)
 
-    for path in _tree_figure_paths(repo, ref):
+    for path in _tree_figure_paths(repo, ref, project.path):
         _maybe_add_figure(path)
     # And images calkit.yaml says the origin of, wherever they are
     for path in calkit.pipeline.get_figure_paths_with_origins(ck_info_full):
@@ -3627,7 +4075,7 @@ def _resolve_figures(
     # which also needs the project's storage locations. Those go first,
     # since refreshing a token for one commits, which expires the rest.
     storage_locations = app.projects.get_storage_locations_for_project(project)
-    _ = project.name
+    _ = project.address
     _ = project.owner_account_name
     _ = len(project.file_locks)
     # Build comment count map from DB, restricted to the figures we're
@@ -3658,7 +4106,7 @@ def _resolve_figures(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=storage_locations,
             cache_token=sha,
         )
@@ -3866,8 +4314,9 @@ def _build_results(
 ) -> list[Result]:
     """Build the list of project results, declared and auto-detected.
 
-    Mirrors figure auto-detection: data-like files under a results-style
-    directory that aren't already figures. Results carry no base64 content.
+    An undeclared result is an object-like file, e.g., JSON, under a
+    results-style directory, or named ``results.<ext>``. Results carry no
+    base64 content.
     """
     ck_info = app.projects.get_ck_info_for_ref(
         project=project,
@@ -3888,49 +4337,34 @@ def _build_results(
         results.append(res)
     declared_paths = {res["path"] for res in results}
 
-    def _is_result_path(path: str) -> bool:
+    def _maybe_add_result(path: str) -> None:
+        if path in declared_paths:
+            return
         parts = path.split("/")
         if any(p.startswith(".") for p in parts):
-            return False
+            return
         name = PurePosixPath(path)
-        ext = name.suffix.lower()
+        if name.suffix.lower() not in RESULT_EXTS:
+            return
         dir_parts = [p.lower() for p in parts[:-1]]
-        if ext not in RESULT_EXTS:
-            return False
-        is_figure = ext in FIGURE_EXTS and any(
-            d in FIGURE_DIRS for d in dir_parts
-        )
-        if is_figure:
-            return False
-        # A data-like file under a results-style directory, or one named
-        # ``results.<ext>`` anywhere (e.g. a top-level ``results.json``).
-        return (
-            any(d in RESULT_DIRS for d in dir_parts) or name.stem == "results"
-        )
-
-    def _maybe_add_result(path: str) -> None:
-        if path not in declared_paths and _is_result_path(path):
+        if any(d in RESULT_DIRS for d in dir_parts) or name.stem == "results":
             results.append({"path": path, "title": title_from_path(path)})
             declared_paths.add(path)
 
-    # Auto-detect results from the repo tree
+    # Auto-detect results from the project's folder in the repo
     try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            _maybe_add_result(blob.path)  # type: ignore[union-attr]
-    except Exception:
-        pass
-    # Also auto-detect results from DVC lock outs (files stored with DVC)
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+        for path, _ in iter_blobs(repo, ref, project.path):
+            _maybe_add_result(path)
+    except Exception as e:
+        logger.warning(f"Failed to auto-detect results from the tree: {e}")
+    # Also from DVC lock outs (files stored with DVC)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project, tree
     ).dvc_lock_outs
     for dvc_path, dvc_out in dvc_lock_outs.items():
-        if dvc_out.get("type") == "dir":
-            continue
-        _maybe_add_result(dvc_path)
+        if dvc_out.get("type") != "dir":
+            _maybe_add_result(dvc_path)
     return [Result.model_validate(res) for res in results]
 
 
@@ -3983,7 +4417,11 @@ def _is_table_path(path: str) -> bool:
     if PurePosixPath(path).suffix.lower() not in TABLE_EXTS:
         return False
     dir_parts = [p.lower() for p in parts[:-1]]
-    return any(d in TABLE_DIRS or d in RESULT_DIRS for d in dir_parts)
+    # Only directly in a data folder: a subfolder there is a collection of
+    # raw files, e.g., one per download, not tables to list one by one
+    return any(d in TABLE_DIRS or d in RESULT_DIRS for d in dir_parts) or bool(
+        dir_parts and dir_parts[-1] in DATA_DIRS
+    )
 
 
 def _build_tables(
@@ -4067,18 +4505,14 @@ def _build_tables(
 
     # Auto-detect from the repo tree
     try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            blob_path = str(blob.path)  # type: ignore[union-attr]
+        for blob_path, blob in iter_blobs(repo, ref, project.path):
             tex_text = None
             if (
                 blob_path.lower().endswith(".tex")
-                and blob.size <= TEX_TABLE_SIZE_LIMIT  # type: ignore[union-attr]
+                and blob.size <= TEX_TABLE_SIZE_LIMIT
             ):
                 try:
-                    tex_text = blob.data_stream.read().decode(  # type: ignore[union-attr]
+                    tex_text = blob.data_stream.read().decode(
                         "utf-8", errors="ignore"
                     )
                 except Exception:
@@ -4086,7 +4520,7 @@ def _build_tables(
             _maybe_add_table(blob_path, tex_text=tex_text)
     except Exception as e:
         logger.warning(f"Failed to auto-detect tables from the tree: {e}")
-    tree = get_repo_tree_for_ref(repo, ref)
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     (
         ck_info_full,
         dvc_lock_outs,
@@ -4104,7 +4538,7 @@ def _build_tables(
     # Resolved here, since the Session isn't safe to use from the pool below,
     # storage locations first, since refreshing a token for one commits
     storage_locations = app.projects.get_storage_locations_for_project(project)
-    _ = project.name
+    _ = project.address
     _ = project.owner_account_name
     _ = len(project.file_locks)
     # Staleness is best-effort: never let it block the listing.
@@ -4118,7 +4552,7 @@ def _build_tables(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=storage_locations,
             cache_token=resolve_commit_sha(repo, ref),
         )
@@ -4151,7 +4585,8 @@ def _build_tables(
             # this ref. It still belongs in the listing, just without rows.
             logger.warning(f"Failed to read table {tbl['path']}: {e}")
             return tbl
-        tbl["content"] = item.content
+        if PurePosixPath(tbl["path"]).suffix.lower() not in BINARY_TABLE_EXTS:
+            tbl["content"] = item.content
         tbl["url"] = item.url
         tbl["storage"] = item.storage
         return tbl
@@ -4255,10 +4690,11 @@ def get_project_results(
         repo,
         ref,
         project.owner_account_name,
-        project.name,
+        project.address,
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),
+        project_path=project.path,
     )
     for result in results:
         result.stage = result.stage or find_stage_for_path(
@@ -4593,7 +5029,7 @@ def post_project_comment(
     )
     # For figure comments, verify the path exists in the repo
     if comment_in.artifact_type == "figure" and comment_in.artifact_path:
-        ck_info = get_ck_info_from_repo(repo)
+        ck_info = get_ck_info_from_repo(repo, path=project.path)
         fig_paths = {fig["path"] for fig in ck_info.get("figures", [])}
         if comment_in.artifact_path not in fig_paths:
             try:
@@ -5581,7 +6017,7 @@ def post_project_dataset(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = app.projects.get_ck_info_from_repo(repo=repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo=repo, path=project.path)
     datasets = ck_info.get("datasets", [])
     if req.path in [ds.get("path") for ds in datasets]:
         raise HTTPException(400, "Dataset already exists")
@@ -5590,14 +6026,16 @@ def post_project_dataset(
     # project, or the entry points at nothing.
     if req.imported_from is None and not req.stage:
         local_path = os.path.join(repo.working_dir, req.path)
-        zip_path_map = get_zip_path_map_from_repo(repo=repo)
+        zip_path_map = get_zip_path_map_from_repo(repo=repo, path=project.path)
         # Tracked by Git (the checkout has it), tracked by DVC (a .dvc
         # pointer stands in for content that isn't pulled), or inside a
         # tracked zip. DVC-tracked data is checked by pointer rather than by
         # the file itself, which is absent in a fresh clone.
         dvc_outs = app.projects.dvc_outputs_from_tree(
             project=project,
-            tree=app.projects.get_repo_tree_for_ref(repo, ref=None),
+            tree=app.projects.get_repo_tree_for_ref(
+                repo, ref=None, path=project.path
+            ),
         )
         exists = (
             os.path.isfile(local_path)
@@ -5829,7 +6267,7 @@ def post_project_dataset(
             repo_dir=str(repo.working_dir),
             target=get_project_storage(session, project),
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
         )
     if req.imported_from is not None:
         source = req.imported_from.kind()
@@ -5840,7 +6278,7 @@ def post_project_dataset(
     mixpanel.user_added_dataset(
         user=current_user,
         owner_name=project.owner_account_name,
-        project_name=project.name,
+        project_name=project.address,
         source=source,
     )
     # TODO: Put datasets into database
@@ -5906,7 +6344,7 @@ def post_project_dataset_upload(
         project=project, user=current_user, session=session, ttl=None
     )
     # Handle projects that aren't yet Calkit projects
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     datasets = ck_info.get("datasets", [])
     # Make sure a dataset with this path doesn't already exist
     dspaths = [ds["path"] for ds in datasets]
@@ -6036,7 +6474,9 @@ def get_project_publications(
     ck_info = app.projects.get_ck_info_for_ref(
         project=project, repo=repo, ref=ref
     )
-    pipeline = app.projects.get_dvc_pipeline_for_ref(repo, ref)
+    pipeline = app.projects.get_dvc_pipeline_for_ref(
+        repo, ref, path=project.path
+    )
     publications = ck_info.get("publications", [])
     overleaf_info = calkit.overleaf.get_sync_info(
         wdir=repo.working_dir, ck_info=ck_info, fix_legacy=False
@@ -6057,7 +6497,7 @@ def get_project_publications(
             latex_stages[stage_name] = CkLatexStage.model_validate(stage_def)
         except ValidationError as e:
             logger.warning(f"Invalid LaTeX stage '{stage_name}': {e}")
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     (
         ck_info_full,
         dvc_lock_outs,
@@ -6072,7 +6512,7 @@ def get_project_publications(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),
@@ -6318,7 +6758,7 @@ def get_project_publication_components(
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
     )
-    tree = get_repo_tree_for_ref(repo, ref)
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     ck_info = app.projects.get_ck_info_for_ref(
         project=project,
         repo=repo,
@@ -6370,7 +6810,9 @@ def get_project_publication_components(
         stage_kinds[name] = str(ck_stage.kind)
         for out in ck_stage.dvc_out_paths:
             produced_by.setdefault(normalize_artifact_path(out), name)
-    dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(repo, ref)
+    dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(
+        repo, ref, path=project.path
+    )
     for name, dvc_stage in (dvc_pipeline.get("stages") or {}).items():
         for out in (dvc_stage or {}).get("outs") or []:
             out_path = out if isinstance(out, str) else next(iter(out))
@@ -6593,7 +7035,7 @@ def post_project_latex_components(
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
     )
-    tree = get_repo_tree_for_ref(repo, ref)
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
 
@@ -6636,7 +7078,7 @@ def post_project_latex_components(
         is_outside=is_outside,
         link_base=(
             f"{settings.frontend_host.rstrip('/')}/"
-            f"{project.owner_account_name}/{project.name}"
+            f"{project.owner_account_name}/{project.address}"
         ),
     )
     return LatexComponents(
@@ -6706,7 +7148,7 @@ def _fetch_import(
             "path": src_path,
             "git_repo_url": src_project.git_repo_url,
         }
-        tree = get_repo_tree_for_ref(src_repo, rev)
+        tree = get_repo_tree_for_ref(src_repo, rev, path=src_project.path)
         # From Git or DVC storage, including a DVC file that project
         # imported in turn, whose bytes are in its source's storage
         try:
@@ -6808,7 +7250,7 @@ def post_project_misc(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     try:
         ck_info, entry = calkit.provenance.add_origin(
             ck_info,
@@ -6841,7 +7283,7 @@ def post_project_misc(
         and not os.path.exists(os.path.join(wdir, path))
         and not os.path.isfile(os.path.join(wdir, path + ".dvc"))
     ):
-        tree = get_repo_tree_for_ref(repo, None)
+        tree = get_repo_tree_for_ref(repo, None, path=project.path)
         if path not in app.projects.dvc_outputs_from_tree(
             project=project, tree=tree
         ):
@@ -6861,6 +7303,34 @@ def post_project_misc(
     push_and_expire(project, repo)
     record_project_update(project, repo, session)
     return MiscArtifact.model_validate(entry)
+
+
+def _get_google_slides_components(
+    repo: git.Repo, ref: str | None, presentation_url: str
+) -> list[dict[str, Any]]:
+    """The project figures, values, and tables a Google Slides presentation
+    shows, as its last export recorded them, if it's been exported.
+    """
+    try:
+        path = calkit.google.get_components_path(
+            calkit.google.get_file_id(presentation_url)
+        )
+        commit = repo.commit(ref) if ref else repo.head.commit
+        blob = commit.tree / path
+        components = json.loads(blob.data_stream.read())
+    except (KeyError, ValueError):
+        return []
+    if not isinstance(components, list):
+        return []
+    # A file in the repo can hold anything, e.g., after a bad merge
+    valid = []
+    for component in components:
+        try:
+            ArtifactComponent.model_validate(component)
+        except ValidationError:
+            continue
+        valid.append(component)
+    return valid
 
 
 class ImportUpdatePost(BaseModel):
@@ -6898,7 +7368,9 @@ def post_project_import_update(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    found = calkit.provenance.find_artifact(get_ck_info_from_repo(repo), path)
+    found = calkit.provenance.find_artifact(
+        get_ck_info_from_repo(repo, path=project.path), path
+    )
     imported_from = (
         calkit.provenance.get_import_info(found[1].get("imported_from"))
         if (found)
@@ -6969,7 +7441,9 @@ def get_project_presentations(
     ck_info = app.projects.get_ck_info_for_ref(
         project=project, repo=repo, ref=ref
     )
-    pipeline = app.projects.get_dvc_pipeline_for_ref(repo, ref)
+    pipeline = app.projects.get_dvc_pipeline_for_ref(
+        repo, ref, path=project.path
+    )
     presentations = ck_info.get("presentations", [])
     # Paths explicitly declared under ``presentations`` in calkit.yaml. These
     # are always respected (like figures/publications): they're never
@@ -7000,17 +7474,13 @@ def get_project_presentations(
 
     # Auto-detect presentations from the repo tree
     try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            blob_path: str = blob.path  # type: ignore[union-attr]
+        for blob_path, blob in iter_blobs(repo, ref, project.path):
             _maybe_add_presentation(blob_path)
             # Also detect presentations stored via standalone .dvc pointer
             # files (tracked with `dvc add`, not via a DVC pipeline stage).
             if blob_path.endswith(".dvc"):
                 try:
-                    dvc_data = yaml.safe_load(blob.data_stream.read())  # type: ignore[union-attr]
+                    dvc_data = yaml.safe_load(blob.data_stream.read())
                     outs = (
                         dvc_data.get("outs")
                         if isinstance(dvc_data, dict)
@@ -7034,7 +7504,7 @@ def get_project_presentations(
                         _maybe_add_presentation(actual_path)
     except Exception:
         pass
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     (
         ck_info_full,
         dvc_lock_outs,
@@ -7100,6 +7570,7 @@ def get_project_presentations(
     )
     _register_outs(pipeline.get("stages") or {}, "outs", out_path_to_stage)
 
+    ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     resp = []
     for pres in presentations:
         if "stage" not in pres and "path" in pres:
@@ -7116,6 +7587,15 @@ def get_project_presentations(
                 pres["stage"] = stage_name
         if "stage" in pres:
             pres["stage_info"] = pipeline.get("stages", {}).get(pres["stage"])
+            ck_stage = ck_stages.get(pres["stage"])
+            if (
+                isinstance(ck_stage, dict)
+                and ck_stage.get("kind") == "google-slides-export"
+            ):
+                pres["edit_url"] = ck_stage.get("url")
+                pres["components"] = _get_google_slides_components(
+                    repo, ref, str(ck_stage.get("url"))
+                )
         if "path" in pres:
             try:
                 item = app.projects.get_contents_from_tree(
@@ -7136,6 +7616,340 @@ def get_project_presentations(
                 )
         resp.append(Presentation.model_validate(pres))
     return resp
+
+
+class GoogleSlidesPresentationPost(BaseModel):
+    title: str
+    path: str
+    kind: PresentationKind | None = None
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/presentations/google-slides"
+)
+def post_project_google_slides_presentation(
+    owner_name: str,
+    project_name: str,
+    req: GoogleSlidesPresentationPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> Presentation:
+    """Create a Google Slides presentation in the user's Google Drive and
+    add it to the project, with the stage that exports it.
+    """
+    path = _normalize_artifact_file_path(req.path)
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    # A subproject's own calkit.yaml, which its paths are relative to
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
+    project_dir = project.path or ""
+    # Checked before the presentation is created, so one that can't be
+    # added isn't left behind in the user's Drive
+    stand_in = {
+        "id": "x" * 20,
+        "title": req.title,
+        "kind": "presentation",
+        "url": calkit.google.get_file_url("presentation", "x" * 20),
+    }
+    try:
+        calkit.google.add_slides_presentation(
+            deepcopy(ck_info), stand_in, path=path, kind=req.kind
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.create_presentation(req.title)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    calkit.google.add_slides_presentation(
+        ck_info, info, path=path, kind=req.kind
+    )
+    ck_path = posixpath.join(project_dir, "calkit.yaml")
+    ryaml.dump(ck_info, Path(repo.working_dir, ck_path))
+    edit_time_path = posixpath.join(
+        project_dir, calkit.google.get_edit_time_path(info["id"])
+    )
+    calkit.google.write_edit_time(
+        os.path.join(repo.working_dir, edit_time_path), info["modified_time"]
+    )
+    repo.git.add([ck_path, edit_time_path])
+    repo.git.commit(["-m", f"Add presentation {path}"])
+    push_and_expire(project, repo)
+    mixpanel.user_created_google_slides_presentation(current_user)
+    app.projects.link_project_google_file(
+        session=session, project=project, file_id=info["id"], user=current_user
+    )
+    return Presentation(
+        path=path,
+        title=req.title,
+        kind=req.kind,
+        stage=calkit.google.get_default_stage_name(path),
+        edit_url=info["url"],
+    )
+
+
+def _get_project_google_client(
+    session: SessionDep,
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: Any,
+    min_access_level: Literal["read", "write"],
+    collaborators_only: bool = False,
+) -> calkit.google.Client:
+    """A client reaching a project's Google Workspace file through whoever
+    linked it, for someone with ``min_access_level`` on the project.
+
+    ``collaborators_only`` keeps out people who can only read a public
+    project, for what shows the file as it is now, e.g., its speaker notes.
+    """
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level=min_access_level,
+    )
+    if collaborators_only and (
+        current_user is None
+        or all(
+            u.id != current_user.id
+            for u, _ in app.projects.get_project_user_levels(
+                session=session, project=project
+            )
+        )
+    ):
+        raise HTTPException(
+            403,
+            "Only the project's collaborators can see its Google files as "
+            "they are now",
+        )
+    return app.projects.get_project_google_client(
+        session=session, project=project, file_id=file_id, user=current_user
+    )
+
+
+@router.get("/projects/{owner_name}/{project_name}/google/files/{file_id}")
+def get_project_google_file(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+) -> GoogleFile:
+    """Get a project's Google Workspace file's title and kind, and when it
+    was last edited, through the Google account of whoever linked it.
+    """
+    client = _get_project_google_client(
+        session, owner_name, project_name, file_id, current_user, "read"
+    )
+    try:
+        info = client.get_file_info(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleFile.model_validate(info)
+
+
+@router.post("/projects/{owner_name}/{project_name}/google/files/{file_id}")
+def post_project_google_file(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleFile:
+    """Link a Google Workspace file to a project, so everyone with access to
+    the project reaches it through the current user's Google account, and
+    share it with the project's collaborators in Google.
+    """
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.get_file_info(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    app.projects.link_project_google_file(
+        session=session, project=project, file_id=file_id, user=current_user
+    )
+    return GoogleFile.model_validate(info)
+
+
+@router.get(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/export"
+)
+def get_project_google_file_export(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    format: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+) -> Response:
+    """Export a project's Google Workspace file, e.g., a drawing as a PNG,
+    given the extension to export it to.
+    """
+    # Otherwise anyone who can read a public project could see the file as
+    # it is now, e.g., a deck with its speaker notes, through whoever linked
+    # it
+    client = _get_project_google_client(
+        session,
+        owner_name,
+        project_name,
+        file_id,
+        current_user,
+        "read",
+        collaborators_only=True,
+    )
+    return users.get_google_file_export(client, file_id, format)
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/figures"
+)
+def post_project_google_file_figure(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    path: str,
+    file: Annotated[UploadFile, File()],
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleFigurePut:
+    """Put the latest version of a project figure in a project's Google
+    Slides presentation, replacing the images tagged with its path.
+    """
+    resp = users.put_google_slides_figure(
+        lambda: _get_project_google_client(
+            session, owner_name, project_name, file_id, current_user, "write"
+        ),
+        file_id,
+        path,
+        file.file.read(),
+    )
+    return GoogleFigurePut.model_validate(resp)
+
+
+@router.get(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/slides"
+)
+def get_project_google_file_slides(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+) -> GoogleSlides:
+    """Get a project's Google Slides presentation's slides, in order, with
+    what's drawn on each, for exporting them as figures.
+    """
+    client = _get_project_google_client(
+        session,
+        owner_name,
+        project_name,
+        file_id,
+        current_user,
+        "read",
+        collaborators_only=True,
+    )
+    try:
+        slides = client.get_slides(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleSlides.model_validate(slides)
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/slide-tags"
+)
+def post_project_google_file_slide_tags(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    req: GoogleSlideTagsPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleSlideTagsResponse:
+    """Say in a project's slides' speaker notes which figures they're
+    exported to, given slide IDs by figure path.
+    """
+    client = _get_project_google_client(
+        session, owner_name, project_name, file_id, current_user, "write"
+    )
+    try:
+        tagged = client.tag_slides(file_id, req.tags)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleSlideTagsResponse(tagged=tagged)
+
+
+@router.get(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+)
+def get_project_google_file_components(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+) -> list[GoogleComponent]:
+    """Get the project figures, values, and tables a project's Google
+    Slides presentation shows.
+    """
+    client = _get_project_google_client(
+        session,
+        owner_name,
+        project_name,
+        file_id,
+        current_user,
+        "read",
+        collaborators_only=True,
+    )
+    try:
+        components = client.get_components(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return [GoogleComponent.model_validate(c) for c in components]
+
+
+@router.put(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+)
+def put_project_google_file_components(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    req: GoogleComponentsPut,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleComponentsPutResponse:
+    """Put the latest values and tables in the text boxes and tables of a
+    project's Google Slides presentation tagged with them.
+    """
+    client = _get_project_google_client(
+        session, owner_name, project_name, file_id, current_user, "write"
+    )
+    try:
+        resp = client.put_components(
+            file_id, values=req.values, tables=req.tables
+        )
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleComponentsPutResponse.model_validate(resp)
 
 
 @router.post("/projects/{owner_name}/{project_name}/publications")
@@ -7176,7 +7990,7 @@ def post_project_publication(
         project=project, user=current_user, session=session, ttl=None
     )
     # Handle projects that aren't yet Calkit projects
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     publications = ck_info.get("publications", [])
     # Make sure a publication with this path doesn't already exist
     pubpaths = [pub["path"] for pub in publications]
@@ -7395,7 +8209,7 @@ async def post_project_overleaf_publication(
         )
     replacing = path_exists and bool(replace_existing)
     # Handle projects that aren't yet Calkit projects
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     publications = ck_info.get("publications", [])
     pipeline = ck_info.get("pipeline", {})
     stages = pipeline.get("stages", {})
@@ -7812,7 +8626,7 @@ def post_project_overleaf_sync(
         min_access_level="write",
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     overleaf_sync_info = calkit.overleaf.get_sync_info(
         wdir=repo.working_dir, ck_info=ck_info
     )
@@ -7940,7 +8754,7 @@ def get_project_overleaf_sync_status(
         min_access_level="read",
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo, read_only=True)
+    ck_info = get_ck_info_from_repo(repo, read_only=True, path=project.path)
     sync_info = calkit.overleaf.get_sync_info(
         wdir=repo.working_dir, ck_info=deepcopy(ck_info)
     )
@@ -7959,7 +8773,9 @@ def get_project_overleaf_sync_status(
     stage_statuses: dict = {}
     dvc_lock: dict = {}
     try:
-        tree = app.projects.get_repo_tree_for_ref(repo, None)
+        tree = app.projects.get_repo_tree_for_ref(
+            repo, None, path=project.path
+        )
         if tree.is_file("dvc.lock"):
             dvc_lock = load_yaml_fast(tree.read_bytes("dvc.lock")) or {}
         dvc_yaml: dict = {}
@@ -7970,7 +8786,7 @@ def get_project_overleaf_sync_status(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),
@@ -8079,7 +8895,7 @@ def _indexed_overleaf_links(
         try:
             project = app.projects.get_project(
                 owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 session=session,
                 current_user=current_user,
                 min_access_level="read",
@@ -8091,7 +8907,7 @@ def _indexed_overleaf_links(
                 overleaf_project_id=link.overleaf_project_id,
                 path=link.path,
                 project_owner_name=project.owner_account_name,
-                project_name=project.name,
+                project_name=project.address,
                 project_title=project.title,
                 current_user_access=project.current_user_access,
                 github_repo_url=(
@@ -8168,7 +8984,7 @@ def get_user_overleaf_sync(
         to_scan.sort(
             key=lambda project: (
                 project.owner_account_name.lower() != hint_owner.lower()
-                or project.name.lower() != hint_name.lower()
+                or project.address.lower() != hint_name.lower()
             )
         )
     scanned = 0
@@ -8272,7 +9088,7 @@ def post_project_push_event(
         min_access_level="write",
     )
     logger.info(
-        f"{project.owner_account_name}/{project.name} reported a push",
+        f"{project.owner_account_name}/{project.address} reported a push",
         extra={
             "event_kind": "push",
             "event_git_rev": req.git_rev,
@@ -8289,7 +9105,7 @@ def post_project_push_event(
     expire_shared_read_clone(project, req.branch)
     moved_data = bool(set(req.targets or []) - {"git"})
     queued = app.tasks.enqueue_warm(
-        project.owner_account_name, project.name, force=moved_data
+        project.owner_account_name, project.address, force=moved_data
     )
     return Message(message="Queued" if queued else "Not queued")
 
@@ -8320,7 +9136,7 @@ def get_project_pipeline(
     # Read files at the requested ref rather than the live checkout, which
     # always reflects the default branch (get_repo only fetches a ref, it
     # does not check it out).
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     # See if we can read a Calkit pipeline
     calkit_content = None
     ck_info = app.projects.get_ck_info_for_ref(
@@ -8429,7 +9245,7 @@ def get_project_pipeline(
             dvc_lock=dvc_lock,
             tree=tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),
@@ -8677,7 +9493,7 @@ def put_project_pipeline_stage(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     if stage_name not in stages:
         raise HTTPException(404, "Stage not found")
@@ -8776,7 +9592,7 @@ def put_project_pipeline(
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
-    ck_info = get_ck_info_from_repo(repo=repo)
+    ck_info = get_ck_info_from_repo(repo=repo, path=project.path)
     pipeline = _load_ck_pipeline(req.yaml)
     # Written as the user wrote it: same key order, same comments.
     ck_info["pipeline"] = pipeline
@@ -8909,6 +9725,12 @@ def put_project_collaborator(
         current_user=current_user,
         min_access_level="admin",
     )
+    if project.superproject_id is not None:
+        raise HTTPException(
+            400,
+            f"Add collaborators to {project.root.address}, which subprojects "
+            "share",
+        )
     user = session.exec(
         select(User)
         .join(Account, Account.user_id == User.id)  # type: ignore[arg-type]
@@ -8945,6 +9767,9 @@ def put_project_collaborator(
             )
         )
     session.commit()
+    app.projects.share_project_google_files(
+        session=session, project=project, user_ids=[user.id]
+    )
     return Message(message="Success")
 
 
@@ -9001,6 +9826,12 @@ def delete_project_collaborator(
             )
         )
     session.commit()
+    _raise_for_google_files_left_shared(
+        app.projects.revoke_google_file_grants(session=session, user=user),
+        f"{user.email} was removed from the project, but Calkit couldn't "
+        "stop sharing",
+        "remove whoever shouldn't have access",
+    )
     return Message(message="Success")
 
 
@@ -9027,6 +9858,12 @@ def post_project_collaborator_by_email(
         current_user=current_user,
         min_access_level="admin",
     )
+    if project.superproject_id is not None:
+        raise HTTPException(
+            400,
+            f"Add collaborators to {project.root.address}, which subprojects "
+            "share",
+        )
     user = users.get_user_by_email(session=session, email=req.email)
     if user is None:
         raise HTTPException(
@@ -9056,6 +9893,9 @@ def post_project_collaborator_by_email(
             existing.invited_by_user_id = current_user.id
         session.add(existing)
     session.commit()
+    app.projects.share_project_google_files(
+        session=session, project=project, user_ids=[user.id]
+    )
     return Message(message="Success")
 
 
@@ -9091,6 +9931,15 @@ def delete_project_native_collaborator(
     row.invited_by_user_id = None
     session.add(row)
     session.commit()
+    failed = app.projects.revoke_google_file_grants(
+        session=session, user=row.user
+    )
+    _raise_for_google_files_left_shared(
+        failed,
+        f"{row.user.email} was removed from the project, but Calkit couldn't "
+        "stop sharing",
+        "remove whoever shouldn't have access",
+    )
     return Message(message="Success")
 
 
@@ -9115,6 +9964,12 @@ def post_project_invitation(
         current_user=current_user,
         min_access_level="admin",
     )
+    if project.superproject_id is not None:
+        raise HTTPException(
+            400,
+            f"Add collaborators to {project.root.address}, which subprojects "
+            "share",
+        )
     token = generate_refresh_token()
     expires = (
         utcnow() + timedelta(days=req.expires_days)
@@ -9142,7 +9997,7 @@ def post_project_invitation(
         inviter = current_user.full_name or current_user.email
         email_data = messaging.generate_project_invitation_email(
             email_to=req.email,
-            project_name=project.name,
+            project_name=project.address,
             link=url,
             inviter=inviter,
             role=req.role,
@@ -9242,11 +10097,14 @@ def post_project_invitation_redemption(
     project = session.get(Project, invitation.project_id)
     if project is None:
         raise HTTPException(404, "Project not found")
+    # Made before the project was nested, so it's not what it was for
+    if project.superproject_id is not None:
+        raise HTTPException(410, "Invitation is no longer valid")
     # Project owners already have full access; don't create a lesser membership.
     if project.owner_account.user_id == current_user.id:
         return ProjectInvitationRedeemed(
             owner_name=project.owner_account.name,
-            project_name=project.name,
+            project_name=project.address,
             role_name="owner",
         )
     # Invite links never confer more than collaborator (write) access, even if
@@ -9276,9 +10134,12 @@ def post_project_invitation_redemption(
     invitation.use_count += 1
     session.add(invitation)
     session.commit()
+    app.projects.share_project_google_files(
+        session=session, project=project, user_ids=[current_user.id]
+    )
     return ProjectInvitationRedeemed(
         owner_name=project.owner_account.name,
-        project_name=project.name,
+        project_name=project.address,
         role_name=invitation.role_name,
     )
 
@@ -9543,7 +10404,7 @@ def get_project_references(
         ref=ref,
         read_only=True,
     )
-    ck_info = get_ck_info_from_repo(repo, read_only=True)
+    ck_info = get_ck_info_from_repo(repo, read_only=True, path=project.path)
     # An empty "references:" key in calkit.yaml parses to None.
     ref_collections = ck_info.get("references") or []
     declared_paths = {
@@ -9551,11 +10412,7 @@ def get_project_references(
     }
     # Auto-detect undeclared .bib files in the repo tree
     try:
-        commit = repo.commit(ref) if ref else repo.head.commit
-        for blob in commit.tree.traverse():
-            if blob.type != "blob":  # type: ignore[union-attr]
-                continue
-            path: str = blob.path  # type: ignore[union-attr]
+        for path, _ in iter_blobs(repo, ref, project.path):
             parts = path.split("/")
             if any(p.startswith(".") for p in parts):
                 continue
@@ -9586,7 +10443,9 @@ def get_project_references(
                     dep_path_to_stages[norm].append(stage_name)
 
     try:
-        dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(repo, ref)
+        dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(
+            repo, ref, path=project.path
+        )
         _register_deps(
             (ck_info.get("pipeline") or {}).get("stages") or {}, "inputs"
         )
@@ -9758,7 +10617,7 @@ def post_project_references(
         min_access_level="write",
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     # An empty "references:" key in calkit.yaml parses to None, so coerce to a
     # list before iterating.
     references = ck_info.get("references") or []
@@ -9823,7 +10682,7 @@ def delete_project_references(
         min_access_level="write",
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     references = ck_info.get("references") or []
     kept = [
         rc
@@ -9952,7 +10811,7 @@ def post_project_reference_item(
     # A brand new collection is declared in calkit.yaml too, so it shows up
     # as a real collection rather than only being found by the .bib scan
     if created:
-        ck_info = get_ck_info_from_repo(repo)
+        ck_info = get_ck_info_from_repo(repo, path=project.path)
         collections = ck_info.get("references") or []
         if not any(
             isinstance(c, dict) and c.get("path") == req.path
@@ -10255,7 +11114,7 @@ def post_project_zotero_import(
         session=session, user=current_user
     )
     repo = get_repo(project=project, user=current_user, session=session)
-    ck_info = get_ck_info_from_repo(repo)
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
     # Guard before any writes to Zotero, so a rejected import never leaves an
     # orphan collection behind. A .bib already on disk or declared in
     # calkit.yaml is only replaced when overwrite is set.
@@ -11209,7 +12068,7 @@ def post_project_environment(
     # Written back below, so it has to come through the round-trip parser
     # and without the path normalization ``get_ck_info_for_ref`` applies:
     # both would be silently saved into the user's calkit.yaml.
-    ck_info = app.projects.get_ck_info_from_repo(repo)
+    ck_info = app.projects.get_ck_info_from_repo(repo, path=project.path)
     envs = ck_info.get("environments", {})
     if req.name in envs:
         raise HTTPException(400, "Environment with same name already exists")
@@ -11398,7 +12257,7 @@ def get_project_notebooks(
         repo=repo,
         ref=ref,
     )
-    tree = app.projects.get_repo_tree_for_ref(repo, ref)
+    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
     notebooks = app.projects.notebooks_from_ck_info(ck_info)
     declared_paths = {nb["path"] for nb in notebooks}
     # Also detect undeclared .ipynb files not under hidden directories
@@ -11506,7 +12365,7 @@ def get_project_repro_check(
     key = (
         cache.make_key(
             "repro-check",
-            f"{project.owner_account_name}/{project.name}".lower(),
+            f"{project.owner_account_name}/{project.address}".lower(),
             commit_sha,
         )
         if commit_sha
@@ -11886,7 +12745,9 @@ def get_project_showcase(
     showcase_stage_statuses: dict = {}
     showcase_dvc_lock: dict = {}
     try:
-        showcase_tree = app.projects.get_repo_tree_for_ref(repo, ref)
+        showcase_tree = app.projects.get_repo_tree_for_ref(
+            repo, ref, path=project.path
+        )
         if showcase_tree.is_file("dvc.lock"):
             showcase_dvc_lock = (
                 load_yaml_fast(showcase_tree.read_bytes("dvc.lock")) or {}
@@ -11901,7 +12762,7 @@ def get_project_showcase(
             dvc_lock=showcase_dvc_lock,
             tree=showcase_tree,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),

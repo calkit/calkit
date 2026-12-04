@@ -69,6 +69,8 @@ def test_source_from_location():
         "doi:10.5281/zenodo.18038227",
         "https://doi.org/10.5281/zenodo.18038227",
         "https://dx.doi.org/10.5281/zenodo.18038227",
+        "https://www.doi.org/10.5281/zenodo.18038227",
+        "doi: 10.5281/zenodo.18038227",
     ]:
         assert source_from_location(written) == {
             "doi": "10.5281/zenodo.18038227"
@@ -209,8 +211,16 @@ def test_zenodo_record_urls_are_read_as_dois():
         "http://zenodo.org/records/18038227",
         "https://www.zenodo.org/records/18038227",
         "https://zenodo.org/records/18038227/files/data.csv",
+        "https://zenodo.org/records/18038227?preview=1",
+        "zenodo.org/record/18038227",
+        # Links to all versions, which redirect to the latest
+        "https://zenodo.org/doi/10.5281/zenodo.18038227",
     ]:
         assert source_from_location(url) == doi, url
+    # A record ID is all digits
+    assert source_from_location("https://zenodo.org/records/123abc") == {
+        "url": "https://zenodo.org/records/123abc"
+    }
     # Written as a DOI it already worked, and still does
     assert source_from_location("https://doi.org/10.5281/zenodo.18038227") == (
         doi
@@ -960,6 +970,12 @@ def test_has_provenance():
     )
     assert not has_provenance({"path": "figures/plot.pdf"})
     assert has_provenance({"path": "figures/plot.png", "stage": "plot"})
+    # Or the stage is found from the pipeline's outputs
+    ck_info = {
+        "pipeline": {"stages": {"plot": {"outputs": ["figures/a.pdf"]}}}
+    }
+    assert has_provenance({"path": "figures/a.pdf"}, ck_info)
+    assert not has_provenance({"path": "figures/b.pdf"}, ck_info)
     assert has_provenance(
         {"path": "figures/plot.png", "imported_from": {"doi": "10.1/x"}}
     )
@@ -1228,6 +1244,8 @@ def test_get_path_provenance():
     files = {
         "results/metrics.json": json.dumps({"rmse": 0.12, "fit": {"b": 1.2}}),
         "scripts/analyze.py": "",
+        "scripts/plot.py": "",
+        "results/plot.json": "{}",
         "data/raw.csv": "",
         "data/downloaded/a.csv": "",
         "paper/drawn.svg": "",
@@ -1265,6 +1283,11 @@ def test_get_path_provenance():
                         {"kind": "value", "cell_id": "a", "variable_name": "k"}
                     ],
                 },
+                "plot": {
+                    "kind": "python-script",
+                    "script_path": "scripts/plot.py",
+                    "outputs": ["results/plot.json"],
+                },
                 "copy-figs": {
                     "kind": "map-paths",
                     "paths": [
@@ -1274,6 +1297,11 @@ def test_get_path_provenance():
                             "dest": "paper/figures/plot.png",
                         }
                     ],
+                },
+                "notes": {
+                    "kind": "markdown",
+                    "target_path": "docs/notes.md",
+                    "pdf": {"environment": "tex"},
                 },
             }
         },
@@ -1290,10 +1318,26 @@ def test_get_path_provenance():
                 ],
                 "outs": ["results/metrics.json", "figures/plot.png"],
             },
+            "plot": {
+                "cmd": "uv run --locked --script scripts/plot.py",
+                "deps": [
+                    "scripts/plot.py",
+                    "scripts/plot.py.lock",
+                    ".python-version",
+                    "data/raw.csv",
+                ],
+                "outs": ["results/plot.json"],
+            },
             "copy-figs": {
                 "cmd": "calkit map-paths",
                 "deps": ["figures/plot.png"],
                 "outs": ["paper/figures/plot.png"],
+            },
+            # What the Markdown stage generates for its PDF
+            "notes/pdf": {
+                "cmd": "calkit latex from-markdown docs/notes.md",
+                "deps": ["docs/notes.md"],
+                "outs": ["docs/notes.pdf"],
             },
             "fit": {
                 "cmd": "calkit nb execute nbs/fit.ipynb",
@@ -1344,6 +1388,8 @@ def test_get_path_provenance():
     assert metrics["inputs"] == ["data/raw.csv", "data/downloaded"]
     assert metrics["stage_status"] == {"status": "up-to-date"}
     assert [g["path"] for g in metrics["gaps"]] == ["data/raw.csv"]
+    # Nor the environment a script declares
+    assert get("results/plot.json")["inputs"] == ["data/raw.csv"]
     assert get("results/metrics.json", key="nope")["value_error"] == (
         "nope isn't in results/metrics.json"
     )
@@ -1380,6 +1426,17 @@ def test_get_path_provenance():
     assert imported["origin_url"] == "https://x.org/d"
     assert imported["origin_path"] == "data/downloaded"
     assert imported["input_to_stages"] == ["analyze"]
+    # What the stages reading it make, e.g., a figure from this data
+    assert imported["used_in"] == [
+        {"path": "results/metrics.json", "stage": "analyze"},
+        {"path": "figures/plot.png", "stage": "analyze"},
+    ]
+    assert get("results/plot.json")["used_in"] == []
+    # A generated stage's output is described by the stage it's from
+    notes = get("docs/notes.pdf")
+    assert notes["stage"] == "notes/pdf"
+    assert notes["stage_kind"] == "markdown"
+    assert notes["source"] == "docs/notes.md"
     # Something nothing makes or records is a gap itself
     assert [g["path"] for g in get("data/raw.csv")["gaps"]] == ["data/raw.csv"]
     assert not get("missing.png")["exists"]

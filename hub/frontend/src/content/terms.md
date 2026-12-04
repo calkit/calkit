@@ -357,9 +357,9 @@ Every change is public in the history of this page in the
 ### 1. Governing law
 
 Except where the law of your country says otherwise, this Agreement is
-governed by the laws of the United States and of the State of
-<!-- TODO: Pete's state -->[STATE], without regard to conflict of law
-provisions, and you and we agree to the jurisdiction of its courts.
+governed by the laws of the United States and of the State of California,
+without regard to conflict of law provisions, and you and we agree to the
+jurisdiction of its courts.
 
 ### 2. Assignment
 

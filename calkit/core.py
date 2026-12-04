@@ -17,6 +17,7 @@ import platform
 import posixpath
 import re
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -662,7 +663,9 @@ def read_stage_runs(wdir: str | None = None) -> dict:
     directory whether its stages ran from it or from its parent.
     """
     try:
-        with open(os.path.join(wdir or "", STAGE_RUNS_FPATH)) as f:
+        with open(
+            os.path.join(wdir or "", STAGE_RUNS_FPATH), encoding="utf-8"
+        ) as f:
             stage_runs = json.load(f)
     except OSError:
         return {}
@@ -1024,6 +1027,69 @@ def get_subprojects(ck_info: dict | None = None) -> dict[str, dict]:
     return {p: found[p] for p in projects if p in found}
 
 
+def find_project_dir(wdir: str | None = None) -> str:
+    """The folder of the project a folder is in, i.e., the nearest one with a
+    ``calkit.yaml`` up to the top of the Git repo, or else the top of the
+    repo, or the folder itself outside of one.
+    """
+    import calkit.git
+
+    start_dir = os.path.realpath(wdir or ".")
+    try:
+        top_dir = os.path.realpath(
+            str(calkit.git.get_repo(start_dir).working_tree_dir)
+        )
+    except Exception:
+        return start_dir
+    project_dir = start_dir
+    while (
+        os.path.normcase(project_dir) != os.path.normcase(top_dir)
+        and project_dir != os.path.dirname(project_dir)
+        and not os.path.isfile(os.path.join(project_dir, "calkit.yaml"))
+    ):
+        project_dir = os.path.dirname(project_dir)
+    return project_dir
+
+
+def get_superproject_dir(wdir: str | None = None) -> str | None:
+    """The folder of the project that lists this one as a subproject, if any.
+
+    A project that's only in a folder of another's repo, i.e., a neighbor,
+    has none.
+    """
+    import posixpath
+    from pathlib import Path
+
+    import calkit.git
+
+    project_dir = os.path.realpath(wdir or ".")
+    # A superproject is in the same repo, so a Git submodule, which is a
+    # repo of its own, is never nested in the one it's checked out in
+    try:
+        top_dir: str | None = os.path.realpath(
+            str(calkit.git.get_repo(project_dir).working_tree_dir)
+        )
+    except Exception:
+        top_dir = None
+    # The nearest project above that lists it
+    parent = project_dir
+    while parent != top_dir and parent != os.path.dirname(parent):
+        parent = os.path.dirname(parent)
+        if not os.path.isfile(os.path.join(parent, "calkit.yaml")):
+            continue
+        info = load_calkit_info(wdir=parent, read_only=True)
+        listed = {
+            posixpath.normpath(path)
+            for s in info.get("subprojects") or []
+            if isinstance(
+                path := s.get("path") if isinstance(s, dict) else s, str
+            )
+        }
+        if Path(project_dir).relative_to(parent).as_posix() in listed:
+            return parent
+    return None
+
+
 def describe_project(wdir: str) -> str:
     """How to name a subproject in a message, and nothing for the project
     itself."""
@@ -1326,6 +1392,10 @@ def update_readme_content(
     return heading + intro + ("\n" + body if body else "")
 
 
+# Set by ``calkit run`` for its stages when its output reaches a terminal
+RUN_TERMINAL_ENV = "CALKIT_RUN_TERMINAL"
+
+
 def is_terminal(stream: Any) -> bool:
     """True when a stream is a terminal.
 
@@ -1362,7 +1432,9 @@ def is_terminal(stream: Any) -> bool:
 
 
 def is_tty() -> bool:
-    """True only when both stdin and stdout are TTYs.
+    """True only when someone at a terminal can answer a prompt: stdin is a
+    TTY, and so is stdout, or it's the pipe ``calkit run`` passes a stage's
+    output to one through.
 
     Stdout matters because the prompt needs to render; stdin matters because
     we need to read the user's answer. CI environments fail at least one
@@ -1371,7 +1443,17 @@ def is_tty() -> bool:
     Neither counts on Windows when it's the NUL device; see
     :func:`is_terminal`.
     """
-    return is_terminal(sys.stdin) and is_terminal(sys.stdout)
+    if not is_terminal(sys.stdin):
+        return False
+    if is_terminal(sys.stdout):
+        return True
+    if not os.environ.get(RUN_TERMINAL_ENV):
+        return False
+    # Not when the stage sends its output elsewhere, e.g., to a file
+    try:
+        return stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode)
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 def is_wsl() -> bool:
@@ -2183,7 +2265,11 @@ def check_requirements(
                 if "binary" in registered:
                     override["binary"] = registered["binary"]
         if override is not None or registered is not None:
-            print(f"App '{declared_name}' is not installed.")
+            print(
+                _install.MISSING_MESSAGES.get(
+                    req_name, f"App '{declared_name}' is not installed."
+                )
+            )
             if description and interactive:
                 print(f"  {description}")
             if _install.prompt_and_install(
@@ -2483,15 +2569,28 @@ def detect_project_name(
 
 
 def normalize_git_url(url: str) -> str:
-    """An SSH GitHub URL as its HTTPS form; anything else unchanged.
+    """A GitHub URL, e.g., an SSH one, as its plain HTTPS form; anything
+    else unchanged.
 
     ``git@github.com:owner/repo.git`` and ``https://github.com/owner/repo``
     name the same repo, and only the latter is a link, so that's the one
     worth recording.
     """
+    import re
+
     url = url.strip()
     if url.startswith("git@github.com:"):
         url = "https://github.com/" + url[len("git@github.com:") :]
+    # Any other form of a GitHub URL, e.g., ssh://, or with credentials
+    # embedded, as in CI, which aren't part of which repo it is
+    match = re.fullmatch(
+        r"(?:ssh|git|https?)://(?:[^@/]+@)?(?:www\.)?github\.com(?::\d+)?/"
+        r"(.+?)/*",
+        url,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        url = "https://github.com/" + match.group(1)
     if url.startswith("https://github.com/") and url.endswith(".git"):
         url = url[: -len(".git")]
     return url

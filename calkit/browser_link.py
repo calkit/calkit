@@ -23,6 +23,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterable
 from typing import Any, BinaryIO
 
@@ -96,6 +97,9 @@ CONCURRENT_REQUEST_TYPES = (
     "project.open",
     "checkouts.get",
     "overleaf.lookup",
+    "overleaf.sessionWanted",
+    "overleaf.saveSession",
+    "overleaf.credentialsSaved",
     "publication.pdf",
     "publication.synctex",
     "publication.source",
@@ -145,6 +149,110 @@ WINDOWS_REGISTRY_KEYS = {
     "edge": r"Software\Microsoft\Edge\NativeMessagingHosts",
     "firefox": r"Software\Mozilla\NativeMessagingHosts",
 }
+
+
+# Where organizations set Chrome's and Edge's policies, which can keep a
+# browser from starting a host installed for one user, by platform
+POLICY_PATHS = {
+    "Darwin": {
+        "chrome": [
+            "/Library/Managed Preferences/com.google.Chrome.plist",
+            "/Library/Managed Preferences/{user}/com.google.Chrome.plist",
+        ],
+        "edge": [
+            "/Library/Managed Preferences/com.microsoft.Edge.plist",
+            "/Library/Managed Preferences/{user}/com.microsoft.Edge.plist",
+        ],
+    },
+    "Linux": {
+        "chrome": ["/etc/opt/chrome/policies/managed/*.json"],
+        "chromium": ["/etc/chromium/policies/managed/*.json"],
+        "edge": ["/etc/opt/edge/policies/managed/*.json"],
+    },
+}
+WINDOWS_POLICY_KEYS = {
+    "chrome": r"SOFTWARE\Policies\Google\Chrome",
+    "edge": r"SOFTWARE\Policies\Microsoft\Edge",
+}
+
+
+def get_policy_blocks() -> dict[str, str]:
+    """Why a browser's policies, e.g., set by an organization on a laptop it
+    manages, keep it from starting the host, by browser.
+    """
+    import getpass
+    import glob
+    import platform
+    import plistlib
+
+    def read_policies(browser: str) -> dict:
+        policies: dict = {}
+        if sys.platform == "win32":
+            import winreg
+
+            key_path = WINDOWS_POLICY_KEYS.get(browser)
+            if key_path is None:
+                return policies
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try:
+                    with winreg.OpenKey(hive, key_path) as key:
+                        try:
+                            value = winreg.QueryValueEx(
+                                key, "NativeMessagingUserLevelHosts"
+                            )[0]
+                            policies["NativeMessagingUserLevelHosts"] = value
+                        except OSError:
+                            pass
+                        # Lists are subkeys of numbered values
+                        for name in (
+                            "NativeMessagingBlocklist",
+                            "NativeMessagingAllowlist",
+                        ):
+                            try:
+                                with winreg.OpenKey(key, name) as sub:
+                                    n_values = winreg.QueryInfoKey(sub)[1]
+                                    policies.setdefault(name, []).extend(
+                                        winreg.EnumValue(sub, i)[1]
+                                        for i in range(n_values)
+                                    )
+                            except OSError:
+                                pass
+                except OSError:
+                    continue
+            return policies
+        patterns = POLICY_PATHS.get(platform.system(), {}).get(browser, [])
+        for pattern in patterns:
+            for path in sorted(
+                glob.glob(pattern.format(user=getpass.getuser()))
+            ):
+                try:
+                    with open(path, "rb") as f:
+                        data = (
+                            plistlib.load(f)
+                            if path.endswith(".plist")
+                            else json.load(f)
+                        )
+                except (OSError, ValueError, plistlib.InvalidFileException):
+                    continue
+                if isinstance(data, dict):
+                    policies |= data
+        return policies
+
+    blocks = {}
+    browsers = set(WINDOWS_POLICY_KEYS)
+    for paths in POLICY_PATHS.values():
+        browsers |= set(paths)
+    for browser in sorted(browsers):
+        policies = read_policies(browser)
+        blocked = policies.get("NativeMessagingBlocklist") or []
+        allowed = policies.get("NativeMessagingAllowlist") or []
+        if policies.get("NativeMessagingUserLevelHosts") in (False, 0):
+            blocks[browser] = "only hosts installed for all users allowed"
+        elif ("*" in blocked or HOST_NAME in blocked) and (
+            HOST_NAME not in allowed
+        ):
+            blocks[browser] = f"{HOST_NAME} not in NativeMessagingAllowlist"
+    return blocks
 
 
 def read_message(stream: BinaryIO) -> dict | None:
@@ -199,6 +307,11 @@ def get_reply(msg: dict) -> dict:
       ``checkouts.choose`` to remember which to use.
     - ``overleaf.lookup``: the projects here that sync a folder with an
       Overleaf project, shaped as the hub's lookup is.
+    - ``overleaf.sessionWanted``: whether a command here is waiting for an
+      Overleaf browser session, and ``overleaf.saveSession``, to give it
+      the browser's.
+    - ``overleaf.credentialsSaved``: whether Calkit here has an Overleaf
+      token or session of its own, without asking the hub.
     - ``overleaf.status``: what a sync of a project's checkout would do,
       after pulling from Overleaf, shaped as the hub's status is.
     - ``project.figures``, ``project.pipeline``, and ``project.provenance``:
@@ -331,6 +444,22 @@ def get_result(msg: dict) -> Any:
             raise ValueError(f"{path} isn't a checkout of {owner}/{name}")
         remember_checkout(owner, name, path)
         result = {"paths": get_checkout_paths(owner, name), "path": path}
+    elif kind == "overleaf.sessionWanted":
+        result = {"wanted": overleaf_session_requested()}
+    elif kind == "overleaf.saveSession":
+        if not isinstance(msg.get("session"), str):
+            raise ValueError("Session needed")
+        save_overleaf_session(msg["session"])
+        result = {"saved": True}
+    elif kind == "overleaf.credentialsSaved":
+        from calkit.config import read as read_config
+
+        calkit_config = read_config()
+        result = {
+            "saved": bool(
+                calkit_config.overleaf_token or calkit_config.overleaf_session
+            )
+        }
     elif kind == "overleaf.lookup":
         overleaf_project_id = msg.get("overleaf_project_id")
         if not isinstance(overleaf_project_id, str):
@@ -1417,8 +1546,22 @@ def start_job(msg: dict) -> dict:
         check_clone_location(location)
         if not os.path.isdir(location):
             raise ValueError(f"{location} isn't a folder")
+        # A folder where an earlier try already made this project, e.g.,
+        # one that stopped before Overleaf was connected, picks up where it
+        # stopped
+        prior_info = {}
         if os.path.exists(os.path.join(location, ".git")):
-            raise ValueError(f"{location} is already a Git repo")
+            try:
+                prior_info = calkit.load_calkit_info(
+                    wdir=location, read_only=True
+                )
+            except Exception:
+                prior_info = {}
+            if (
+                prior_info.get("name") != name
+                or prior_info.get("owner") != owner
+            ):
+                raise ValueError(f"{location} is already a Git repo")
         hub = msg.get("hub")
         title = msg.get("title")
         overleaf_url = msg.get("overleafProjectUrl")
@@ -1444,15 +1587,36 @@ def start_job(msg: dict) -> dict:
             raise ValueError("A kind of document is needed")
         wdir = location
         cmd = calkit_cmd + ["hub", "login", "--hub", hub]
-        then = [
-            calkit_cmd
-            + ["new", "project", ".", "--hub", hub, "--name", name]
-            + ["--title", title.strip()]
-            + (["--public"] if msg.get("isPublic") else []),
-            calkit_cmd
-            + ["overleaf", "import", overleaf_url, path, "--kind", doc_kind],
-            calkit_cmd + ["save", "-a", "-m", "Add files from this machine"],
-        ]
+        then = []
+        # What each command is doing, for the extension to show
+        steps = ["Signing in"]
+        if not prior_info:
+            then.append(
+                calkit_cmd
+                + ["new", "project", ".", "--hub", hub, "--name", name]
+                + ["--title", title.strip()]
+                + (["--public"] if msg.get("isPublic") else [])
+            )
+            steps.append("Creating project")
+        # Import records the folder before its first sync, which may be
+        # what failed, so an imported one is synced again
+        if path not in (prior_info.get("overleaf_sync") or {}):
+            then.append(
+                calkit_cmd
+                + ["overleaf", "import", overleaf_url, path]
+                + ["--kind", doc_kind]
+            )
+        else:
+            then.append(
+                calkit_cmd
+                + ["overleaf", "sync", path]
+                + ["--allow-stale", "--any-branch"]
+            )
+        steps.append("Importing paper")
+        then.append(
+            calkit_cmd + ["save", "-a", "-m", "Add files from this machine"]
+        )
+        steps.append("Saving")
     elif kind == "clone":
         location = msg.get("location") or os.path.join(
             calkit.get_user_home(), "calkit", name
@@ -1529,6 +1693,7 @@ def start_job(msg: dict) -> dict:
         ),
         "cmd": cmd,
         "then": then if kind == "create" else [],
+        "steps": steps if kind == "create" else None,
         "status": "queued",
         "created": datetime.now(timezone.utc).isoformat(),
         "started": None,
@@ -1652,7 +1817,9 @@ def run_job(job_id: str) -> None:
 
     try:
         started = time.monotonic()
-        for cmd in [job["cmd"], *job.get("then", [])]:
+        for i, cmd in enumerate([job["cmd"], *job.get("then", [])]):
+            job["step"] = i
+            save(job)
             proc = subprocess.Popen(
                 cmd,
                 cwd=job["wdir"],
@@ -1699,6 +1866,9 @@ def run_job(job_id: str) -> None:
             (x for x in reversed(lines) if x.startswith("Error: ")),
             lines[-1] if lines else "It failed",
         ).removeprefix("Error: ")
+        # Which step, for a job with several, e.g., a create
+        if job.get("steps") and job["step"] < len(job["steps"]):
+            error = f"{job['steps'][job['step']]} failed: {error}"
         job |= {"status": "failed", "error": error}
         if re.search(r"overleaf_token|overleaf login", error):
             job |= {
@@ -2741,6 +2911,75 @@ def serve(stdin: BinaryIO, stdout: BinaryIO) -> None:
         thread.join()
 
 
+# How long a command waits for the browser's Overleaf session, after which
+# the extension isn't asked for it
+OVERLEAF_SESSION_REQUEST_SECONDS = 300
+# What the request holds once answered
+OVERLEAF_SESSION_GIVEN = "given"
+
+
+def get_overleaf_session_request_path() -> str:
+    """Where a command here leaves its request for an Overleaf session."""
+    return os.path.join(get_host_dir(), "overleaf-session-request")
+
+
+def request_overleaf_session() -> None:
+    """Ask the browser extension for the Overleaf session it's signed in
+    with, which it gives the next time an Overleaf page loads.
+    """
+    request_path = get_overleaf_session_request_path()
+    os.makedirs(os.path.dirname(request_path), exist_ok=True)
+    with open(request_path, "w") as f:
+        f.write(str(time.time()))
+
+
+def cancel_overleaf_session_request() -> None:
+    try:
+        os.remove(get_overleaf_session_request_path())
+    except OSError:
+        pass
+
+
+def overleaf_session_given() -> bool:
+    """Whether the browser extension answered the request made here."""
+    try:
+        with open(get_overleaf_session_request_path()) as f:
+            return f.read() == OVERLEAF_SESSION_GIVEN
+    except OSError:
+        return False
+
+
+def overleaf_session_requested() -> bool:
+    """Whether a command here asked for an Overleaf session lately."""
+    try:
+        with open(get_overleaf_session_request_path()) as f:
+            asked_at = float(f.read())
+    except (OSError, ValueError):
+        return False
+    return 0 <= time.time() - asked_at < OVERLEAF_SESSION_REQUEST_SECONDS
+
+
+def save_overleaf_session(session: str) -> None:
+    """Keep the Overleaf session the browser extension gives, if a command
+    here asked for one and Overleaf accepts it, so one from a browser that
+    isn't signed in is left for the next page to replace.
+    """
+    import calkit.config
+    import calkit.overleaf
+
+    if not overleaf_session_requested():
+        raise ValueError("Nothing here asked for an Overleaf session")
+    calkit.overleaf.WebClient(session).csrf_token
+    calkit_config = calkit.config.read()
+    calkit_config.overleaf_session = calkit.config.KeyringOptionalSecret(
+        session
+    )
+    calkit_config.write()
+    # Answered, which the command waiting can tell from expired or canceled
+    with open(get_overleaf_session_request_path(), "w") as f:
+        f.write(OVERLEAF_SESSION_GIVEN)
+
+
 def get_host_dir() -> str:
     """Where the host's launcher and Windows manifest are kept."""
     return os.path.join(
@@ -2833,6 +3072,184 @@ def install_host(extension_ids: list[str] = []) -> list[str]:
         ) as k:
             winreg.SetValueEx(k, "", 0, winreg.REG_SZ, path)
     return list(WINDOWS_REGISTRY_KEYS)
+
+
+# Where to get the extension, by browser; the others, e.g., Edge and Brave,
+# use Chrome's store
+EXTENSION_URLS = {
+    "chrome": "https://chromewebstore.google.com/detail/calkit/"
+    + CHROME_EXTENSION_IDS[0],
+    "firefox": "https://addons.mozilla.org/firefox/addon/calkit/",
+}
+# Where Firefox keeps its profiles in the home folder, by platform; on
+# Windows it's under APPDATA instead
+FIREFOX_PROFILE_DIRS = {
+    "Darwin": "Library/Application Support/Firefox/Profiles",
+    "Linux": ".mozilla/firefox",
+}
+# Where each browser keeps its profiles on Windows, under LOCALAPPDATA
+WINDOWS_PROFILE_DIRS = {
+    "chrome": r"Google\Chrome\User Data",
+    "edge": r"Microsoft\Edge\User Data",
+    "brave": r"BraveSoftware\Brave-Browser\User Data",
+}
+# What each system calls the browsers known here as its default
+DEFAULT_BROWSER_NAMES = {
+    "chrome": ("com.google.chrome", "google-chrome", "chromehtml"),
+    "chromium": ("org.chromium.chromium", "chromium"),
+    "edge": ("com.microsoft.edgemac", "microsoft-edge", "msedgehtm"),
+    "brave": ("com.brave.browser", "brave"),
+    "firefox": ("org.mozilla.firefox", "firefox"),
+    "safari": ("com.apple.safari",),
+}
+
+
+def get_extension_url(browser: str | None) -> str:
+    """Where to get the extension for a browser, as named in
+    ``MANIFEST_DIRS``, Chrome's store unless it has its own.
+    """
+    return EXTENSION_URLS.get(browser or "", EXTENSION_URLS["chrome"])
+
+
+def find_extension_browsers() -> list[str] | None:
+    """The browsers here with the extension installed in some profile, or
+    None if that can't be told, e.g., where profiles can't be read.
+
+    Only an extension from the store is found, so one loaded unpacked in
+    development counts through the host's manifest naming it.
+    """
+    home = calkit.get_user_home()
+    system = platform.system()
+    if system == "Windows":
+        local = os.environ.get("LOCALAPPDATA")
+        bases = (
+            {
+                b: os.path.join(local, d)
+                for b, d in WINDOWS_PROFILE_DIRS.items()
+            }
+            if local
+            else {}
+        )
+    else:
+        bases = {
+            browser: os.path.join(home, base)
+            for browser, base in MANIFEST_DIRS.get(system, {}).items()
+            if browser != "firefox"
+        }
+    found = []
+    readable = False
+    for browser, base in bases.items():
+        try:
+            profiles = os.listdir(base)
+        except OSError:
+            continue
+        readable = True
+        if any(
+            os.path.isdir(os.path.join(base, profile, "Extensions", id))
+            for profile in profiles
+            for id in CHROME_EXTENSION_IDS
+        ):
+            found.append(browser)
+    # Firefox keeps an add-on from its store as a file named for its ID
+    if system == "Windows":
+        appdata = os.environ.get("APPDATA")
+        firefox_base = (
+            os.path.join(appdata, "Mozilla", "Firefox", "Profiles")
+            if appdata
+            else None
+        )
+    else:
+        subdir = FIREFOX_PROFILE_DIRS.get(system)
+        firefox_base = os.path.join(home, subdir) if subdir else None
+    try:
+        firefox_profiles = os.listdir(firefox_base) if firefox_base else None
+    except OSError:
+        firefox_profiles = None
+    if firefox_base and firefox_profiles is not None:
+        readable = True
+        if any(
+            os.path.isfile(
+                os.path.join(firefox_base, profile, "extensions", f"{id}.xpi")
+            )
+            for profile in firefox_profiles
+            for id in FIREFOX_EXTENSION_IDS
+        ):
+            found.append("firefox")
+    # One registered by hand, e.g., unpacked, isn't among a profile's
+    if system != "Windows":
+        for browser, path in get_manifest_paths().items():
+            try:
+                with open(path) as f:
+                    origins = json.load(f).get("allowed_origins") or []
+            except (OSError, ValueError):
+                continue
+            if len(origins) > len(CHROME_EXTENSION_IDS):
+                readable = True
+                if browser not in found:
+                    found.append(browser)
+    return found if readable else None
+
+
+def get_default_browser() -> str | None:
+    """The browser links open in here, as named in ``MANIFEST_DIRS``, or
+    ``safari``, or None if it's another or can't be told.
+    """
+    system = platform.system()
+    try:
+        if system == "Darwin":
+            name = subprocess.run(
+                [
+                    "defaults",
+                    "read",
+                    "com.apple.LaunchServices/com.apple.launchservices.secure",
+                    "LSHandlers",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout.lower()
+            # The entry for https names what opens it, before or after
+            match = re.search(
+                r'lshandlerroleall = "?([\w.-]+)"?;\s*'
+                r"lshandlerurlscheme = https;"
+                r"|lshandlerurlscheme = https;\s*"
+                r'lshandlerroleall = "?([\w.-]+)"?;',
+                name,
+            )
+            name = (match.group(1) or match.group(2)) if match else ""
+        elif system == "Linux":
+            name = subprocess.run(
+                ["xdg-settings", "get", "default-web-browser"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout.lower()
+        elif sys.platform == "win32":
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\Shell\Associations"
+                r"\UrlAssociations\https\UserChoice",
+            ) as k:
+                name = str(winreg.QueryValueEx(k, "ProgId")[0]).lower()
+        else:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for browser, names in DEFAULT_BROWSER_NAMES.items():
+        if any(n in name for n in names):
+            return browser
+    return None
+
+
+def host_installed() -> bool:
+    """Whether the extension can start the host from some browser here."""
+    if not os.path.isfile(get_launcher_path()):
+        return False
+    if sys.platform == "win32":
+        return True
+    return any(os.path.isfile(p) for p in get_manifest_paths().values())
 
 
 def get_host_status() -> dict:

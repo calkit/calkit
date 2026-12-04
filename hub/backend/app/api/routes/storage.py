@@ -179,7 +179,7 @@ def get_user_service_storage(
             dedicated=r.project_id is not None,
             owner=r.owner_account.name,
             projects=[
-                f"{p.owner_account_name}/{p.name}"
+                f"{p.owner_account_name}/{p.address}"
                 for p in storage.get_resource_projects(session, r)
             ],
         )
@@ -359,7 +359,7 @@ def get_project_storage_usage(
     owner_name = project.owner_account_name
     usage = ProjectStorageUsage(
         project_used_gb=storage.get_storage_usage(
-            owner_name, project_name=project.name
+            owner_name, project_name=project.address
         )
     )
     if current_user is None:
@@ -426,7 +426,7 @@ def put_project_storage(
     mixpanel.user_changed_project_storage(
         current_user,
         project.owner_account_name,
-        project.name,
+        project.address,
         from_kind=from_kind,
         to_kind=resource.kind if resource is not None else "hub",
     )
@@ -517,7 +517,7 @@ def post_project_box_folder(
         mixpanel.user_created_project_storage(
             current_user,
             project.owner_account_name,
-            project.name,
+            project.address,
             kind="box-folder",
             is_public=project.is_public,
             in_org=project.owner_account.org_id is not None,
@@ -525,7 +525,7 @@ def post_project_box_folder(
     mixpanel.user_changed_project_storage(
         current_user,
         project.owner_account_name,
-        project.name,
+        project.address,
         from_kind=from_kind,
         to_kind="box-folder",
     )
@@ -592,7 +592,7 @@ def post_project_hf_bucket(
     mixpanel.user_created_project_storage(
         current_user,
         project.owner_account_name,
-        project.name,
+        project.address,
         kind="hf-bucket",
         is_public=project.is_public,
         in_org=req.bucket.split("/")[0] != hf_username,
@@ -600,7 +600,7 @@ def post_project_hf_bucket(
     mixpanel.user_changed_project_storage(
         current_user,
         project.owner_account_name,
-        project.name,
+        project.address,
         from_kind=from_kind,
         to_kind="hf-bucket",
     )
@@ -739,7 +739,7 @@ def post_project_s3_bucket(
         mixpanel.user_created_project_storage(
             current_user,
             project.owner_account_name,
-            project.name,
+            project.address,
             kind="s3-bucket",
             is_public=project.is_public,
             in_org=project.owner_account.org_id is not None,
@@ -748,7 +748,7 @@ def post_project_s3_bucket(
         mixpanel.user_changed_project_storage(
             current_user,
             project.owner_account_name,
-            project.name,
+            project.address,
             from_kind=from_kind,
             to_kind="s3-bucket",
         )

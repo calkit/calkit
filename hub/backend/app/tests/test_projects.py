@@ -6,10 +6,13 @@ from pathlib import Path
 
 import git
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 import app.dvc
+import app.github
 import app.projects
+import app.storage
 from app.models import Account, Project, StorageResource
 from app.storage import ProjectStorage
 
@@ -25,7 +28,7 @@ def _make_project() -> Project:
         id=uuid.uuid4(),
         name="project-name",
         title="Project Name",
-        git_repo_url="https://github.com/ownergh/project-name",
+        git_repo_url=f"https://github.com/ownergh/project-name-{uuid.uuid4().hex[:8]}",
         owner_account_id=account.id,
         owner_account=account,
     )
@@ -57,7 +60,7 @@ def test_get_project_case_insensitive(db: Session) -> None:
         id=uuid.uuid4(),
         name="my-project",
         title="My Project",
-        git_repo_url="https://github.com/CaseTest-Owner/my-project",
+        git_repo_url=f"https://github.com/CaseTest-Owner/my-project-{uuid.uuid4().hex[:8]}",
         owner_account_id=account.id,
         owner_account=account,
     )
@@ -78,6 +81,580 @@ def test_get_project_case_insensitive(db: Session) -> None:
     db.delete(project)
     db.delete(account)
     db.commit()
+
+
+def test_subprojects_are_told_apart_from_repo_neighbors(db: Session) -> None:
+    for given, expected in [
+        (None, None),
+        ("", None),
+        (".", None),
+        ("examples/demo/", "examples/demo"),
+        ("./examples//demo", "examples/demo"),
+        ("examples\\demo", "examples/demo"),
+    ]:
+        assert app.projects.normalize_project_path(given) == expected
+    for bad in ["/examples", "../elsewhere", "examples/../../x", ".git/x"]:
+        with pytest.raises(ValueError):
+            app.projects.normalize_project_path(bad)
+    suffix = uuid.uuid4().hex[:8]
+    account = Account(
+        id=uuid.uuid4(), name=f"mono{suffix}", github_name=f"mono{suffix}"
+    )
+    url = f"https://github.com/mono{suffix}/repo"
+    root, paper, figs, example = [
+        Project(
+            id=uuid.uuid4(),
+            name=name,
+            title=name,
+            git_repo_url=url + (".git" if name == "figs" else ""),
+            path=path,
+            owner_account_id=account.id,
+            owner_account=account,
+        )
+        for name, path in [
+            ("root", None),
+            ("paper", "paper"),
+            ("figs", "paper/figs"),
+            ("example", "examples/demo"),
+        ]
+    ]
+    db.add(account)
+    db.add_all([root, paper, figs, example])
+    db.commit()
+    # Listed relative to the superproject's own folder, and only listed ones
+    # are nested, keeping their rows: the example shares the repo but isn't
+    # part of the root
+    app.projects.link_subprojects(
+        session=db, project=root, ck_info={"subprojects": [{"path": "paper"}]}
+    )
+    app.projects.link_subprojects(
+        session=db, project=paper, ck_info={"subprojects": ["figs"]}
+    )
+    db.refresh(paper)
+    db.refresh(figs)
+    db.refresh(example)
+    assert paper.superproject_id == root.id
+    assert figs.superproject_id == paper.id
+    assert example.superproject_id is None
+    assert (paper.name, paper.subproject_name) == (None, "paper")
+    assert (figs.address, example.address) == ("root~paper~figs", "example")
+    assert figs.root.id == root.id
+    # Found by address, which the owner's top-level names can't shadow
+    for address, expected in [
+        ("root~paper~figs", figs),
+        ("ROOT~Paper", paper),
+        ("paper", None),
+        ("root~figs", None),
+    ]:
+        found = app.projects.find_project(db, account.name, address)
+        assert (found.id if found else None) == (
+            expected.id if expected else None
+        )
+    # A name a sibling uses isn't nested again
+    other = Project(
+        id=uuid.uuid4(),
+        name="figs",
+        title="figs",
+        git_repo_url=url,
+        path="paper/other",
+        owner_account_id=account.id,
+        owner_account=account,
+    )
+    db.add(other)
+    db.commit()
+    assert app.projects.link_subprojects(
+        session=db, project=paper, ck_info={"subprojects": ["other"]}
+    ) == ["paper/other: 'figs' is already a subproject of 'root~paper'"]
+    assert {p.id for p in app.projects.get_repo_projects(db, url)} == {
+        root.id,
+        paper.id,
+        figs.id,
+        example.id,
+        other.id,
+    }
+    for project in [figs, paper, root, example]:
+        db.delete(project)
+    db.delete(account)
+    db.commit()
+
+
+def test_sync_repo_projects(
+    tmp_path: Path, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.config import settings
+
+    suffix = uuid.uuid4().hex[:8]
+    account = Account(
+        id=uuid.uuid4(), name=f"sync{suffix}", github_name=f"sync{suffix}"
+    )
+    url = f"https://github.com/sync{suffix}/repo"
+
+    def make_project(name: str, **kwargs) -> Project:
+        return Project(
+            id=uuid.uuid4(),
+            name=f"{name}-{suffix}",
+            owner_account_id=account.id,
+            owner_account=account,
+            **({"git_repo_url": url, "title": name} | kwargs),
+        )
+
+    root = make_project("root", title="Old title", is_public=True)
+    # A name the owner already uses, for a project in another repo
+    elsewhere = make_project(
+        "taken", git_repo_url=f"https://github.com/sync{suffix}/other"
+    )
+    # A listed folder that was made a project of its own before subprojects
+    # were kept off the hub, and a submodule's repo that's its own project
+    kept = make_project("kept", path="kept")
+    code = make_project(
+        "code", git_repo_url=f"https://github.com/Sync{suffix}/Code"
+    )
+    # Someone else's project, which listing it as a submodule doesn't claim
+    stranger = Account(
+        id=uuid.uuid4(), name=f"other{suffix}", github_name=f"other{suffix}"
+    )
+    lib = Project(
+        id=uuid.uuid4(),
+        name=f"lib-{suffix}",
+        title="Lib",
+        git_repo_url=f"https://github.com/other{suffix}/lib",
+        owner_account_id=stranger.id,
+        owner_account=stranger,
+    )
+    db.add_all([account, stranger])
+    db.add_all([root, elsewhere, kept, code, lib])
+    db.commit()
+    this_hub = settings.frontend_host.split("://", 1)[-1]
+    files = {
+        "calkit.yaml": (
+            f"name: root-{suffix}\ntitle: New title\n"
+            "description: From calkit.yaml\nsubprojects:\n"
+            "  - path: paper\n  - path: kept\n"
+            "  - path: code\n    description: The model\n"
+            "  - path: lib\n  - path: ../outside\n  - path: vendor/Solver\n"
+        ),
+        # A subproject is nested under its superproject rather than a
+        # project of its own, whatever its hub says, and so is one of its own
+        "paper/calkit.yaml": (
+            f"name: paper-{suffix}\ntitle: The paper\n"
+            f"hub: {settings.frontend_host}\nsubprojects:\n  - figs\n"
+            "  - long\n"
+        ),
+        "paper/figs/calkit.yaml": "title: Figures\n",
+        "paper/long/calkit.yaml": "name: Not a name!\n",
+        # Read whatever characters its folder's name has
+        "exämple/calkit.yaml": f"name: umlaut-{suffix}\nhub: {this_hub}\n",
+        "kept/calkit.yaml": f"name: kept-{suffix}\ntitle: Kept\n",
+        # A neighbor on the same hub, written without a scheme
+        "examples/demo/calkit.yaml": (
+            f"name: Demo-{suffix}\nhub: {this_hub}/\n"
+        ),
+        "other-hub/calkit.yaml": (
+            f"name: other-{suffix}\nhub: https://hub.example.org\n"
+        ),
+        "no-name/calkit.yaml": "title: A folder with no project name\n",
+        "taken/calkit.yaml": f"name: taken-{suffix}\nhub: {this_hub}\n",
+        # Without a hub, e.g., a copied example or a test fixture
+        "fixture/calkit.yaml": f"name: fixture-{suffix}\n",
+        "not-a-mapping/calkit.yaml": "- a list\n",
+        ".gitmodules": (
+            '[submodule "code"]\n\tpath = code\n'
+            f"\turl = git@github.com:sync{suffix}/code.git\n"
+            '[submodule "lib"]\n\tpath = lib\n'
+            f"\turl = https://github.com/other{suffix}/lib\n"
+            '[submodule "solver"]\n\tpath = vendor/Solver\n'
+            f"\turl = https://github.com/Other{suffix}/Solver.git\n"
+        ),
+    }
+    repo = git.Repo.init(tmp_path / "repo")
+    repo.git.config(["user.name", "CI Test"])
+    repo.git.config(["user.email", "ci-test@example.com"])
+    for fpath, text in files.items():
+        (tmp_path / "repo" / fpath).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "repo" / fpath).write_text(text)
+    repo.git.add(["-A"])
+    for gitlink in ["code", "lib", "vendor/Solver"]:
+        repo.git.update_index(
+            "--add", "--cacheinfo", f"160000,{'a' * 40},{gitlink}"
+        )
+    repo.git.commit(["-m", "Add projects"])
+    # Whether GitHub says a submodule's repo is public
+    repo_public = {"value": True}
+    monkeypatch.setattr(
+        app.github, "repo_is_public", lambda repo: repo_public["value"]
+    )
+    result = app.projects.sync_repo_projects(
+        session=db, project=root, repo=repo
+    )
+    # The neighbor is added as a project, and the subprojects nested, each
+    # going by its superprojects' names and its own, including a submodule
+    # whose repo isn't a project of its own
+    paper_name = f"root-{suffix}~paper-{suffix}"
+    assert result.added == [
+        f"demo-{suffix}",
+        f"umlaut-{suffix}",
+        paper_name,
+        f"root-{suffix}~solver",
+        f"{paper_name}~figs",
+    ]
+    assert len(result.skipped) == 2
+    assert "taken" in result.skipped[0] and "already used" in result.skipped[0]
+    assert "paper/long" in result.skipped[1]
+    assert "isn't a valid name" in result.skipped[1]
+    assert result.lead_name is None
+    db.expire_all()
+    by_path = {p.path: p for p in app.projects.get_repo_projects(db, url)}
+    assert set(by_path) == {
+        None,
+        "kept",
+        "examples/demo",
+        "exämple",
+        "paper",
+        "paper/figs",
+    }
+    # A repo is public or private as a whole, so they all follow the root
+    assert all(p.is_public for p in by_path.values())
+    paper = by_path["paper"]
+    assert (paper.name, paper.subproject_name, paper.address) == (
+        None,
+        f"paper-{suffix}",
+        paper_name,
+    )
+    assert (paper.title, paper.superproject_id) == ("The paper", root.id)
+    assert paper.owner_account_id == account.id and paper.is_public
+    figs = by_path["paper/figs"]
+    assert (figs.address, figs.title, figs.superproject_id) == (
+        f"{paper_name}~figs",
+        "Figures",
+        paper.id,
+    )
+    # Nested ones aren't listed as the owner's projects
+    assert {
+        p.name
+        for p in db.exec(
+            select(Project).where(
+                Project.owner_account_id == account.id,
+                app.projects.top_level_clause(),
+            )
+        ).all()
+    } == {
+        root.name,
+        elsewhere.name,
+        code.name,
+        f"demo-{suffix}",
+        f"umlaut-{suffix}",
+    }
+    assert by_path[None].title == "New title"
+    assert by_path[None].description == "From calkit.yaml"
+    demo = by_path["examples/demo"]
+    assert demo.is_public is True
+    assert demo.owner_account_id == account.id
+    # Without a title of its own, a project is titled by its name
+    assert demo.title == f"demo-{suffix}"
+    assert demo.superproject_id is None
+    # The listed project of its own is nested, keeping its row and its name
+    kept = by_path["kept"]
+    assert (kept.superproject_id, kept.name, kept.address) == (
+        root.id,
+        None,
+        f"root-{suffix}~kept-{suffix}",
+    )
+    # A submodule whose repo is a project of its own keeps its own access,
+    # so it isn't nested but found when its superproject is shown
+    db.refresh(code)
+    db.refresh(lib)
+    assert code.superproject_id is None and lib.superproject_id is None
+    assert app.projects.get_submodule_subprojects(
+        db,
+        root,
+        app.projects.get_ck_info_from_repo(repo, read_only=True),
+        app.projects.get_submodule_urls(repo, repo.head.commit.hexsha),
+    ) == [("code", code), ("lib", lib)]
+    # One whose repo isn't is nested, read from its own repo, and isn't one
+    # of that repo's projects, which aren't its superproject's to change
+    solver_url = f"https://github.com/other{suffix}/solver"
+    assert app.projects.get_repo_projects(db, solver_url) == []
+    solver = db.exec(
+        select(Project).where(Project.git_repo_url == solver_url)
+    ).one()
+    assert (
+        solver.superproject_id,
+        solver.subproject_name,
+        solver.path,
+        solver.title,
+        solver.is_public,
+    ) == (root.id, "solver", None, "Solver", True)
+    # Its visibility follows its repo's on each push, unless GitHub can't say
+    for value, expected in [(None, True), (False, False), (True, True)]:
+        repo_public["value"] = value
+        app.projects.sync_repo_projects(session=db, project=root, repo=repo)
+        db.refresh(solver)
+        assert solver.is_public is expected
+    # Its own repo's warm takes its title, but adds none of its folders as
+    # its superproject's owner's projects
+    solver_repo = git.Repo.init(tmp_path / "solver")
+    solver_repo.git.config(["user.name", "CI Test"])
+    solver_repo.git.config(["user.email", "ci-test@example.com"])
+    (tmp_path / "solver" / "calkit.yaml").write_text(
+        "name: solver\ntitle: The solver\n"
+    )
+    (tmp_path / "solver" / "demo").mkdir()
+    (tmp_path / "solver" / "demo" / "calkit.yaml").write_text(
+        f"name: solver-demo-{suffix}\nhub: {this_hub}\n"
+    )
+    solver_repo.git.add(["-A"])
+    solver_repo.git.commit(["-m", "Add solver"])
+    result = app.projects.sync_repo_projects(
+        session=db, project=solver, repo=solver_repo
+    )
+    assert result.added == []
+    assert app.projects.get_repo_projects(db, solver_url) == []
+    db.refresh(solver)
+    assert (solver.title, solver.superproject_id) == ("The solver", root.id)
+    # Only the lead adds projects, and a name is reported, not applied
+    (tmp_path / "repo" / "later").mkdir()
+    (tmp_path / "repo" / "later" / "calkit.yaml").write_text(
+        f"name: later-{suffix}\nhub: {this_hub}\n"
+    )
+    (tmp_path / "repo" / "examples" / "demo" / "calkit.yaml").write_text(
+        f"name: renamed-{suffix}\ntitle: The demo, revised\nhub: {this_hub}\n"
+    )
+    (tmp_path / "repo" / "calkit.yaml").write_text(
+        f"name: root-{suffix}\ntitle: New title\nsubprojects:\n"
+        "  - path: paper\n"
+    )
+    (tmp_path / "repo" / "kept" / "calkit.yaml").write_text(
+        f"name: kept-{suffix}\ntitle: Kept\nhub: {this_hub}\n"
+    )
+    (tmp_path / "repo" / "paper" / "calkit.yaml").write_text(
+        f"name: paper-{suffix}\ntitle: The paper\n"
+    )
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add another"])
+    result = app.projects.sync_repo_projects(
+        session=db, project=demo, repo=repo
+    )
+    assert result.added == []
+    assert (result.lead_owner, result.lead_name) == (account.name, root.name)
+    assert len(result.skipped) == 1
+    assert f"renamed-{suffix}" in result.skipped[0]
+    db.refresh(demo)
+    assert demo.title == "The demo, revised"
+    assert demo.name == f"demo-{suffix}"
+    result = app.projects.sync_repo_projects(
+        session=db, project=root, repo=repo
+    )
+    # Dropped from the list, one whose folder would be added as a project
+    # becomes one, and the others stay nested rather than lose their data
+    assert result.added == [f"later-{suffix}", f"kept-{suffix}"]
+    assert any(
+        r.startswith("paper/figs: no longer listed") for r in result.skipped
+    )
+    assert any(
+        r.startswith(f"{solver_url}: no longer listed") for r in result.skipped
+    )
+    db.expire_all()
+    kept = db.get(Project, kept.id)
+    assert (kept.superproject_id, kept.name, kept.subproject_name) == (
+        None,
+        f"kept-{suffix}",
+        None,
+    )
+    assert db.get(Project, figs.id).superproject_id == paper.id
+    assert db.get(Project, paper.id).superproject_id == root.id
+    # Deleting a project deletes its subprojects
+    for project in [
+        p
+        for p in app.projects.get_repo_projects(db, url)
+        if p.superproject_id is None
+    ] + [elsewhere, db.get(Project, code.id), db.get(Project, lib.id)]:
+        db.delete(project)
+        db.commit()
+    db.expire_all()
+    assert app.projects.get_repo_projects(db, url) == []
+    db.delete(account)
+    db.delete(stranger)
+    db.commit()
+
+
+def test_subprojects_follow_their_superproject(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fsspec
+    from fastapi import HTTPException
+
+    from app import users
+    from app.models import ProjectDvcPush, UserCreate, UserProjectAccess
+    from app.models.core import ROLE_IDS
+
+    def make_user(name: str):
+        return users.create_user(
+            session=db,
+            user_create=UserCreate(
+                email=f"{name}@example.com",
+                password="testpassword123",
+                account_name=name,
+                github_username=name,
+            ),
+        )
+
+    suffix = uuid.uuid4().hex[:8]
+    owner = make_user(f"sup{suffix}")
+    collaborator = make_user(f"collab{suffix}")
+    stranger = make_user(f"stranger{suffix}")
+    url = f"https://github.com/sup{suffix}/repo"
+    parent = Project(
+        name="paper",
+        title="Paper",
+        git_repo_url=url,
+        owner_account_id=owner.account.id,
+    )
+    db.add(parent)
+    db.commit()
+    nested = Project(
+        subproject_name="figs",
+        title="Figures",
+        git_repo_url=url,
+        path="figs",
+        owner_account_id=owner.account.id,
+        superproject_id=parent.id,
+    )
+    neighbor = Project(
+        name=f"neighbor-{suffix}",
+        title="Neighbor",
+        git_repo_url=url,
+        path="neighbor",
+        owner_account_id=owner.account.id,
+    )
+    db.add_all([nested, neighbor])
+    db.add(
+        UserProjectAccess(
+            project_id=parent.id,
+            user_id=collaborator.id,
+            role_id=ROLE_IDS["read"],
+        )
+    )
+    db.commit()
+
+    def get(user, level=None):
+        return app.projects.get_project(
+            session=db,
+            owner_name=owner.account.name,
+            project_name="paper~figs",
+            current_user=user,
+            min_access_level=level,
+        )
+
+    # A collaborator on a private superproject can open its subproject, as
+    # far as they can open the superproject, and nobody else can
+    assert get(collaborator, "read").current_user_access == "read"
+    with pytest.raises(HTTPException) as e:
+        get(collaborator, "write")
+    assert e.value.status_code == 403
+    assert get(owner, "write").current_user_access == "owner"
+    with pytest.raises(HTTPException) as e:
+        get(stranger, "read")
+    assert e.value.status_code == 403
+    # Its DVC objects are in its superproject's storage
+    assert app.storage.get_storage_project(db, nested).id == parent.id
+    assert app.storage.get_storage_project(db, neighbor).id == neighbor.id
+    # A public superproject's folders are public, but a submodule nested in
+    # it is a repo of its own, which its superproject's author can name
+    # without being able to read, so beyond reading a public one, each user
+    # gets only what GitHub gives them
+    repo_public = {"value": False}
+    monkeypatch.setattr(
+        app.github, "repo_is_public", lambda repo: repo_public["value"]
+    )
+    on_github = {collaborator.id: "read", owner.id: "write"}
+
+    def resolve(session, project, user):
+        project.current_user_access = on_github.get(user.id)
+
+    monkeypatch.setattr(
+        app.projects, "_resolve_github_collaborator_access", resolve
+    )
+    parent.is_public = nested.is_public = True
+    lib = Project(
+        subproject_name="lib",
+        title="Lib",
+        git_repo_url=f"https://github.com/other{suffix}/lib",
+        owner_account_id=owner.account.id,
+        superproject_id=parent.id,
+    )
+    db.add_all([parent, nested, lib])
+    db.commit()
+
+    def can_read(user, address: str) -> bool:
+        try:
+            app.projects.get_project(
+                session=db,
+                owner_name=owner.account.name,
+                project_name=address,
+                current_user=user,
+                min_access_level="read",
+            )
+        except HTTPException:
+            return False
+        return True
+
+    readers = [None, stranger, collaborator]
+    assert [can_read(u, "paper~figs") for u in readers] == [True, True, True]
+    assert [can_read(u, "paper~lib") for u in readers] == [False, False, True]
+    repo_public["value"] = True
+    assert [can_read(u, "paper~lib") for u in readers] == [True, True, True]
+    # And no more than that, even for its superproject's owner
+    assert get(owner).current_user_access == "owner"
+    assert (
+        app.projects.get_project(
+            session=db,
+            owner_name=owner.account.name,
+            project_name="paper~lib",
+            current_user=owner,
+        ).current_user_access
+        == "write"
+    )
+    # A project with DVC objects stored under its own name isn't nested,
+    # which would leave them behind, nor is a subproject with objects pushed
+    # to it made top-level
+    store = ProjectStorage(
+        backend="s3", fs=fsspec.filesystem("memory"), data_prefix="/subdata"
+    )
+    monkeypatch.setattr(
+        app.projects, "get_project_storage_locations", lambda s, p: [store]
+    )
+    assert not app.projects.has_stored_objects(db, neighbor)
+    store.fs.pipe(
+        store.make_project_path(
+            owner.account.name, neighbor.name, "files/md5/ab/cd"
+        ),
+        b"x",
+    )
+    assert app.projects.has_stored_objects(db, neighbor)
+    not_nested = app.projects.link_subprojects(
+        db, parent, {"subprojects": ["neighbor"]}
+    )
+    assert len(not_nested) == 1 and "DVC objects" in not_nested[0]
+    db.refresh(neighbor)
+    assert neighbor.superproject_id is None
+    assert not app.projects.has_stored_objects(db, nested)
+    db.add(ProjectDvcPush(project_id=nested.id, user_id=owner.id))
+    db.commit()
+    assert app.projects.has_stored_objects(db, nested)
+    # The database refuses a nested row with a name of its own, which would
+    # be found by owner and name as if it were top-level
+    neighbor.superproject_id = parent.id
+    db.add(neighbor)
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+    for push in db.exec(
+        select(ProjectDvcPush).where(ProjectDvcPush.project_id == nested.id)
+    ).all():
+        db.delete(push)
+    for project in [nested, neighbor, lib, parent]:
+        db.delete(project)
+        db.commit()
 
 
 def test_get_project_with_caps_in_account_name(db: Session) -> None:

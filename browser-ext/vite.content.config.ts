@@ -28,7 +28,7 @@ export default defineConfig({
     outDir: resolve(__dirname, "dist/content"),
     emptyOutDir: false,
     sourcemap: true,
-    target: "chrome114",
+    target: ["chrome121", "firefox140"],
     lib: {
       entry: resolve(__dirname, sources[entry]),
       name: `calkit_${entry.replace(/-/g, "_")}`,

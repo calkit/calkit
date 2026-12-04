@@ -322,7 +322,11 @@ def test_run_in_env(tmp_dir):
     assert "my-new-dir" in out.split("\n")
 
 
-def test_run_in_venv(tmp_dir):
+def test_run_in_venv(tmp_dir, monkeypatch):
+    # In a folder with a space, e.g., "My Drive", so absolute prefixes are
+    # quoted
+    os.makedirs("my project")
+    monkeypatch.chdir("my project")
     subprocess.check_call("calkit init", shell=True)
     # Test uv venv
     subprocess.check_call(
@@ -421,6 +425,49 @@ def test_run_in_venv(tmp_dir):
         .strip()
     )
     assert out == "2.0.0"
+    # From a folder inside the project, or given one with --wdir, each runs
+    # there in the project's environment
+    os.makedirs("sub")
+    for env_name, module in [
+        ("uv1", "polars"),
+        ("venv1", "polars"),
+        ("my-pixi", "pandas"),
+    ]:
+        for cwd, args in [("sub", []), (".", ["--wdir", "sub"])]:
+            out = (
+                subprocess.check_output(
+                    ["calkit", "xenv", "-n", env_name, *args, "--"]
+                    + [
+                        "python",
+                        "-c",
+                        f"import os, {module}; print(os.getcwd())",
+                    ],
+                    cwd=cwd,
+                )
+                .decode()
+                .strip()
+                .split("\n")[-1]
+            )
+            assert os.path.samefile(out, "sub"), (env_name, cwd)
+    # So a stage with a wdir runs in its environment
+    with open("sub/s.py", "w") as f:
+        f.write("import polars\nopen('out.txt', 'w').write('ran')\n")
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "s": {
+                "kind": "python-script",
+                "wdir": "sub",
+                "script_path": "s.py",
+                "environment": "venv1",
+                "outputs": [{"path": "out.txt", "storage": "git"}],
+            }
+        }
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "run"])
+    with open("sub/out.txt") as f:
+        assert f.read() == "ran"
 
 
 @pytest.mark.skipif(
@@ -1852,6 +1899,41 @@ def test_status(tmp_dir):
         subprocess.check_output(["calkit", "status", "-c", "dvc", "--json"])
     )
     assert [p["path"] for p in status_json["storage"]] == ["data.csv"]
+    # Google files are checked for edits, but being offline only warns
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "export-poster": {
+                "kind": "google-slides-export",
+                "url": (
+                    "https://docs.google.com/presentation/d/"
+                    "1AbCdEfGhIjKlMnOpQrStUv/edit"
+                ),
+                "outputs": ["poster.pdf"],
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # The token's variable is named for the environment, e.g., in tests
+    token_var = "CALKIT" + calkit.config.get_env_suffix(sep="_") + "_TOKEN"
+    env = os.environ | {
+        "CALKIT_HUB_API_BASE_URL": "http://127.0.0.1:9",
+        token_var: "not-a-token",
+    }
+    res = subprocess.run(
+        ["calkit", "status", "-c", "pipeline", "--json"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    assert (
+        "export-poster"
+        in json.loads(res.stdout)["pipeline"]["stale_stage_names"]
+    )
+    assert "Failed to check Google files for edits" in res.stderr
+    assert "couldn't reach the hub" in res.stderr
 
 
 def test_status_offers_requirements_for_failed_env_check(
@@ -2377,6 +2459,69 @@ def test_status_in_subdir_uses_the_parent_dvc_repo(tmp_dir):
     )
     assert "Initializing DVC repository" in proc.stdout + proc.stderr
     assert os.path.isfile(os.path.join("sub", ".dvc", "config"))
+
+
+def test_run_stages_google_edit_times(tmp_dir, monkeypatch):
+    from typer.testing import CliRunner
+
+    import calkit.google
+
+    subprocess.check_call(["calkit", "init"])
+    file_id = "1AbCdEfGhIjKlMnOpQrStUv"
+    edit_time_path = f".calkit/google/{file_id}.json"
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "export-drawing": {
+                "kind": "google-drawings-export",
+                "url": f"https://docs.google.com/drawings/d/{file_id}/edit",
+                "outputs": [{"path": "drawing.png", "storage": "git"}],
+            },
+            "hello": {
+                "kind": "shell-command",
+                "command": "echo hi > hello.txt",
+                "environment": "_system",
+                "outputs": [{"path": "hello.txt", "storage": "git"}],
+            },
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    edit_times = ["t1"]
+    asked_about = []
+
+    def record_edit_times(
+        ck_info, quick=False, connect=False, stage_names=None
+    ):
+        asked_about.append(stage_names)
+        calkit.google.write_edit_time(edit_time_path, edit_times[-1])
+        return []
+
+    monkeypatch.setattr(calkit.google, "record_edit_times", record_edit_times)
+    runner = CliRunner()
+    repo = git.Repo()
+
+    def get_staged() -> list[str]:
+        return repo.git.diff("--cached", "--name-only").split()
+
+    # Recorded before running, it's staged with what the run changed, since
+    # dvc.lock records its hash
+    res = runner.invoke(calkit_app, ["run", "hello"])
+    assert res.exit_code == 0, res.output
+    assert edit_time_path in get_staged()
+    # Only the stages the run can reach are asked about
+    assert asked_about == [{"hello"}]
+    # A later edit is staged too, but not with autostage off
+    repo.git.commit(["-m", "Run"])
+    edit_times.append("t2")
+    subprocess.check_call(["dvc", "config", "core.autostage", "false"])
+    res = runner.invoke(calkit_app, ["run", "hello"])
+    assert res.exit_code == 0, res.output
+    assert edit_time_path not in get_staged()
+    subprocess.check_call(["dvc", "config", "core.autostage", "true"])
+    res = runner.invoke(calkit_app, ["run", "hello"])
+    assert res.exit_code == 0, res.output
+    assert edit_time_path in get_staged()
 
 
 def test_run_ignore_errors(tmp_dir):
@@ -3719,6 +3864,63 @@ def test_run_captures_stage_logs(tmp_dir):
         assert warning.startswith(" used a fallback font")
         assert warning.count("Font family 'Arial' not found") == 1
         assert "not found; see https://docs.calkit.org/" in warning
+    # Someone at the terminal can answer a stage's prompt, which shows
+    # before it waits, though the stage's output is a pipe
+    with open("stage_script.py", "w") as f:
+        f.write(
+            "import calkit.core\n"
+            "if calkit.core.is_tty():\n"
+            "    print('GOT:', input('Name? '))\n"
+            "else:\n"
+            "    print('NO TTY')\n"
+        )
+    res = subprocess.run(
+        ["calkit", "run", "--force"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout
+    assert "NO TTY" in res.stdout
+    if sys.platform == "win32":
+        return
+    import pty
+    import select
+
+    master_fd, replica_fd = pty.openpty()
+    p = subprocess.Popen(
+        ["calkit", "run", "--force"],
+        stdin=replica_fd,
+        stdout=replica_fd,
+        stderr=replica_fd,
+    )
+    os.close(replica_fd)
+    out = b""
+
+    def read_until(marker: bytes | None) -> None:
+        nonlocal out
+        deadline = time.monotonic() + 120
+        while marker is None or marker not in out:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                p.kill()
+                raise AssertionError(out)
+            if not select.select([master_fd], [], [], remaining)[0]:
+                continue
+            try:
+                chunk = os.read(master_fd, 1024)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                return
+            out += chunk
+
+    read_until(b"Name? ")
+    os.write(master_fd, b"Pat\n")
+    read_until(None)
+    os.close(master_fd)
+    assert p.wait(timeout=60) == 0, out
+    assert b"GOT: Pat" in out
 
 
 def test_run_captures_stage_logs_failure(tmp_dir):
@@ -3991,6 +4193,19 @@ def test_project_dir_option(tmp_dir):
 
 
 def test_commit(tmp_dir):
+    # With nothing tracked, or the only file taken out of Git
+    subprocess.check_call(["git", "init", "-q", "other"])
+    Path("other/a.txt").touch()
+    commit_all = ["calkit", "-C", "other", "commit", "-am", "Commit"]
+    subprocess.check_call(commit_all)
+    subprocess.check_call(["git", "add", "a.txt"], cwd="other")
+    subprocess.check_call(commit_all)
+    subprocess.check_call(
+        ["git", "rm", "-q", "--cached", "a.txt"], cwd="other"
+    )
+    subprocess.check_call(commit_all)
+    assert git.Repo("other").git.ls_tree("HEAD") == ""
+    calkit.git.rmtree("other")
     subprocess.check_call(["calkit", "init"])
     os.makedirs("test")
     Path("test/yo.txt").touch()
@@ -4000,6 +4215,12 @@ def test_commit(tmp_dir):
     subprocess.check_call(["calkit", "add", "test/sup.txt"])
     subprocess.check_call(["calkit", "commit", "hey.txt", "-M"])
     assert calkit.git.get_staged_files() == ["test/sup.txt"]
+    # Names Git quotes
+    for fname in ["é.txt", "é 2.txt"]:
+        Path(fname).touch()
+        subprocess.check_call(["calkit", "save", fname, "-M", "--no-push"])
+        repo = calkit.git.get_repo()
+        assert repo.head.commit.message.strip() == f"Add {fname}"
     # Test committing to DVC, where the path itself is kept out of Git, so
     # only its pointer and ignore rule can be committed for it
     Path("data.csv").write_text("data\n")
@@ -4102,7 +4323,7 @@ def test_push_only_reports_to_a_connected_hub(monkeypatch, tmp_dir):
     monkeypatch.setattr(
         calkit.hub, "post", lambda path, **kw: posted.append(path)
     )
-    monkeypatch.setattr(calkit, "detect_project_name", lambda: "o/p")
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
     monkeypatch.setattr(calkit.dvc, "get_remotes", lambda: {})
 
     # A project that names no hub and stores nothing on one is not connected,
@@ -4149,7 +4370,7 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
     monkeypatch.setattr(
         calkit.hub, "post", lambda path, **kw: sent.append(kw["json"])
     )
-    monkeypatch.setattr(calkit, "detect_project_name", lambda: "o/p")
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
     monkeypatch.setattr(
         calkit, "load_calkit_info", lambda: {"hub": "https://calkit.io"}
     )
@@ -4161,6 +4382,151 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
     assert sent[-1]["targets"] == ["dvc"]
     cli_core._tell_hub_we_pushed(["dvc", "docker", "git"], [])
     assert sent[-1]["targets"] == ["dvc", "docker", "git"]
+
+
+def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
+    import requests
+    import typer
+
+    import calkit.cli.main.core as cli_core
+    import calkit.cli.update
+    import calkit.core
+
+    def http_error(status_code: int) -> requests.HTTPError:
+        response = requests.Response()
+        response.status_code = status_code
+        return requests.HTTPError(response=response)
+
+    lookups: list[Exception | dict | None] = []
+    connected: list[str] = []
+    answers: list[str] = []
+    logins: list[bool] = []
+
+    def get(path, **kw):
+        result = lookups.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result or {}
+
+    def fail_to_connect(hub):
+        raise typer.Exit(1)
+
+    def connect(hub):
+        connected.append(hub)
+
+    monkeypatch.setattr(calkit.hub, "get", get)
+    monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "http://hub")
+    monkeypatch.setattr(
+        calkit.hub, "is_interactive_login_allowed", lambda: True
+    )
+    monkeypatch.setattr(
+        calkit.hub, "run_device_flow", lambda: logins.append(True)
+    )
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
+    monkeypatch.setattr(
+        calkit.cli.update, "update_hub", lambda hub: connected.append(hub)
+    )
+    monkeypatch.setattr(typer, "prompt", lambda *a, **kw: answers.pop(0))
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kw: {})
+    monkeypatch.setattr(
+        calkit.dvc,
+        "detect_calkit_remote_type",
+        lambda name, url: "ck" if url.startswith("ck://") else None,
+    )
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    # Naming no hub asks nothing of any hub
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: {})
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == []
+    # A subproject goes on the hub with its superproject, so nothing's
+    # created for it
+    repo_info = {"hub": "hub", "git_repo_url": "https://github.com/o/p"}
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: repo_info)
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p~sub")
+    lookups[:] = [{"data": []}]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == [] and lookups == []
+    # Unless the hub has it as a project of its own, which is then looked
+    # up like any other
+    lookups[:] = [
+        {"data": [{"owner_account_name": "o", "name": "sub", "path": None}]},
+        {"git_repo_url": "https://github.com/o/p"},
+    ]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == [] and lookups == []
+    monkeypatch.setattr(calkit.hub, "get_project_name", lambda: "o/p")
+    # Already on the hub it names, there's nothing to do
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: {"hub": "hub"})
+    lookups[:] = [None]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == []
+    # Never on it, it's created without asking, even with no terminal
+    lookups[:] = [http_error(404)]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == ["hub"]
+    # Gone from the hub whose storage it uses, it was likely deleted, so
+    # it's only recreated when someone says to
+    connected.clear()
+    monkeypatch.setattr(
+        calkit.dvc, "get_remotes", lambda **kw: {"calkit": "ck://o/p"}
+    )
+    lookups[:] = [http_error(404)]
+    assert not cli_core._ensure_on_declared_hub()
+    assert connected == []
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    lookups[:] = [http_error(404)]
+    answers[:] = ["n"]
+    assert not cli_core._ensure_on_declared_hub()
+    assert connected == []
+    lookups[:] = [http_error(404)]
+    answers[:] = ["y"]
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == ["hub"]
+    # Logged out, logging in is offered, then the lookup tried again
+    connected.clear()
+    lookups[:] = [ValueError("No token found"), None]
+    answers[:] = [""]
+    assert cli_core._ensure_on_declared_hub()
+    assert logins == [True]
+    assert connected == []
+    # Without a terminal, it says how to log in instead
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    lookups[:] = [http_error(401)]
+    assert not cli_core._ensure_on_declared_hub()
+    assert logins == [True]
+    # A hub that can't be reached isn't taken to be missing the project
+    lookups[:] = [http_error(500)]
+    assert not cli_core._ensure_on_declared_hub()
+    assert connected == []
+    # The same repo, however its URL is written, is this project
+    monkeypatch.setattr(calkit, "load_calkit_info", lambda: repo_info)
+    for url in [
+        "ssh://git@github.com/O/P.git",
+        "https://token:x@github.com/o/p/",
+    ]:
+        lookups[:] = [{"git_repo_url": url}]
+        assert cli_core._ensure_on_declared_hub()
+    # The same name on another repo is another project, e.g., the one this
+    # was forked from, and stops the push
+    lookups[:] = [{"git_repo_url": "https://github.com/o/other"}]
+    with pytest.raises(typer.Exit):
+        cli_core._ensure_on_declared_hub()
+    # As does failing to create it, e.g., since the name is taken
+    monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kw: {})
+    lookups[:] = [http_error(404)]
+    with pytest.raises(typer.Exit):
+        cli_core._ensure_on_declared_hub()
+    # A remote for a project whose name only starts the same isn't this
+    # one's storage, so it was never on the hub, and is created
+    monkeypatch.setattr(calkit.cli.update, "update_hub", connect)
+    monkeypatch.setattr(
+        calkit.dvc, "get_remotes", lambda **kw: {"calkit": "ck://o/p-figs"}
+    )
+    lookups[:] = [http_error(404)]
+    connected.clear()
+    assert cli_core._ensure_on_declared_hub()
+    assert connected == ["hub"]
 
 
 def test_save_offers_hub_before_committing(
@@ -4620,7 +4986,7 @@ def test_push_and_pull_data_in_folder_with_ignored_contents(
     assert any(p.is_file() for p in dvc_remote.rglob("*"))
     # It comes back on a pull
     os.remove("data/raw.bin")
-    calkit.overleaf.rmtree(".dvc/cache")
+    calkit.git.rmtree(".dvc/cache")
     subprocess.check_call(["calkit", "pull", "--no-git", "--no-check-auth"])
     with open("data/raw.bin") as f:
         assert f.read() == "raw data"
@@ -6004,21 +6370,31 @@ def test_clone(monkeypatch):
     from typer.testing import CliRunner
 
     cloned = []
+    configs = []
     hubs = []
 
     def check_call(cmd, *args, **kwargs):
         # Stop at the clone, which is all that depends on the protocol
-        if cmd[:2] == ["git", "clone"]:
-            cloned.append(cmd[2])
+        if cmd[0] == "git" and "clone" in cmd:
+            i = cmd.index("clone")
+            cloned.append(cmd[i + 1])
+            configs.append(cmd[1:i])
             raise subprocess.CalledProcessError(1, cmd)
         raise AssertionError(cmd)
 
-    def get(path):
+    def get(path, **kwargs):
+        if path == "/user/github-token":
+            if not github_token:
+                raise ValueError("No token found")
+            return {"access_token": "ghu_token"}
         hubs.append(os.environ.get("CALKIT_HUB"))
         return {"git_repo_url": "https://github.com/me/proj"}
 
+    github_token = False
+
     def clone(*args, ssh_set_up=True):
         cloned.clear()
+        configs.clear()
         hubs.clear()
         monkeypatch.delenv("CALKIT_HUB", raising=False)
         monkeypatch.setattr(
@@ -6075,6 +6451,17 @@ def test_clone(monkeypatch):
         clone_url("me/proj", "--ssh", ssh_set_up=False)
         == "git@github.com:me/proj.git"
     )
+    # Over HTTPS, Git gets GitHub credentials for a hub's project from the
+    # hub, if it has them, but not for any other repo
+    assert configs == [[]]
+    github_token = True
+    clone("me/proj", "--https")
+    assert configs == [calkit.git.get_github_credential_args()]
+    clone("me/proj")
+    assert configs == [[]]
+    clone("https://github.com/me/proj.git", "--https")
+    assert configs == [[]]
+    github_token = False
     # Interactively, SSH where it isn't set up offers to set it up, which
     # can end early, e.g., once GitHub's host key is trusted, then checks
     # again, or falls back to HTTPS, unless SSH was asked for

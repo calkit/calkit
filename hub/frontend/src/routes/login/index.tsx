@@ -10,7 +10,12 @@ import {
   Text,
 } from "@chakra-ui/react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
+import {
+  Link as RouterLink,
+  createFileRoute,
+  redirect,
+  useNavigate,
+} from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
 import { type SubmitHandler, useForm } from "react-hook-form"
 import { z } from "zod"
@@ -22,7 +27,10 @@ import LoadingSpinner from "../../components/Common/LoadingSpinner"
 import OAuthButtons from "../../components/Common/OAuthButtons"
 import useAuth, { isLoggedIn } from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
-import { getAnalyticsConsentToSave } from "../../lib/analytics"
+import {
+  getAnalyticsConsentToSave,
+  privacyPolicyUrl,
+} from "../../lib/analytics"
 import {
   peekPostLoginRedirect,
   popPostLoginRedirect,
@@ -285,6 +293,18 @@ function Auth() {
           </Button>
         </form>
       )}
+      {/* GitHub and Google create the account on first sign-in, too */}
+      <Text fontSize="xs" color="ui.dim" textAlign="center">
+        By continuing, you agree to the{" "}
+        <Link as={RouterLink} to="/terms" textDecoration="underline">
+          terms of service
+        </Link>{" "}
+        and{" "}
+        <Link href={privacyPolicyUrl} isExternal textDecoration="underline">
+          privacy policy
+        </Link>
+        .
+      </Text>
       <Text fontSize="sm">
         {creating ? "Already have an account? " : "New to Calkit? "}
         <Link

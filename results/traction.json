@@ -1,8 +1,8 @@
 {
-  "date": "2026-11-28",
+  "date": "2026-12-01",
   "hub_users": 144,
-  "hub_projects": 55,
-  "hub_projects_worked_on": 20,
+  "hub_projects": 54,
+  "hub_projects_worked_on": 19,
   "hub_project_owners": 38,
   "hub_excluded_accounts": [
     "calkit",
@@ -15,8 +15,8 @@
   "hub_projects_viewed_last_30_days": 6,
   "github_stars": 62,
   "github_forks": 20,
-  "pypi_downloads_last_month": 5333,
-  "releases": 369,
+  "pypi_downloads_last_month": 5908,
+  "releases": 372,
   "releases_per_week_last_90_days": 8.9,
   "papers_shipped": 5
 }

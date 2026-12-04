@@ -245,6 +245,26 @@ def test_is_tty(monkeypatch: pytest.MonkeyPatch) -> None:
     if sys.platform != "win32":
         monkeypatch.setattr(sys, "stdin", tty)
         assert calkit.core.is_tty()
+    # A calkit run stage's output reaches the terminal through a pipe, which
+    # counts when run says so, but not when the stage sends it elsewhere
+    if sys.platform == "win32":
+        return
+    monkeypatch.delenv(calkit.core.RUN_TERMINAL_ENV, raising=False)
+    read_fd, write_fd = os.pipe()
+    with (
+        os.fdopen(read_fd),
+        os.fdopen(write_fd, "w") as pipe,
+        open(os.devnull, "w") as file,
+    ):
+        monkeypatch.setattr(sys, "stdout", pipe)
+        assert not calkit.core.is_tty()
+        monkeypatch.setenv(calkit.core.RUN_TERMINAL_ENV, "1")
+        assert calkit.core.is_tty()
+        monkeypatch.setattr(sys, "stdout", file)
+        assert not calkit.core.is_tty()
+        monkeypatch.setattr(sys, "stdout", pipe)
+        monkeypatch.setattr(sys, "stdin", file)
+        assert not calkit.core.is_tty()
 
 
 def test_is_mintty() -> None:
@@ -1684,3 +1704,20 @@ def test_write_text(tmp_dir):
     calkit.write_text("lf.md", "é\n")
     with open("lf.md", "rb") as f:
         assert f.read() == "é\n".encode("utf-8")
+
+
+def test_normalize_git_url():
+    # Every way of writing a GitHub repo, credentials and all, is its plain
+    # HTTPS URL
+    for url in [
+        "git@github.com:o/r.git",
+        "ssh://git@github.com/o/r.git",
+        "git://github.com/o/r.git/",
+        "https://x-access-token:abc@github.com/o/r.git",
+        "http://www.github.com/o/r/",
+        "https://github.com/o/r",
+    ]:
+        assert calkit.normalize_git_url(url) == "https://github.com/o/r", url
+    # Another host's is left as it is
+    url = "https://gitlab.com/o/r.git"
+    assert calkit.normalize_git_url(url) == url

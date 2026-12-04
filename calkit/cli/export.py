@@ -446,8 +446,7 @@ def export_gimp(
 
 @export_app.command(
     name="pptx",
-    help="Export slides from a PowerPoint file to PDF or PNG.\n\n"
-    "`calkit doc build` exports a whole deck to a PDF with this.",
+    help="Export slides from a PowerPoint file to PDF or PNG.",
 )
 def export_pptx(
     source: Annotated[
@@ -507,3 +506,119 @@ def export_pptx(
         export_slides(source, parsed, dpi=dpi, trim=trim, env=env or "_system")
     except ValueError as e:
         raise_error(str(e))
+
+
+GoogleUrl = Annotated[str, typer.Argument(help="Its URL.")]
+GoogleOutputs = Annotated[
+    list[str],
+    typer.Option(
+        "--output",
+        "-o",
+        help="File to export to, by extension, e.g., a .pdf, .png, or .csv.",
+    ),
+]
+GoogleEditTimePath = Annotated[
+    str | None,
+    typer.Option(
+        "--edit-time-path", help="Where to record when it was last edited."
+    ),
+]
+
+
+# One command per Google app, like stage kinds, since each has its own
+# options, and 'google' alone could be any of its products
+@export_app.command(name="google-slides")
+def export_google_slides(
+    url: GoogleUrl,
+    outputs: GoogleOutputs = [],
+    figures: Annotated[
+        list[str],
+        typer.Option(
+            "--figure",
+            help=(
+                "Project figure to put in first, replacing the images "
+                "tagged with its path, or added to the first slide."
+            ),
+        ),
+    ] = [],
+    slides: Annotated[
+        list[str],
+        typer.Option(
+            "--slide",
+            help=(
+                "Figure to export from a slide, as its path and the slide's "
+                "ID, e.g., 'figures/setup.pdf=g2c3a1b9_0_12', cropped to "
+                "what's drawn on it."
+            ),
+        ),
+    ] = [],
+    inputs: Annotated[
+        list[str],
+        typer.Option(
+            "--input",
+            help=(
+                "Other input of the stage, e.g., a results file, whose "
+                "values and tables the presentation may show."
+            ),
+        ),
+    ] = [],
+    edit_time_path: GoogleEditTimePath = None,
+    components_path: Annotated[
+        str | None,
+        typer.Option(
+            "--components-path",
+            help="Where to record the figures, values, and tables it shows.",
+        ),
+    ] = None,
+) -> None:
+    """Export a Google Slides presentation, putting figures, values, and
+    tables in it first, and exporting figures from its slides.
+    """
+    from calkit.google import export_file
+
+    export_file(
+        url,
+        "presentation",
+        outputs,
+        figures=figures,
+        slides=slides,
+        inputs=inputs,
+        edit_time_path=edit_time_path,
+        components_path=components_path,
+    )
+
+
+@export_app.command(name="google-drawings")
+def export_google_drawings(
+    url: GoogleUrl,
+    outputs: GoogleOutputs = [],
+    edit_time_path: GoogleEditTimePath = None,
+) -> None:
+    """Export a Google Drawings drawing."""
+    from calkit.google import export_file
+
+    export_file(url, "drawing", outputs, edit_time_path=edit_time_path)
+
+
+@export_app.command(name="google-docs")
+def export_google_docs(
+    url: GoogleUrl,
+    outputs: GoogleOutputs = [],
+    edit_time_path: GoogleEditTimePath = None,
+) -> None:
+    """Export a Google Docs document."""
+    from calkit.google import export_file
+
+    export_file(url, "document", outputs, edit_time_path=edit_time_path)
+
+
+@export_app.command(name="google-sheets")
+def export_google_sheets(
+    url: GoogleUrl,
+    outputs: GoogleOutputs = [],
+    edit_time_path: GoogleEditTimePath = None,
+) -> None:
+    """Export a Google Sheets spreadsheet."""
+    from calkit.google import export_file
+
+    export_file(url, "spreadsheet", outputs, edit_time_path=edit_time_path)

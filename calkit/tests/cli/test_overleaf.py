@@ -629,6 +629,105 @@ def test_overleaf_link(tmp_dir):
     )
     assert res.returncode != 0
     assert "already synced with Overleaf" in res.stderr + res.stdout
+    # Either a project to link or --new to create one, not both or neither,
+    # checked before anything is made
+    for args in ([], [ol_url, "--new"]):
+        res = runner.invoke(overleaf_app, ["link", "other", *args])
+        assert res.exit_code != 0
+        assert "or --new to create one" in res.output
+    assert not os.path.exists("other")
+
+
+def test_get_overleaf_browser_session(monkeypatch):
+    import sys
+    import time
+    import webbrowser
+
+    import calkit.browser_link
+    import calkit.cli.overleaf as cli
+    import calkit.config
+
+    class Config:
+        overleaf_session = None
+
+    class Client:
+        def __init__(self, session):
+            self.session = session
+
+    state = {
+        "requested": False,
+        "given": False,
+        "answers": True,
+        "opened": [],
+        "slept": 0,
+    }
+    monkeypatch.setattr(calkit.config, "read", lambda: Config())
+    monkeypatch.setattr(calkit.config, "forget_secret", lambda key: None)
+    monkeypatch.setattr(calkit.overleaf, "WebClient", Client)
+    monkeypatch.setattr(
+        cli, "_get_overleaf_session_from_hub", lambda stale=None: None
+    )
+    monkeypatch.setattr(calkit.browser_link, "host_installed", lambda: True)
+    monkeypatch.setattr(
+        calkit.browser_link, "find_extension_browsers", lambda: ["chrome"]
+    )
+    monkeypatch.setattr(
+        calkit.browser_link, "get_default_browser", lambda: "chrome"
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "request_overleaf_session",
+        lambda: state.update(requested=True, given=False),
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "cancel_overleaf_session_request",
+        lambda: state.update(requested=False),
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "overleaf_session_given",
+        lambda: state["given"],
+    )
+    monkeypatch.setattr(webbrowser, "open", state["opened"].append)
+
+    def sleep(seconds):
+        # The extension hands over the browser's session on the third wait
+        state["slept"] += 1
+        if state["slept"] == 3 and state["answers"]:
+            Config.overleaf_session = "abc"
+            state["given"] = True
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    # Nothing's opened or waited for where nobody could sign in
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert cli._get_overleaf_browser_session() is None
+    assert state["opened"] == []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    # Overleaf opens, and what the extension stores is returned
+    assert cli._get_overleaf_browser_session() == "abc"
+    assert state["opened"] == ["https://www.overleaf.com/project"]
+    assert (state["slept"], state["requested"]) == (3, False)
+    # One stored is used without asking, unless it's the one that's stale,
+    # in which case the browser's is taken even if it's the same again
+    state["slept"] = 0
+    state["opened"].clear()
+    assert cli._get_overleaf_browser_session() == "abc"
+    assert state["opened"] == []
+    assert cli._get_overleaf_browser_session(stale="abc") == "abc"
+    assert state["slept"] == 3
+    assert len(state["opened"]) == 1
+    # With no answer, the stale one isn't taken for a new one once the
+    # wait ends, and the session is asked for
+    state.update(given=False, answers=False)
+    prompts = []
+    monkeypatch.setattr(
+        cli.typer, "prompt", lambda *a, **k: prompts.append(a) or "typed"
+    )
+    monkeypatch.setattr(cli, "_store_overleaf_session", lambda session: None)
+    assert cli._get_overleaf_browser_session(stale="abc") == "typed"
+    assert len(prompts) == 1
 
 
 def test_get_repo_disables_credential_store(tmp_dir):
@@ -1723,7 +1822,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
     # On another machine there's no mirror, so the last sync is rebuilt from
     # the project history: edits on both sides survive rather than Overleaf
     # overwriting the project's
-    calkit.overleaf.rmtree(calkit.overleaf.get_project_dir("abc123"))
+    calkit.git.rmtree(calkit.overleaf.get_project_dir("abc123"))
     overleaf.files["main.tex"] += b"More from Overleaf\n"
     with open("paper/refs.bib", "a", newline="") as f:
         f.write("@article{b}\n")
@@ -1800,7 +1899,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
         f.write("@article{newer}\n")
     shutil.copy("shared/refs.bib", "paper/shared.bib")
     repo.git.commit(["shared/refs.bib", "-m", "Add shared reference"])
-    calkit.overleaf.rmtree(calkit.overleaf.get_project_dir("abc123"))
+    calkit.git.rmtree(calkit.overleaf.get_project_dir("abc123"))
     sync()
     with open("shared/refs.bib") as f:
         assert f.read() == "@article{shared}\n@article{newer}\n"
@@ -1849,7 +1948,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
     assert "Changed files" not in res.output
     # Status rebuilds a missing last sync once, however often it's checked
     mirror_dir = calkit.overleaf.get_project_dir("abc123")
-    calkit.overleaf.rmtree(mirror_dir)
+    calkit.git.rmtree(mirror_dir)
     res = runner.invoke(overleaf_app, ["status"])
     assert res.exit_code == 0, res.output
     assert "Rebuilding the last sync" in res.output
@@ -1873,7 +1972,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
         f.write("Only in the project\n")
     repo.git.add("paper/extra.tex")
     repo.git.commit(["-m", "Add a section"])
-    calkit.overleaf.rmtree(mirror_dir)
+    calkit.git.rmtree(mirror_dir)
     res = runner.invoke(overleaf_app, ["sync", "--allow-stale"])
     assert res.exit_code != 0
     assert "Calkit didn't make" in res.output
@@ -1885,7 +1984,7 @@ def test_overleaf_sync_with_session(tmp_dir, monkeypatch):
     info["paper"]["last_sync_commit"] = "deadbeef" * 5
     with open(calkit.overleaf.get_sync_info_fpath(), "w") as f:
         json.dump(info, f)
-    calkit.overleaf.rmtree(calkit.overleaf.get_project_dir("abc123"))
+    calkit.git.rmtree(calkit.overleaf.get_project_dir("abc123"))
     overleaf.files["main.tex"] = b"Overwritten\n"
     res = runner.invoke(overleaf_app, ["sync", "--allow-stale"])
     assert res.exit_code != 0
@@ -1988,7 +2087,7 @@ def test_overleaf_sync_token_and_session(
 
     # With a session on a machine without the clone, the last sync is
     # recorded in a mirror Overleaf's Git integration doesn't have
-    calkit.overleaf.rmtree(clone_dir)
+    calkit.git.rmtree(clone_dir)
     auth[0] = web
     edit_on_overleaf("\nFrom Overleaf 1")
     edit_locally("@article{a}\n")
@@ -2033,7 +2132,7 @@ def test_overleaf_sync_token_and_session(
         assert f.read().endswith("From Overleaf 3")
     assert not repo.git.status("--porcelain")
     # A conflict after rebuilding the last sync is resolved as usual
-    calkit.overleaf.rmtree(clone_dir)
+    calkit.git.rmtree(clone_dir)
     auth[0] = web
     sync()
     auth[0] = "tok"

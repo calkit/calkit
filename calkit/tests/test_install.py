@@ -299,6 +299,32 @@ def test_nix_installer_registered_only_on_unix():
     assert install.get_unsupported_message("pixi") is None
 
 
+def test_bk_installer_per_platform() -> None:
+    # macOS takes Buildkite's own tap: Homebrew core's ``bk`` is an
+    # unrelated EPUB reader, and its ``buildkite`` formula installs the
+    # command as ``buildkite``
+    with mock.patch("calkit.install.sys.platform", "darwin"):
+        entry = install.get_installer("bk")
+        assert entry is not None
+        assert entry["script"] == "brew install buildkite/buildkite/bk@3"
+        assert entry.get("requires") == ["brew"]
+    # Linux takes the release binary, resolving the tag from GitHub rather
+    # than guessing it, since the asset name carries the version
+    with mock.patch("calkit.install.sys.platform", "linux"):
+        entry = install.get_installer("bk")
+        assert entry is not None
+        assert entry["path_add"] == "~/.local/bin"
+        assert "releases/latest" in entry["script"]
+        assert "bk_${tag#v}_linux_$arch.tar.gz" in entry["script"]
+        assert entry.get("requires") is None
+    with mock.patch("calkit.install.sys.platform", "win32"):
+        entry = install.get_installer("bk")
+        assert entry is not None
+        assert "Buildkite.CLI" in entry["script"]
+    # Installable on every platform, so there's no unsupported message
+    assert install.get_unsupported_message("bk") is None
+
+
 def test_install_nix_on_windows_surfaces_wsl2_message(monkeypatch):
     # ``calkit install nix`` on Windows must give the WSL2 message rather
     # than the generic "no registered installer" error.
@@ -337,7 +363,11 @@ def test_install_cli_command(monkeypatch):
         m_install.assert_called_once_with("pixi")
         m_prompt.assert_not_called()
     # Apps are installed by the binary they provide, e.g., node for nodejs
-    for alias, app in [("nodejs", "node"), ("vscode", "code")]:
+    for alias, app in [
+        ("nodejs", "node"),
+        ("vscode", "code"),
+        ("buildkite-cli", "bk"),
+    ]:
         with (
             mock.patch("calkit.install.sys.platform", "win32"),
             mock.patch(
@@ -465,8 +495,14 @@ def test_platform_entries_prerequisites_and_record(
         brew = install.get_installer("brew")
         assert brew is not None and "Homebrew" in brew["script"]
         assert install.get_installer("pixi") is not None
+        # Except Git, which comes with Apple's Command Line Tools
         git = install.get_installer("git")
-        assert git is not None and git.get("requires") == ["brew"]
+        assert git is not None and "xcode-select --install" in git["script"]
+        assert "requires" not in git
+        # VS Code goes in the user's own Applications without access to
+        # /Applications, e.g., on a managed Mac
+        code = install.get_installer("code")
+        assert code is not None and '"$HOME/Applications"' in code["script"]
         assert install.get_installer("choco") is None
         assert "Windows-only" in str(install.get_unsupported_message("choco"))
         # Colima comes with the Docker CLI it's no use without, unless

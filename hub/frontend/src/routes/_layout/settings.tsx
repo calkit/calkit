@@ -47,10 +47,15 @@ const tabsConfig = [
 // `verify_2fa` the one that comes before setting up two-factor
 // authentication, so a reload or a shared link lands on the same step.
 // They're kept apart so only one code form is ever on the page.
+// `connect=google` starts connecting Google Drive, and `select_google`
+// opens Google's file picker on a file, for the CLI to link to.
 const tabSearchSchema = z.object({
   tab: z.string().catch(""),
   verify: z.boolean().optional().catch(undefined),
   verify_2fa: z.boolean().optional().catch(undefined),
+  connect: z.enum(["google"]).optional().catch(undefined),
+  // A Google file to select in Google's picker, so Calkit can open it
+  select_google: z.string().optional().catch(undefined),
   // A connected account being disconnected, e.g., "huggingface"
   disconnect: z.string().optional().catch(undefined),
   // S3 keys being added, or replaced, by connection name

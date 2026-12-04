@@ -69,7 +69,9 @@ def test_latex_comments(
     branch = repo.active_branch.name
     first_rev = repo.head.commit.hexsha
     project = SimpleNamespace(
+        path=None,
         id=uuid.uuid4(),
+        address="p",
         name="p",
         owner_account=SimpleNamespace(name="o"),
         owner_github_name="o",

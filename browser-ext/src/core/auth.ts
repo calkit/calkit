@@ -54,9 +54,13 @@ export async function signIn(hub?: Hub): Promise<AuthState> {
 
 async function runSignIn(requested?: Hub): Promise<AuthState> {
   const hub = requested ?? (await getCurrentHub());
+  // Named for the browser, so the hub's list of sign-ins tells them apart
+  const browserName = /Firefox\//.test(navigator.userAgent)
+    ? "Firefox"
+    : "Chrome";
   const auth = await request<DeviceAuthResponse>("/login/device", {
     method: "POST",
-    body: { hostname: "Chrome extension" },
+    body: { hostname: `${browserName} extension` },
     anonymous: true,
     hub,
   });
@@ -150,7 +154,8 @@ export async function signOut(): Promise<AuthState> {
 
 /**
  * Tell every surface that the signed-in state changed, including which
- * Overleaf credentials the hub holds.
+ * Overleaf credentials the hub holds, or that this machine was connected or
+ * disconnected.
  *
  * The surface that asked hears back anyway, but the popup closes as soon as
  * the sign-in tab opens, and a panel in another tab has no idea it happened.

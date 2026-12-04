@@ -2436,16 +2436,33 @@ def runs_elsewhere(env: dict) -> bool:
 
 # The app each kind of environment is built and run with, which a stage
 # using one needs whether or not the project says so. Docker and MATLAB
-# aren't here, since Docker offers itself when it's needed.
+# aren't here, since Docker offers itself when it's needed, nor is renv, whose
+# app depends on the R version.
 KIND_APPS = {
     "conda": "conda",
     "julia": "julia",
     "nix": "nix",
     "pixi": "pixi",
-    "renv": "Rscript",
     "uv": "uv",
     "uv-venv": "uv",
 }
+
+
+def describe_missing_app(env_name: str, app: str, env: dict) -> str:
+    """Why an environment can't be built without an app it needs."""
+    from calkit.environments.renv import get_wanted_r_version
+
+    if app == "rig":
+        # What's missing is R; rig only installs it
+        wanted = get_wanted_r_version(
+            os.path.dirname(str(env.get("path") or "")) or ".", env.get("r")
+        )
+        return (
+            f"environment '{env_name}' needs R {wanted}, which isn't installed"
+        )
+    return (
+        f"environment '{env_name}' is built with {app}, which isn't installed"
+    )
 
 
 def get_implied_requirements(
@@ -2464,7 +2481,12 @@ def get_implied_requirements(
     """
     from calkit.core import _normalize_requirement
     from calkit.environments.inline import get_stage_script_path
+    from calkit.environments.renv import get_required_app
     from calkit.install import NAME_ALIASES, PROVIDES
+
+    def get_app(env: dict) -> str | None:
+        kind = str(env.get("kind"))
+        return get_required_app(env) if kind == "renv" else KIND_APPS.get(kind)
 
     elsewhere = any(runs_elsewhere(env) for _, env in used)
     if elsewhere and stage.get("kind") in STAGE_KINDS_SENT_TO_OUTER_ENV:
@@ -2494,8 +2516,7 @@ def get_implied_requirements(
     return {
         env_name: app
         for env_name, env in built
-        if (app := KIND_APPS.get(str(env.get("kind"))))
-        and app not in declared_names
+        if (app := get_app(env)) and app not in declared_names
     }
 
 
@@ -2924,11 +2945,17 @@ def get_venv_activate_cmd(prefix: str, system: str | None = None) -> str:
     of a switch, so it takes ``.calkit/envs/x/.venv`` for a command named
     ``.calkit``. Hand Windows native separators instead.
     """
+    import shlex
+
     if system is None:
         system = platform.system()
     if system == "Windows":
-        return prefix.replace("/", "\\") + "\\Scripts\\activate"
-    return f". {prefix}/bin/activate"
+        script_path = prefix.replace("/", "\\") + "\\Scripts\\activate"
+        # Quoted only when needed, e.g., a project in "My Drive"
+        if any(c in script_path for c in " &()^"):
+            return f'"{script_path}"'
+        return script_path
+    return f". {shlex.quote(prefix + '/bin/activate')}"
 
 
 def env_from_name_or_path(

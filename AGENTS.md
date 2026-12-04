@@ -23,12 +23,18 @@ if applicable.
 
 See `CONTRIBUTING.md` for tool usage, style guidelines, etc.
 
+<!-- TODO: needs human review -->
+
+Read `docs/dev/principles.md` before designing a feature;
+it says what belongs in the project and why.
+
 To run tests, use `uv run pytest`.
 
 To sync the docs and format all the code, run `make format`.
 
 Before pushing a pull request, run `make pr`, which also runs the project's
-pipeline and pushes its outputs, so the pipeline check passes.
+pipeline, and those of the examples the branch could make stale,
+and pushes their outputs, so the pipeline check passes.
 
 Before finishing a change, type-check it. The CLI gate is mypy
 (`uv run mypy <changed files>`, or `make check` for the full suite), and the
@@ -145,6 +151,9 @@ e.g., `calkit.models.base.Model` and `calkit.cli.core.OptionalValueCommand`,
 and classes from other packages, e.g., pydantic's `BaseModel`.
 
 Don't be verbose in comments. One sentence is usually fine, if anything at all.
+
+Write comments with a plain `#`, not Sphinx's `#:` attribute comments, even
+above a module constant.
 
 Agents may make minor corrections to prose for human consumption,
 e.g., fixing a sentence a change made inaccurate, without changing what it

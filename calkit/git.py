@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import stat
+import sys
 import warnings
 from os import PathLike
 from pathlib import Path
+from typing import Any, Callable
 
 import git
 from git.exc import InvalidGitRepositoryError
@@ -18,6 +22,21 @@ __all__ = ["InvalidGitRepositoryError", "get_repo"]
 CALKIT_ATTRIBUTES_COMMENT = (
     "# Added by Calkit: pipeline outputs must be committed unfiltered"
 )
+
+
+def rmtree(path: str) -> None:
+    """Remove a directory, including Git's and DVC's read-only files, which
+    Windows won't delete otherwise.
+    """
+
+    def make_writable(func: Callable, p: str, _: Any) -> None:
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=make_writable)
+    else:
+        shutil.rmtree(path, onerror=make_writable)
 
 
 def get_repo(path: str | None = None) -> git.Repo:
@@ -240,12 +259,13 @@ def get_staged_files(
     """
     if repo is None:
         repo = get_repo(path)
-    cmd = ["--staged", "--name-only"]
+    # Null-separated, since Git quotes other alphabets otherwise
+    cmd = ["--staged", "--name-only", "-z"]
     if path is not None:
         # A staged deletion's path is gone, so Git would read it as a ref
         cmd += ["--", path]
     diff = repo.git.diff(cmd)
-    paths = diff.split("\n")
+    paths = diff.split("\0")
     return [p for p in paths if p]
 
 
@@ -262,6 +282,25 @@ def get_changed_files(
     ]
 
 
+def get_paths_in_dir(
+    repo: git.Repo, paths: list[str], dir_path: str
+) -> list[str]:
+    """Those of ``paths``, which Git lists from the top of the repo, in a
+    folder of it, e.g., a project's, relative to the working directory.
+    """
+    top_dir = os.path.realpath(str(repo.working_tree_dir))
+    dir_path = os.path.realpath(dir_path)
+    cwd = os.path.realpath(".")
+    prefix = os.path.normcase(os.path.join(dir_path, ""))
+    in_dir = []
+    for path in paths:
+        # Git lists them with forward slashes on every OS
+        full_path = os.path.normpath(os.path.join(top_dir, path))
+        if os.path.normcase(full_path).startswith(prefix):
+            in_dir.append(os.path.relpath(full_path, cwd).replace(os.sep, "/"))
+    return in_dir
+
+
 def get_untracked_files(
     path: str | None = None, repo: git.Repo | None = None
 ) -> list[str]:
@@ -276,21 +315,21 @@ def get_staged_files_with_status(
 ) -> list[dict]:
     if repo is None:
         repo = get_repo(path)
-    cmd = ["--staged", "--name-status"]
+    cmd = ["--staged", "--name-status", "-z"]
     if path is not None:
         # A staged deletion's path is gone, so Git would read it as a ref
         cmd += ["--", path]
-    diff = repo.git.diff(cmd)
-    paths = diff.split("\n")
+    fields = iter(repo.git.diff(cmd).split("\0"))
     res = []
-    for pathi in paths:
-        # Make sure line is not empty, e.g., a trailing newline
-        if pathi:
-            # A rename or copy is reported as 'R100\told\tnew', so the path
-            # the commit is about is the last field, not the second
-            fields = pathi.split("\t")
-            status = fields[0]
-            res.append({"status": status, "path": fields[-1]})
+    for status in fields:
+        # Make sure it's not empty, e.g., after the last null
+        if status:
+            path = next(fields)
+            # A rename or copy is reported as the old path and then the new
+            # one, and the commit is about the new one
+            if status[0] in "RC":
+                path = next(fields)
+            res.append({"status": status, "path": path})
     return res
 
 
@@ -960,3 +999,178 @@ def resolve_ref(repo: git.Repo, ref: str) -> str | None:
         warnings.warn(f"Failed to fetch history: {e}")
         return None
     return parse()
+
+
+# Where Git looks up helpers for GitHub over HTTPS
+GITHUB_CREDENTIAL_KEY = "credential.https://github.com.helper"
+
+
+def get_github_credential_config() -> list[tuple[str, str]]:
+    """The Git config that gets GitHub credentials from the hub, for
+    ``git -c`` or a repo's own config.
+
+    An empty helper comes first, which drops the user's own for GitHub,
+    since one that stored the hub's token, e.g., osxkeychain, would hand it
+    back after it expired.
+    """
+    import shlex
+    import shutil
+    import sys
+
+    from calkit.core import get_calkit_cmd
+
+    exe = shutil.which("calkit")
+    cmd = [exe] if exe else get_calkit_cmd()
+    if sys.platform == "win32":
+        # Git runs helpers with its own sh, which reads backslashes as escapes
+        cmd = [c.replace("\\", "/") for c in cmd]
+    helper = "!" + shlex.join([*cmd, "hub", "git-credential"])
+    return [(GITHUB_CREDENTIAL_KEY, ""), (GITHUB_CREDENTIAL_KEY, helper)]
+
+
+def has_own_github_helper() -> bool:
+    """Whether the user set up Git credentials for GitHub themselves, in
+    their own Git config, e.g., with ``gh auth setup-git``, rather than with
+    a helper their system came with, e.g., macOS's osxkeychain.
+    """
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            [
+                "git",
+                "config",
+                "--global",
+                # Which --global turns off, e.g., for a helper set up in a
+                # file it includes
+                "--includes",
+                "--get-urlmatch",
+                "credential.helper",
+                "https://github.com",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(out.strip())
+
+
+def get_github_credential_args() -> list[str]:
+    """``git -c`` options for ``get_github_credential_config``, e.g., for a
+    clone, which has no repo config yet, or none if the user has their own,
+    as for ``configure_github_credentials``.
+    """
+    if has_own_github_helper():
+        return []
+    args = []
+    for key, value in get_github_credential_config():
+        args += ["-c", f"{key}={value}"]
+    return args
+
+
+def configure_github_credentials(repo: git.Repo) -> bool:
+    """Have Git get GitHub credentials for a repo from the hub, so pushing
+    and pulling over HTTPS work without signing in to GitHub on this
+    machine, e.g., from the browser extension, which has no terminal to ask
+    in, unless the user set up their own, which are kept.
+
+    Returns whether it did.
+    """
+    if has_own_github_helper():
+        return False
+    with repo.config_writer("repository") as writer:
+        # Dropping any there first, so running it again doesn't add more
+        if writer.has_option('credential "https://github.com"', "helper"):
+            writer.remove_option('credential "https://github.com"', "helper")
+    for key, value in get_github_credential_config():
+        repo.git.config("--local", "--add", key, value)
+    return True
+
+
+def configure_identity(repo: git.Repo) -> dict[str, str]:
+    """Set Git's name and email for commits in a repo from the user's hub
+    account, for any Git has none of, e.g., on a new machine, where
+    committing would fail, or on macOS, be done as the user at this
+    machine's hostname, which GitHub can't link to anyone.
+
+    Returns what was set, by key.
+    """
+    import calkit
+
+    def get_value(key: str) -> str | None:
+        try:
+            return str(repo.git.config("--get", key)).strip() or None
+        except git.GitCommandError:
+            return None
+
+    missing = [k for k in ("user.name", "user.email") if not get_value(k)]
+    if not missing:
+        return {}
+    try:
+        user = calkit.hub.get("/user", allow_login=False, max_retries=2)
+    except Exception:
+        return {}
+    github_name = user.get("github_username")
+    values = {
+        "user.name": user.get("full_name") or github_name,
+        "user.email": user.get("email")
+        or (
+            f"{github_name}@users.noreply.github.com" if github_name else None
+        ),
+    }
+    configured = {}
+    with repo.config_writer("repository") as writer:
+        for key in missing:
+            if values[key]:
+                section, option = key.split(".")
+                writer.set_value(section, option, values[key])
+                configured[key] = values[key]
+    return configured
+
+
+# A remote written scp-style, e.g., git@github.com:owner/repo.git
+_SCP_REMOTE_RE = re.compile(
+    r"^(?:[\w.-]+@)?(?P<host>[\w.-]+):(?!//)(?P<path>.+)$"
+)
+
+
+def get_web_file_url(
+    remote_url: str, commit_sha: str, path: str
+) -> str | None:
+    """A link to a file at a commit on the host a Git remote is on, for
+    GitHub and GitLab, which lay their links out differently, or None for
+    any other, e.g., a folder on this machine.
+
+    The host is the remote's own, so a self-hosted GitLab works too, and
+    credentials in the URL are dropped. ``path`` is relative to the repo.
+    """
+    from urllib.parse import quote, urlsplit
+
+    remote_url = remote_url.strip()
+    m = _SCP_REMOTE_RE.match(remote_url)
+    # Over HTTPS, unless the remote is plain HTTP, e.g., a host on a
+    # private network
+    scheme = "https"
+    if m is not None and "/" not in m.group("host"):
+        host, repo_path = m.group("host"), m.group("path")
+    else:
+        parts = urlsplit(remote_url)
+        if parts.scheme not in ("https", "http", "ssh", "git"):
+            return None
+        host, repo_path = parts.hostname or "", parts.path
+        if parts.scheme == "http":
+            scheme = "http"
+        # A web server's port, but not SSH's
+        if parts.scheme in ("https", "http") and host and parts.port:
+            host += f":{parts.port}"
+    repo_path = repo_path.strip("/").removesuffix(".git")
+    if not host or not repo_path or not commit_sha:
+        return None
+    file_path = quote(Path(path).as_posix().lstrip("/"))
+    if "github" in host.lower():
+        return f"{scheme}://{host}/{repo_path}/blob/{commit_sha}/{file_path}"
+    if "gitlab" in host.lower():
+        return f"{scheme}://{host}/{repo_path}/-/blob/{commit_sha}/{file_path}"
+    return None

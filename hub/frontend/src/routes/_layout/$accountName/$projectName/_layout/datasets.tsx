@@ -34,7 +34,9 @@ import { z } from "zod"
 import Markdown from "../../../../../components/Common/Markdown"
 import Tooltip from "../../../../../components/Common/Tooltip"
 import BrowseDatasets from "../../../../../components/Datasets/BrowseDatasets"
-import DatasetViewer from "../../../../../components/Datasets/DatasetViewer"
+import DatasetViewer, {
+  getTableSearchParams,
+} from "../../../../../components/Datasets/DatasetViewer"
 import NewDataset from "../../../../../components/Datasets/NewDataset"
 import FigureEditor from "../../../../../components/Figures/FigureEditor"
 import useProject, { useProjectDatasets } from "../../../../../hooks/useProject"
@@ -249,6 +251,10 @@ const datasetsSearchSchema = z.object({
   view: z.string().optional(),
   // A dataset to point out, by path, e.g., one linked from the files page.
   highlight: z.string().optional(),
+  // The open dataset's search, sort ("2:desc"), and page of rows
+  tq: z.string().optional(),
+  tsort: z.string().optional(),
+  tpage: z.number().int().min(1).optional(),
 })
 
 export const Route = createFileRoute(
@@ -275,6 +281,9 @@ function ProjectDataView() {
     browse: browseOpen,
     view: viewPath,
     highlight,
+    tq,
+    tsort,
+    tpage,
   } = Route.useSearch()
   const highlightRef = useRef<HTMLDivElement>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: once it's drawn
@@ -282,7 +291,15 @@ function ProjectDataView() {
     highlightRef.current?.scrollIntoView({ block: "center" })
   }, [highlight, datasets])
   const setViewPath = (path: string | undefined) =>
-    navigate({ search: (prev) => ({ ...prev, view: path }) })
+    navigate({
+      search: (prev) => ({
+        ...prev,
+        view: path,
+        tq: undefined,
+        tsort: undefined,
+        tpage: undefined,
+      }),
+    })
   const viewedDataset = datasets?.find((d) => d.path === viewPath) ?? null
   const setBrowseOpen = (open: boolean) =>
     navigate({ search: (prev) => ({ ...prev, browse: open || undefined }) })
@@ -405,6 +422,17 @@ function ProjectDataView() {
             ownerName={accountName}
             projectName={projectName}
             dataset={viewedDataset}
+            gitRef={ref}
+            tableState={{ q: tq, sort: tsort, page: tpage }}
+            onTableStateChange={(patch) =>
+              navigate({
+                search: (prev) => ({
+                  ...prev,
+                  ...getTableSearchParams(patch),
+                }),
+                replace: true,
+              })
+            }
           />
         ) : null}
         {userHasWriteAccess ? (

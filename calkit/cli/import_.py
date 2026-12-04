@@ -837,7 +837,7 @@ def import_google_slides(
     """Add a Google Slides presentation to the project, with a stage that
     exports it, its PDFs as presentations.
     """
-    from calkit.cli.google import import_file
+    from calkit.google import import_file
 
     import_file(
         url,
@@ -860,7 +860,7 @@ def import_google_drawings(
     """Add a Google Drawings drawing to the project, with a stage that
     exports it, its exports as figures.
     """
-    from calkit.cli.google import import_file
+    from calkit.google import import_file
 
     import_file(
         url, "drawing", outputs, stage_name=stage_name, no_commit=no_commit
@@ -877,7 +877,7 @@ def import_google_docs(
     """Add a Google Docs document to the project, with a stage that exports
     it.
     """
-    from calkit.cli.google import import_file
+    from calkit.google import import_file
 
     import_file(
         url, "document", outputs, stage_name=stage_name, no_commit=no_commit
@@ -894,7 +894,7 @@ def import_google_sheets(
     """Add a Google Sheets spreadsheet to the project, with a stage that
     exports it.
     """
-    from calkit.cli.google import import_file
+    from calkit.google import import_file
 
     import_file(
         url,

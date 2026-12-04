@@ -574,7 +574,7 @@ def export_google_slides(
     """Export a Google Slides presentation, putting figures, values, and
     tables in it first, and exporting figures from its slides.
     """
-    from calkit.cli.google import export_file
+    from calkit.google import export_file
 
     export_file(
         url,
@@ -595,7 +595,7 @@ def export_google_drawings(
     edit_time_path: GoogleEditTimePath = None,
 ) -> None:
     """Export a Google Drawings drawing."""
-    from calkit.cli.google import export_file
+    from calkit.google import export_file
 
     export_file(url, "drawing", outputs, edit_time_path=edit_time_path)
 
@@ -607,7 +607,7 @@ def export_google_docs(
     edit_time_path: GoogleEditTimePath = None,
 ) -> None:
     """Export a Google Docs document."""
-    from calkit.cli.google import export_file
+    from calkit.google import export_file
 
     export_file(url, "document", outputs, edit_time_path=edit_time_path)
 
@@ -619,6 +619,6 @@ def export_google_sheets(
     edit_time_path: GoogleEditTimePath = None,
 ) -> None:
     """Export a Google Sheets spreadsheet."""
-    from calkit.cli.google import export_file
+    from calkit.google import export_file
 
     export_file(url, "spreadsheet", outputs, edit_time_path=edit_time_path)

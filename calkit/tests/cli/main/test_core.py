@@ -2464,7 +2464,6 @@ def test_status_in_subdir_uses_the_parent_dvc_repo(tmp_dir):
 def test_run_stages_google_edit_times(tmp_dir, monkeypatch):
     from typer.testing import CliRunner
 
-    import calkit.cli.google
     import calkit.google
 
     subprocess.check_call(["calkit", "init"])
@@ -2498,9 +2497,7 @@ def test_run_stages_google_edit_times(tmp_dir, monkeypatch):
         calkit.google.write_edit_time(edit_time_path, edit_times[-1])
         return []
 
-    monkeypatch.setattr(
-        calkit.cli.google, "record_edit_times", record_edit_times
-    )
+    monkeypatch.setattr(calkit.google, "record_edit_times", record_edit_times)
     runner = CliRunner()
     repo = git.Repo()
 

@@ -2489,8 +2489,12 @@ def test_run_stages_google_edit_times(tmp_dir, monkeypatch):
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
     edit_times = ["t1"]
+    asked_about = []
 
-    def record_edit_times(ck_info, quick=False, connect=False):
+    def record_edit_times(
+        ck_info, quick=False, connect=False, stage_names=None
+    ):
+        asked_about.append(stage_names)
         calkit.google.write_edit_time(edit_time_path, edit_times[-1])
         return []
 
@@ -2508,6 +2512,8 @@ def test_run_stages_google_edit_times(tmp_dir, monkeypatch):
     res = runner.invoke(calkit_app, ["run", "hello"])
     assert res.exit_code == 0, res.output
     assert edit_time_path in get_staged()
+    # Only the stages the run can reach are asked about
+    assert asked_about == [{"hello"}]
     # A later edit is staged too, but not with autostage off
     repo.git.commit(["-m", "Run"])
     edit_times.append("t2")

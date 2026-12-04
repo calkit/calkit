@@ -76,18 +76,19 @@ Sheets.
   exporting it when they run the pipeline, go through your Google account.
 - **What it keeps**: your Google tokens, encrypted, and which files are
   linked to which projects, and whom Calkit shared them with.
-  Exported files go to you, not into the hub's storage.
+  Exports, e.g., a figure exported from a presentation, are saved in the
+  project like any other pipeline output, wherever it keeps them, e.g., in
+  its Git repository or the hub's storage.
 - **Who else sees it**: only those the files are shared with as described
   above: the project's collaborators, and anyone with a file's link if the
   project is public.
   Google user data is never sold, used for advertising, or used to train
   AI models.
 
-Disconnecting Google under Settings → Connected accounts deletes your
-tokens and revokes Calkit's access to your Google account.
-Deleting your account does the same, tries to take back the access
-Calkit gave others to your files, and deletes the record of which files are
-linked to projects.
+Disconnecting Google under Settings → Connected accounts, or deleting
+your account, tries to take back the access Calkit gave others to the files
+you linked to projects, deletes the record of those links, deletes your
+tokens, and revokes Calkit's access to your Google account.
 Google can refuse to take access back, e.g., when it can't be reached, so
 check your files' sharing in Google Drive afterward.
 You can also remove Calkit's access on

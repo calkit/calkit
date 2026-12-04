@@ -32,7 +32,8 @@ _The words we use throughout, and what they mean._
    data, text, figures, documents, and comments.
    "Your Content" is the Content you upload, create, or connect to the
    Service.
-1. The "Agreement" is these terms, together with the
+1. The "Agreement" is these terms.
+   How we handle your information is described separately, in the
    [privacy policy](https://docs.calkit.org/privacy/).
 
 ## B. Accounts
@@ -245,10 +246,11 @@ You're responsible for any taxes on what you pay.
 
 You can change or cancel your plan any time, from your settings or by
 emailing [help@calkit.io](mailto:help@calkit.io).
-An upgrade takes effect right away.
-A cancellation or downgrade takes effect at the end of the period you've
-paid for, and you keep your plan until then.
-Payments aren't refunded for partial periods, unless the law requires it.
+A change takes effect right away.
+Moving to another paid plan credits the unused part of what you paid
+toward it.
+Canceling a paid plan ends it right away, and what you paid for the rest
+of the period isn't refunded, unless the law requires it.
 If you downgrade, you may lose access to features or capacity of your
 plan, e.g., storage beyond the new plan's limit.
 
@@ -266,12 +268,13 @@ these terms._
 ### 1. Deleting your account
 
 You can delete your Account any time under Settings → Danger zone.
-Deleting it deletes what the hub stores for it, as described in the
-[privacy policy](https://docs.calkit.org/privacy/), within 90 days, except
-what we must keep by law, and copies in backups, which are deleted on
-their normal schedule.
-It doesn't delete what's kept with other services, e.g., repositories on
-GitHub.
+Deleting it cancels your paid plan, if you have one, and deletes your
+Account and the information stored with it, except what we must keep by
+law, and copies in backups, which are deleted on their normal schedule.
+To also delete the files your projects store with Calkit, delete the
+projects first.
+Deleting your Account doesn't delete what's kept with other services,
+e.g., repositories on GitHub.
 
 ### 2. If we close your account
 
@@ -339,6 +342,12 @@ liabilities, and expenses, including reasonable attorneys' fees, arising
 from your Content, your use of the Service, or your breaking these terms.
 If you have a dispute with another user, you release us from any claims
 arising from it.
+If you're a California resident, you waive California Civil Code §1542,
+which says: "A general release does not extend to claims that the creditor
+or releasing party does not know or suspect to exist in his or her favor at
+the time of executing the release and that, if known by him or her, would
+have materially affected his or her settlement with the debtor or released
+party."
 
 ## Q. Changes to these terms
 
@@ -375,8 +384,8 @@ Not enforcing a part of it isn't a waiver of our right to later.
 
 ### 4. Entire agreement
 
-This Agreement, together with the privacy policy, is the entire agreement
-between you and us about the Service, and replaces any earlier one.
+This Agreement is the entire agreement between you and us about the
+Service, and replaces any earlier one.
 
 ### 5. Questions
 

@@ -293,19 +293,18 @@ function Auth() {
           </Button>
         </form>
       )}
-      {creating ? (
-        <Text fontSize="xs" color="ui.dim" textAlign="center">
-          By creating an account, you agree to the{" "}
-          <Link as={RouterLink} to="/terms" textDecoration="underline">
-            terms of service
-          </Link>{" "}
-          and{" "}
-          <Link href={privacyPolicyUrl} isExternal textDecoration="underline">
-            privacy policy
-          </Link>
-          .
-        </Text>
-      ) : null}
+      {/* GitHub and Google create the account on first sign-in, too */}
+      <Text fontSize="xs" color="ui.dim" textAlign="center">
+        By continuing, you agree to the{" "}
+        <Link as={RouterLink} to="/terms" textDecoration="underline">
+          terms of service
+        </Link>{" "}
+        and{" "}
+        <Link href={privacyPolicyUrl} isExternal textDecoration="underline">
+          privacy policy
+        </Link>
+        .
+      </Text>
       <Text fontSize="sm">
         {creating ? "Already have an account? " : "New to Calkit? "}
         <Link

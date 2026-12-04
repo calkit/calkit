@@ -959,7 +959,7 @@ def get_status(
             step("Syncing zip files")
             calkit.dvc.zip.sync_all(direction="to-zip")
             if _has_google_stages(ck_info):
-                from calkit.cli.google import record_edit_times
+                from calkit.google import record_edit_times
 
                 step("Checking Google files")
                 try:
@@ -2747,7 +2747,7 @@ def pull(
     # Google files edited since they were exported
     ck_info = calkit.load_calkit_info()
     if "google" in selected and _has_google_stages(ck_info):
-        from calkit.cli.google import record_edit_times
+        from calkit.google import record_edit_times
 
         typer.echo("Checking Google files")
         try:
@@ -4938,7 +4938,7 @@ def run(
         # edited since it was exported reruns. Nobody is asked to connect
         # here; the stage exporting a file that can't be reached does that.
         if _has_google_stages(ck_info):
-            from calkit.cli.google import record_edit_times
+            from calkit.google import record_edit_times
 
             step("Checking Google files", "📽️")
             try:

@@ -781,10 +781,10 @@ def new_figure(
     if description is not None:
         obj["description"] = description
     if google_slide is not None:
-        from calkit.cli.google import add_slide_figure
+        from calkit.google import add_slide_figure_from_url
 
         # The figure's stage is found from its outputs
-        add_slide_figure(ck_info, google_slide, path, stage_name)
+        add_slide_figure_from_url(ck_info, google_slide, path, stage_name)
     elif stage_name is not None:
         obj["stage"] = stage_name
     if created_by is not None:
@@ -1035,7 +1035,7 @@ def new_google_slides(
     stage that exports it.
     """
     import calkit.google
-    from calkit.cli.google import add_file, get_hub_response
+    from calkit.google import add_project_file, get_hub_response
 
     # Checked before it's created, so one that can't be added isn't left
     # behind in Drive
@@ -1063,7 +1063,7 @@ def new_google_slides(
         )
     except Exception as e:
         raise_error(f"Failed to create the presentation: {e}")
-    add_file(
+    add_project_file(
         info,
         outputs=[path] + ([] if no_pptx else [path[:-4] + ".pptx"]),
         stage_name=stage_name,

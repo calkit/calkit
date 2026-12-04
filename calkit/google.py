@@ -104,9 +104,10 @@ FIGURE_OPTIONS = {
 }
 # The option naming one slide, as Google's URLs do, e.g., '#slide=id.<ID>'
 SLIDE_OPTION = "slide"
-# The option naming a figure's export stage, since 'name' is a figure's
-# label in Quarto and MyST
-NAME_OPTION = "export-name"
+# The option naming a figure's export stage, as the pipeline calls it,
+# which goes after its document's stage name, e.g., 'paper/<name>', as for
+# a Markdown file's; not 'name', a figure's label in Quarto and MyST
+NAME_OPTION = "stage-name"
 # What Slides can show
 FIGURE_MIME_TYPES = {
     ".png": "image/png",
@@ -566,7 +567,7 @@ def get_figure(
 ) -> Figure | None:
     """The Google file a figure in LaTeX, Quarto, or MyST is exported from,
     by the option naming its app, e.g., ``google-slides=<URL>``, with
-    ``slide=<ID>`` for one slide and ``export-name=<name>`` to name its
+    ``slide=<ID>`` for one slide and ``stage-name=<name>`` to name its
     export stage, or None if it has none.
     """
 

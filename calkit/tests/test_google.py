@@ -883,7 +883,7 @@ def test_get_figure_stages(tmp_path: Path) -> None:
         # A second file's figure of the same name is given another, and a
         # name is made from one that can't start a stage's
         f'::: {{.ckfigure src="figures/b/table.pdf" google-docs="{doc}" '
-        'export-name="notes"}\n:::\n\n'
+        'stage-name="notes"}\n:::\n\n'
         '::: {.ckfigure src="figures/_sketch.png" '
         f'google-drawings="{drawing2}"}}\n:::\n\n'
         "```\n"

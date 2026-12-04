@@ -322,7 +322,7 @@ local TABLE_READERS = {[".csv"] = "csv", [".tsv"] = "tsv"}
 -- from, e.g., google-slides="<URL>", and its slide
 local OWN_ATTRIBUTES = {
   src = true, rows = true, provenance = true, slide = true,
-  ["export-name"] = true,
+  ["stage-name"] = true,
   ["google-slides"] = true, ["google-drawings"] = true,
   ["google-docs"] = true, ["google-sheets"] = true,
 }

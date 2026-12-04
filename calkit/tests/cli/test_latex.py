@@ -356,7 +356,7 @@ def test_build_ck_components(tmp_dir):
             "\\ckfigure[width=1cm,google-slides={https://docs.google.com/"
             "presentation/d/abc/edit#slide=id.p}]{figures/plot}\n"
             "\\fbox{\\ckfigure[google-drawings=https://docs.google.com/"
-            "drawings/d/abc/edit\\#x,slide=p,export-name=x]{figures/plot}}\n"
+            "drawings/d/abc/edit\\#x,slide=p,stage-name=x]{figures/plot}}\n"
             "\\ckfigure[google-docs=https://docs.google.com/document/d/abc/"
             "edit?x=\\%20]{figures/plot} % a comment\n"
             "\\ckfigure{figures/not-yet.png}\n"

@@ -137,7 +137,7 @@ so the document is built after it.
 The figure's path is relative to the project, as for any `ckfigure`,
 and its extension says the format.
 Figures from the same Google file are exported by one stage,
-named for the first; give it `export-name` to call it something else,
+named for the first; give it `stage-name` to call it something else,
 e.g., if two files' figures have the same name.
 A figure several documents show is exported once.
 

@@ -2037,7 +2037,7 @@ def test_run_records_requirements(tmp_dir, monkeypatch):
     def set_recorded_git(names: list[str], version: str) -> None:
         records = read_records()
         for name in names:
-            records[name]["requirements"]["git"] = version
+            records[name]["requirements"]["apps"]["git"] = version
         with open(os.path.join(".calkit", "stage-runs.json"), "w") as f:
             json.dump(records, f, indent=2)
 
@@ -2092,17 +2092,19 @@ def test_run_records_requirements(tmp_dir, monkeypatch):
     git_version = calkit.extract_version(calkit.get_dep_version("git") or "")
     records = read_records()
     assert records["write"]["requirements"] == {
-        "git": git_version,
-        "CK_TEST_TOKEN": "set",
+        "apps": {"git": git_version},
+        "env_vars": ["CK_TEST_TOKEN"],
     }
-    assert records["items@a"]["requirements"] == {"git": git_version}
-    assert records["doc/one"]["requirements"] == {"git": git_version}
+    assert records["items@a"]["requirements"] == {"apps": {"git": git_version}}
+    assert records["doc/one"]["requirements"] == {"apps": {"git": git_version}}
     # As if it ran on a machine with an older Git than the spec now allows,
     # it runs again, rather than DVC restoring what it ran before
     set_recorded_git(["write"], "1.9")
     assert get_pipeline_status()["stale_stage_names"] == ["write"]
     subprocess.check_call(["calkit", "run"])
-    assert read_records()["write"]["requirements"]["git"] == git_version
+    assert (
+        read_records()["write"]["requirements"]["apps"]["git"] == git_version
+    )
     assert not get_pipeline_status()["is_stale"]
     set_recorded_git(["write", "items@a", "doc/one"], "1.9")
     subprocess.check_call(["calkit", "save", "-am", "Run"])
@@ -2134,7 +2136,7 @@ def test_run_records_requirements(tmp_dir, monkeypatch):
     subprocess.check_call(["calkit", "run"], cwd=clone_path)
     records = read_records(clone_path)
     for name in ("write", "items@a", "doc/one"):
-        assert records[name]["requirements"]["git"] == git_version
+        assert records[name]["requirements"]["apps"]["git"] == git_version
     assert not get_pipeline_status(cwd=clone_path)["is_stale"]
     # A spec any version in the range meets doesn't make it out of date
     ck_info["pipeline"]["stages"]["write"]["requirements"] = ["git>=2.1"]

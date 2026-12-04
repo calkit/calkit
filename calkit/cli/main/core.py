@@ -5767,8 +5767,9 @@ def run(
                 }
                 if isinstance(props.get("memory_gb"), (int, float)):
                     entry["system"]["memory_gb"] = round(props["memory_gb"], 1)
-            # What the stage itself says to record, e.g., the version of an
-            # app it runs, read here, so only for a run on this machine
+            # What it found for each requirement, and the versions of apps it
+            # runs without declaring them, read here, so only for a run on
+            # this machine
             base_name = lock_name.split("@")[0]
             ck_stage = (
                 run_stages.get(base_name)
@@ -5784,14 +5785,10 @@ def run(
                     model = Pipeline.model_validate(
                         {"stages": {base_name: ck_stage}}
                     ).stages[base_name]
-                    extra = model.run_properties()
+                    undeclared = model.get_app_versions()
                 except Exception as e:
                     warn(f"Couldn't read what {stage_name} records: {e}")
-                    extra = {}
-                if extra:
-                    entry.setdefault("system", {}).update(extra)
-                # What it found for each requirement, reading the versions the
-                # requirements check didn't
+                    undeclared = {}
                 try:
                     items = calkit.pipeline.get_stage_items(
                         base_name, ck_stage, params=ck_info.get("parameters")
@@ -5815,12 +5812,18 @@ def run(
                         app_versions[version_key] = calkit.get_dep_version(
                             binary
                         )
-                if reqs:
-                    entry["requirements"] = (
-                        calkit.requirements.get_found_values(
-                            reqs, app_versions
-                        )
-                    )
+                found = calkit.requirements.get_found_values(
+                    reqs, app_versions
+                )
+                undeclared = {
+                    name: version
+                    for name, version in undeclared.items()
+                    if version is not None
+                }
+                if undeclared:
+                    found["apps"] = undeclared | found.get("apps", {})
+                if found:
+                    entry["requirements"] = found
             stage_runs[lock_dir][lock_name] = entry
             # Replacing a record made from here, from before a subproject's
             # were kept with it

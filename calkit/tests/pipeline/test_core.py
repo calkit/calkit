@@ -6502,6 +6502,12 @@ def test_get_unmet_run_requirements():
                     "command": "echo",
                     "environment": "docs",
                 },
+                "tool": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "_system",
+                    "requirements": ["calkit>=0.40"],
+                },
             }
         },
     }
@@ -6526,31 +6532,37 @@ def test_get_unmet_run_requirements():
     stage_runs = {
         "export": {
             "environment": "docs",
-            "requirements": {"libreoffice": "25.8.1.1", "pandoc": "3.1"},
+            "requirements": {
+                "apps": {"libreoffice": "25.8.1.1", "pandoc": "3.1"}
+            },
         },
         # Judged by the option its run picked
         "sim@1": {
             "environment": {"name": "pick", "switch": "fast"},
-            "requirements": {"julia": "1.9.4"},
+            "requirements": {"apps": {"julia": "1.9.4"}},
         },
         "sim@2": {
             "environment": {"name": "pick", "switch": "slow"},
             "requirements": {},
         },
-        "frozen": {"requirements": {"pandoc": "3.1"}},
+        "frozen": {"requirements": {"apps": {"pandoc": "3.1"}}},
         # From before runs recorded what they found
         "old": {"environment": "docs"},
+        # Calkit is judged by the version every run records
+        "tool": {"environment": "_system", "calkit_version": "0.39.2"},
         # No longer in the pipeline
-        "gone": {"requirements": {"pandoc": "3.1"}},
+        "gone": {"requirements": {"apps": {"pandoc": "3.1"}}},
     }
     assert calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {
         "export": ["pandoc 3.1 (needs >=3.8)"],
         "sim@1": ["julia 1.9.4 (needs >=1.10)"],
+        "tool": ["calkit 0.39.2 (needs >=0.40)"],
     }
+    stage_runs["tool"]["calkit_version"] = "0.40.1.dev3"
     # Any version in the range will do, and one that can't be read isn't
     # judged
-    stage_runs["export"]["requirements"]["pandoc"] = "3.14"
-    stage_runs["sim@1"]["requirements"]["julia"] = "found"
+    stage_runs["export"]["requirements"]["apps"]["pandoc"] = "3.14"
+    stage_runs["sim@1"]["requirements"]["apps"]["julia"] = "found"
     assert (
         calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {}
     )

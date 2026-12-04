@@ -80,37 +80,44 @@ def _suggest_version_from_spec(spec: str) -> str | None:
 
 
 def get_found_values(requirements: list[dict], app_versions: dict) -> dict:
-    """What a run found for each of these normalized requirements, by name,
-    to record with it.
+    """What a run found for these normalized requirements, to record with it,
+    by kind, so names of different kinds can't collide.
 
-    That's an app's version, from ``app_versions``, keyed like a system
-    description's, e.g., ``pandoc_version``, or ``found`` when it can't be
-    read, and Calkit's own as it's running. An environment variable is only
-    ``set``, since it's meant to let a stage work rather than change what it
-    makes, and may hold a secret. Anything else is ``met``.
+    ``apps`` has each app's version, from ``app_versions``, keyed like a
+    system description's, e.g., ``pandoc_version``, or ``found`` when it
+    can't be read. Calkit's own is the run's ``calkit_version``.
+    ``env_vars`` lists the environment variables that were set, never their
+    values, since they're meant to let a stage work rather than change what
+    it makes, and may hold secrets. ``setup`` lists the setup steps that
+    passed. Machine properties are the run's ``system``.
     """
-    from calkit import __version__
-    from calkit.core import extract_version
+    from calkit.core import extract_version, system_property_requirement_kinds
     from calkit.install import NAME_ALIASES
 
-    values = {}
+    apps: dict[str, str] = {}
+    env_vars: list[str] = []
+    setup: list[str] = []
     for req in requirements:
         name = req["name"]
         kind = req["kind"]
         if kind == "app":
             binary = NAME_ALIASES.get(name, name)
-            # Calkit's own in full, since a spec may name a development
-            # build, e.g., calkit==0.53.2.dev3
             if binary == "calkit":
-                values[name] = __version__
                 continue
             raw = app_versions.get(f"{binary.lower()}_version")
-            values[name] = (extract_version(raw) if raw else None) or "found"
+            apps[name] = (extract_version(raw) if raw else None) or "found"
         elif kind in ("env-var", "env-var-path"):
-            values[name] = "set"
-        else:
-            values[name] = "met"
-    return values
+            env_vars.append(name)
+        elif kind not in system_property_requirement_kinds():
+            setup.append(name)
+    found: dict[str, Any] = {}
+    if apps:
+        found["apps"] = apps
+    if env_vars:
+        found["env_vars"] = sorted(set(env_vars))
+    if setup:
+        found["setup"] = sorted(set(setup))
+    return found
 
 
 def check_calkit_version(spec: str) -> None:

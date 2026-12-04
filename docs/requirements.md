@@ -426,9 +426,26 @@ stage is out of date.
 
 When a stage runs, Calkit records what it found for each of the stage's
 requirements and its environments', in `.calkit/stage-runs.json`,
-which is committed with its outputs:
-the version of each app, and only that each env var was set,
-since its value may be a secret.
+which is committed with its outputs.
+They're grouped by kind, so an app and an env var with the same name
+don't collide:
+
+```json
+"requirements": {
+  "apps": {"pandoc": "3.8.2", "inkscape": "1.4"},
+  "env_vars": ["ZENODO_TOKEN"],
+  "setup": ["logged in to the cluster"]
+}
+```
+
+`apps` has the version of each app,
+including one the stage runs without declaring it,
+e.g., Inkscape for an `inkscape-export` stage.
+`env_vars` lists those that were set, never their values,
+which may be secrets.
+`setup` lists the setup steps that passed.
+Calkit's own version and the machine's, e.g., its memory,
+are recorded with every run, as `calkit_version` and `system`.
 These say why outputs differ between machines, or why a stage failed on
 one.
 

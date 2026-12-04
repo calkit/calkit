@@ -754,10 +754,14 @@ def test_get_found_values():
             {"kind": "app", "name": "mystery"},
             # Recorded by its declared name, read as the binary it provides
             {"kind": "app", "name": "vscode"},
+            # Calkit's is the run's own calkit_version
             {"kind": "app", "name": "calkit"},
+            # An env var named like an app is kept apart from it
+            {"kind": "env-var", "name": "pandoc"},
             {"kind": "env-var", "name": "TOKEN"},
             {"kind": "env-var-path", "name": "DATA_DIR"},
             {"kind": "setup", "name": "logged in", "check_command": "true"},
+            # The machine's properties are the run's system
             {"kind": "memory-gb", "name": "memory-gb", "min": 8},
         ],
         app_versions={
@@ -766,14 +770,9 @@ def test_get_found_values():
         },
     )
     assert found == {
-        "pandoc": "3.14",
-        "mystery": "found",
-        "vscode": "1.105.1",
-        # Calkit's in full, since a spec may name a development build
-        "calkit": calkit.__version__,
+        "apps": {"pandoc": "3.14", "mystery": "found", "vscode": "1.105.1"},
         # Never an env var's value, which may be a secret
-        "TOKEN": "set",
-        "DATA_DIR": "set",
-        "logged in": "met",
-        "memory-gb": "met",
+        "env_vars": ["DATA_DIR", "TOKEN", "pandoc"],
+        "setup": ["logged in"],
     }
+    assert reqs.get_found_values([], app_versions={}) == {}

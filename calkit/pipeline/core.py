@@ -1089,8 +1089,9 @@ def get_unmet_run_requirements(
     ``pandoc 3.1 (needs >=3.8)``, keyed by the names their runs are
     recorded under.
 
-    Only runs that recorded what they found are judged, and only by what
-    the project's files say, so this answers the same on any machine.
+    An app is judged only if its run recorded its version, and Calkit by
+    the version every run records. It's only by what the project's files
+    say, so this answers the same on any machine.
     """
     if stage_runs is None:
         try:
@@ -1106,9 +1107,11 @@ def get_unmet_run_requirements(
         stage = stages.get(base_name)
         if not isinstance(stage, dict) or stage.get("frozen"):
             continue
-        found = run.get("requirements") if isinstance(run, dict) else None
-        if not isinstance(found, dict):
+        if not isinstance(run, dict):
             continue
+        found = run.get("requirements")
+        if not isinstance(found, dict):
+            found = {}
         if base_name not in items:
             items[base_name] = get_stage_items(
                 base_name, stage, params=ck_info.get("parameters")
@@ -1126,9 +1129,15 @@ def get_unmet_run_requirements(
             elif isinstance(switch, str):
                 picks = {str(recorded_env.get("name")): switch}
         problems = []
+        apps = found.get("apps") or {}
         for req in get_stage_requirements(item, envs, picks):
             spec = req.get("version_spec")
-            version = found.get(req["name"])
+            # Calkit's own is what every run records
+            version = (
+                run.get("calkit_version")
+                if req["name"] == "calkit"
+                else apps.get(req["name"])
+            )
             if (
                 req["kind"] != "app"
                 or not spec

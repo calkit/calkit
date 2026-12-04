@@ -89,6 +89,62 @@
       "memory_gb": 64.0
     }
   },
+  "latex-word-round-trip": {
+    "start_time": "2026-12-04T18:58:29.869000",
+    "end_time": "2026-12-04T18:58:54.305000",
+    "environment": "pipeline",
+    "git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:8654fb26e6edc538d51a3e96f787419c1207ad1d2dd123ef10dfe5b0b3181587",
+    "calkit_version": "0.55.1.dev5+gd338009f0",
+    "calkit_git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "latex-word-round-trip-docx-pdf": {
+    "start_time": "2026-12-04T18:58:54.305000",
+    "end_time": "2026-12-04T18:58:57.774000",
+    "environment": "libreoffice",
+    "git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:e9ff34e0d964f65c97e80a2a31bcb0448cfc21ff35d29ac592d26a674cdd7f97",
+    "calkit_version": "0.55.1.dev5+gd338009f0",
+    "calkit_git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "latex-word-round-trip-figure": {
+    "start_time": "2026-12-04T18:58:57.774000",
+    "end_time": "2026-12-04T18:59:00.818000",
+    "git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:5d0e16abcd52c89a692fe527ca5bf555613bbfbe3a577cd0d3d39a72026c322f",
+    "calkit_version": "0.55.1.dev5+gd338009f0",
+    "calkit_git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
   "one-pager-font": {
     "start_time": "2026-11-27T14:35:53.860000",
     "end_time": "2026-11-27T14:35:54.644000",

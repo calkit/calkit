@@ -63,6 +63,7 @@ import calkit.core
 import calkit.detect
 import calkit.environments
 import calkit.environments.texlive
+import calkit.google
 import calkit.latex
 import calkit.pipeline
 import calkit.provenance
@@ -136,6 +137,14 @@ from app.models import (
     Figure,
     FileLock,
     GitRef,
+    GoogleComponent,
+    GoogleComponentsPut,
+    GoogleComponentsPutResponse,
+    GoogleFigurePut,
+    GoogleFile,
+    GoogleSlides,
+    GoogleSlideTagsPost,
+    GoogleSlideTagsResponse,
     LatexComponents,
     LatexComponentsRequest,
     Message,
@@ -153,6 +162,7 @@ from app.models import (
     PipelineStagePut,
     PipelineYaml,
     Presentation,
+    PresentationKind,
     Project,
     ProjectComment,
     ProjectCommentPatch,
@@ -182,7 +192,12 @@ from app.models import (
     UserOrgMembership,
     UserProjectAccess,
 )
-from app.models.core import ROLE_IDS, ROLE_NAMES, SUBPROJECT_SEP
+from app.models.core import (
+    ROLE_IDS,
+    ROLE_NAMES,
+    SUBPROJECT_SEP,
+    ArtifactComponent,
+)
 from app.models.projects import (
     Showcase,
     ShowcaseAppInput,
@@ -1717,6 +1732,9 @@ class ProjectPatch(BaseModel):
     title: str | None = None
     description: str | None = None
     is_public: bool | None = None
+    # Whether making it public lets anyone with their links view its Google
+    # files too, whose speaker notes and skipped slides an export leaves out
+    share_google_files: bool = False
 
 
 @router.patch("/projects/{owner_name}/{project_name}")
@@ -1756,6 +1774,8 @@ def patch_project(
     changes_visibility = (
         req.is_public is not None and req.is_public != project.is_public
     )
+    # Google files left public when the project was made private
+    still_public: list[str] = []
     if changes_visibility and (project.path or project.superproject_id):
         root = next(
             (
@@ -1880,7 +1900,9 @@ def patch_project(
             if other.is_public != req.is_public:
                 other.is_public = req.is_public
                 session.add(other)
-        # A submodule nested under one is public only if its repo is too
+        # A submodule nested under one is public only if its repo is too,
+        # and the projects whose visibility changed have their files changed
+        visibility_changed = list(repo_projects)
         for sub in session.exec(
             select(Project)
             .where(
@@ -1894,6 +1916,18 @@ def patch_project(
                 and github.repo_is_public(sub.github_repo)
             )
             session.add(sub)
+            if sub.is_public == req.is_public:
+                visibility_changed.append(sub)
+        if req.share_google_files or not req.is_public:
+            failed = app.projects.set_project_google_files_public(
+                session=session,
+                projects=visibility_changed,
+                is_public=req.is_public,
+            )
+            # Failing to share only leaves them as they were, but failing to
+            # stop sharing leaves a private project's files public
+            if not req.is_public:
+                still_public = failed
         mixpanel.user_changed_project_visibility(
             current_user,
             owner_name,
@@ -1903,6 +1937,11 @@ def patch_project(
         )
     session.commit()
     session.refresh(project)
+    _raise_for_google_files_left_shared(
+        still_public,
+        "The project is private, but anyone with the link can still view",
+        "set General access to Restricted",
+    )
     return ProjectPublic.model_validate(project)
 
 
@@ -1944,8 +1983,28 @@ def delete_project(
     return Message(message="success")
 
 
+def _raise_for_google_files_left_shared(
+    file_ids: list[str], done: str, advice: str
+) -> None:
+    """Say which Google files Calkit couldn't stop sharing, after ``done``,
+    e.g., removing someone, and what to do about it in Google Drive.
+    """
+    if not file_ids:
+        return
+    urls = ", ".join(
+        f"https://drive.google.com/file/d/{file_id}"
+        for file_id in dict.fromkeys(file_ids)
+    )
+    raise HTTPException(
+        502,
+        f"{done} these Google files: {urls}. In Google Drive, open each "
+        f"one's Share settings and {advice}.",
+    )
+
+
 def _delete_with_subprojects(session: Session, project: Project) -> None:
-    """Delete a project and the subprojects nested under it.
+    """Delete a project and the subprojects nested under it, first taking
+    back the access Calkit gave to their Google files.
 
     Nested ones are only reachable through their superproject, so leaving
     them would hide them from every listing while they kept their folders.
@@ -1960,10 +2019,19 @@ def _delete_with_subprojects(session: Session, project: Project) -> None:
         ).all():
             nested.append(child)
             queue.append(child)
+    failed = app.projects.unlink_google_files(
+        session=session,
+        links=[link for p in [project, *nested] for link in p.google_files],
+    )
     for child in reversed(nested):
         session.delete(child)
     session.delete(project)
     session.commit()
+    _raise_for_google_files_left_shared(
+        failed,
+        "The project was deleted, but Calkit couldn't stop sharing",
+        "remove whoever shouldn't have access",
+    )
 
 
 def _delete_project_objects(project: Project) -> None:
@@ -7231,6 +7299,34 @@ def post_project_misc(
     return MiscArtifact.model_validate(entry)
 
 
+def _get_google_slides_components(
+    repo: git.Repo, ref: str | None, presentation_url: str
+) -> list[dict[str, Any]]:
+    """The project figures, values, and tables a Google Slides presentation
+    shows, as its last export recorded them, if it's been exported.
+    """
+    try:
+        path = calkit.google.get_components_path(
+            calkit.google.get_file_id(presentation_url)
+        )
+        commit = repo.commit(ref) if ref else repo.head.commit
+        blob = commit.tree / path
+        components = json.loads(blob.data_stream.read())
+    except (KeyError, ValueError):
+        return []
+    if not isinstance(components, list):
+        return []
+    # A file in the repo can hold anything, e.g., after a bad merge
+    valid = []
+    for component in components:
+        try:
+            ArtifactComponent.model_validate(component)
+        except ValidationError:
+            continue
+        valid.append(component)
+    return valid
+
+
 class ImportUpdatePost(BaseModel):
     path: str
 
@@ -7468,6 +7564,7 @@ def get_project_presentations(
     )
     _register_outs(pipeline.get("stages") or {}, "outs", out_path_to_stage)
 
+    ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     resp = []
     for pres in presentations:
         if "stage" not in pres and "path" in pres:
@@ -7484,6 +7581,15 @@ def get_project_presentations(
                 pres["stage"] = stage_name
         if "stage" in pres:
             pres["stage_info"] = pipeline.get("stages", {}).get(pres["stage"])
+            ck_stage = ck_stages.get(pres["stage"])
+            if (
+                isinstance(ck_stage, dict)
+                and ck_stage.get("kind") == "google-slides-export"
+            ):
+                pres["edit_url"] = ck_stage.get("url")
+                pres["components"] = _get_google_slides_components(
+                    repo, ref, str(ck_stage.get("url"))
+                )
         if "path" in pres:
             try:
                 item = app.projects.get_contents_from_tree(
@@ -7504,6 +7610,340 @@ def get_project_presentations(
                 )
         resp.append(Presentation.model_validate(pres))
     return resp
+
+
+class GoogleSlidesPresentationPost(BaseModel):
+    title: str
+    path: str
+    kind: PresentationKind | None = None
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/presentations/google-slides"
+)
+def post_project_google_slides_presentation(
+    owner_name: str,
+    project_name: str,
+    req: GoogleSlidesPresentationPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> Presentation:
+    """Create a Google Slides presentation in the user's Google Drive and
+    add it to the project, with the stage that exports it.
+    """
+    path = _normalize_artifact_file_path(req.path)
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    # A subproject's own calkit.yaml, which its paths are relative to
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
+    project_dir = project.path or ""
+    # Checked before the presentation is created, so one that can't be
+    # added isn't left behind in the user's Drive
+    stand_in = {
+        "id": "x" * 20,
+        "title": req.title,
+        "kind": "presentation",
+        "url": calkit.google.get_file_url("presentation", "x" * 20),
+    }
+    try:
+        calkit.google.add_slides_presentation(
+            deepcopy(ck_info), stand_in, path=path, kind=req.kind
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.create_presentation(req.title)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    calkit.google.add_slides_presentation(
+        ck_info, info, path=path, kind=req.kind
+    )
+    ck_path = posixpath.join(project_dir, "calkit.yaml")
+    ryaml.dump(ck_info, Path(repo.working_dir, ck_path))
+    edit_time_path = posixpath.join(
+        project_dir, calkit.google.get_edit_time_path(info["id"])
+    )
+    calkit.google.write_edit_time(
+        os.path.join(repo.working_dir, edit_time_path), info["modified_time"]
+    )
+    repo.git.add([ck_path, edit_time_path])
+    repo.git.commit(["-m", f"Add presentation {path}"])
+    push_and_expire(project, repo)
+    mixpanel.user_created_google_slides_presentation(current_user)
+    app.projects.link_project_google_file(
+        session=session, project=project, file_id=info["id"], user=current_user
+    )
+    return Presentation(
+        path=path,
+        title=req.title,
+        kind=req.kind,
+        stage=calkit.google.get_default_stage_name(path),
+        edit_url=info["url"],
+    )
+
+
+def _get_project_google_client(
+    session: SessionDep,
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: Any,
+    min_access_level: Literal["read", "write"],
+    collaborators_only: bool = False,
+) -> calkit.google.Client:
+    """A client reaching a project's Google Workspace file through whoever
+    linked it, for someone with ``min_access_level`` on the project.
+
+    ``collaborators_only`` keeps out people who can only read a public
+    project, for what shows the file as it is now, e.g., its speaker notes.
+    """
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level=min_access_level,
+    )
+    if collaborators_only and (
+        current_user is None
+        or all(
+            u.id != current_user.id
+            for u, _ in app.projects.get_project_user_levels(
+                session=session, project=project
+            )
+        )
+    ):
+        raise HTTPException(
+            403,
+            "Only the project's collaborators can see its Google files as "
+            "they are now",
+        )
+    return app.projects.get_project_google_client(
+        session=session, project=project, file_id=file_id, user=current_user
+    )
+
+
+@router.get("/projects/{owner_name}/{project_name}/google/files/{file_id}")
+def get_project_google_file(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+) -> GoogleFile:
+    """Get a project's Google Workspace file's title and kind, and when it
+    was last edited, through the Google account of whoever linked it.
+    """
+    client = _get_project_google_client(
+        session, owner_name, project_name, file_id, current_user, "read"
+    )
+    try:
+        info = client.get_file_info(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleFile.model_validate(info)
+
+
+@router.post("/projects/{owner_name}/{project_name}/google/files/{file_id}")
+def post_project_google_file(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleFile:
+    """Link a Google Workspace file to a project, so everyone with access to
+    the project reaches it through the current user's Google account, and
+    share it with the project's collaborators in Google.
+    """
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.get_file_info(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    app.projects.link_project_google_file(
+        session=session, project=project, file_id=file_id, user=current_user
+    )
+    return GoogleFile.model_validate(info)
+
+
+@router.get(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/export"
+)
+def get_project_google_file_export(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    format: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+) -> Response:
+    """Export a project's Google Workspace file, e.g., a drawing as a PNG,
+    given the extension to export it to.
+    """
+    # Otherwise anyone who can read a public project could see the file as
+    # it is now, e.g., a deck with its speaker notes, through whoever linked
+    # it
+    client = _get_project_google_client(
+        session,
+        owner_name,
+        project_name,
+        file_id,
+        current_user,
+        "read",
+        collaborators_only=True,
+    )
+    return users.get_google_file_export(client, file_id, format)
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/figures"
+)
+def post_project_google_file_figure(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    path: str,
+    file: Annotated[UploadFile, File()],
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleFigurePut:
+    """Put the latest version of a project figure in a project's Google
+    Slides presentation, replacing the images tagged with its path.
+    """
+    resp = users.put_google_slides_figure(
+        lambda: _get_project_google_client(
+            session, owner_name, project_name, file_id, current_user, "write"
+        ),
+        file_id,
+        path,
+        file.file.read(),
+    )
+    return GoogleFigurePut.model_validate(resp)
+
+
+@router.get(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/slides"
+)
+def get_project_google_file_slides(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+) -> GoogleSlides:
+    """Get a project's Google Slides presentation's slides, in order, with
+    what's drawn on each, for exporting them as figures.
+    """
+    client = _get_project_google_client(
+        session,
+        owner_name,
+        project_name,
+        file_id,
+        current_user,
+        "read",
+        collaborators_only=True,
+    )
+    try:
+        slides = client.get_slides(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleSlides.model_validate(slides)
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/slide-tags"
+)
+def post_project_google_file_slide_tags(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    req: GoogleSlideTagsPost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleSlideTagsResponse:
+    """Say in a project's slides' speaker notes which figures they're
+    exported to, given slide IDs by figure path.
+    """
+    client = _get_project_google_client(
+        session, owner_name, project_name, file_id, current_user, "write"
+    )
+    try:
+        tagged = client.tag_slides(file_id, req.tags)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleSlideTagsResponse(tagged=tagged)
+
+
+@router.get(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+)
+def get_project_google_file_components(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+) -> list[GoogleComponent]:
+    """Get the project figures, values, and tables a project's Google
+    Slides presentation shows.
+    """
+    client = _get_project_google_client(
+        session,
+        owner_name,
+        project_name,
+        file_id,
+        current_user,
+        "read",
+        collaborators_only=True,
+    )
+    try:
+        components = client.get_components(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return [GoogleComponent.model_validate(c) for c in components]
+
+
+@router.put(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+)
+def put_project_google_file_components(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    req: GoogleComponentsPut,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleComponentsPutResponse:
+    """Put the latest values and tables in the text boxes and tables of a
+    project's Google Slides presentation tagged with them.
+    """
+    client = _get_project_google_client(
+        session, owner_name, project_name, file_id, current_user, "write"
+    )
+    try:
+        resp = client.put_components(
+            file_id, values=req.values, tables=req.tables
+        )
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleComponentsPutResponse.model_validate(resp)
 
 
 @router.post("/projects/{owner_name}/{project_name}/publications")
@@ -9321,6 +9761,9 @@ def put_project_collaborator(
             )
         )
     session.commit()
+    app.projects.share_project_google_files(
+        session=session, project=project, user_ids=[user.id]
+    )
     return Message(message="Success")
 
 
@@ -9377,6 +9820,12 @@ def delete_project_collaborator(
             )
         )
     session.commit()
+    _raise_for_google_files_left_shared(
+        app.projects.revoke_google_file_grants(session=session, user=user),
+        f"{user.email} was removed from the project, but Calkit couldn't "
+        "stop sharing",
+        "remove whoever shouldn't have access",
+    )
     return Message(message="Success")
 
 
@@ -9438,6 +9887,9 @@ def post_project_collaborator_by_email(
             existing.invited_by_user_id = current_user.id
         session.add(existing)
     session.commit()
+    app.projects.share_project_google_files(
+        session=session, project=project, user_ids=[user.id]
+    )
     return Message(message="Success")
 
 
@@ -9473,6 +9925,15 @@ def delete_project_native_collaborator(
     row.invited_by_user_id = None
     session.add(row)
     session.commit()
+    failed = app.projects.revoke_google_file_grants(
+        session=session, user=row.user
+    )
+    _raise_for_google_files_left_shared(
+        failed,
+        f"{row.user.email} was removed from the project, but Calkit couldn't "
+        "stop sharing",
+        "remove whoever shouldn't have access",
+    )
     return Message(message="Success")
 
 
@@ -9667,6 +10128,9 @@ def post_project_invitation_redemption(
     invitation.use_count += 1
     session.add(invitation)
     session.commit()
+    app.projects.share_project_google_files(
+        session=session, project=project, user_ids=[current_user.id]
+    )
     return ProjectInvitationRedeemed(
         owner_name=project.owner_account.name,
         project_name=project.address,

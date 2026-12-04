@@ -167,7 +167,9 @@ The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
   See [saving values from cells](notebooks.md#saving-values-figures-and-tables-from-cells)
   for more info.
 - `\ckfigure[options]{path}` includes a figure, with the same options as
-  `\includegraphics`.
+  `\includegraphics`, and optionally the Google file it's exported from,
+  e.g., `google-slides=<URL>`;
+  see [Google Workspace](google-workspace.md#showing-one-in-latex-quarto-or-myst).
 - `\cktable{path}` includes a table a stage writes.
 - `\ckinclude{path}` includes any other LaTeX a stage writes,
   e.g., a sentence that reports several results.

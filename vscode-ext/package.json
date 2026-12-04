@@ -29,7 +29,8 @@
     "Other"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onUri"
   ],
   "extensionDependencies": [
     "ms-toolsai.jupyter"
@@ -78,6 +79,7 @@
         "when": "editorTextFocus && (resourceExtname == .tex || calkit.activeFileBuildsPdf) || activeCustomEditorId == 'calkit.pdfReview'"
       }
     ],
+    "markdown.markdownItPlugins": true,
     "customEditors": [
       {
         "viewType": "calkit.plotlyPreview",
@@ -175,6 +177,11 @@
         "command": "calkit-vscode.runMarkdownStage",
         "title": "Calkit: Run Markdown Stage",
         "icon": "$(play)"
+      },
+      {
+        "command": "calkit-vscode.editImageSource",
+        "title": "Calkit: Edit Image Source",
+        "icon": "$(edit)"
       },
       {
         "command": "calkit-vscode.openStagePdf",
@@ -1067,6 +1074,10 @@
         },
         {
           "command": "calkit-vscode.runMarkdownStage",
+          "when": "false"
+        },
+        {
+          "command": "calkit-vscode.editImageSource",
           "when": "false"
         },
         {

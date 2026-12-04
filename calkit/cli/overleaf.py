@@ -193,7 +193,7 @@ def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
     if found == []:
         warn(
             "Calkit browser extension isn't installed; get it at "
-            + calkit.browser_link.EXTENSION_URL,
+            + calkit.browser_link.get_extension_url(default_browser),
             prefix="",
         )
     elif found and default_browser and default_browser not in found:

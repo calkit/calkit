@@ -71,6 +71,7 @@ nav:
       - quarto.md
       - myst.md
       - Office (Word and Excel): tutorials/office.md
+      - Google Workspace: google-workspace.md
   - Browser extension: browser-ext/index.md
   - Subprojects: subprojects.md
   - Examples: examples.md

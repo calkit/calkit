@@ -913,12 +913,14 @@ def get_imports_with_updates(ck_info: dict) -> list[str]:
     ]
 
 
-def has_provenance(artifact: dict) -> bool:
+def has_provenance(artifact: dict, ck_info: dict | None = None) -> bool:
     """Return whether an artifact entry records where it came from.
 
-    A stage and an import are the stronger forms, but ``created_by`` counts
-    too: a dataset someone measured, or a schematic someone drew, is
-    accounted for even though there's nothing upstream to point at. It
+    A stage and an import are the stronger forms, where the stage is
+    either named on the entry or, given ``ck_info``, one whose outputs
+    include its path. ``created_by`` counts too: a dataset someone
+    measured, or a schematic someone drew, is accounted for even though
+    there's nothing upstream to point at. It
     doesn't for a format that's exported rather than made, e.g., a PNG.
     The field names in ``calkit.reproducibility.ReproCheck`` predate
     attribution and are kept so callers reading them keep working.
@@ -927,6 +929,11 @@ def has_provenance(artifact: dict) -> bool:
         return True
     if artifact.get("imported_from") is not None:
         return True
+    if ck_info is not None and artifact.get("path"):
+        from calkit.pipeline import get_stage_for_output
+
+        if get_stage_for_output(str(artifact["path"]), ck_info) is not None:
+            return True
     return artifact.get("created_by") is not None and can_be_created_by_person(
         str(artifact.get("path", ""))
     )
@@ -1163,13 +1170,31 @@ def source_from_location(
             source["git_ref"] = ref
         return source
     stripped = re.sub(
-        r"^(https?://(dx\.)?doi\.org/|doi:)", "", location.strip(), flags=re.I
+        r"^(https?://((dx|www)\.)?doi\.org/|doi:\s*)",
+        "",
+        location.strip(),
+        flags=re.I,
     )
     if re.fullmatch(r"10\.\d{4,9}/\S+", stripped):
         # Recognized rather than downloaded: a DOI resolves to a landing
         # page, so treating it as a plain URL would save the HTML and call
         # it the data. 'fetch' says what to use instead.
         return {"doi": stripped}
+    # A link to a Zenodo record is that record, not a file. Read as the
+    # DOI it stands for, since the two name the same thing and a record
+    # is a landing page: downloading it would save the HTML and call it
+    # the data, which is the mistake the DOI branch above exists to
+    # prevent. Zenodo's version DOI is its record ID, which is how
+    # 'calkit import zenodo' reads one in the other direction. Its /doi/
+    # links, to all versions of a record, carry the DOI already.
+    record_match = re.match(
+        r"^(https?://)?(www\.)?zenodo\.org/(records?/|doi/10\.5281/zenodo\.)"
+        r"(?P<id>\d+)(?![\w.])",
+        location.strip(),
+        flags=re.I,
+    )
+    if record_match is not None:
+        return {"doi": f"10.5281/zenodo.{record_match.group('id')}"}
     hub_source = _project_source_from_hub_url(location, ref=ref)
     if hub_source is not None:
         return hub_source
@@ -1177,19 +1202,6 @@ def source_from_location(
         git_source = _git_source_from_url(location, ref=ref)
         if git_source is not None:
             return git_source
-        # A link to a Zenodo record is that record, not a file. Read as the
-        # DOI it stands for, since the two name the same thing and a record
-        # is a landing page: downloading it would save the HTML and call it
-        # the data, which is the mistake the DOI branch above exists to
-        # prevent. Zenodo's version DOI is its record ID, which is how
-        # 'calkit import zenodo' reads one in the other direction.
-        record_match = re.match(
-            r"^https?://(www\.)?zenodo\.org/records?/(?P<id>\d+)",
-            location,
-            flags=re.I,
-        )
-        if record_match is not None:
-            return {"doi": f"10.5281/zenodo.{record_match.group('id')}"}
         return {"url": location}
     ssh_source = _git_source_from_ssh_url(location, ref=ref)
     if ssh_source is not None:

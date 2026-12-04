@@ -2088,7 +2088,7 @@ def check_project_requirements(
                 info = calkit.markdown.expand_ck_info(info).ck_info
             except Exception as e:
                 problems.append(
-                    f"{calkit.describe_project(wdir)}failed to read markdown "
+                    f"{calkit.describe_project(wdir)}failed to read document "
                     f"stages: {e}"
                 )
             envs = info.get("environments") or {}

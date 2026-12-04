@@ -12,6 +12,7 @@ import {
 import { hubUrlFromCalkitYaml } from "../core/calkit-yaml";
 import {
   askLocal,
+  disconnectLocal,
   forgetLocalStatus,
   getLocalStatus,
   getLocalSynctexText,
@@ -542,7 +543,18 @@ async function handle(
       });
     case "project.startPipelineRun": {
       const project = `${message.owner}/${message.project}`;
-      if ((await getLocalCheckout(project)).path) {
+      const checkout = await getLocalCheckout(project);
+      if (message.location === "local" && !checkout.path) {
+        throw new Error(
+          checkout.connected
+            ? "Not on this machine; clone it from the Calkit panel first"
+            : "Connect this machine first",
+        );
+      }
+      if (
+        message.location === "local" ||
+        (!message.location && checkout.path)
+      ) {
         return toPipelineRun(
           await askLocal<LocalJob>({
             type: "job.start",
@@ -839,9 +851,17 @@ async function handle(
       );
     case "local.publicationSynctex":
       return getLocalSynctexText(message.project, message.folder);
-    case "local.openOptions":
-      await chrome.runtime.openOptionsPage();
+    case "local.openConnect": {
+      // A page with only that step, since asking for the permission takes
+      // a click on one of the extension's own pages
+      const opener = sender.tab;
+      await chrome.tabs.create({
+        url: chrome.runtime.getURL("options.html#connect"),
+        openerTabId: opener?.id,
+        index: opener ? opener.index + 1 : undefined,
+      });
       return null;
+    }
     case "local.installEditor":
       await waitForJob(
         await askLocal<LocalJob>({
@@ -978,11 +998,36 @@ chrome.runtime.onInstalled.addListener((details) => {
 });
 
 // Back from the reload the options page asks for once the extension may
-// reach Calkit on this machine
+// reach Calkit on this machine, to the same page it was, e.g., the one
+// for connecting
 void chrome.storage.local.get("reopenOptions").then(({ reopenOptions }) => {
-  if (reopenOptions) {
-    void chrome.storage.local.remove("reopenOptions");
+  if (!reopenOptions) {
+    return;
+  }
+  void chrome.storage.local.remove("reopenOptions");
+  if (typeof reopenOptions === "string") {
+    void chrome.tabs.create({
+      url: chrome.runtime.getURL(`options.html${reopenOptions}`),
+    });
+  } else {
     void chrome.runtime.openOptionsPage();
+  }
+});
+
+// Connecting or disconnecting this machine changes what panels already open
+// show, e.g., Overleaf's, which would otherwise wait for a refresh
+chrome.permissions.onAdded.addListener((added) => {
+  if (added.permissions?.includes("nativeMessaging")) {
+    forgetLocalStatus();
+    localCheckouts.clear();
+    void announceAuthChange();
+  }
+});
+chrome.permissions.onRemoved.addListener((removed) => {
+  if (removed.permissions?.includes("nativeMessaging")) {
+    disconnectLocal();
+    localCheckouts.clear();
+    void announceAuthChange();
   }
 });
 

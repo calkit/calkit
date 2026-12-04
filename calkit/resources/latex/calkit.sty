@@ -4,7 +4,7 @@
 %% anywhere, including Overleaf. Written by Calkit, and kept out of Git, since
 %% Calkit writes it again before running or checking the pipeline.
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{calkit}[2026/10/25 v0.2 Calkit project components]
+\ProvidesPackage{calkit}[2026/12/02 v0.3 Calkit project components]
 % Components link to the project on its hub only when asked, since a PDF can
 % go where the project shouldn't be seen, e.g., to a journal
 \newif\ifck@links \ck@linksfalse
@@ -263,12 +263,30 @@
       \RenewCommandCopy\caption\ck@linkedcaption
     \fi}
 \fi\fi
-% \ckfigure[graphics options]{path}
-\newcommand\ckfigure[2][]{%
+% \ckfigure[graphics options]{path}, where the options can also say what
+% Calkit exports it from, e.g., google-slides={<URL>}, which slide, and
+% its export stage's name, which graphicx is told to ignore for \ckfigure
+% alone, so \includegraphics doesn't take them. They're read
+% with # as a plain character, since a Google Slides URL has one, unless
+% \ckfigure is in another command's argument, which has read it already,
+% where it's written \#. A % starts a comment, as Calkit reads it, so it's
+% written \%.
+\RequirePackage{keyval}
+\newcommand\ck@figurekeys{%
+  \define@key{Gin}{google-slides}{}%
+  \define@key{Gin}{google-drawings}{}%
+  \define@key{Gin}{google-docs}{}%
+  \define@key{Gin}{google-sheets}{}%
+  \define@key{Gin}{slide}{}%
+  \define@key{Gin}{stage-name}{}}
+\newcommand\ckfigure{\begingroup\catcode`\#=12 \ck@figure}
+\newcommand\ck@figure[2][]{%
+  \endgroup
   \edef\ck@p{\ck@path{#2}}%
   \IfFileExists{\ck@dir/\ck@p}%
     {\ifdefined\@captype\ck@markcaption{figures?path=\ck@p}\fi
-      \ck@link{figures?path=\ck@p}{\includegraphics[#1]{\ck@dir/\ck@p}}}%
+      \ck@link{figures?path=\ck@p}{\begingroup\ck@figurekeys
+        \includegraphics[#1]{\ck@dir/\ck@p}\endgroup}}%
     {\ck@missing{#2}}}
 % Inputs TeX a stage generated. Outside a float, what it marks a caption
 % with is put back after, since it isn't in a group of its own; one would

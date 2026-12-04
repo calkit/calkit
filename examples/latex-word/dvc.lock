@@ -18,8 +18,8 @@ stages:
       size: 240
     - path: paper/calkit.sty
       hash: md5
-      md5: 10ffef22e49fe27299faf1b4b7fe4b13
-      size: 12674
+      md5: 9d9f6ecac3d2cecffeb9aa62bfb2f07d
+      size: 13531
     - path: paper/main.tex
       hash: md5
       md5: 31462cf694274d0cecbc2c3feebb6f27
@@ -39,8 +39,8 @@ stages:
     outs:
     - path: paper/main.pdf
       hash: md5
-      md5: 50aa5ee4777cc90446f42421d8bc326a
-      size: 173909
+      md5: 32d006ada011d8f0f00e93e3f5c2aa31
+      size: 173628
   plot-wake:
     cmd: calkit xenv -n py --no-check -- python scripts/plot-wake.py
     deps:

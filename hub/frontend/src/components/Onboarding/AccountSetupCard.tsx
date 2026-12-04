@@ -1,8 +1,8 @@
 import { ExternalLinkIcon } from "@chakra-ui/icons"
-import { Button, Link, useDisclosure } from "@chakra-ui/react"
+import { Button, HStack, Link, useDisclosure } from "@chakra-ui/react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import type { AxiosError } from "axios"
-import { FaChrome, FaGithub } from "react-icons/fa"
+import { FaChrome, FaFirefoxBrowser, FaGithub } from "react-icons/fa"
 import { SiOverleaf, SiZotero } from "react-icons/si"
 
 import { UsersService } from "../../client"
@@ -19,6 +19,7 @@ import CommandBlock from "./CommandBlock"
 
 const CHROME_EXT_URL =
   "https://chromewebstore.google.com/detail/idhdomgapfolnpffanajdckdaojencal"
+const FIREFOX_EXT_URL = "https://addons.mozilla.org/firefox/addon/calkit/"
 
 /**
  * Account setup that every project shares: the accounts Calkit talks to on
@@ -106,16 +107,28 @@ const AccountSetupCard = ({ projectCount }: { projectCount: number }) => {
       </>
     ),
     browser_extension: (
-      <Button
-        size="xs"
-        as={Link}
-        href={CHROME_EXT_URL}
-        isExternal
-        leftIcon={<FaChrome />}
-        rightIcon={<ExternalLinkIcon />}
-      >
-        Get it from the Chrome Web Store
-      </Button>
+      <HStack spacing={2}>
+        <Button
+          size="xs"
+          as={Link}
+          href={CHROME_EXT_URL}
+          isExternal
+          leftIcon={<FaChrome />}
+          rightIcon={<ExternalLinkIcon />}
+        >
+          Get it for Chrome
+        </Button>
+        <Button
+          size="xs"
+          as={Link}
+          href={FIREFOX_EXT_URL}
+          isExternal
+          leftIcon={<FaFirefoxBrowser />}
+          rightIcon={<ExternalLinkIcon />}
+        >
+          Get it for Firefox
+        </Button>
+      </HStack>
     ),
     overleaf: (
       <>

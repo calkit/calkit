@@ -1923,3 +1923,218 @@ def test_refval_markers(tmp_path):
             "doc.md",
             wdir=str(tmp_path),
         )
+
+
+def test_image_sources(tmp_path, monkeypatch):
+    from calkit.markdown import (
+        MarkdownParseError,
+        expand_ck_info,
+        get_image_source_stages,
+        get_stage_names,
+        parse_markdown,
+    )
+    from calkit.models.pipeline import Pipeline
+
+    monkeypatch.chdir(tmp_path)
+    url = "https://docs.google.com/drawings/d/abc123/edit"
+    deck = "https://docs.google.com/presentation/d/deck1/edit"
+    (tmp_path / "docs").mkdir()
+    # The URL may be given by name or first without it, as in Python, and
+    # a blank line, as Prettier adds, may come before the image
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-drawings-export {url} -->\n\n"
+        "![Setup](img/setup.png)\n\n"
+        "The same drawing, as a linked SVG kept with DVC:\n\n"
+        f"<!-- calkit google-drawings-export {url} storage=dvc -->\n"
+        f'[![Setup](img/setup.svg "Setup")]({url})\n\n'
+        "<!-- calkit google-sheets-export "
+        "url=https://docs.google.com/spreadsheets/d/s1/edit name=table -->\n"
+        '<img src="../data/table.pdf" width="50%">\n\n'
+        # A presentation's URL open at a slide exports that slide
+        f"<!-- calkit google-slides-export '{deck}#slide=id.g2c_0_12' -->\n"
+        "![Rig](<img/rig.png>)\n\n"
+        f"<!-- calkit google-slides-export {deck}?slide=id.p#slide=id.p -->\n"
+        "![Title](img/title.pdf)\n\n"
+        # Or with its ID, as Google names it, with or without a URL's 'id.'
+        f"<!-- calkit google-slides-export {deck} slide=id.g9 -->\n"
+        "![Notes](img/notes.png)\n\n"
+        f"<!-- calkit google-drawings-export {url} storage=none -->\n"
+        "![Setup](img/setup.jpg)\n\n"
+        # A link's path is read as renderers read it
+        f"<!-- calkit google-drawings-export {url} storage=none -->\n"
+        "![Setup](img/my%20setup.jpeg)\n\n"
+        # Examples in code blocks aren't declarations
+        "```markdown\n"
+        "<!-- calkit google-drawings-export url=https://docs.google.com/drawings/d/x/edit -->\n"
+        "![Example](example.png)\n"
+        "```\n"
+    )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "docs": {"kind": "markdown", "target_path": "docs/guide.md"}
+            }
+        }
+    }
+    # Each Google file is exported by one stage, named for its first image
+    stages = expand_ck_info(ck_info).ck_info["pipeline"]["stages"]
+    assert stages == {
+        "docs/setup": {
+            "kind": "google-drawings-export",
+            "url": url,
+            "outputs": [
+                {"path": "docs/img/setup.png", "storage": "git"},
+                {"path": "docs/img/setup.svg", "storage": "dvc"},
+                {"path": "docs/img/setup.jpg", "storage": None},
+                {"path": "docs/img/my setup.jpeg", "storage": None},
+            ],
+        },
+        "docs/table": {
+            "kind": "google-sheets-export",
+            "url": "https://docs.google.com/spreadsheets/d/s1/edit",
+            "outputs": [{"path": "data/table.pdf", "storage": "git"}],
+        },
+        "docs/rig": {
+            "kind": "google-slides-export",
+            "url": deck,
+            "outputs": [
+                {
+                    "path": "docs/img/rig.png",
+                    "storage": "git",
+                    "slide": "g2c_0_12",
+                },
+                {"path": "docs/img/title.pdf", "storage": "git", "slide": "p"},
+                {
+                    "path": "docs/img/notes.png",
+                    "storage": "git",
+                    "slide": "g9",
+                },
+            ],
+        },
+    }
+    assert get_image_source_stages(ck_info) == stages
+    # Exporting only slides, its stage leaves what the deck shows to one
+    # exporting it whole, so both can be in the pipeline
+    whole = {"kind": "google-slides-export", "url": deck, "outputs": ["d.pdf"]}
+    both = expand_ck_info(
+        {
+            "pipeline": {
+                "stages": ck_info["pipeline"]["stages"] | {"deck": whole}
+            }
+        }
+    ).ck_info["pipeline"]["stages"]
+    out_paths = [
+        o if isinstance(o, str) else next(iter(o))
+        for s in Pipeline.model_validate({"stages": both}).stages.values()
+        for o in s.dvc_outs
+    ]
+    assert ".calkit/google/deck1-components.json" in out_paths
+    assert len(out_paths) == len(set(out_paths))
+    # Freezing the file freezes its exports, but its inputs and scheduler
+    # are for its code
+    md_cfg = ck_info["pipeline"]["stages"]["docs"] | {
+        "frozen": True,
+        "always_run": False,
+        "inputs": ["data/raw.csv"],
+        "scheduler": {"kind": "slurm"},
+    }
+    frozen = expand_ck_info({"pipeline": {"stages": {"docs": md_cfg}}})
+    for name in ["docs/setup", "docs/table", "docs/rig"]:
+        stage = frozen.ck_info["pipeline"]["stages"][name]
+        assert stage == stages[name] | {"frozen": True, "always_run": False}
+    assert get_stage_names("docs/guide.md", "docs") == [
+        "docs/setup",
+        "docs/table",
+        "docs/rig",
+    ]
+    # Editing the drawing puts its stage out of date
+    stage = Pipeline.model_validate({"stages": stages}).stages["docs/setup"]
+    assert stage.dvc_deps == [".calkit/google/abc123.json"]
+    assert stage.dvc_cmd == (
+        f"calkit export google-drawings {url} -o docs/img/setup.png "
+        "-o docs/img/setup.svg -o docs/img/setup.jpg "
+        '-o "docs/img/my setup.jpeg"'
+    )
+    stage = Pipeline.model_validate({"stages": stages}).stages["docs/rig"]
+    assert stage.dvc_cmd.startswith(
+        f"calkit export google-slides {deck} --slide docs/img/rig.png=g2c_0_12 "
+        "--slide docs/img/title.pdf=p"
+    )
+    # Mistakes are reported where they're written
+    for text, match in [
+        (
+            f"<!-- calkit google-drawings-export url={url} -->\nSome text\n",
+            "followed by",
+        ),
+        (f"<!-- calkit google-drawings-export url={url} -->\n", "followed by"),
+        (
+            f"<!-- calkit google-drawings-export url={url} -->\n```python\npass\n```\n",
+            "not a code block",
+        ),
+    ]:
+        with pytest.raises(MarkdownParseError, match=match):
+            parse_markdown(text, path="doc.md")
+    for image, attrs, match in [
+        ("a.png", "", "needs the URL"),
+        ("a.png", "url=https://example.com/a.png", "Not a Google"),
+        (
+            "a.png",
+            "url=https://example.com/drawings/d/abc123/edit",
+            "Not a Google",
+        ),
+        (
+            "a.png",
+            "url=https://docs.google.com/drawings/d/e/2PACX-1vT/pub",
+            "published copy",
+        ),
+        ("a.docx", f"url={url}", "can't export"),
+        ("../../a.png", f"url={url}", "a file in the project"),
+        ("a.png", f"url={url} storage=s3", "'git', 'dvc', or 'none'"),
+        ("a.png", f"url={url} slide=g1", "Only a presentation"),
+        ("a.png", f"url={url} width=3", "doesn't take width"),
+        ("a.png", f"{url} width=3", "doesn't take width"),
+        ("a.png", f"{url} url={url}", "given twice"),
+        ("a.png", "storage=dvc", "needs the URL"),
+        # A whole presentation can't be an image, only a slide of it
+        ("a.png", f"url={deck}", "can't export"),
+        ("a.svg", f"url={deck}#slide=id.p", "must be .pdf or .png"),
+    ]:
+        word = (
+            "google-slides-export"
+            if "presentation" in attrs
+            else "google-drawings-export"
+        )
+        (tmp_path / "docs" / "guide.md").write_text(
+            f"<!-- calkit {word} {attrs} -->\n![A]({image})\n"
+        )
+        with pytest.raises(MarkdownParseError, match=match):
+            expand_ck_info(ck_info)
+    # The directive names the kind of file, which its URL must be
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-drawings-export {deck}#slide=id.p -->\n![A](a.png)\n"
+    )
+    with pytest.raises(
+        MarkdownParseError,
+        match="so its images come from 'calkit google-slides",
+    ):
+        expand_ck_info(ck_info)
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-drawings-export {url} kind=x -->\n![A](a.png)\n"
+    )
+    with pytest.raises(MarkdownParseError, match="doesn't take kind"):
+        expand_ck_info(ck_info)
+    # Two files can't export to stages of the same name
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-drawings-export url={url} -->\n![A](a.png)\n\n"
+        "<!-- calkit google-drawings-export url=https://docs.google.com/drawings/d/b/edit"
+        " -->\n![A](other/a.png)\n"
+    )
+    with pytest.raises(MarkdownParseError, match="both named 'a'"):
+        expand_ck_info(ck_info)
+    # Nor can one image come from two places
+    (tmp_path / "docs" / "guide.md").write_text(
+        f"<!-- calkit google-slides-export url={deck}#slide=id.p -->\n![A](a.png)\n\n"
+        f"<!-- calkit google-slides-export url={deck}#slide=id.q -->\n![A](a.png)\n"
+    )
+    with pytest.raises(MarkdownParseError, match="two different sources"):
+        expand_ck_info(ck_info)

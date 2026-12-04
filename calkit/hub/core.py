@@ -331,6 +331,9 @@ def env_for_hub(hub_url: str) -> str | None:
     for env in ["production", "staging", "local"]:
         if hub_url == HUB_URLS[env]:
             return env
+    # The local stack, named without its port
+    if hub_url == "http://localhost":
+        return "local"
     return None
 
 

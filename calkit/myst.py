@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import posixpath
 import re
@@ -552,6 +553,13 @@ export default {
       width: { type: String, doc: "Width, as on a figure." },
       align: { type: String, doc: "left, center, or right." },
       alt: { type: String, doc: "Alt text." },
+      // Where it's exported from, which Calkit reads
+      "google-slides": { type: String, doc: "Google Slides URL." },
+      "google-drawings": { type: String, doc: "Google Drawings URL." },
+      "google-docs": { type: String, doc: "Google Docs URL." },
+      "google-sheets": { type: String, doc: "Google Sheets URL." },
+      slide: { type: String, doc: "Slide ID." },
+      "stage-name": { type: String, doc: "Export stage name." },
     }),
     makeComponent("cktable", "table", {
       rows: { type: Number, doc: "Rows to show (25)." },
@@ -702,6 +710,7 @@ def extract_document(
                 continue
             component = get_component(name, arg, options, line=i + 1)
             if component is not None:
+                component = dataclasses.replace(component, document=chain[-1])
                 components.append(component)
                 # Markdown it includes is read as part of the document
                 if (

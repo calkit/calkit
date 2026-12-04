@@ -16,7 +16,7 @@
 | [`add`](#top-command-add)                        | Add paths to the repo.                                                                                       |
 | [`commit`](#top-command-commit)                  | Commit a change to the repo.                                                                                 |
 | [`save\|sv`](#top-command-save-sv)               | Save paths by committing and pushing.                                                                        |
-| [`pull`](#top-command-pull)                      | Pull with both Git and DVC.                                                                                  |
+| [`pull`](#top-command-pull)                      | Pull with Git and DVC, and check whether Google files the pipeline exports were edited.                      |
 | [`push`](#top-command-push)                      | Push to Git, DVC, and any Docker registries.                                                                 |
 | [`ignore`](#top-command-ignore)                  | Ignore a file, i.e., keep it out of version control.                                                         |
 | [`run`](#top-command-run)                        | Check requirements and run the pipeline.                                                                     |
@@ -253,13 +253,19 @@ Options:
 
 ### `calkit pull`
 
-Pull with both Git and DVC.
+Pull with Git and DVC, and check whether Google files the pipeline exports were edited.
 
 Usage:
 
 ```text
-calkit pull [OPTIONS]
+calkit pull [OPTIONS] [TARGETS...]
 ```
+
+Arguments:
+
+| Argument  | Type      | Required | Default | Description                                                                                                              |
+| --------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `targets` | list[str] | no       |         | What to pull: 'git', 'dvc', 'google' (whether Google files the pipeline exports were edited), or 'all'. Defaults to all. |
 
 Options:
 
@@ -891,6 +897,7 @@ Create a new Calkit object.
 | [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                              |
 | [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                             |
 | [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                       |
+| [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.      |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                               |
 | [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                  |
 | [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                        |
@@ -974,21 +981,22 @@ Arguments:
 
 Options:
 
-| Option                   | Type      | Required | Default | Description                                                                               |
-| ------------------------ | --------- | -------- | ------- | ----------------------------------------------------------------------------------------- |
-| `--title`                | str       | yes      |         |                                                                                           |
-| `--description`          | str       | yes      |         |                                                                                           |
-| `--stage`                | str       | no       |         | Name of the pipeline stage that generates this figure.                                    |
-| `--cmd`                  | str       | no       |         | Command to add to the stage, if specified.                                                |
-| `--dep`                  | list[str] | no       |         | Path to stage dependency.                                                                 |
-| `--out`                  | list[str] | no       |         | Path to stage output. Figure path will be added automatically.                            |
-| `--deps-from-stage-outs` | str       | no       |         | Stage name from which to add outputs as dependencies.                                     |
-| `--created-by-email`     | str       | no       |         | Email of whoever made this figure, for one drawn by hand rather than produced by a stage. |
-| `--created-by-name`      | str       | no       |         | Their name.                                                                               |
-| `--created-by-orcid`     | str       | no       |         | ORCID of whoever made this figure.                                                        |
-| `--created-with-ai`      | list[str] | no       |         | Generative AI tool they used, e.g. 'Claude Opus 5'. Repeat for several.                   |
-| `--no-commit`            | boolean   | no       | False   |                                                                                           |
-| `--overwrite`, `-f`      | boolean   | no       | False   | Overwrite existing figure if one exists.                                                  |
+| Option                   | Type      | Required | Default | Description                                                                                             |
+| ------------------------ | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| `--title`                | str       | yes      |         |                                                                                                         |
+| `--description`          | str       | no       |         |                                                                                                         |
+| `--stage`                | str       | no       |         | Name of the pipeline stage that generates this figure.                                                  |
+| `--cmd`                  | str       | no       |         | Command to add to the stage, if specified.                                                              |
+| `--dep`                  | list[str] | no       |         | Path to stage dependency.                                                                               |
+| `--out`                  | list[str] | no       |         | Path to stage output. Figure path will be added automatically.                                          |
+| `--deps-from-stage-outs` | str       | no       |         | Stage name from which to add outputs as dependencies.                                                   |
+| `--created-by-email`     | str       | no       |         | Email of whoever made this figure, for one drawn by hand rather than produced by a stage.               |
+| `--created-by-name`      | str       | no       |         | Their name.                                                                                             |
+| `--created-by-orcid`     | str       | no       |         | ORCID of whoever made this figure.                                                                      |
+| `--created-with-ai`      | list[str] | no       |         | Generative AI tool they used, e.g. 'Claude Opus 5'. Repeat for several.                                 |
+| `--google-slide`         | str       | no       |         | URL of a Google Slides slide to export the figure from, cropped to what's drawn on it, e.g., a diagram. |
+| `--no-commit`            | boolean   | no       | False   |                                                                                                         |
+| `--overwrite`, `-f`      | boolean   | no       | False   | Overwrite existing figure if one exists.                                                                |
 
 <a id="subcommand-new-create-result"></a>
 
@@ -1048,6 +1056,30 @@ Options:
 | `--stage`           | str     | no       |         | Name of the pipeline stage that generates this presentation. |
 | `--no-commit`       | boolean | no       | False   |                                                              |
 | `--overwrite`, `-f` | boolean | no       | False   | Overwrite existing presentation if one exists.               |
+
+<a id="subcommand-new-create-google-slides"></a>
+
+#### `calkit new|create google-slides`
+
+Create a Google Slides presentation and add it to the project, with a stage that exports it.
+
+Usage:
+
+```text
+calkit new|create google-slides [OPTIONS]
+```
+
+Options:
+
+| Option        | Type      | Required | Default | Description                                                                  |
+| ------------- | --------- | -------- | ------- | ---------------------------------------------------------------------------- |
+| `--title`     | str       | yes      |         | Its title.                                                                   |
+| `--path`      | str       | yes      |         | PDF to export it to, e.g., 'poster/poster.pdf'.                              |
+| `--kind`      | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                           |
+| `--stage`     | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the PDF's name. |
+| `--figure`    | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                            |
+| `--no-pptx`   | boolean   | no       | False   | Don't keep a PowerPoint copy in the project.                                 |
+| `--no-commit` | boolean   | no       | False   |                                                                              |
 
 <a id="subcommand-new-create-question"></a>
 
@@ -3046,13 +3078,17 @@ Options:
 
 Import objects.
 
-| Command                                         | Description                                                   |
-| ----------------------------------------------- | ------------------------------------------------------------- |
-| [`dataset`](#subcommand-import-dataset)         | Import a dataset.                                             |
-| [`path`](#subcommand-import-path)               | Import a file from elsewhere, recording where it came from.   |
-| [`figure`](#subcommand-import-figure)           | Import a figure from elsewhere, e.g., another Calkit project. |
-| [`environment`](#subcommand-import-environment) | Import an environment from another project.                   |
-| [`zenodo`](#subcommand-import-zenodo)           | Import files from a Zenodo record.                            |
+| Command                                                 | Description                                                                                               |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| [`dataset`](#subcommand-import-dataset)                 | Import a dataset.                                                                                         |
+| [`path`](#subcommand-import-path)                       | Import a file from elsewhere, recording where it came from.                                               |
+| [`figure`](#subcommand-import-figure)                   | Import a figure from elsewhere, e.g., another Calkit project.                                             |
+| [`environment`](#subcommand-import-environment)         | Import an environment from another project.                                                               |
+| [`zenodo`](#subcommand-import-zenodo)                   | Import files from a Zenodo record.                                                                        |
+| [`google-slides`](#subcommand-import-google-slides)     | Add a Google Slides presentation to the project, with a stage that exports it, its PDFs as presentations. |
+| [`google-drawings`](#subcommand-import-google-drawings) | Add a Google Drawings drawing to the project, with a stage that exports it, its exports as figures.       |
+| [`google-docs`](#subcommand-import-google-docs)         | Add a Google Docs document to the project, with a stage that exports it.                                  |
+| [`google-sheets`](#subcommand-import-google-sheets)     | Add a Google Sheets spreadsheet to the project, with a stage that exports it.                             |
 
 <a id="subcommand-import-dataset"></a>
 
@@ -3205,6 +3241,112 @@ Options:
 | `--name-not-like` | list[str] | no       |         | Exclude names matching pattern.                                                      |
 | `--storage`       | str       | no       |         | Storage backend to use (Git or DVC). If not specified, will be chosen based on size. |
 | `--no-commit`     | boolean   | no       | False   | Do not commit changes to project.                                                    |
+
+<a id="subcommand-import-google-slides"></a>
+
+#### `calkit import google-slides`
+
+Add a Google Slides presentation to the project, with a stage that exports it, its PDFs as presentations.
+
+Usage:
+
+```text
+calkit import google-slides [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                     |
+| `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+
+<a id="subcommand-import-google-drawings"></a>
+
+#### `calkit import google-drawings`
+
+Add a Google Drawings drawing to the project, with a stage that exports it, its exports as figures.
+
+Usage:
+
+```text
+calkit import google-drawings [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+
+<a id="subcommand-import-google-docs"></a>
+
+#### `calkit import google-docs`
+
+Add a Google Docs document to the project, with a stage that exports it.
+
+Usage:
+
+```text
+calkit import google-docs [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
+
+<a id="subcommand-import-google-sheets"></a>
+
+#### `calkit import google-sheets`
+
+Add a Google Sheets spreadsheet to the project, with a stage that exports it.
+
+Usage:
+
+```text
+calkit import google-sheets [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option           | Type      | Required | Default | Description                                                                           |
+| ---------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
+| `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
+| `--no-commit`    | boolean   | no       | False   |                                                                                       |
 
 <a id="command-group-office"></a>
 
@@ -3432,11 +3574,15 @@ Options:
 
 Export data and artifacts from various applications.
 
-| Command                                   | Description                                         |
-| ----------------------------------------- | --------------------------------------------------- |
-| [`inkscape`](#subcommand-export-inkscape) | Export a figure from an SVG.                        |
-| [`gimp`](#subcommand-export-gimp)         | Export a flattened figure from an XCF file.         |
-| [`pptx`](#subcommand-export-pptx)         | Export slides from a PowerPoint file to PDF or PNG. |
+| Command                                                 | Description                                                                                                                  |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| [`inkscape`](#subcommand-export-inkscape)               | Export a figure from an SVG.                                                                                                 |
+| [`gimp`](#subcommand-export-gimp)                       | Export a flattened figure from an XCF file.                                                                                  |
+| [`pptx`](#subcommand-export-pptx)                       | Export slides from a PowerPoint file to PDF or PNG.                                                                          |
+| [`google-slides`](#subcommand-export-google-slides)     | Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides. |
+| [`google-drawings`](#subcommand-export-google-drawings) | Export a Google Drawings drawing.                                                                                            |
+| [`google-docs`](#subcommand-export-google-docs)         | Export a Google Docs document.                                                                                               |
+| [`google-sheets`](#subcommand-export-google-sheets)     | Export a Google Sheets spreadsheet.                                                                                          |
 
 <a id="subcommand-export-inkscape"></a>
 
@@ -3513,6 +3659,110 @@ Options:
 | `--dpi`               | int       | no       |         | Resolution of a PNG (default 300).                                                                                                   |
 | `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several).                                                             |
 | `--env`, `-e`         | str       | no       |         | Environment whose app exports them (default the system).                                                                             |
+
+<a id="subcommand-export-google-slides"></a>
+
+#### `calkit export google-slides`
+
+Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides.
+
+Usage:
+
+```text
+calkit export google-slides [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option              | Type      | Required | Default | Description                                                                                                                            |
+| ------------------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `--output`, `-o`    | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv.                                                                          |
+| `--figure`          | list[str] | no       |         | Project figure to put in first, replacing the images tagged with its path, or added to the first slide.                                |
+| `--slide`           | list[str] | no       |         | Figure to export from a slide, as its path and the slide's ID, e.g., 'figures/setup.pdf=g2c3a1b9_0_12', cropped to what's drawn on it. |
+| `--input`           | list[str] | no       |         | Other input of the stage, e.g., a results file, whose values and tables the presentation may show.                                     |
+| `--edit-time-path`  | str       | no       |         | Where to record when it was last edited.                                                                                               |
+| `--components-path` | str       | no       |         | Where to record the figures, values, and tables it shows.                                                                              |
+
+<a id="subcommand-export-google-drawings"></a>
+
+#### `calkit export google-drawings`
+
+Export a Google Drawings drawing.
+
+Usage:
+
+```text
+calkit export google-drawings [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option             | Type      | Required | Default | Description                                                   |
+| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------- |
+| `--output`, `-o`   | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv. |
+| `--edit-time-path` | str       | no       |         | Where to record when it was last edited.                      |
+
+<a id="subcommand-export-google-docs"></a>
+
+#### `calkit export google-docs`
+
+Export a Google Docs document.
+
+Usage:
+
+```text
+calkit export google-docs [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option             | Type      | Required | Default | Description                                                   |
+| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------- |
+| `--output`, `-o`   | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv. |
+| `--edit-time-path` | str       | no       |         | Where to record when it was last edited.                      |
+
+<a id="subcommand-export-google-sheets"></a>
+
+#### `calkit export google-sheets`
+
+Export a Google Sheets spreadsheet.
+
+Usage:
+
+```text
+calkit export google-sheets [OPTIONS] URL
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description |
+| -------- | ---- | -------- | ------- | ----------- |
+| `url`    | str  | yes      |         | Its URL.    |
+
+Options:
+
+| Option             | Type      | Required | Default | Description                                                   |
+| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------- |
+| `--output`, `-o`   | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv. |
+| `--edit-time-path` | str       | no       |         | Where to record when it was last edited.                      |
 
 <a id="command-group-update"></a>
 

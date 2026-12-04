@@ -19,10 +19,12 @@ import type {
   BodyLoginLoginAccessToken,
   BodyProjectsPostProjectDatasetUpload,
   BodyProjectsPostProjectFigure,
+  BodyProjectsPostProjectGoogleFileFigure,
   BodyProjectsPostProjectOverleafPublication,
   BodyProjectsPostProjectPublication,
   BodyProjectsPostProjectUpload,
   BodyProjectsPutProjectContents,
+  BodyUsersPostUserGooglePresentationFigure,
   BoxAuthStartRequest,
   CheckIn,
   CommentReply,
@@ -189,6 +191,14 @@ import type {
   GetProjectGitRemoteHeadResponses,
   GetProjectGitRepoErrors,
   GetProjectGitRepoResponses,
+  GetProjectGoogleFileComponentsErrors,
+  GetProjectGoogleFileComponentsResponses,
+  GetProjectGoogleFileErrors,
+  GetProjectGoogleFileExportErrors,
+  GetProjectGoogleFileExportResponses,
+  GetProjectGoogleFileResponses,
+  GetProjectGoogleFileSlidesErrors,
+  GetProjectGoogleFileSlidesResponses,
   GetProjectHistoryErrors,
   GetProjectHistoryResponses,
   GetProjectInvitationsErrors,
@@ -272,6 +282,15 @@ import type {
   GetUserGithubReposErrors,
   GetUserGithubReposResponses,
   GetUserGithubTokenResponses,
+  GetUserGoogleFileErrors,
+  GetUserGoogleFileExportErrors,
+  GetUserGoogleFileExportResponses,
+  GetUserGoogleFileResponses,
+  GetUserGooglePickerResponses,
+  GetUserGooglePresentationComponentsErrors,
+  GetUserGooglePresentationComponentsResponses,
+  GetUserGooglePresentationSlidesErrors,
+  GetUserGooglePresentationSlidesResponses,
   GetUserHuggingfaceAccountResponses,
   GetUserOnboardingFlagsResponses,
   GetUserOrgsResponses,
@@ -296,6 +315,10 @@ import type {
   GitHubTokenReq,
   GlobalSearchErrors,
   GlobalSearchResponses,
+  GoogleComponentsPut,
+  GooglePresentationPost,
+  GoogleSlidesPresentationPost,
+  GoogleSlideTagsPost,
   HuggingFaceAuthStartRequest,
   ImportGithubReleasesErrors,
   ImportGithubReleasesResponses,
@@ -420,6 +443,14 @@ import type {
   PostProjectFsOpResponses,
   PostProjectGithubReleaseErrors,
   PostProjectGithubReleaseResponses,
+  PostProjectGoogleFileErrors,
+  PostProjectGoogleFileFigureErrors,
+  PostProjectGoogleFileFigureResponses,
+  PostProjectGoogleFileResponses,
+  PostProjectGoogleFileSlideTagsErrors,
+  PostProjectGoogleFileSlideTagsResponses,
+  PostProjectGoogleSlidesPresentationErrors,
+  PostProjectGoogleSlidesPresentationResponses,
   PostProjectHfBucketErrors,
   PostProjectHfBucketResponses,
   PostProjectImportUpdateErrors,
@@ -494,6 +525,12 @@ import type {
   PostUserGithubAuthResponses,
   PostUserGoogleAuthErrors,
   PostUserGoogleAuthResponses,
+  PostUserGooglePresentationErrors,
+  PostUserGooglePresentationFigureErrors,
+  PostUserGooglePresentationFigureResponses,
+  PostUserGooglePresentationResponses,
+  PostUserGooglePresentationSlideTagsErrors,
+  PostUserGooglePresentationSlideTagsResponses,
   PostUserHuggingfaceAuthErrors,
   PostUserHuggingfaceAuthResponses,
   PostUserHuggingfaceAuthStartErrors,
@@ -533,6 +570,8 @@ import type {
   PutProjectContentsResponses,
   PutProjectDevContainerErrors,
   PutProjectDevContainerResponses,
+  PutProjectGoogleFileComponentsErrors,
+  PutProjectGoogleFileComponentsResponses,
   PutProjectPipelineErrors,
   PutProjectPipelineResponses,
   PutProjectPipelineStageErrors,
@@ -545,6 +584,8 @@ import type {
   PutProjectReferenceNotesResponses,
   PutProjectStorageErrors,
   PutProjectStorageResponses,
+  PutUserGooglePresentationComponentsErrors,
+  PutUserGooglePresentationComponentsResponses,
   PutUserOnboardingFlagErrors,
   PutUserOnboardingFlagResponses,
   PutUserOverleafSessionErrors,
@@ -2388,6 +2429,355 @@ export class UsersService {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Post User Google Presentation
+   *
+   * Create a Google Slides presentation in the user's Google Drive.
+   */
+  public static postUserGooglePresentation<ThrowOnError extends boolean = true>(
+    parameters: {
+      googlePresentationPost: GooglePresentationPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserGooglePresentationResponses,
+    PostUserGooglePresentationErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "googlePresentationPost", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserGooglePresentationResponses,
+      PostUserGooglePresentationErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/presentations",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Google Picker
+   *
+   * Get what Google's file picker needs to let the user select files in
+   * their Drive for Calkit to open.
+   */
+  public static getUserGooglePicker<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetUserGooglePickerResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetUserGooglePickerResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/picker",
+      ...options,
+    })
+  }
+
+  /**
+   * Get User Google File
+   *
+   * Get a Google Workspace file's title and kind, and when it was last
+   * edited.
+   */
+  public static getUserGoogleFile<ThrowOnError extends boolean = true>(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGoogleFileResponses,
+    GetUserGoogleFileErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGoogleFileResponses,
+      GetUserGoogleFileErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post User Google Presentation Figure
+   *
+   * Put the latest version of a project figure in a Google Slides
+   * presentation, replacing the images tagged with its path.
+   */
+  public static postUserGooglePresentationFigure<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+      path: string
+      bodyUsersPostUserGooglePresentationFigure: BodyUsersPostUserGooglePresentationFigure
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserGooglePresentationFigureResponses,
+    PostUserGooglePresentationFigureErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { in: "query", key: "path" },
+            { key: "bodyUsersPostUserGooglePresentationFigure", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostUserGooglePresentationFigureResponses,
+      PostUserGooglePresentationFigureErrors,
+      ThrowOnError
+    >({
+      ...formDataBodySerializer,
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/figures",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": null,
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Google Presentation Slides
+   *
+   * Get a Google Slides presentation's slides, in order, with what's
+   * drawn on each, for exporting them as figures.
+   */
+  public static getUserGooglePresentationSlides<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGooglePresentationSlidesResponses,
+    GetUserGooglePresentationSlidesErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGooglePresentationSlidesResponses,
+      GetUserGooglePresentationSlidesErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/slides",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post User Google Presentation Slide Tags
+   *
+   * Say in slides' speaker notes which figures they're exported to,
+   * given slide IDs by figure path.
+   */
+  public static postUserGooglePresentationSlideTags<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+      googleSlideTagsPost: GoogleSlideTagsPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserGooglePresentationSlideTagsResponses,
+    PostUserGooglePresentationSlideTagsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { key: "googleSlideTagsPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostUserGooglePresentationSlideTagsResponses,
+      PostUserGooglePresentationSlideTagsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/slide-tags",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Google Presentation Components
+   *
+   * Get the project figures, values, and tables a Google Slides
+   * presentation shows.
+   */
+  public static getUserGooglePresentationComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGooglePresentationComponentsResponses,
+    GetUserGooglePresentationComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGooglePresentationComponentsResponses,
+      GetUserGooglePresentationComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/components",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Put User Google Presentation Components
+   *
+   * Put the latest values and tables in the text boxes and tables of a
+   * Google Slides presentation tagged with them.
+   */
+  public static putUserGooglePresentationComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+      googleComponentsPut: GoogleComponentsPut
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PutUserGooglePresentationComponentsResponses,
+    PutUserGooglePresentationComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { key: "googleComponentsPut", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).put<
+      PutUserGooglePresentationComponentsResponses,
+      PutUserGooglePresentationComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Google File Export
+   *
+   * Export a Google Workspace file, e.g., a drawing as a PNG, given the
+   * extension to export it to.
+   */
+  public static getUserGoogleFileExport<ThrowOnError extends boolean = true>(
+    parameters: {
+      file_id: string
+      format: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGoogleFileExportResponses,
+    GetUserGoogleFileExportErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { in: "query", key: "format" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetUserGoogleFileExportResponses,
+      GetUserGoogleFileExportErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/export",
+      ...options,
+      ...params,
     })
   }
 
@@ -5618,6 +6008,435 @@ export class ProjectsService {
       url: "/projects/{owner_name}/{project_name}/presentations",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Post Project Google Slides Presentation
+   *
+   * Create a Google Slides presentation in the user's Google Drive and
+   * add it to the project, with the stage that exports it.
+   */
+  public static postProjectGoogleSlidesPresentation<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      googleSlidesPresentationPost: GoogleSlidesPresentationPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleSlidesPresentationResponses,
+    PostProjectGoogleSlidesPresentationErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "googleSlidesPresentationPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleSlidesPresentationResponses,
+      PostProjectGoogleSlidesPresentationErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/presentations/google-slides",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Google File
+   *
+   * Get a project's Google Workspace file's title and kind, and when it
+   * was last edited, through the Google account of whoever linked it.
+   */
+  public static getProjectGoogleFile<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleFileResponses,
+    GetProjectGoogleFileErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleFileResponses,
+      GetProjectGoogleFileErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Google File
+   *
+   * Link a Google Workspace file to a project, so everyone with access to
+   * the project reaches it through the current user's Google account, and
+   * share it with the project's collaborators in Google.
+   */
+  public static postProjectGoogleFile<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleFileResponses,
+    PostProjectGoogleFileErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleFileResponses,
+      PostProjectGoogleFileErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Project Google File Export
+   *
+   * Export a project's Google Workspace file, e.g., a drawing as a PNG,
+   * given the extension to export it to.
+   */
+  public static getProjectGoogleFileExport<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      format: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleFileExportResponses,
+    GetProjectGoogleFileExportErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { in: "query", key: "format" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleFileExportResponses,
+      GetProjectGoogleFileExportErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/export",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Google File Figure
+   *
+   * Put the latest version of a project figure in a project's Google
+   * Slides presentation, replacing the images tagged with its path.
+   */
+  public static postProjectGoogleFileFigure<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      path: string
+      bodyProjectsPostProjectGoogleFileFigure: BodyProjectsPostProjectGoogleFileFigure
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleFileFigureResponses,
+    PostProjectGoogleFileFigureErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { in: "query", key: "path" },
+            { key: "bodyProjectsPostProjectGoogleFileFigure", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleFileFigureResponses,
+      PostProjectGoogleFileFigureErrors,
+      ThrowOnError
+    >({
+      ...formDataBodySerializer,
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/figures",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": null,
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Google File Slides
+   *
+   * Get a project's Google Slides presentation's slides, in order, with
+   * what's drawn on each, for exporting them as figures.
+   */
+  public static getProjectGoogleFileSlides<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleFileSlidesResponses,
+    GetProjectGoogleFileSlidesErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleFileSlidesResponses,
+      GetProjectGoogleFileSlidesErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slides",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Google File Slide Tags
+   *
+   * Say in a project's slides' speaker notes which figures they're
+   * exported to, given slide IDs by figure path.
+   */
+  public static postProjectGoogleFileSlideTags<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      googleSlideTagsPost: GoogleSlideTagsPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleFileSlideTagsResponses,
+    PostProjectGoogleFileSlideTagsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { key: "googleSlideTagsPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleFileSlideTagsResponses,
+      PostProjectGoogleFileSlideTagsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slide-tags",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Google File Components
+   *
+   * Get the project figures, values, and tables a project's Google
+   * Slides presentation shows.
+   */
+  public static getProjectGoogleFileComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleFileComponentsResponses,
+    GetProjectGoogleFileComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleFileComponentsResponses,
+      GetProjectGoogleFileComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Put Project Google File Components
+   *
+   * Put the latest values and tables in the text boxes and tables of a
+   * project's Google Slides presentation tagged with them.
+   */
+  public static putProjectGoogleFileComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      googleComponentsPut: GoogleComponentsPut
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PutProjectGoogleFileComponentsResponses,
+    PutProjectGoogleFileComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { key: "googleComponentsPut", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).put<
+      PutProjectGoogleFileComponentsResponses,
+      PutProjectGoogleFileComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

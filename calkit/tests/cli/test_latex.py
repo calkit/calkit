@@ -351,6 +351,14 @@ def test_build_ck_components(tmp_dir):
             "Colon: \\ckrefval{smith:2020}{n}.\n"
             "\\section{RMSE of \\ckvalue[.2f]{results/metrics.json}{rmse}}\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
+            # Where a figure is exported from, which a URL's # and an
+            # escaped % don't break, nor an escaped # in another command
+            "\\ckfigure[width=1cm,google-slides={https://docs.google.com/"
+            "presentation/d/abc/edit#slide=id.p}]{figures/plot}\n"
+            "\\fbox{\\ckfigure[google-drawings=https://docs.google.com/"
+            "drawings/d/abc/edit\\#x,slide=p,stage-name=x]{figures/plot}}\n"
+            "\\ckfigure[google-docs=https://docs.google.com/document/d/abc/"
+            "edit?x=\\%20]{figures/plot} % a comment\n"
             "\\ckfigure{figures/not-yet.png}\n"
             "\\ckinclude{results/count}\n"
             "\\end{document}\n"

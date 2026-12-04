@@ -2786,6 +2786,14 @@ def test_workspace_lock(tmp_path, monkeypatch):
             os.path.join(wdir, ".calkit", "local", "hub-link.lock"), "w"
         ) as f:
             json.dump({"hub": "http://localhost", "pid": other.pid}, f)
+        # Wait for the process to exec, since until it does, its command
+        # line is still this test's, which doesn't look like a hub link
+        deadline = time.time() + 10
+        while (
+            hub_link.workspace_lock_holder(wdir) is None
+            and time.time() < deadline
+        ):
+            time.sleep(0.01)
         # Without saying which hub, which is none of this one's business
         with pytest.raises(ValueError, match="another hub"):
             hub_link.claim_workspace(wdir)

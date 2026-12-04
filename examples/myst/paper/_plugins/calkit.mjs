@@ -510,6 +510,7 @@ export default {
       "google-docs": { type: String, doc: "Google Docs URL." },
       "google-sheets": { type: String, doc: "Google Sheets URL." },
       slide: { type: String, doc: "Slide ID." },
+      "export-name": { type: String, doc: "Export stage name." },
     }),
     makeComponent("cktable", "table", {
       rows: { type: Number, doc: "Rows to show (25)." },

@@ -767,7 +767,16 @@ async function handle(
           if (!(e instanceof ApiError && e.status === 404)) throw e;
         }
       }
-      return false;
+      // Or Calkit on this machine, e.g., from 'calkit overleaf login', which
+      // a project made here imports with
+      try {
+        const local = await askLocal<{ saved: boolean }>({
+          type: "overleaf.credentialsSaved",
+        });
+        return local.saved;
+      } catch {
+        return false;
+      }
     }
     case "overleaf.giveLocalSession": {
       // Read on a click in the browser, and given only to Calkit on this

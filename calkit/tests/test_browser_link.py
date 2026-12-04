@@ -252,16 +252,27 @@ def test_overleaf_session_request(tmp_path, monkeypatch):
     saved = []
 
     class Config:
-        overleaf_session = None
+        overleaf_session: str | None = None
+        overleaf_token: str | None = None
 
         def write(self):
             saved.append(str(self.overleaf_session))
 
     monkeypatch.setattr(calkit.overleaf, "WebClient", Client)
-    monkeypatch.setattr(calkit.config, "read", lambda: Config())
+    config = Config()
+    monkeypatch.setattr(calkit.config, "read", lambda: config)
     monkeypatch.setattr(
         calkit.config, "KeyringOptionalSecret", lambda value: value
     )
+    # Whether there are credentials here, of either kind
+    has_saved = {"type": "overleaf.credentialsSaved"}
+    assert get_reply(has_saved)["result"] == {"saved": False}
+    config.overleaf_token = "token"
+    assert get_reply(has_saved)["result"] == {"saved": True}
+    config.overleaf_token = None
+    config.overleaf_session = "session"
+    assert get_reply(has_saved)["result"] == {"saved": True}
+    config.overleaf_session = None
     wanted = {"type": "overleaf.sessionWanted"}
     # Nothing's handed over unless a command here asked
     assert get_reply(wanted)["result"] == {"wanted": False}

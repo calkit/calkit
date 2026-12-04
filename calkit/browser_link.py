@@ -99,6 +99,7 @@ CONCURRENT_REQUEST_TYPES = (
     "overleaf.lookup",
     "overleaf.sessionWanted",
     "overleaf.saveSession",
+    "overleaf.credentialsSaved",
     "publication.pdf",
     "publication.synctex",
     "publication.source",
@@ -309,6 +310,8 @@ def get_reply(msg: dict) -> dict:
     - ``overleaf.sessionWanted``: whether a command here is waiting for an
       Overleaf browser session, and ``overleaf.saveSession``, to give it
       the browser's.
+    - ``overleaf.credentialsSaved``: whether Calkit here has an Overleaf
+      token or session of its own, without asking the hub.
     - ``overleaf.status``: what a sync of a project's checkout would do,
       after pulling from Overleaf, shaped as the hub's status is.
     - ``project.figures``, ``project.pipeline``, and ``project.provenance``:
@@ -448,6 +451,15 @@ def get_result(msg: dict) -> Any:
             raise ValueError("Session needed")
         save_overleaf_session(msg["session"])
         result = {"saved": True}
+    elif kind == "overleaf.credentialsSaved":
+        from calkit.config import read as read_config
+
+        calkit_config = read_config()
+        result = {
+            "saved": bool(
+                calkit_config.overleaf_token or calkit_config.overleaf_session
+            )
+        }
     elif kind == "overleaf.lookup":
         overleaf_project_id = msg.get("overleaf_project_id")
         if not isinstance(overleaf_project_id, str):

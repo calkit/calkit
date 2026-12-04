@@ -2309,6 +2309,62 @@ def _build_diff(
             shutil.rmtree(aux_dir, ignore_errors=True)
 
 
+@latex_app.command(name="to-arxiv")
+def to_arxiv(
+    target_folder: Annotated[
+        str, typer.Argument(help="The folder to include in the arxiv upload.")
+    ],
+    tex_file: Annotated[
+        str, typer.Argument(help="The main .tex file for the arxiv upload.")
+    ],
+    collapse: Annotated[
+        bool,
+        typer.Option(
+            "--collapse",
+            help=(
+                "Whether to collapse subfolders so all files are at the zip's root. "
+                "This option is required for Elsevier zip uploads."
+            ),
+        ),
+    ] = False,
+) -> None:
+    """Export zip folder for arxiv upload."""
+    import sysconfig
+
+    scripts_dir = Path(sysconfig.get_path("scripts"))
+    cli_path = scripts_dir / "latex2arxiv"
+    output_folder = (Path(target_folder) / tex_file).as_posix() + "_arxiv.zip"
+    # create command
+    cmd = [
+                cli_path.as_posix(),
+                target_folder,
+                output_folder,
+                "--main",
+                tex_file,
+                "--flatten",
+            ]
+    if collapse:
+        cmd += ["--collapse"]
+    
+    # latex2arxiv requires .gls files at root, so copy them
+    copied = []
+    for gls_file in Path(target_folder).rglob("*.gls"):
+        if gls_file.stat().st_size == 0:
+            # empty files will get deleted, add a comment to avoid that
+            gls_file.write_text("%\n", encoding="utf-8")
+        if gls_file.parent == Path(target_folder):
+            continue  # Already at root
+        destination = Path(target_folder) / gls_file.name
+        shutil.copy2(gls_file, destination)
+        copied.append(destination)
+    try:
+        subprocess.run(cmd, check=True)
+    finally:
+        # Clean up the copied .gls files
+        for gls_file in copied:
+            gls_file.unlink(missing_ok=True)
+
+
 @latex_app.command(name="to-docx")
 def to_docx(
     pdf_path: Annotated[str, typer.Argument(help="Compiled PDF to export.")],

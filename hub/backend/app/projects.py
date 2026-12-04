@@ -2703,7 +2703,25 @@ def share_project_google_files(
                         is None
                     ):
                         continue
-                    if role == "writer" and permission["role"] == "reader":
+                    # The most any project it's linked to gives them
+                    if role == "reader" and any(
+                        level != "read"
+                        for other in session.exec(
+                            select(ProjectGoogleFile)
+                            .where(ProjectGoogleFile.file_id == link.file_id)
+                            .where(
+                                ProjectGoogleFile.project_id != link.project_id
+                            )
+                        ).all()
+                        for u, level in get_project_user_levels(
+                            session=session, project=other.project
+                        )
+                        if u.id == user.id
+                    ):
+                        role = "writer"
+                    if permission["role"] in ("reader", "writer") and (
+                        permission["role"] != role
+                    ):
                         client.set_permission_role(
                             link.file_id, permission_id, role
                         )

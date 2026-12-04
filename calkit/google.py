@@ -91,6 +91,9 @@ FILE_KINDS = {
 APPS = "Google Slides, Drawings, Docs, or Sheets"
 # Each file kind's export stage kind, e.g., 'google-drawings-export'
 STAGE_KINDS = tuple(k.stage_kind for k in FILE_KINDS.values())
+# How long an export waits for Google to say when Calkit's own edits to a
+# presentation happened
+EDIT_WAIT_SECONDS = 10
 # What Slides can show
 FIGURE_MIME_TYPES = {
     ".png": "image/png",

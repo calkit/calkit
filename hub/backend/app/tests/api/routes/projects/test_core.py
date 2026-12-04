@@ -1417,6 +1417,18 @@ def test_google_slides_presentations(
     repo.git.commit(["-m", "Export"])
     assert _get_google_slides_components(repo, None, url) == shown
     assert not repo.is_dirty(untracked_files=True)
+    # Whatever else the file holds is left out, e.g., after a bad merge
+    for content, expected in [
+        (shown + [{"kind": "image", "path": None}, "x"], shown),
+        ({"kind": "figure"}, []),
+    ]:
+        components_path.write_text(json.dumps(content))
+        repo.git.add(str(components_path))
+        repo.git.commit(["-m", "Export"])
+        assert _get_google_slides_components(repo, None, url) == expected
+    components_path.write_text(json.dumps(shown))
+    repo.git.add(str(components_path))
+    repo.git.commit(["-m", "Export"])
     # It's linked to the project, so collaborators reach it
     assert linked == [pid]
     # One that can't be added is refused before it's created in Drive
@@ -1830,6 +1842,14 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             db, project, user_ids=[reader.id]
         )
         assert drive[pid][reader.email]["role"] == "writer"
+        # And only to read again once they can no longer write
+        access.role_id = 0
+        db.add(access)
+        db.commit()
+        projects_module.share_project_google_files(
+            db, project, user_ids=[reader.id]
+        )
+        assert drive[pid][reader.email]["role"] == "reader"
         # When whoever linked a file leaves, the project stops reaching it
         # through their Google account, and takes back what it shared
         # through it

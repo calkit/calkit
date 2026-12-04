@@ -290,6 +290,8 @@ test("findImageSources finds images from Google files, named like their stages",
     "![Doc](doc.pdf)", // 23
     "<!-- calkit google-docs-export https://docs.google.com/document/d/doc2/edit -->", // 24
     "![Doc](my%20doc%zz.pdf)", // 25
+    "<!-- calkit google-drawings-export docs.google.com/drawings/d/d3/edit -->", // 26
+    "![Bare](bare.png)", // 27
   ].join("\n");
   assert.deepEqual(findImageSources(text), [
     {
@@ -333,6 +335,13 @@ test("findImageSources finds images from Google files, named like their stages",
       image: "my doc%zz.pdf",
       name: "my-doc-zz",
       line: 24,
+    },
+    {
+      url: "https://docs.google.com/drawings/d/d3/edit",
+      app: "Google Drawings",
+      image: "bare.png",
+      name: "bare",
+      line: 26,
     },
   ]);
 });

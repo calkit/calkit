@@ -56,7 +56,7 @@ calkit new google-slides --title "My poster" --kind poster \
 To add a presentation you already have, use its URL:
 
 ```sh
-calkit import google https://docs.google.com/presentation/d/... \
+calkit import google-slides https://docs.google.com/presentation/d/... \
     -o talk/talk.pdf -o talk/talk.pptx
 ```
 
@@ -66,7 +66,7 @@ Any Google Slides, Drawings, Docs, or Sheets file can be exported to the
 project by its URL, to one or more files whose extensions say the format:
 
 ```sh
-calkit import google https://docs.google.com/drawings/d/... \
+calkit import google-drawings https://docs.google.com/drawings/d/... \
     -o figures/overview.png -o figures/overview.pdf
 ```
 

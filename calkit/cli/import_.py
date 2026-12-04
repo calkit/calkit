@@ -792,38 +792,37 @@ def import_from_zenodo(
             )
 
 
-@import_app.command(name="google")
-def import_google(
-    url: Annotated[
-        str,
-        typer.Argument(
-            help="URL of the Google Slides presentation, drawing, document, "
-            "or spreadsheet."
-        ),
-    ],
-    outputs: Annotated[
-        list[str],
-        typer.Option(
-            "--output",
-            "-o",
-            help="File to export it to, by extension, e.g., "
-            "'figures/setup.png' or 'poster/poster.pdf'.",
-        ),
-    ],
-    stage_name: Annotated[
-        str | None,
-        typer.Option(
-            "--stage",
-            help="Name of the stage that exports it. Defaults to 'export-' "
-            "and the first output's name.",
-        ),
-    ] = None,
+GoogleUrl = Annotated[str, typer.Argument(help="Its URL.")]
+GoogleOutputs = Annotated[
+    list[str],
+    typer.Option(
+        "--output",
+        "-o",
+        help="File to export it to, by extension, e.g., "
+        "'figures/setup.png' or 'poster/poster.pdf'.",
+    ),
+]
+GoogleStageName = Annotated[
+    str | None,
+    typer.Option(
+        "--stage",
+        help="Name of the stage that exports it. Defaults to 'export-' "
+        "and the first output's name.",
+    ),
+]
+
+
+# One command per Google app, as for 'calkit export'
+@import_app.command(name="google-slides")
+def import_google_slides(
+    url: GoogleUrl,
+    outputs: GoogleOutputs,
+    stage_name: GoogleStageName = None,
     figures: Annotated[
         list[str],
         typer.Option(
             "--figure",
-            help="Project figure to put in a presentation, a PNG, JPEG, or "
-            "GIF.",
+            help="Project figure to put in it, a PNG, JPEG, or GIF.",
         ),
     ] = [],
     kind: Annotated[
@@ -835,30 +834,72 @@ def import_google(
     ] = None,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
 ) -> None:
-    """Add a Google Workspace file to the project, with a stage that exports
-    it.
-
-    A presentation's PDFs are added as presentations, and a drawing's
-    exports as figures.
+    """Add a Google Slides presentation to the project, with a stage that
+    exports it, its PDFs as presentations.
     """
-    import calkit.google
-    from calkit.cli.google import add_file, get_file_response
+    from calkit.cli.google import import_file
 
-    try:
-        file_id = calkit.google.get_file_id(url)
-    except ValueError as e:
-        raise_error(str(e))
-    try:
-        info = get_file_response("get", file_id)
-    except Exception as e:
-        raise_error(f"Failed to open the file: {e}")
-    if info["kind"] != "presentation" and (figures or kind is not None):
-        raise_error("Only a presentation can have figures or a kind")
-    add_file(
-        info,
-        outputs=outputs,
+    import_file(
+        url,
+        "presentation",
+        outputs,
         stage_name=stage_name,
         figures=figures,
         presentation_kind=kind,
+        no_commit=no_commit,
+    )
+
+
+@import_app.command(name="google-drawings")
+def import_google_drawings(
+    url: GoogleUrl,
+    outputs: GoogleOutputs,
+    stage_name: GoogleStageName = None,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Add a Google Drawings drawing to the project, with a stage that
+    exports it, its exports as figures.
+    """
+    from calkit.cli.google import import_file
+
+    import_file(
+        url, "drawing", outputs, stage_name=stage_name, no_commit=no_commit
+    )
+
+
+@import_app.command(name="google-docs")
+def import_google_docs(
+    url: GoogleUrl,
+    outputs: GoogleOutputs,
+    stage_name: GoogleStageName = None,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Add a Google Docs document to the project, with a stage that exports
+    it.
+    """
+    from calkit.cli.google import import_file
+
+    import_file(
+        url, "document", outputs, stage_name=stage_name, no_commit=no_commit
+    )
+
+
+@import_app.command(name="google-sheets")
+def import_google_sheets(
+    url: GoogleUrl,
+    outputs: GoogleOutputs,
+    stage_name: GoogleStageName = None,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Add a Google Sheets spreadsheet to the project, with a stage that
+    exports it.
+    """
+    from calkit.cli.google import import_file
+
+    import_file(
+        url,
+        "spreadsheet",
+        outputs,
+        stage_name=stage_name,
         no_commit=no_commit,
     )

@@ -192,7 +192,12 @@ from app.models import (
     UserOrgMembership,
     UserProjectAccess,
 )
-from app.models.core import ROLE_IDS, ROLE_NAMES, SUBPROJECT_SEP
+from app.models.core import (
+    ROLE_IDS,
+    ROLE_NAMES,
+    SUBPROJECT_SEP,
+    ArtifactComponent,
+)
 from app.models.projects import (
     Showcase,
     ShowcaseAppInput,
@@ -7309,7 +7314,17 @@ def _get_google_slides_components(
         components = json.loads(blob.data_stream.read())
     except (KeyError, ValueError):
         return []
-    return [c for c in components if isinstance(c, dict)]
+    if not isinstance(components, list):
+        return []
+    # A file in the repo can hold anything, e.g., after a bad merge
+    valid = []
+    for component in components:
+        try:
+            ArtifactComponent.model_validate(component)
+        except ValidationError:
+            continue
+        valid.append(component)
+    return valid
 
 
 class ImportUpdatePost(BaseModel):

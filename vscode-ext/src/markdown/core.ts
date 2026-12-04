@@ -393,7 +393,10 @@ export function findImageSources(text: string): ImageSource[] {
         names.set(fileId, name);
       }
       sources.push({
-        url: attrs.url,
+        // One written without its scheme still opens
+        url: /^https?:\/\//.test(attrs.url)
+          ? attrs.url
+          : `https://${attrs.url}`,
         app: GOOGLE_APPS[google[1]],
         image: imagePath,
         name,

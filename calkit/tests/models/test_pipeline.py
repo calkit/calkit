@@ -213,7 +213,7 @@ def test_google_export_stages():
     # Only the images among its inputs are put in it, and the rest may hold
     # values or tables it shows
     assert sd["cmd"] == (
-        f"calkit export google {url} -o poster/poster.pdf "
+        f"calkit export google-slides {url} -o poster/poster.pdf "
         "-o poster/poster.pptx --figure figures/rates.png "
         "--input data/rates.csv"
     )
@@ -268,7 +268,7 @@ def test_google_export_stages():
         {"figures/setup.png": {"cache": True, "persist": True}},
     ]
     assert sd["cmd"] == (
-        f"calkit export google {url} --slide figures/setup.pdf=g2c3_0_12 "
+        f"calkit export google-slides {url} --slide figures/setup.pdf=g2c3_0_12 "
         "--slide figures/setup.png=p --figure figures/rates.png"
     )
     # A drawing, document, or spreadsheet is only exported, and records no
@@ -282,7 +282,7 @@ def test_google_export_stages():
         outputs=["docs/img/overview.png", "docs/img/overview.svg"],
     )
     assert s.dvc_cmd == (
-        f"calkit export google {drawing_url} -o docs/img/overview.png "
+        f"calkit export google-drawings {drawing_url} -o docs/img/overview.png "
         "-o docs/img/overview.svg"
     )
     assert s.dvc_deps == [
@@ -334,7 +334,9 @@ def test_google_export_stages():
     s = GoogleSlidesExportStage(
         url=f"{url}?usp=sharing", outputs=["my talk.pdf"]
     )
-    assert s.dvc_cmd.startswith(f'calkit export google {url} -o "my talk.pdf"')
+    assert s.dvc_cmd.startswith(
+        f'calkit export google-slides {url} -o "my talk.pdf"'
+    )
     # Only one stage may export a presentation whole, since it records what
     # the presentation shows, but others may export figures from its slides
     slide = {"path": "f.png", "slide": "p"}

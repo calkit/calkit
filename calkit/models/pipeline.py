@@ -3816,7 +3816,10 @@ class GoogleExportStage(Stage):
     def dvc_cmd(self) -> str:
         from calkit.google import get_edit_time_path
 
-        cmd = f"calkit export google {quote_literal_arg(self.canonical_url)}"
+        cmd = (
+            f"calkit export {self.kind.removesuffix('-export')} "
+            f"{quote_literal_arg(self.canonical_url)}"
+        )
         for out in self.outputs:
             path = out if isinstance(out, str) else out.path
             cmd += f" -o {quote_literal_arg(path)}"
@@ -3927,7 +3930,10 @@ class GoogleSlidesExportStage(GoogleExportStage):
     def dvc_cmd(self) -> str:
         from calkit.google import get_edit_time_path
 
-        cmd = f"calkit export google {quote_literal_arg(self.canonical_url)}"
+        cmd = (
+            f"calkit export {self.kind.removesuffix('-export')} "
+            f"{quote_literal_arg(self.canonical_url)}"
+        )
         slides = self.slide_outputs
         for out in self.outputs:
             path = out if isinstance(out, str) else out.path

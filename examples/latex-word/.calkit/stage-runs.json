@@ -1,15 +1,15 @@
 {
   "build-paper": {
-    "start_time": "2026-12-04T04:00:39.458000",
-    "end_time": "2026-12-04T04:00:49.958000",
+    "start_time": "2026-12-04T04:17:48.652000",
+    "end_time": "2026-12-04T04:17:56.288000",
     "environment": "tex",
-    "git_rev": "04e16e47c1d5ad5e95db46f9b8b466aeef673b53",
+    "git_rev": "d811bbd8dfa810a88b827922e2a7085f79692484",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:6efa2e28cc974136fd7ec95ef08d3b86f541ef086b295697db3733b0f8a0ac4f",
-    "calkit_version": "0.54.2.dev86+g04e16e47c",
-    "calkit_git_rev": "04e16e47c1d5ad5e95db46f9b8b466aeef673b53",
+    "dvc_lock_hash": "sha256:bd11a7d074d491564d6d5b074f122805a3436bdb3fe086d2e8fc32aa14b7ff1f",
+    "calkit_version": "0.54.2.dev90+gd811bbd8d",
+    "calkit_git_rev": "d811bbd8dfa810a88b827922e2a7085f79692484",
     "system": {
-      "machine_id": "ca28fd2600df4422aa47c00aa83b8a79",
+      "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
       "os": "Linux",
       "os_version": "7.0.0-1020-azure",
       "machine": "x86_64",

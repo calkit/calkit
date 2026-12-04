@@ -923,6 +923,23 @@ def read_ck_usage(
     return True, list(dict.fromkeys(c for _, c in found))
 
 
+def split_options(option: str) -> list[str]:
+    """A ``key=value`` option list's parts, split at the commas outside
+    braces.
+    """
+    parts = []
+    depth = 0
+    current = ""
+    for char in option:
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    return parts + [current]
+
+
 def find_google_figures(
     document: str, wdir: str | None = None
 ) -> list[calkit.google.Figure]:
@@ -940,19 +957,8 @@ def find_google_figures(
         around one, and with ``\\#`` and ``\\%`` read as ``#`` and ``%``,
         e.g., in a URL.
         """
-        parts = []
-        depth = 0
-        current = ""
-        for char in option:
-            depth += {"{": 1, "}": -1}.get(char, 0)
-            if char == "," and depth == 0:
-                parts.append(current)
-                current = ""
-            else:
-                current += char
-        parts.append(current)
         options = {}
-        for part in parts:
+        for part in split_options(option):
             key, sep, value = part.partition("=")
             if not key.strip():
                 continue
@@ -1642,9 +1648,15 @@ def expand_ck_components(
     a ``\\cknum`` of the number, which calkit.sty formats. A command whose
     component can't be found is left alone, to print as ``??``.
     """
+    import calkit.google
     from calkit.questions import read_evidence_file, resolve_key
 
     doc_dir = os.path.dirname(document)
+    own_options = {
+        *calkit.google.FIGURE_OPTIONS,
+        calkit.google.SLIDE_OPTION,
+        calkit.google.NAME_OPTION,
+    }
 
     def is_file(rel: str) -> bool:
         path = os.path.join(data_root, rel)
@@ -1662,7 +1674,13 @@ def expand_ck_components(
             return match.group(0)
         if kind == "figure":
             name = posixpath.relpath(rel, doc_dir or ".")
-            return f"\\includegraphics[{option or ''}]{{{name}}}"
+            # Without the options only \ckfigure takes
+            option = ",".join(
+                part
+                for part in split_options(option or "")
+                if part.partition("=")[0].strip() not in own_options
+            )
+            return f"\\includegraphics[{option}]{{{name}}}"
         if kind in ("table", "include"):
             return _read_leniently(os.path.join(data_root, rel)) or ""
         try:

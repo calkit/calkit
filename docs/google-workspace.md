@@ -151,6 +151,7 @@ or give the slide's ID with `slide`, e.g.,
 In LaTeX, write a `#` in a URL as `\#` and a `%` as `\%`.
 A bare `#` only works outside another command's argument,
 so not, e.g., in `\fbox` or a Beamer frame.
+These options are `\ckfigure`'s alone; `\includegraphics` doesn't take them.
 
 ## What's added to the project
 

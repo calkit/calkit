@@ -10,6 +10,7 @@ import {
 import { useEffect, useRef, useState } from "react"
 import { FaExclamationTriangle, FaExpandAlt, FaHome } from "react-icons/fa"
 
+import { getCalkitStageName } from "../../lib/provenance"
 import Tooltip from "./Tooltip"
 
 // Past this many stages the graph is a hairball: every node is a few pixels
@@ -41,14 +42,13 @@ interface MermaidProps {
   runningStages?: string[]
 }
 
-// The stage a node represents, or null if it isn't a stage node. Matrix
-// stages are drawn as `name@item`, and belong to the stage before the `@`.
+// The stage a node represents, or null if it isn't a stage node
 function nodeStage(node: SVGGElement, stageNames: Set<string>): string | null {
   const label = (node.textContent ?? "").trim()
   if (stageNames.has(label)) {
     return label
   }
-  const base = label.split("@")[0]
+  const base = getCalkitStageName(label)
   return stageNames.has(base) ? base : null
 }
 
@@ -221,7 +221,7 @@ const Mermaid = ({
     const label = (n: SVGGElement) => (n.textContent ?? "").trim()
     const match =
       nodes.find((n) => label(n) === zoomToStage) ??
-      nodes.find((n) => label(n).split("@")[0] === zoomToStage)
+      nodes.find((n) => getCalkitStageName(label(n)) === zoomToStage)
     if (!match) return
     // Outline the node (fill is left alone so it still shows staleness).
     match.classList.add("ck-stage-highlight")

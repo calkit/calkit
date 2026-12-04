@@ -1326,11 +1326,11 @@ environments:
 ```
 
 Every TeX Live environment has pdfLaTeX, LuaLaTeX, latexmk, BibTeX,
-makeindex, and latexdiff, for `calkit doc diff`,
+makeindex, and latexdiff, for `calkit latex diff`,
 and one whose document uses biblatex gets Biber with it.
 List any other [TeX Live packages](https://ctan.org/) the document uses
 under `packages`, or leave them out:
-when `calkit doc build` with `-e tex` or a LaTeX stage finds the document
+when `calkit latex build -e tex` or a LaTeX stage finds the document
 needs a package the environment doesn't have,
 Calkit adds it to the environment's lock for you,
 so `packages` stays as you wrote it.
@@ -1363,7 +1363,7 @@ To download TeX Live's base packages ahead of time, e.g., when setting up a
 computer or a container image, run:
 
 ```sh
-calkit doc latex warm-cache
+calkit latex warm-cache
 ```
 
 Calkit's dev container image comes with them, so a new container's first
@@ -1372,7 +1372,7 @@ build is quicker.
 The environment only sees fonts from TeX Live packages, not those
 installed on your computer, so a document builds the same everywhere.
 
-A LaTeX stage or `calkit doc build` set up for XeLaTeX, e.g., with
+A LaTeX stage or `calkit latex build` set up for XeLaTeX, e.g., with
 `-xelatex` in `latexmk_args` or `$pdf_mode = 5` in its latexmkrc, adds
 `xetex` to the lock.
 One that makes its PDF through DVI with dvipdfmx or dvips gets that too,
@@ -1499,6 +1499,16 @@ Version: 0.0.1
 Title: Auto-generated R environment
 Imports: tidyverse
 ```
+
+<!-- TODO: needs human review -->
+
+Calkit runs the environment with the version of R it was locked with,
+so it's the same on every machine.
+If that version, i.e., its minor version, isn't installed,
+Calkit offers to install it in your own folder,
+leaving any R you already have alone.
+To use another version, set `r`, e.g., `r: "4.5"`,
+and the lock file is updated to match.
 
 ## System environments
 
@@ -1694,6 +1704,7 @@ Model class: `REnvironment`
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
 | with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
 | path        | str                      | yes      | Path to the project's DESCRIPTION file. The renv lock file is created next to it.                                                                                                       |
+| r           | str                      | no       | R version to use, e.g., '4.5'. Defaults to the one in the renv lock file.                                                                                                               |
 | prefix      | str                      | no       | Path at which to create the environment.                                                                                                                                                |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
 

@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import base64
 import fnmatch
+import hashlib
+import ntpath
 import os
+import re
+import shutil
 from copy import deepcopy
 from typing import Annotated
 
 import typer
 
 import calkit
-from calkit.cli import raise_error
+from calkit.cli import raise_error, warn
 
 import_app = typer.Typer(no_args_is_help=True)
 
@@ -604,6 +608,16 @@ def import_from_zenodo(
 
     from calkit.dvc import run_dvc_command
 
+    # A trailing slash, e.g., from tab completion, would put the .dvc file
+    # inside the folder rather than beside it
+    dest_dir = dest_dir.rstrip("/\\") or dest_dir
+    problem = calkit.provenance.check_project_path(dest_dir)
+    if problem:
+        raise_error(problem[0].upper() + problem[1:])
+    # A symlink can't be removed on a failed download, so its target would
+    # keep the partial files
+    if os.path.islink(dest_dir):
+        raise_error(f"Destination {dest_dir} can't be a symbolic link")
     # Ensure destination directory either doesn't exist or is empty
     if os.path.isdir(dest_dir):
         if os.listdir(dest_dir):
@@ -613,20 +627,20 @@ def import_from_zenodo(
             "Invalid kind; must be one of 'figure', 'dataset', or "
             "'publication'"
         )
-    # Fetch information about the record
-    # First, extract the record ID from the src
-    if "zenodo.org/record/" in src:
-        try:
-            record_id = int(src.split("zenodo.org/record/")[1].split("/")[0])
-        except Exception:
-            raise_error("Could not parse Zenodo record ID from URL")
-    elif "10.5281/zenodo." in src:
-        try:
-            record_id = int(src.split("10.5281/zenodo.")[1])
-        except Exception:
-            raise_error("Could not parse Zenodo record ID from DOI")
-    else:
-        raise_error("Source must be a Zenodo URL or DOI")
+    if storage is not None:
+        storage = storage.lower()
+        if storage not in ["git", "dvc"]:
+            raise_error("Invalid storage option; must be 'git' or 'dvc'")
+    # Read the record ID out of the DOI the source names, since Zenodo's
+    # version DOI is its record ID
+    try:
+        doi = calkit.provenance.source_from_location(src).get("doi", "")
+    except ValueError:
+        doi = ""
+    doi_match = re.fullmatch(r"10\.5281/zenodo\.(\d+)", doi, flags=re.I)
+    if doi_match is None:
+        raise_error("Source must be a Zenodo record URL or DOI")
+    record_id = int(doi_match.group(1))
     typer.echo(f"Fetching info for Zenodo record {record_id}")
     try:
         record = calkit.invenio.get(
@@ -634,13 +648,10 @@ def import_from_zenodo(
         )
     except Exception as e:
         raise_error(f"Could not fetch record info from Zenodo: {e}")
-    # Get download URLs
-    download_urls = calkit.invenio.get_download_urls(
-        record_id, service="zenodo", auth=False
-    )
-    # Filter download URLs
-    filtered_urls = {}
-    for fname, url in download_urls.items():
+    # Filter files
+    files = []
+    for file in record.get("files") or []:
+        fname = file["key"]
         if name_like:
             if not any(
                 fnmatch.fnmatch(fname, pattern) for pattern in name_like
@@ -651,50 +662,78 @@ def import_from_zenodo(
                 fnmatch.fnmatch(fname, pattern) for pattern in name_not_like
             ):
                 continue
-        filtered_urls[fname] = url
-    if not filtered_urls:
-        raise_error("No files matched the specified name filters")
-    # Download files
-    for fname, url in filtered_urls.items():
-        out_path = os.path.join(dest_dir, fname)  # fname may include subdirs
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        typer.echo(f"Downloading {fname} to {out_path}")
-        resp = requests.get(url, stream=True)
-        try:
-            resp.raise_for_status()
-        except Exception as e:
-            raise_error(f"Failed to download {fname} from {url}: {e}")
-        with open(out_path, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=8192):
-                f.write(chunk)
+        # A name with a drive or a '..' would be written outside dest_dir
+        parts = fname.replace("\\", "/").split("/")
+        if ntpath.splitdrive(fname)[0] or any(
+            part in ["", ".", ".."] for part in parts
+        ):
+            raise_error(f"Unsafe file name in record: {fname}")
+        files.append(file)
+    if not files:
+        if name_like or name_not_like:
+            raise_error("No files matched the specified name filters")
+        raise_error("Record has no public files")
+    # Download files, checking each against the MD5 Zenodo lists for it.
+    # On any failure, leave dest_dir as it was, so the import can be run
+    # again.
+    dest_existed = os.path.isdir(dest_dir)
+    try:
+        for file in files:
+            fname = file["key"]
+            url = file["links"]["self"]
+            out_path = os.path.join(dest_dir, fname)  # May include subdirs
+            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            typer.echo(f"Downloading {fname} to {out_path}")
+            md5 = hashlib.md5()
+            try:
+                with requests.get(
+                    url, stream=True, timeout=calkit.invenio.get_timeout()
+                ) as resp:
+                    resp.raise_for_status()
+                    with open(out_path, "wb") as f:
+                        for chunk in resp.iter_content(chunk_size=8192):
+                            f.write(chunk)
+                            md5.update(chunk)
+            except requests.RequestException as e:
+                raise_error(f"Failed to download {fname} from {url}: {e}")
+            expected = file.get("checksum") or ""
+            checksum = f"md5:{md5.hexdigest()}"
+            if expected.startswith("md5:") and expected != checksum:
+                raise_error(
+                    f"MD5 mismatch for {fname}: expected {expected}, "
+                    f"got {checksum}"
+                )
+    except BaseException:
+        # BaseException, so Ctrl-C cleans up too
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        if dest_existed:
+            os.makedirs(dest_dir, exist_ok=True)
+        raise
     # Decide if this should be stored in Git or DVC
-    repo = calkit.git.get_repo()
-    commit_paths = []
     if storage is None:
-        if calkit.get_size(dest_dir) > calkit.DVC_SIZE_THRESH_BYTES:
-            result = run_dvc_command(["add"])
-            if result != 0:
-                raise_error("Failed to DVC add")
-            # Git add the .dvc file
-            dvc_file = dest_dir + ".dvc"
-            repo.git.add(dvc_file)
-            commit_paths.append(dvc_file)
-        else:
-            repo.git.add(dest_dir)
-            commit_paths.append(dest_dir)
-    elif storage.lower() == "dvc":
-        result = run_dvc_command(["add", dest_dir])
-        if result != 0:
+        too_big = calkit.get_size(dest_dir) > calkit.DVC_SIZE_THRESH_BYTES
+        storage = "dvc" if too_big else "git"
+    repo = calkit.git.get_repo()
+    if storage == "dvc":
+        # What the .gitignore files already had, so DVC's rule for this
+        # folder can be staged without committing unrelated changes
+        gitignores = calkit.git.get_dirty_gitignores(repo)
+        if run_dvc_command(["add", dest_dir]) != 0:
             raise_error("Failed to DVC add")
-        # Git add the .dvc file
-        dvc_file = dest_dir + ".dvc"
-        repo.git.add(dvc_file)
-        commit_paths.append(dvc_file)
-    elif storage.lower() == "git":
-        repo.git.add(dest_dir)
-        commit_paths.append(dest_dir)
+        for message in calkit.git.stage_gitignores(repo, gitignores):
+            warn(message)
+        commit_paths = [dest_dir + ".dvc"]
+        # DVC ignores the folder in its parent's .gitignore, unless the
+        # folder was already ignored, in which case it writes nothing
+        gitignore_path = os.path.join(os.path.dirname(dest_dir), ".gitignore")
+        if (
+            os.path.isfile(gitignore_path)
+            and os.path.normpath(gitignore_path).replace(os.sep, "/")
+            not in gitignores
+        ):
+            commit_paths.append(gitignore_path)
     else:
-        raise_error("Invalid storage option; must be 'git' or 'dvc'")
+        commit_paths = [dest_dir]
     # Determine if we should put this in one of the calkit.yaml categories
     if kind is not None:
         ck_info = calkit.load_calkit_info()
@@ -729,7 +768,11 @@ def import_from_zenodo(
         dest_dir,
         {
             "from": "zenodo",
-            "record_id": record_id,
+            # The version fetched, since a concept ID resolves to the latest
+            # one, and the API it came from, since some environments use
+            # Zenodo's sandbox
+            "record_id": record.get("id", record_id),
+            "api_url": calkit.invenio.get_base_url(service="zenodo"),
             "src": src,
             "fetched": calkit.utcnow().isoformat(),
             "kind": kind,
@@ -739,12 +782,124 @@ def import_from_zenodo(
         },
     )
     commit_paths.append(imports_fpath)
-    # Commit if desired
+    # Stage everything either way, and commit if desired
+    repo.git.add(commit_paths)
     if not no_commit:
-        repo = calkit.git.get_repo()
-        repo.git.add(commit_paths)
-        if repo.git.diff(commit_paths + ["--staged"]):
+        if repo.git.diff(["--staged", "--"] + commit_paths):
             repo.git.commit(
                 commit_paths
                 + ["-m", f"Import {src} from Zenodo to {dest_dir}"]
             )
+
+
+GoogleUrl = Annotated[str, typer.Argument(help="Its URL.")]
+GoogleOutputs = Annotated[
+    list[str],
+    typer.Option(
+        "--output",
+        "-o",
+        help="File to export it to, by extension, e.g., "
+        "'figures/setup.png' or 'poster/poster.pdf'.",
+    ),
+]
+GoogleStageName = Annotated[
+    str | None,
+    typer.Option(
+        "--stage",
+        help="Name of the stage that exports it. Defaults to 'export-' "
+        "and the first output's name.",
+    ),
+]
+
+
+# One command per Google app, as for 'calkit export'
+@import_app.command(name="google-slides")
+def import_google_slides(
+    url: GoogleUrl,
+    outputs: GoogleOutputs,
+    stage_name: GoogleStageName = None,
+    figures: Annotated[
+        list[str],
+        typer.Option(
+            "--figure",
+            help="Project figure to put in it, a PNG, JPEG, or GIF.",
+        ),
+    ] = [],
+    kind: Annotated[
+        str | None,
+        typer.Option(
+            "--kind",
+            help="Kind of presentation, either 'slides' or 'poster'.",
+        ),
+    ] = None,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Add a Google Slides presentation to the project, with a stage that
+    exports it, its PDFs as presentations.
+    """
+    from calkit.google import import_file
+
+    import_file(
+        url,
+        "presentation",
+        outputs,
+        stage_name=stage_name,
+        figures=figures,
+        presentation_kind=kind,
+        no_commit=no_commit,
+    )
+
+
+@import_app.command(name="google-drawings")
+def import_google_drawings(
+    url: GoogleUrl,
+    outputs: GoogleOutputs,
+    stage_name: GoogleStageName = None,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Add a Google Drawings drawing to the project, with a stage that
+    exports it, its exports as figures.
+    """
+    from calkit.google import import_file
+
+    import_file(
+        url, "drawing", outputs, stage_name=stage_name, no_commit=no_commit
+    )
+
+
+@import_app.command(name="google-docs")
+def import_google_docs(
+    url: GoogleUrl,
+    outputs: GoogleOutputs,
+    stage_name: GoogleStageName = None,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Add a Google Docs document to the project, with a stage that exports
+    it.
+    """
+    from calkit.google import import_file
+
+    import_file(
+        url, "document", outputs, stage_name=stage_name, no_commit=no_commit
+    )
+
+
+@import_app.command(name="google-sheets")
+def import_google_sheets(
+    url: GoogleUrl,
+    outputs: GoogleOutputs,
+    stage_name: GoogleStageName = None,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Add a Google Sheets spreadsheet to the project, with a stage that
+    exports it.
+    """
+    from calkit.google import import_file
+
+    import_file(
+        url,
+        "spreadsheet",
+        outputs,
+        stage_name=stage_name,
+        no_commit=no_commit,
+    )

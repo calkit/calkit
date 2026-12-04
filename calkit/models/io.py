@@ -341,6 +341,20 @@ class SlideOutput(PathOutput):
     )
 
 
+class GoogleSlideOutput(PathOutput):
+    """A file exported from a Google Slides presentation, and which slide it
+    shows, if only one.
+    """
+
+    # Named as Google names it, e.g., in a URL's '#slide=id.<ID>'
+    slide: str | None = Field(
+        default=None,
+        description="ID of the slide it shows, cropped to what's drawn on "
+        "it, which is the end of the slide's URL after 'slide=id.'; every "
+        "slide if not given.",
+    )
+
+
 class DatabaseTableOutput(Model):
     kind: Literal["database-table"]
     uri: str

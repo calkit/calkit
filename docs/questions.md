@@ -362,13 +362,13 @@ Give a question a `name` if a document quotes it, since positions change
 when questions are added or reordered.
 A key that doesn't exist renders as `??`.
 
-The stage depends on `calkit.yaml` and on every file the questions cite as
-evidence, so the text is rebuilt when an answer or a value it reads
-changes.
+The stage depends on the questions in `calkit.yaml` and on every file
+they cite as evidence, so the text is rebuilt when an answer or a value it
+reads changes.
 Unlike the display in `calkit show question`, a placeholder that can't be
 filled is an error here rather than being left in the text.
 The same output can be written without a stage with
-`calkit doc latex from-questions -o questions.tex`.
+`calkit latex from-questions -o questions.tex`.
 
 ## Pointing at the publication
 

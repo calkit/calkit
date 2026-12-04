@@ -534,6 +534,63 @@ def list_templates(
                     typer.echo(f"    {entry[key]}")
 
 
+@list_app.command(name="installed")
+def list_installed(
+    show_all: Annotated[
+        bool,
+        typer.Option("--all", help="Include apps that aren't installed."),
+    ] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+) -> None:
+    """List apps installed on this machine that Calkit can install.
+
+    What's reported is whether the app is on this machine, not whether
+    Calkit put it there, since an app installed another way satisfies a
+    requirement just the same. ``installed_by_calkit`` says which ones
+    Calkit installed, so this doubles as a record of what it changed here.
+    The resolved path is reported rather than a yes, because which copy is
+    found is usually the thing worth seeing, e.g., a system Julia ahead of
+    the one a project's environment loads.
+    """
+    installed_at: dict[str, str] = {
+        rec["app"]: rec["installed_at"]
+        for rec in calkit.install.read_install_log()
+    }
+    # The log can name an app the registry no longer carries, which is
+    # still worth reporting, since Calkit installed it
+    names = sorted(set(calkit.install.INSTALLERS) | set(installed_at))
+    apps: list[tuple[str, str | None, str | None]] = []
+    for name in names:
+        path = calkit.install.find(name)
+        if path is None and not show_all:
+            continue
+        apps.append((name, path, installed_at.get(name)))
+    if json_output:
+        echo_json(
+            [
+                {
+                    "name": name,
+                    "installed": path is not None,
+                    "path": path,
+                    "installed_by_calkit": at,
+                }
+                for name, path, at in apps
+            ]
+        )
+        return
+    if not apps:
+        typer.echo("No apps installed")
+        return
+    width = max(len(name) for name, _, _ in apps)
+    for name, path, at in apps:
+        line = f"{name:<{width}}  " + (path or "not installed")
+        if at:
+            line += f"  [installed by Calkit {at}]"
+        typer.echo(line)
+
+
 @list_app.command(name="installers")
 def list_installers(
     json_output: Annotated[
@@ -837,3 +894,33 @@ def list_imports(
         # mapping, so a listing can be skimmed for where things came from
         obj["source"] = source
         _echo_object(obj)
+
+
+@list_app.command(name="kits")
+def list_kits(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """List the kits created from this project, newest first.
+
+    Read from the tags 'calkit new kit' records, so fetch tags first,
+    e.g., with 'git fetch --tags', to see those others created.
+    """
+    import calkit.kits
+
+    records = calkit.kits.get_records()
+    if as_json:
+        echo_json(records)
+        return
+    if not records:
+        typer.echo("No kits recorded")
+        return
+    for r in records:
+        created = str(r.get("created", ""))[:10]
+        commit_sha = str(r.get("commit_sha", ""))[:7]
+        stale = "" if r.get("up_to_date", True) else " (out of date)"
+        typer.echo(
+            f"{created}  {r.get('artifact_path')} at {commit_sha}{stale}  "
+            f"{r['name']}"
+        )

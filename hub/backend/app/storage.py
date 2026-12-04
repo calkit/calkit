@@ -20,6 +20,7 @@ from google.cloud import storage as gcs
 from google.oauth2 import service_account as gcs_service_account
 
 from app.config import settings
+from app.models.core import SUBPROJECT_SEP
 from calkit.box import (
     UPLOAD_ACCESS_REUSE_SECONDS as BOX_UPLOAD_ACCESS_REUSE_SECONDS,
 )
@@ -42,6 +43,8 @@ UPLOAD_URL_EXPIRES = 900
 # its own folder within the storage root so other kinds can be added
 # alongside it without touching every deployment's config
 DVC_DATA_DIR = "data"
+# Figures held only until Google Slides has copied them
+GOOGLE_SLIDES_FIGURES_DIR = "google-slides-figures"
 STORAGE_USAGE_CACHE_TTL_SECONDS = 300
 STORAGE_USAGE_CACHE_MAXSIZE = 2048
 
@@ -181,6 +184,9 @@ def make_data_fpath(
     (without 'files/md5/') for backward compatibility with existing data.
     New uploads should use the new format.
     """
+    # A subproject's objects are its top superproject's, as in
+    # ProjectStorage.make_project_path, e.g., 'paper~figs' -> 'paper'
+    project_name = project_name.split(SUBPROJECT_SEP, 1)[0]
     prefix = get_data_prefix_for_owner(owner_name, lowercase=not legacy)
     if legacy:
         return f"{prefix}/{project_name}/{idx}/{md5}"
@@ -295,6 +301,21 @@ def _generate_multipart_urls(
     }
 
 
+def write_object(
+    fpath: str,
+    content: bytes,
+    content_type: str,
+    fs: s3fs.S3FileSystem | gcsfs.GCSFileSystem | None = None,
+) -> None:
+    """Write an object with the content type it's served with."""
+    if fs is None:
+        fs = get_object_fs()
+    if isinstance(fs, s3fs.S3FileSystem):
+        fs.pipe_file(fpath, content, ContentType=content_type)
+    else:
+        fs.pipe_file(fpath, content, content_type=content_type)
+
+
 def get_object_url(
     fpath: str,
     fname: str | None = None,
@@ -371,6 +392,9 @@ class ProjectStorage:
     def make_project_path(
         self, owner_name: str, project_name: str, path: str = ""
     ) -> str:
+        # A subproject's objects are its top superproject's, since it
+        # shares that project's DVC storage, e.g., 'paper~figs' -> 'paper'
+        project_name = project_name.split(SUBPROJECT_SEP, 1)[0]
         base = (
             self.data_prefix
             if self.is_dedicated
@@ -575,6 +599,15 @@ class UnreachableStorageError(RuntimeError):
         super().__init__(f"Can't reach {resource.bucket}")
 
 
+def get_storage_project(session: "Session", project: "Project") -> "Project":
+    """Return the project whose storage holds *project*'s DVC objects, i.e.,
+    a subproject's top superproject, unless it has storage of its own.
+    """
+    if project.dvc_storage is not None or project.storage_history:
+        return project
+    return project.root
+
+
 def get_project_storage_locations(
     session: "Session", project: "Project"
 ) -> list[ProjectStorage]:
@@ -589,6 +622,7 @@ def get_project_storage_locations(
     """
     from fastapi import HTTPException
 
+    project = get_storage_project(session, project)
     resources = []
     if project.dvc_storage is not None:
         resources.append(project.dvc_storage)
@@ -620,6 +654,7 @@ def get_project_storage(
     Unlike reads, this fails if that storage can't be reached, rather than
     putting objects somewhere else.
     """
+    project = get_storage_project(session, project)
     if project.dvc_storage is None:
         return get_internal_storage()
     return get_resource_storage(session, project.dvc_storage)
@@ -640,7 +675,7 @@ def find_project_object(
         storage_locations = get_project_storage_locations(session, project)
     owner_name = project.owner_account_name
     for storage in storage_locations:
-        fpath = storage.make_project_path(owner_name, project.name, path)
+        fpath = storage.make_project_path(owner_name, project.address, path)
         if storage.fs.exists(fpath):
             return storage, fpath
     return None
@@ -690,7 +725,7 @@ def delete_project_objects(project: "Project") -> None:
     """
     owner_name = project.owner_account_name
     target = get_internal_storage()
-    base = target.make_project_path(owner_name, project.name)
+    base = target.make_project_path(owner_name, project.address)
     if target.fs.exists(base):
         target.fs.rm(base, recursive=True)
     invalidate_storage_usage_cache(owner_name)
@@ -789,11 +824,13 @@ def get_resource_gb_to_copy(
     needed: dict[str, float] = {}
     for project in get_resource_projects(session, resource):
         owner_name = project.owner_account_name
-        copied = get_project_object_sizes(internal, owner_name, project.name)
+        copied = get_project_object_sizes(
+            internal, owner_name, project.address
+        )
         size = sum(
             size
             for path, size in get_project_object_sizes(
-                source, owner_name, project.name
+                source, owner_name, project.address
             ).items()
             if copied.get(path) != size
         )
@@ -814,7 +851,7 @@ def copy_resource_to_internal(
     n_copied = 0
     for project in get_resource_projects(session, resource):
         owner_name = project.owner_account_name
-        project_name = project.name
+        project_name = project.address
         source = get_resource_storage(session, resource)
         copied = get_project_object_sizes(internal, owner_name, project_name)
         for path, size in get_project_object_sizes(
@@ -967,7 +1004,9 @@ def claim_project_folder(
     storage can't be written to.
     """
     fs = storage.fs
-    path = storage.make_project_path(project.owner_account_name, project.name)
+    path = storage.make_project_path(
+        project.owner_account_name, project.address
+    )
     marker = f"{path}/{PROJECT_FILE}"
     project_id = str(project.id)
     names = None
@@ -995,7 +1034,9 @@ def folder_is_writable(storage: ProjectStorage, project: "Project") -> bool:
     Claiming the folder isn't enough to tell, since it writes nothing once
     the folder is marked as the project's.
     """
-    path = storage.make_project_path(project.owner_account_name, project.name)
+    path = storage.make_project_path(
+        project.owner_account_name, project.address
+    )
     probe = f"{path}/.calkit-write-check"
     try:
         storage.fs.pipe_file(probe, b"")
@@ -1022,7 +1063,9 @@ def get_box_access(
     """
     import requests
 
-    path = storage.make_project_path(project.owner_account_name, project.name)
+    path = storage.make_project_path(
+        project.owner_account_name, project.address
+    )
     if operation == "upload":
         claim_project_folder(storage, project, adopt=True)
     folder_id = storage.fs.get_folder_id(path)

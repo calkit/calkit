@@ -825,6 +825,9 @@ class ProjectBase(SQLModel):
     created: datetime | None = Field(default_factory=utcnow)
     updated: datetime | None = Field(default_factory=utcnow)
     git_repo_url: str = Field(max_length=2048)
+    # The folder in the repo holding the project's calkit.yaml, as a POSIX
+    # path, or None for the repo root
+    path: str | None = Field(default=None, max_length=512)
     latest_git_rev: str | None = Field(
         max_length=40, nullable=True, default=None
     )
@@ -833,15 +836,75 @@ class ProjectBase(SQLModel):
     status_message: str | None = Field(default=None, max_length=2048)
 
 
+# Joins the names along a subproject's chain in its address, e.g.,
+# 'paper~figs', which the API takes wherever it takes a project's name. Not
+# allowed in a name, so an address can't be read two ways. Never stored.
+SUBPROJECT_SEP = "~"
+
+
 class Project(ProjectBase, table=True):
+    # A top-level project has a name unique to its owner, and a subproject a
+    # name unique within its superproject, so a lookup by owner and name
+    # can't match a subproject (see docs/dev/hub/subprojects.md)
+    __table_args__ = (
+        sqlalchemy.CheckConstraint(
+            "(superproject_id IS NULL AND name IS NOT NULL"
+            " AND subproject_name IS NULL)"
+            " OR (superproject_id IS NOT NULL AND name IS NULL"
+            " AND subproject_name IS NOT NULL)",
+            name="ck_project_name_or_subproject_name",
+        ),
+        sqlalchemy.Index(
+            "uq_project_owner_name",
+            "owner_account_id",
+            sqlalchemy.text("lower(name)"),
+            unique=True,
+        ),
+        sqlalchemy.Index(
+            "uq_project_subproject_name",
+            "superproject_id",
+            sqlalchemy.text("lower(subproject_name)"),
+            unique=True,
+        ),
+        # One project per folder of a repo, except submodules nested under
+        # projects, of which each superproject has its own
+        sqlalchemy.Index(
+            "uq_project_repo_path",
+            sqlalchemy.text(
+                r"regexp_replace(lower(git_repo_url), '\.git$', '')"
+            ),
+            sqlalchemy.text("coalesce(path, '')"),
+            unique=True,
+            postgresql_where=sqlalchemy.text(
+                "superproject_id IS NULL OR path IS NOT NULL"
+            ),
+        ),
+    )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    # None for a subproject, which has a subproject_name instead
+    name: str | None = Field(  # type: ignore[assignment]
+        default=None, min_length=3, max_length=255
+    )
+    subproject_name: str | None = Field(
+        default=None, min_length=3, max_length=255
+    )
     owner_account_id: uuid.UUID = Field(foreign_key="account.id")
     # When this project's Overleaf links were last read out of its
     # calkit.yaml. Set even when nothing was found, so a project without
     # any links isn't re-read on every lookup.
     overleaf_scanned: datetime | None = Field(default=None)
-    parent_project_id: uuid.UUID | None = Field(
-        foreign_key="project.id", default=None
+    # The project this one was made from, e.g., a template, which it doesn't
+    # stay part of
+    derived_from_project_id: uuid.UUID | None = Field(
+        foreign_key="project.id", default=None, ondelete="SET NULL"
+    )
+    # The project whose calkit.yaml lists this one under 'subprojects', as a
+    # folder of its repo, or as a Git submodule whose repo isn't a project
+    # of its own, with that repo's URL and no path. Set from that file,
+    # never from this project's path: a project in a subfolder of the same
+    # repo can just as well be an unrelated neighbor.
+    superproject_id: uuid.UUID | None = Field(
+        foreign_key="project.id", default=None, ondelete="CASCADE"
     )
     # Where DVC objects go; null means the hub's own object storage
     dvc_storage_id: uuid.UUID | None = Field(
@@ -849,6 +912,12 @@ class Project(ProjectBase, table=True):
     )
     # Relationships
     owner_account: Account = Relationship(back_populates="owned_projects")
+    superproject: Union["Project", None] = Relationship(
+        sa_relationship_kwargs={
+            "remote_side": "Project.id",
+            "foreign_keys": "[Project.superproject_id]",
+        }
+    )
     # Storage dedicated to a project points back at it, so the key is named
     dvc_storage: Union["StorageResource", None] = Relationship(
         sa_relationship_kwargs={"foreign_keys": "[Project.dvc_storage_id]"}
@@ -863,8 +932,6 @@ class Project(ProjectBase, table=True):
     invitations: list["ProjectInvitation"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    # TODO: Figure out how to do self-referential relationships with parent
-    # and children projects
     questions: list["Question"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -875,6 +942,9 @@ class Project(ProjectBase, table=True):
         back_populates="project", cascade_delete=True
     )
     overleaf_links: list["OverleafLink"] = Relationship(
+        back_populates="project", cascade_delete=True
+    )
+    google_files: list["ProjectGoogleFile"] = Relationship(
         back_populates="project", cascade_delete=True
     )
     project_comments: list["ProjectComment"] = Relationship(
@@ -900,6 +970,28 @@ class Project(ProjectBase, table=True):
     @property
     def owner_account_name(self) -> str:
         return self.owner_account.name
+
+    @property
+    def address(self) -> str:
+        """The name the API takes for this project, its own for a top-level
+        one and its chain's joined, e.g., 'paper~figs', for a subproject.
+        """
+        if self.superproject_id is None:
+            assert self.name is not None
+            return self.name
+        assert self.superproject is not None
+        assert self.subproject_name is not None
+        return (
+            self.superproject.address + SUBPROJECT_SEP + self.subproject_name
+        )
+
+    @property
+    def root(self) -> "Project":
+        """The top-level project this one is nested in, or itself."""
+        project = self
+        while project.superproject is not None:
+            project = project.superproject
+        return project
 
     @computed_field
     @property
@@ -935,7 +1027,7 @@ class Project(ProjectBase, table=True):
 
     @current_user_access.setter
     def current_user_access(
-        self, val: Literal["read", "write", "admin", "owner"]
+        self, val: Literal["read", "write", "admin", "owner"] | None
     ):
         self._current_user_access = val
 
@@ -957,6 +1049,22 @@ class ProjectPublic(ProjectBase):
     current_user_access: Literal["read", "write", "admin", "owner"] | None = (
         None
     )
+    superproject_id: uuid.UUID | None = None
+    subproject_name: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def use_address_as_name(cls, data: Any) -> Any:
+        # A subproject has no name of its own, so it goes by its address.
+        # Only these fields, since a subclass's may be named like a
+        # relationship, e.g., 'superproject', and are filled in separately.
+        if isinstance(data, Project):
+            return {
+                field: getattr(data, field)
+                for field in ProjectPublic.model_fields
+                if hasattr(data, field)
+            } | {"name": data.address}
+        return data
 
 
 class ProjectsPublic(SQLModel):
@@ -1489,6 +1597,22 @@ class ProvenanceGap(SQLModel):
     unchecked: bool = False
 
 
+class ProvenanceUse(SQLModel):
+    """Something a stage makes from a path, e.g., a figure from data."""
+
+    path: str
+    stage: str
+    # What it is, if declared or it looks like one, e.g., "figure", or a
+    # document a stage builds, e.g., a PDF from Markdown
+    kind: (
+        Literal[
+            "figure", "publication", "document", "table", "result", "dataset"
+        ]
+        | None
+    ) = None
+    title: str | None = None
+
+
 class Provenance(SQLModel):
     """Where an artifact, or one value inside a results file, came from."""
 
@@ -1510,6 +1634,8 @@ class Provenance(SQLModel):
     inputs: list[str] = Field(default_factory=list)
     # The stages that use it as an input or DVC dep
     input_to_stages: list[str] = Field(default_factory=list)
+    # What those stages make from it
+    used_in: list[ProvenanceUse] = Field(default_factory=list)
     stage_status: StageStatus | None = None
     stale_reason: Literal["pipeline", "frozen"] | None = None
     # Where a copy, e.g., one a map-paths stage put beside a document, came
@@ -1777,6 +1903,59 @@ class OverleafLink(SQLModel, table=True):
     updated: datetime = Field(default_factory=utcnow)
     # Relationships
     project: Project = Relationship(back_populates="overleaf_links")
+
+
+class ProjectGoogleFile(SQLModel, table=True):
+    """A Google Drive file linked to a project, e.g., a Google Slides
+    presentation its pipeline exports, and who linked it.
+
+    The project's calkit.yaml says what's done with the file. This records
+    whose Google account reaches it, since Calkit can only open files a
+    user created or opened with Calkit, so everyone with access to the
+    project reaches the file through the account of whoever linked it.
+    """
+
+    project_id: uuid.UUID = Field(foreign_key="project.id", primary_key=True)
+    file_id: str = Field(primary_key=True, max_length=255)
+    user_id: uuid.UUID = Field(foreign_key="user.id", ondelete="CASCADE")
+    created: datetime = Field(default_factory=utcnow)
+    # Whether Calkit let anyone with its link view it, so only that sharing
+    # is stopped when the project is made private
+    made_public: bool = False
+    # Relationships
+    project: Project = Relationship(back_populates="google_files")
+    user: User = Relationship()
+    grants: list["ProjectGoogleFileGrant"] = Relationship(
+        back_populates="file", cascade_delete=True
+    )
+
+
+class ProjectGoogleFileGrant(SQLModel, table=True):
+    """Edit access to a project's Google file that Calkit gave one of its
+    users in Google Drive, so it can be taken back when they leave.
+
+    Access someone already had isn't recorded, so it's never taken away.
+    """
+
+    __table_args__ = (
+        sqlalchemy.ForeignKeyConstraint(
+            ["project_id", "file_id"],
+            ["projectgooglefile.project_id", "projectgooglefile.file_id"],
+            ondelete="CASCADE",
+        ),
+    )
+    project_id: uuid.UUID = Field(primary_key=True)
+    file_id: str = Field(primary_key=True, max_length=255)
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", primary_key=True, ondelete="CASCADE"
+    )
+    # Drive's ID for the permission, which is the same for every project
+    # sharing the file with that account
+    permission_id: str = Field(max_length=255)
+    created: datetime = Field(default_factory=utcnow)
+    # Relationships
+    file: ProjectGoogleFile = Relationship(back_populates="grants")
+    user: User = Relationship()
 
 
 class FileLock(SQLModel, table=True):
@@ -2124,6 +2303,19 @@ class QuestionPut(SQLModel):
 PresentationKind = CkPresentationKind
 
 
+class ArtifactComponent(BaseModel):
+    """A project figure, value, or table shown in an artifact, e.g., a
+    Google Slides presentation, as its export recorded it.
+    """
+
+    kind: Literal["figure", "value", "table"]
+    path: str
+    key: str | None = None
+    format: str | None = None
+    # Where it is, e.g., the slide it's on
+    slide_id: str | None = None
+
+
 class Presentation(_DeclaredArtifact):
     """A presentation declared in calkit.yaml, or auto-detected in the repo."""
 
@@ -2137,6 +2329,75 @@ class Presentation(_DeclaredArtifact):
     stage_info: DvcPipelineStage | None = None
     url: str | None = None
     storage: Literal["git", "dvc", "dvc-zip"] | None = None
+    # Where it's edited, when that's somewhere else, e.g., Google Slides
+    edit_url: str | None = None
+    # The project figures, values, and tables it shows
+    components: list[ArtifactComponent] = []
+
+
+class GoogleFile(BaseModel):
+    id: str
+    title: str | None
+    # E.g., "presentation" or "drawing"
+    kind: str
+    url: str
+    modified_time: str
+
+
+class GoogleFigurePut(BaseModel):
+    replaced: int
+    added: bool
+    modified_time: str
+
+
+class GoogleSlide(BaseModel):
+    id: str
+    notes: str
+    notes_id: str | None
+    is_skipped: bool
+    bounds: list[float] | None
+
+
+class GoogleSlides(BaseModel):
+    page_size: list[float]
+    slides: list[GoogleSlide]
+
+
+class GoogleSlideTagsPost(BaseModel):
+    tags: dict[str, str]
+
+
+class GoogleSlideTagsResponse(BaseModel):
+    tagged: int
+
+
+class GoogleComponent(BaseModel):
+    """A project figure, value, or table a presentation shows, found by
+    its alt text title.
+    """
+
+    kind: Literal["figure", "value", "table"]
+    path: str
+    key: str | None = None
+    format: str | None = None
+    slide_id: str
+    element_id: str
+    tag: str
+    # What a value's text box, or each of a table's cells, says now
+    text: str | None = None
+    rows: list[list[str]] | None = None
+
+
+class GoogleComponentsPut(BaseModel):
+    # Text by tag, for values, and rows by tag, for tables
+    values: dict[str, str] = {}
+    tables: dict[str, list[list[str]]] = {}
+
+
+class GoogleComponentsPutResponse(BaseModel):
+    values: int
+    tables: int
+    modified_time: str
 
 
 class Notebook(BaseModel):

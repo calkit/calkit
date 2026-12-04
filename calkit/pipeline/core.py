@@ -13,6 +13,7 @@ import typer
 from pydantic import BaseModel, Field, computed_field, field_validator
 
 import calkit
+import calkit.file_parts
 from calkit.models.iteration import expand_project_parameters
 from calkit.models.pipeline import (
     InputsFromStageOutputs,
@@ -533,8 +534,8 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
     elif kind == "jupyter-notebook":
         if stage1.get("notebook_path") != stage2.get("notebook_path"):
             return False
-    # For latex and quarto
-    elif kind in ["latex", "quarto"]:
+    # For latex, quarto, and myst
+    elif kind in ["latex", "quarto", "myst"]:
         if stage1.get("target_path") != stage2.get("target_path"):
             return False
     # For command stages, check the command
@@ -1459,9 +1460,11 @@ def get_gated_stages(
                 is not None
             ):
                 unmet = (unmet or []) + implied_apps
+                implied_envs = dict(resolved)
                 implied_reason = "; ".join(
-                    f"environment '{env_name}' is built with {app}, which "
-                    "isn't installed"
+                    envs_mod.describe_missing_app(
+                        env_name, app, implied_envs.get(env_name) or {}
+                    )
                     for env_name, app in implied.items()
                     if checked.get(calkit.get_requirement_key(app))
                 )
@@ -1609,7 +1612,7 @@ def get_status(
             ck_info = calkit.markdown.expand_ck_info(ck_info).ck_info
         except Exception as e:
             result["errors"].append(
-                f"Failed to read markdown stages: {e.__class__.__name__}: {e}"
+                f"Failed to read document stages: {e.__class__.__name__}: {e}"
             )
             return PipelineStatus.model_validate(result)
         environments = ck_info.get("environments", {})
@@ -2075,6 +2078,13 @@ def get_status(
                 ).as_posix()
                 if not os.path.isdir(dep_path):
                     continue
+                # Calkit writes these when compiling, on every machine, e.g.,
+                # the folder a document's components are copied into
+                local_dir = calkit.core.LOCAL_DIR
+                if calkit.latex.COMPONENTS_DIR in dep_path.split("/") or (
+                    f"{dep_path}/".startswith(f"{local_dir}/")
+                ):
+                    continue
                 if targets and not any(
                     target in {name, f"dvc.yaml:{name}"}
                     or _paths_overlap(Path(target).as_posix(), dep_path)
@@ -2397,6 +2407,50 @@ def get_current_expansions(
         if names and (names & lock_names):
             result[base] = names
     return result
+
+
+def get_stage_inputs_and_outputs(
+    dvc_yaml: dict, dvc_lock: dict
+) -> dict[str, tuple[list[str], list[str]]]:
+    """Each stage's inputs and outputs, relative to the project.
+
+    Stages are read from ``dvc.lock`` where they've run, and from
+    ``dvc.yaml`` where they haven't, except for matrix stages, whose
+    expansions aren't known until they run.
+    """
+
+    def stage_paths(items: list | None, wdir: str) -> list[str]:
+        out = []
+        for item in items or []:
+            if isinstance(item, dict):
+                item = item.get("path") or next(iter(item), None)
+            if isinstance(item, str) and "${" not in item:
+                out.append(posixpath.normpath(posixpath.join(wdir, item)))
+        return out
+
+    yaml_stages = dvc_yaml.get("stages") or {}
+    lock_stages = dvc_lock.get("stages") or {}
+    stages: dict[str, tuple[list[str], list[str]]] = {}
+    for name, stage in lock_stages.items():
+        base = (yaml_stages.get(name.split("@")[0]) or {}).get("wdir") or ""
+        stages[name] = (
+            stage_paths((stage or {}).get("deps"), base),
+            stage_paths((stage or {}).get("outs"), base),
+        )
+    for name, stage in yaml_stages.items():
+        if (
+            not isinstance(stage, dict)
+            or name in stages
+            or "matrix" in stage
+            or "foreach" in stage
+        ):
+            continue
+        wdir = stage.get("wdir") or ""
+        stages[name] = (
+            stage_paths(stage.get("deps"), wdir),
+            stage_paths(stage.get("outs"), wdir),
+        )
+    return stages
 
 
 def get_live_lock_stages(lock_stages: dict, yaml_stages: dict) -> dict:
@@ -3345,6 +3399,8 @@ def to_dvc(
     # via --all-pipelines so no wrapper stage is needed.
     wrapper_stages: dict[str, dict] = {}
     isolated_sp_paths: list[str] = []
+    # Parts of subprojects' calkit.yaml files their wrappers read
+    sp_parts: list[str] = []
     for subproject in ck_info.get("subprojects", []):
         if not isinstance(subproject, dict) or not subproject.get("path"):
             raise ValueError("Subprojects must have a 'path' defined")
@@ -3385,11 +3441,18 @@ def to_dvc(
                 "Changes made here will be overwritten."
             ),
         )
-        # calkit.yaml is the source of truth for the subproject pipeline;
-        # tracking it ensures the wrapper goes stale when the pipeline
-        # definition changes.
-        if "calkit.yaml" not in wrapper["deps"]:
-            wrapper["deps"] = sorted(wrapper["deps"] + ["calkit.yaml"])
+        # The subproject's pipeline, a part of its calkit.yaml kept with this
+        # project's parts, so the wrapper goes stale when its definition
+        # changes, but not when, e.g., its description does
+        sp_source = posixpath.join(Path(sp).as_posix(), "calkit.yaml")
+        part = calkit.file_parts.get_path(sp_source, "pipeline")
+        sp_parts.append(part)
+        if write:
+            sp_info = calkit.load_calkit_info(wdir=sp_dir, read_only=True)
+            calkit.file_parts.write(part, sp_info.get("pipeline"), wdir=wdir)
+        dep = posixpath.relpath(part, Path(sp).as_posix())
+        if dep not in wrapper["deps"]:
+            wrapper["deps"] = sorted(wrapper["deps"] + [dep])
         wrapper_stages[sp_stage_name] = wrapper
     if "pipeline" not in ck_info:
         if write and wrapper_stages:
@@ -3609,6 +3672,9 @@ def to_dvc(
     # Stages that work out what they depend on from the project, which only
     # the pipeline knows the location of
     pipeline.preprocess_stages(wdir, write_files=preprocess_stages)
+    # The parts of calkit.yaml each stage reads, which it depends on instead
+    # of all of it, once preprocessing has found what each stage reads
+    parts_read = pipeline.set_file_parts(ck_info, project_dir=wdir)
     if write:
         # The resolved setup commands each stage runs, written beside the
         # pipeline so the compiled command can name a path instead of
@@ -3661,6 +3727,26 @@ def to_dvc(
                 marker="calkit stage env vars",
                 lines=["/.calkit/env-vars/"],
             )
+        # The parts stages read, except the values quoted from references,
+        # which are written above for documents to read, then any left from
+        # stages that no longer read them
+        written = set(sp_parts)
+        for part in parts_read:
+            parsed = calkit.file_parts.parse_path(part)
+            if (
+                parsed is None
+                or parsed[1] == calkit.file_parts.REFERENCE_VALUES
+            ):
+                continue
+            calkit.file_parts.write(
+                part,
+                calkit.file_parts.get_calkit_yaml_data(
+                    ck_info, parsed[1], parsed[2]
+                ),
+                wdir=wdir,
+            )
+            written.add(part)
+        calkit.file_parts.remove_unused(written, wdir=wdir)
         # The current period of each schedule a stage runs on, so the stage
         # goes out of date when the next period starts
         for stage in pipeline.stages.values():
@@ -3854,6 +3940,8 @@ def to_dvc(
                 outputs += stage.check_outputs
             elif stage.kind == "quarto":
                 outputs += stage.notebook_outputs
+            elif stage.kind == "myst":
+                outputs += stage.build_outputs
             sched_log = stage.scheduler_log_output
             if sched_log is not None:
                 outputs.append(sched_log)
@@ -3929,12 +4017,14 @@ def to_dvc(
             if isinstance(i, InputsFromStageOutputs):
                 dvc_outs = dvc_stages[i.from_stage_outputs]["outs"]
                 for out in dvc_outs:
+                    # An output kept in Git is a dict keyed by its path,
+                    # which is what's compared with the deps
+                    if isinstance(out, dict):
+                        out = list(out.keys())[0]
                     if out not in dvc_stages[stage_name]["deps"]:
                         # Handle cases where outs are from a matrix,
                         # in which case this output could become a list of
                         # outputs
-                        if isinstance(out, dict):
-                            out = list(out.keys())[0]
                         if "${item." in out:
                             extra_outs = []
                             dvc_matrix = dvc_stages[i.from_stage_outputs][

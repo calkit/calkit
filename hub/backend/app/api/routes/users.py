@@ -10,7 +10,15 @@ from typing import Annotated, Any, Literal, Sequence
 
 import requests
 import sqlalchemy
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+from fastapi import (
+    APIRouter,
+    Cookie,
+    Depends,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel, EmailStr, StringConstraints
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import selectinload
@@ -20,6 +28,7 @@ import app.projects
 import app.storage
 import app.stripe
 import app.tasks
+import calkit.google
 from app import mixpanel, users, zotero
 from app.api.deps import (
     PAT_SELECTOR_END_CHAR_IDX,
@@ -47,10 +56,19 @@ from app.messaging import (
 from app.models import (
     Account,
     DiscountCode,
+    GoogleComponent,
+    GoogleComponentsPut,
+    GoogleComponentsPutResponse,
+    GoogleFigurePut,
+    GoogleFile,
+    GoogleSlides,
+    GoogleSlideTagsPost,
+    GoogleSlideTagsResponse,
     Message,
     OnboardingFlagPost,
     OnboardingFlags,
     Project,
+    ProjectGoogleFile,
     RefreshToken,
     StorageUsage,
     SubscriptionUpdate,
@@ -377,6 +395,19 @@ def post_verify_email(
     return Message(message="Email verified")
 
 
+def cancel_subscriptions(user: User) -> None:
+    """Cancel a user's paid subscription before deleting them, so they stop
+    being charged, refusing to go on if it can't be.
+    """
+    if user.subscription is None or user.subscription.processor != "stripe":
+        return
+    try:
+        app.stripe.cancel_user_subscriptions(user)
+    except Exception as e:
+        logger.error(f"Failed to cancel subscription for {user.email}: {e}")
+        raise HTTPException(502, "Failed to cancel subscription; try again")
+
+
 @router.delete("/user")
 def delete_current_user(
     session: SessionDep, current_user: CurrentUser
@@ -387,9 +418,18 @@ def delete_current_user(
             status_code=403,
             detail="Super users are not allowed to delete themselves",
         )
-    # TODO: If the user has a paid subscription, cancel it
     # TODO: If they user is the owner of any orgs, delete them and cancel
     # their subscriptions, if applicable
+    cancel_subscriptions(current_user)
+    # Before their Google account is forgotten, since it may be how projects
+    # shared files with others; what fails is logged
+    app.projects.revoke_google_file_grants(
+        session=session, user=current_user, everywhere=True
+    )
+    if credential := users.get_external_credential(
+        session=session, user=current_user, provider="google"
+    ):
+        users.revoke_google_token(credential)
     session.delete(current_user)
     session.commit()
     return Message(message="User deleted successfully")
@@ -543,6 +583,14 @@ def delete_user(
             status_code=403,
             detail="Super users are not allowed to delete themselves",
         )
+    cancel_subscriptions(user)
+    app.projects.revoke_google_file_grants(
+        session=session, user=user, everywhere=True
+    )
+    if credential := users.get_external_credential(
+        session=session, user=user, provider="google"
+    ):
+        users.revoke_google_token(credential)
     session.delete(user)
     session.commit()
     return Message(message="User deleted successfully")
@@ -959,10 +1007,14 @@ def get_user_connected_accounts(
         zenodo_connected = True
     except HTTPException:
         pass
+    # Signing in with Google gives a token too, but only for signing in, so
+    # Google counts as connected once it can reach Drive
     google_connected = False
     try:
         users.get_google_token(session=session, user=current_user)
-        google_connected = True
+        google_connected = users.GOOGLE_DRIVE_SCOPE in users.get_google_scopes(
+            session=session, user=current_user
+        )
     except HTTPException:
         pass
     # Overleaf doesn't have refresh logic, just check if credential exists
@@ -1355,6 +1407,171 @@ def get_user_overleaf_session(
     return OverleafSessionResponse(
         session=users.get_overleaf_session(session=session, user=current_user)
     )
+
+
+class GooglePresentationPost(BaseModel):
+    title: str
+
+
+@router.post("/user/google/presentations")
+def post_user_google_presentation(
+    req: GooglePresentationPost,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> GoogleFile:
+    """Create a Google Slides presentation in the user's Google Drive."""
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.create_presentation(req.title)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    mixpanel.user_created_google_slides_presentation(current_user)
+    return GoogleFile.model_validate(info)
+
+
+class GooglePicker(BaseModel):
+    # The user's token, which only reaches files Calkit made or that were
+    # selected for it, so the picker can show their Drive
+    access_token: str
+    api_key: str
+    app_id: str
+
+
+@router.get("/user/google/picker")
+def get_user_google_picker(
+    session: SessionDep, current_user: CurrentUser
+) -> GooglePicker:
+    """Get what Google's file picker needs to let the user select files in
+    their Drive for Calkit to open.
+    """
+    if not settings.GOOGLE_PICKER_API_KEY:
+        raise HTTPException(503, "Google's file picker isn't set up")
+    users.get_google_client(session=session, user=current_user)
+    return GooglePicker(
+        access_token=users.get_google_token(
+            session=session, user=current_user
+        ),
+        api_key=settings.GOOGLE_PICKER_API_KEY,
+        # The Cloud project's number, which starts its OAuth client ID
+        app_id=settings.GOOGLE_CLIENT_ID.split("-")[0],
+    )
+
+
+@router.get("/user/google/files/{file_id}")
+def get_user_google_file(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> GoogleFile:
+    """Get a Google Workspace file's title and kind, and when it was last
+    edited.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.get_file_info(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleFile.model_validate(info)
+
+
+@router.post("/user/google/files/{file_id}/figures")
+def post_user_google_presentation_figure(
+    file_id: str,
+    path: str,
+    file: Annotated[UploadFile, File()],
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> GoogleFigurePut:
+    """Put the latest version of a project figure in a Google Slides
+    presentation, replacing the images tagged with its path.
+    """
+    resp = users.put_google_slides_figure(
+        lambda: users.get_google_client(session=session, user=current_user),
+        file_id,
+        path,
+        file.file.read(),
+    )
+    return GoogleFigurePut.model_validate(resp)
+
+
+@router.get("/user/google/files/{file_id}/slides")
+def get_user_google_presentation_slides(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> GoogleSlides:
+    """Get a Google Slides presentation's slides, in order, with what's
+    drawn on each, for exporting them as figures.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        slides = client.get_slides(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleSlides.model_validate(slides)
+
+
+@router.post("/user/google/files/{file_id}/slide-tags")
+def post_user_google_presentation_slide_tags(
+    file_id: str,
+    req: GoogleSlideTagsPost,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> GoogleSlideTagsResponse:
+    """Say in slides' speaker notes which figures they're exported to,
+    given slide IDs by figure path.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        tagged = client.tag_slides(file_id, req.tags)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleSlideTagsResponse(tagged=tagged)
+
+
+@router.get("/user/google/files/{file_id}/components")
+def get_user_google_presentation_components(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> list[GoogleComponent]:
+    """Get the project figures, values, and tables a Google Slides
+    presentation shows.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        components = client.get_components(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return [GoogleComponent.model_validate(c) for c in components]
+
+
+@router.put("/user/google/files/{file_id}/components")
+def put_user_google_presentation_components(
+    file_id: str,
+    req: GoogleComponentsPut,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> GoogleComponentsPutResponse:
+    """Put the latest values and tables in the text boxes and tables of a
+    Google Slides presentation tagged with them.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        resp = client.put_components(
+            file_id, values=req.values, tables=req.tables
+        )
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleComponentsPutResponse.model_validate(resp)
+
+
+@router.get("/user/google/files/{file_id}/export")
+def get_user_google_file_export(
+    file_id: str,
+    format: str,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> Response:
+    """Export a Google Workspace file, e.g., a drawing as a PNG, given the
+    extension to export it to.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    return users.get_google_file_export(client, file_id, format)
 
 
 @router.post("/user/google-auth")
@@ -1751,6 +1968,18 @@ def disconnect_account(
     if credential:
         if provider == "box":
             users.revoke_box_token(credential)
+        elif provider == "google":
+            # Nothing can take back what Calkit shared through the account
+            # once it's revoked
+            linked = session.exec(
+                select(ProjectGoogleFile).where(
+                    ProjectGoogleFile.user_id == user.id
+                )
+            ).all()
+            app.projects.unlink_google_files(
+                session=session, links=list(linked)
+            )
+            users.revoke_google_token(credential)
         session.delete(credential)
     # Also delete legacy tokens if they exist
     if provider == "zenodo" and user.zenodo_token:
@@ -1853,7 +2082,10 @@ def get_user_onboarding_flags(
     # needs to know which that is rather than guessing from a count.
     first_project = session.exec(
         select(Project)
-        .where(Project.owner_account_id == current_user.account.id)
+        .where(
+            Project.owner_account_id == current_user.account.id,
+            app.projects.top_level_clause(),
+        )
         .order_by(col(Project.created))
         .limit(1)
     ).first()
@@ -1880,7 +2112,7 @@ def put_user_onboarding_flag(
         app.projects.get_project(
             session=session,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=current_user,
             min_access_level="read",
         )

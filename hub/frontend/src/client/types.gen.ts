@@ -111,6 +111,35 @@ export type AnalyticsStats = {
 }
 
 /**
+ * ArtifactComponent
+ *
+ * A project figure, value, or table shown in an artifact, e.g., a
+ * Google Slides presentation, as its export recorded it.
+ */
+export type ArtifactComponent = {
+  /**
+   * Kind
+   */
+  kind: "figure" | "value" | "table"
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Key
+   */
+  key?: string | null
+  /**
+   * Format
+   */
+  format?: string | null
+  /**
+   * Slide Id
+   */
+  slide_id?: string | null
+}
+
+/**
  * Body_login-login_access_token
  */
 export type BodyLoginLoginAccessToken = {
@@ -214,6 +243,16 @@ export type BodyProjectsPostProjectFigure = {
    * Created With Ai
    */
   created_with_ai?: string | null
+}
+
+/**
+ * Body_projects-post_project_google_file_figure
+ */
+export type BodyProjectsPostProjectGoogleFileFigure = {
+  /**
+   * File
+   */
+  file: Blob | File
 }
 
 /**
@@ -362,6 +401,16 @@ export type BodyProjectsPutProjectContents = {
    * Message
    */
   message?: string | null
+}
+
+/**
+ * Body_users-post_user_google_presentation_figure
+ */
+export type BodyUsersPostUserGooglePresentationFigure = {
+  /**
+   * File
+   */
+  file: Blob | File
 }
 
 /**
@@ -2330,6 +2379,239 @@ export type GithubPullRequest = {
 }
 
 /**
+ * GoogleComponent
+ *
+ * A project figure, value, or table a presentation shows, found by
+ * its alt text title.
+ */
+export type GoogleComponent = {
+  /**
+   * Kind
+   */
+  kind: "figure" | "value" | "table"
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Key
+   */
+  key?: string | null
+  /**
+   * Format
+   */
+  format?: string | null
+  /**
+   * Slide Id
+   */
+  slide_id: string
+  /**
+   * Element Id
+   */
+  element_id: string
+  /**
+   * Tag
+   */
+  tag: string
+  /**
+   * Text
+   */
+  text?: string | null
+  /**
+   * Rows
+   */
+  rows?: Array<Array<string>> | null
+}
+
+/**
+ * GoogleComponentsPut
+ */
+export type GoogleComponentsPut = {
+  /**
+   * Values
+   */
+  values?: {
+    [key: string]: string
+  }
+  /**
+   * Tables
+   */
+  tables?: {
+    [key: string]: Array<Array<string>>
+  }
+}
+
+/**
+ * GoogleComponentsPutResponse
+ */
+export type GoogleComponentsPutResponse = {
+  /**
+   * Values
+   */
+  values: number
+  /**
+   * Tables
+   */
+  tables: number
+  /**
+   * Modified Time
+   */
+  modified_time: string
+}
+
+/**
+ * GoogleFigurePut
+ */
+export type GoogleFigurePut = {
+  /**
+   * Replaced
+   */
+  replaced: number
+  /**
+   * Added
+   */
+  added: boolean
+  /**
+   * Modified Time
+   */
+  modified_time: string
+}
+
+/**
+ * GoogleFile
+ */
+export type GoogleFile = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Title
+   */
+  title: string | null
+  /**
+   * Kind
+   */
+  kind: string
+  /**
+   * Url
+   */
+  url: string
+  /**
+   * Modified Time
+   */
+  modified_time: string
+}
+
+/**
+ * GooglePicker
+ */
+export type GooglePicker = {
+  /**
+   * Access Token
+   */
+  access_token: string
+  /**
+   * Api Key
+   */
+  api_key: string
+  /**
+   * App Id
+   */
+  app_id: string
+}
+
+/**
+ * GooglePresentationPost
+ */
+export type GooglePresentationPost = {
+  /**
+   * Title
+   */
+  title: string
+}
+
+/**
+ * GoogleSlide
+ */
+export type GoogleSlide = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Notes
+   */
+  notes: string
+  /**
+   * Notes Id
+   */
+  notes_id: string | null
+  /**
+   * Is Skipped
+   */
+  is_skipped: boolean
+  /**
+   * Bounds
+   */
+  bounds: Array<number> | null
+}
+
+/**
+ * GoogleSlideTagsPost
+ */
+export type GoogleSlideTagsPost = {
+  /**
+   * Tags
+   */
+  tags: {
+    [key: string]: string
+  }
+}
+
+/**
+ * GoogleSlideTagsResponse
+ */
+export type GoogleSlideTagsResponse = {
+  /**
+   * Tagged
+   */
+  tagged: number
+}
+
+/**
+ * GoogleSlides
+ */
+export type GoogleSlides = {
+  /**
+   * Page Size
+   */
+  page_size: Array<number>
+  /**
+   * Slides
+   */
+  slides: Array<GoogleSlide>
+}
+
+/**
+ * GoogleSlidesPresentationPost
+ */
+export type GoogleSlidesPresentationPost = {
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Kind
+   */
+  kind?: "slides" | "poster" | null
+}
+
+/**
  * HTTPValidationError
  */
 export type HttpValidationError = {
@@ -4169,6 +4451,14 @@ export type Presentation = {
    * Storage
    */
   storage?: "git" | "dvc" | "dvc-zip" | null
+  /**
+   * Edit Url
+   */
+  edit_url?: string | null
+  /**
+   * Components
+   */
+  components?: Array<ArtifactComponent>
 }
 
 /**
@@ -4693,6 +4983,10 @@ export type ProjectOptionalExtended = {
    */
   git_repo_url: string
   /**
+   * Path
+   */
+  path?: string | null
+  /**
    * Latest Git Rev
    */
   latest_git_rev?: string | null
@@ -4733,6 +5027,14 @@ export type ProjectOptionalExtended = {
    */
   current_user_access?: "read" | "write" | "admin" | "owner" | null
   /**
+   * Superproject Id
+   */
+  superproject_id?: string | null
+  /**
+   * Subproject Name
+   */
+  subproject_name?: string | null
+  /**
    * Calkit Info Keys
    */
   calkit_info_keys?: Array<string> | null
@@ -4740,6 +5042,18 @@ export type ProjectOptionalExtended = {
    * Readme Content
    */
   readme_content?: string | null
+  /**
+   * Superproject
+   */
+  superproject?: string | null
+  /**
+   * Subprojects
+   */
+  subprojects?: Array<SubprojectPublic> | null
+  /**
+   * Repo Project
+   */
+  repo_project?: string | null
 }
 
 /**
@@ -4758,6 +5072,10 @@ export type ProjectPatch = {
    * Is Public
    */
   is_public?: boolean | null
+  /**
+   * Share Google Files
+   */
+  share_google_files?: boolean
 }
 
 /**
@@ -4792,6 +5110,10 @@ export type ProjectPost = {
    * Git Repo Url
    */
   git_repo_url?: string | null
+  /**
+   * Path
+   */
+  path?: string | null
   /**
    * Latest Git Rev
    */
@@ -4863,6 +5185,10 @@ export type ProjectPublic = {
    */
   git_repo_url: string
   /**
+   * Path
+   */
+  path?: string | null
+  /**
    * Latest Git Rev
    */
   latest_git_rev?: string | null
@@ -4902,6 +5228,14 @@ export type ProjectPublic = {
    * Current User Access
    */
   current_user_access?: "read" | "write" | "admin" | "owner" | null
+  /**
+   * Superproject Id
+   */
+  superproject_id?: string | null
+  /**
+   * Subproject Name
+   */
+  subproject_name?: string | null
 }
 
 /**
@@ -5112,6 +5446,10 @@ export type Provenance = {
    * Input To Stages
    */
   input_to_stages?: Array<string>
+  /**
+   * Used In
+   */
+  used_in?: Array<ProvenanceUse>
   stage_status?: StageStatus | null
   /**
    * Stale Reason
@@ -5185,6 +5523,37 @@ export type ProvenanceStep = {
    * Stage
    */
   stage?: string | null
+}
+
+/**
+ * ProvenanceUse
+ *
+ * Something a stage makes from a path, e.g., a figure from data.
+ */
+export type ProvenanceUse = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Stage
+   */
+  stage: string
+  /**
+   * Kind
+   */
+  kind?:
+    | "figure"
+    | "publication"
+    | "document"
+    | "table"
+    | "result"
+    | "dataset"
+    | null
+  /**
+   * Title
+   */
+  title?: string | null
 }
 
 /**
@@ -7339,6 +7708,38 @@ export type StorageUsage = {
    * Used Gb
    */
   used_gb: number
+}
+
+/**
+ * SubprojectPublic
+ *
+ * A project's subproject, nested under it or a project of its own.
+ */
+export type SubprojectPublic = {
+  /**
+   * Path
+   */
+  path?: string | null
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Project
+   */
+  project: string
+  /**
+   * Nested
+   */
+  nested: boolean
 }
 
 /**
@@ -10496,6 +10897,283 @@ export type PutUserOverleafSessionResponses = {
 export type PutUserOverleafSessionResponse =
   PutUserOverleafSessionResponses[keyof PutUserOverleafSessionResponses]
 
+export type PostUserGooglePresentationData = {
+  body: GooglePresentationPost
+  path?: never
+  query?: never
+  url: "/user/google/presentations"
+}
+
+export type PostUserGooglePresentationErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserGooglePresentationError =
+  PostUserGooglePresentationErrors[keyof PostUserGooglePresentationErrors]
+
+export type PostUserGooglePresentationResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type PostUserGooglePresentationResponse =
+  PostUserGooglePresentationResponses[keyof PostUserGooglePresentationResponses]
+
+export type GetUserGooglePickerData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/google/picker"
+}
+
+export type GetUserGooglePickerResponses = {
+  /**
+   * Successful Response
+   */
+  200: GooglePicker
+}
+
+export type GetUserGooglePickerResponse =
+  GetUserGooglePickerResponses[keyof GetUserGooglePickerResponses]
+
+export type GetUserGoogleFileData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}"
+}
+
+export type GetUserGoogleFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGoogleFileError =
+  GetUserGoogleFileErrors[keyof GetUserGoogleFileErrors]
+
+export type GetUserGoogleFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type GetUserGoogleFileResponse =
+  GetUserGoogleFileResponses[keyof GetUserGoogleFileResponses]
+
+export type PostUserGooglePresentationFigureData = {
+  body: BodyUsersPostUserGooglePresentationFigure
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query: {
+    /**
+     * Path
+     */
+    path: string
+  }
+  url: "/user/google/files/{file_id}/figures"
+}
+
+export type PostUserGooglePresentationFigureErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserGooglePresentationFigureError =
+  PostUserGooglePresentationFigureErrors[keyof PostUserGooglePresentationFigureErrors]
+
+export type PostUserGooglePresentationFigureResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFigurePut
+}
+
+export type PostUserGooglePresentationFigureResponse =
+  PostUserGooglePresentationFigureResponses[keyof PostUserGooglePresentationFigureResponses]
+
+export type GetUserGooglePresentationSlidesData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}/slides"
+}
+
+export type GetUserGooglePresentationSlidesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGooglePresentationSlidesError =
+  GetUserGooglePresentationSlidesErrors[keyof GetUserGooglePresentationSlidesErrors]
+
+export type GetUserGooglePresentationSlidesResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlides
+}
+
+export type GetUserGooglePresentationSlidesResponse =
+  GetUserGooglePresentationSlidesResponses[keyof GetUserGooglePresentationSlidesResponses]
+
+export type PostUserGooglePresentationSlideTagsData = {
+  body: GoogleSlideTagsPost
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}/slide-tags"
+}
+
+export type PostUserGooglePresentationSlideTagsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserGooglePresentationSlideTagsError =
+  PostUserGooglePresentationSlideTagsErrors[keyof PostUserGooglePresentationSlideTagsErrors]
+
+export type PostUserGooglePresentationSlideTagsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlideTagsResponse
+}
+
+export type PostUserGooglePresentationSlideTagsResponse =
+  PostUserGooglePresentationSlideTagsResponses[keyof PostUserGooglePresentationSlideTagsResponses]
+
+export type GetUserGooglePresentationComponentsData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}/components"
+}
+
+export type GetUserGooglePresentationComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGooglePresentationComponentsError =
+  GetUserGooglePresentationComponentsErrors[keyof GetUserGooglePresentationComponentsErrors]
+
+export type GetUserGooglePresentationComponentsResponses = {
+  /**
+   * Response Users-Get User Google Presentation Components
+   *
+   * Successful Response
+   */
+  200: Array<GoogleComponent>
+}
+
+export type GetUserGooglePresentationComponentsResponse =
+  GetUserGooglePresentationComponentsResponses[keyof GetUserGooglePresentationComponentsResponses]
+
+export type PutUserGooglePresentationComponentsData = {
+  body: GoogleComponentsPut
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}/components"
+}
+
+export type PutUserGooglePresentationComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutUserGooglePresentationComponentsError =
+  PutUserGooglePresentationComponentsErrors[keyof PutUserGooglePresentationComponentsErrors]
+
+export type PutUserGooglePresentationComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleComponentsPutResponse
+}
+
+export type PutUserGooglePresentationComponentsResponse =
+  PutUserGooglePresentationComponentsResponses[keyof PutUserGooglePresentationComponentsResponses]
+
+export type GetUserGoogleFileExportData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query: {
+    /**
+     * Format
+     */
+    format: string
+  }
+  url: "/user/google/files/{file_id}/export"
+}
+
+export type GetUserGoogleFileExportErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGoogleFileExportError =
+  GetUserGoogleFileExportErrors[keyof GetUserGoogleFileExportErrors]
+
+export type GetUserGoogleFileExportResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown
+}
+
 export type PostUserGoogleAuthData = {
   body: AppApiRoutesUsersOAuthCodeExchange
   path?: never
@@ -13419,6 +14097,371 @@ export type GetProjectPresentationsResponses = {
 export type GetProjectPresentationsResponse =
   GetProjectPresentationsResponses[keyof GetProjectPresentationsResponses]
 
+export type PostProjectGoogleSlidesPresentationData = {
+  body: GoogleSlidesPresentationPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/presentations/google-slides"
+}
+
+export type PostProjectGoogleSlidesPresentationErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleSlidesPresentationError =
+  PostProjectGoogleSlidesPresentationErrors[keyof PostProjectGoogleSlidesPresentationErrors]
+
+export type PostProjectGoogleSlidesPresentationResponses = {
+  /**
+   * Successful Response
+   */
+  200: Presentation
+}
+
+export type PostProjectGoogleSlidesPresentationResponse =
+  PostProjectGoogleSlidesPresentationResponses[keyof PostProjectGoogleSlidesPresentationResponses]
+
+export type GetProjectGoogleFileData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}"
+}
+
+export type GetProjectGoogleFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileError =
+  GetProjectGoogleFileErrors[keyof GetProjectGoogleFileErrors]
+
+export type GetProjectGoogleFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type GetProjectGoogleFileResponse =
+  GetProjectGoogleFileResponses[keyof GetProjectGoogleFileResponses]
+
+export type PostProjectGoogleFileData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}"
+}
+
+export type PostProjectGoogleFileErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleFileError =
+  PostProjectGoogleFileErrors[keyof PostProjectGoogleFileErrors]
+
+export type PostProjectGoogleFileResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFile
+}
+
+export type PostProjectGoogleFileResponse =
+  PostProjectGoogleFileResponses[keyof PostProjectGoogleFileResponses]
+
+export type GetProjectGoogleFileExportData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query: {
+    /**
+     * Format
+     */
+    format: string
+  }
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/export"
+}
+
+export type GetProjectGoogleFileExportErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileExportError =
+  GetProjectGoogleFileExportErrors[keyof GetProjectGoogleFileExportErrors]
+
+export type GetProjectGoogleFileExportResponses = {
+  /**
+   * Successful Response
+   */
+  200: unknown
+}
+
+export type PostProjectGoogleFileFigureData = {
+  body: BodyProjectsPostProjectGoogleFileFigure
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query: {
+    /**
+     * Path
+     */
+    path: string
+  }
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/figures"
+}
+
+export type PostProjectGoogleFileFigureErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleFileFigureError =
+  PostProjectGoogleFileFigureErrors[keyof PostProjectGoogleFileFigureErrors]
+
+export type PostProjectGoogleFileFigureResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFigurePut
+}
+
+export type PostProjectGoogleFileFigureResponse =
+  PostProjectGoogleFileFigureResponses[keyof PostProjectGoogleFileFigureResponses]
+
+export type GetProjectGoogleFileSlidesData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slides"
+}
+
+export type GetProjectGoogleFileSlidesErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileSlidesError =
+  GetProjectGoogleFileSlidesErrors[keyof GetProjectGoogleFileSlidesErrors]
+
+export type GetProjectGoogleFileSlidesResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlides
+}
+
+export type GetProjectGoogleFileSlidesResponse =
+  GetProjectGoogleFileSlidesResponses[keyof GetProjectGoogleFileSlidesResponses]
+
+export type PostProjectGoogleFileSlideTagsData = {
+  body: GoogleSlideTagsPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slide-tags"
+}
+
+export type PostProjectGoogleFileSlideTagsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleFileSlideTagsError =
+  PostProjectGoogleFileSlideTagsErrors[keyof PostProjectGoogleFileSlideTagsErrors]
+
+export type PostProjectGoogleFileSlideTagsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleSlideTagsResponse
+}
+
+export type PostProjectGoogleFileSlideTagsResponse =
+  PostProjectGoogleFileSlideTagsResponses[keyof PostProjectGoogleFileSlideTagsResponses]
+
+export type GetProjectGoogleFileComponentsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+}
+
+export type GetProjectGoogleFileComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleFileComponentsError =
+  GetProjectGoogleFileComponentsErrors[keyof GetProjectGoogleFileComponentsErrors]
+
+export type GetProjectGoogleFileComponentsResponses = {
+  /**
+   * Response Projects-Get Project Google File Components
+   *
+   * Successful Response
+   */
+  200: Array<GoogleComponent>
+}
+
+export type GetProjectGoogleFileComponentsResponse =
+  GetProjectGoogleFileComponentsResponses[keyof GetProjectGoogleFileComponentsResponses]
+
+export type PutProjectGoogleFileComponentsData = {
+  body: GoogleComponentsPut
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
+}
+
+export type PutProjectGoogleFileComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PutProjectGoogleFileComponentsError =
+  PutProjectGoogleFileComponentsErrors[keyof PutProjectGoogleFileComponentsErrors]
+
+export type PutProjectGoogleFileComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleComponentsPutResponse
+}
+
+export type PutProjectGoogleFileComponentsResponse =
+  PutProjectGoogleFileComponentsResponses[keyof PutProjectGoogleFileComponentsResponses]
+
 export type PostProjectOverleafPublicationData = {
   body: BodyProjectsPostProjectOverleafPublication
   path: {
@@ -16240,6 +17283,18 @@ export type GetProjectDatasetCsvData = {
      * Col Limit
      */
     col_limit?: number
+    /**
+     * Sort Col
+     */
+    sort_col?: number | null
+    /**
+     * Descending
+     */
+    descending?: boolean
+    /**
+     * Q
+     */
+    q?: string | null
   }
   url: "/projects/{owner_name}/{project_name}/dataset-csv/{path}"
 }

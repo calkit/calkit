@@ -21,13 +21,11 @@ import {
   observePage,
   currentLink,
   pipelineRuns,
-  starting,
   linkKey,
-  canWrite,
   activeRun,
   remountLauncher,
   syncNow,
-  startRun,
+  renderRunButtons,
   renderRuns,
   getRunActivity,
   openRunLog,
@@ -236,7 +234,10 @@ export function watchRail(): void {
         },
       });
       // Inline, so it takes the tab's color: white while ours is open
-      tab.innerHTML = calkitLogo;
+      tab.append(
+        new DOMParser().parseFromString(calkitLogo, "image/svg+xml")
+          .documentElement,
+      );
       tab.addEventListener("click", () => setRail(!railOpen));
       const separated = tabs.querySelector(".separated-rail-tab");
       if (separated) {
@@ -811,7 +812,8 @@ export function drawRail(): void {
       body.append(renderStageCard(link, pipeline, name));
     }
   }
-  body.append(renderRuns(link, true));
+  // How a run is going, and, off this machine, a button to start one
+  body.append(renderRuns(link, !link.local_path));
   // On this machine, a run is offered only when something's out of date
   const staleStages = (pipeline?.ck_stages ?? []).filter((name) =>
     ["stale", "not-run"].includes(pipeline?.stage_statuses[name]?.status ?? ""),
@@ -819,14 +821,8 @@ export function drawRail(): void {
   if (link.local_path && staleStages.length && !running) {
     body.append(
       el("div", { class: "actions" }, [
-        el("button", {
-          class: "action",
-          text: "Run and sync",
-          title:
-            "Run pipeline, save, and sync. " +
-            `Out of date: ${staleStages.join(", ")}`,
-          disabled: !canWrite(link) || Boolean(starting?.busy),
-          onClick: () => void startRun(link),
+        renderRunButtons(link, {
+          detail: `Out of date: ${staleStages.join(", ")}`,
         }),
       ]),
     );

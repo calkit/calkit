@@ -200,6 +200,7 @@ const Delete = ({
               Are you sure? You will not be able to undo this action.
               {type === "Project" && (
                 <>
+                  <Text mt={2}>Its subprojects are deleted too.</Text>
                   <Checkbox
                     mt={4}
                     isChecked={deleteHubStorage}

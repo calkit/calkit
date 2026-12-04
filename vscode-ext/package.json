@@ -29,7 +29,8 @@
     "Other"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onUri"
   ],
   "extensionDependencies": [
     "ms-toolsai.jupyter"
@@ -78,6 +79,7 @@
         "when": "editorTextFocus && (resourceExtname == .tex || calkit.activeFileBuildsPdf) || activeCustomEditorId == 'calkit.pdfReview'"
       }
     ],
+    "markdown.markdownItPlugins": true,
     "customEditors": [
       {
         "viewType": "calkit.plotlyPreview",
@@ -175,6 +177,11 @@
         "command": "calkit-vscode.runMarkdownStage",
         "title": "Calkit: Run Markdown Stage",
         "icon": "$(play)"
+      },
+      {
+        "command": "calkit-vscode.editImageSource",
+        "title": "Calkit: Edit Image Source",
+        "icon": "$(edit)"
       },
       {
         "command": "calkit-vscode.openStagePdf",
@@ -283,6 +290,18 @@
         "icon": "$(link-external)"
       },
       {
+        "command": "calkit-vscode.addOverleaf",
+        "title": "Add Overleaf Project",
+        "category": "Calkit",
+        "enablement": "calkit-vscode.hasProject"
+      },
+      {
+        "command": "calkit-vscode.linkOverleaf",
+        "title": "Link to Overleaf",
+        "category": "Calkit",
+        "enablement": "calkit-vscode.hasProject"
+      },
+      {
         "command": "calkit-vscode.importOverleaf",
         "title": "Import from Overleaf",
         "category": "Calkit",
@@ -340,6 +359,12 @@
         "title": "Show Pipeline DAG",
         "category": "Calkit",
         "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "calkit-vscode.showConnections",
+        "title": "Show Connections",
+        "category": "Calkit",
+        "icon": "$(plug)"
       },
       {
         "command": "calkit-vscode.newStage",
@@ -556,6 +581,11 @@
           "group": "1_options"
         },
         {
+          "command": "calkit-vscode.showConnections",
+          "when": "view == calkit-sidebar && calkit-vscode.hasProject",
+          "group": "0_views"
+        },
+        {
           "command": "calkit-vscode.enableAutoSyncOverleaf",
           "when": "view == calkit-sidebar && calkit-vscode.syncsWithOverleaf && !calkit-vscode.autoSyncOverleaf",
           "group": "1_options"
@@ -624,6 +654,11 @@
         },
         {
           "command": "calkit-vscode.showPipelineDag",
+          "when": "view == calkit-sidebar && viewItem == section-pipeline",
+          "group": "inline"
+        },
+        {
+          "command": "calkit-vscode.showConnections",
           "when": "view == calkit-sidebar && viewItem == section-pipeline",
           "group": "inline"
         },
@@ -927,6 +962,9 @@
           "command": "calkit-vscode.showPipelineDag"
         },
         {
+          "command": "calkit-vscode.showConnections"
+        },
+        {
           "command": "calkit-vscode.newStage"
         },
         {
@@ -1039,6 +1077,10 @@
           "when": "false"
         },
         {
+          "command": "calkit-vscode.editImageSource",
+          "when": "false"
+        },
+        {
           "command": "calkit-vscode.addLatexStage",
           "when": "resourceExtname == .tex && calkit.activeFileNeedsLatexStage"
         },
@@ -1115,6 +1157,7 @@
               "notebooks",
               "figures",
               "datasets",
+              "documents",
               "publications",
               "presentations",
               "results"

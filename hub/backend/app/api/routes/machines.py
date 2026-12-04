@@ -45,7 +45,7 @@ from app.models import (
     UserProjectAccess,
     UserToken,
 )
-from app.models.core import ROLE_NAMES
+from app.models.core import ROLE_NAMES, SUBPROJECT_SEP
 from app.security import (
     create_access_token,
     create_machine_grant,
@@ -1018,7 +1018,7 @@ def post_machine_github_token(
             level = app.projects.get_project(
                 session,
                 owner_name=project.owner_account.name,
-                project_name=project.name,
+                project_name=project.address,
                 current_user=user,
             ).current_user_access
         except HTTPException:
@@ -1136,10 +1136,25 @@ def _list_workspaces(
             .join(Project, col(Project.owner_account_id) == Account.id)
             .join(Project.user_access_records, isouter=True)  # type: ignore[arg-type]
             .where(col(Account.name).in_({o for o, _ in names}))
-            .where(func.lower(Project.name).in_({n for _, n in names}))
+            .where(func.lower(col(Project.name)).in_({n for _, n in names}))
             .where(app.projects.readable_project_clause(user))
         ).all()
-        on_hub = {(o.lower(), n.lower()) for o, n in found}
+        on_hub = {(o.lower(), n.lower()) for o, n in found if n is not None}
+        # A subproject goes by its address, which the query above can't match
+        for owner, name in names:
+            if SUBPROJECT_SEP not in name:
+                continue
+            try:
+                app.projects.get_project(
+                    session=session,
+                    owner_name=owner,
+                    project_name=name,
+                    current_user=user,
+                    min_access_level="read",
+                )
+            except HTTPException:
+                continue
+            on_hub.add((owner.lower(), name.lower()))
     resp = []
     for ws, machine in rows:
         project = None

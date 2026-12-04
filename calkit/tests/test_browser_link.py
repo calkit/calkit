@@ -226,6 +226,81 @@ def test_get_reply(tmp_path, monkeypatch):
         assert get_editor_info() == expected
 
 
+def test_overleaf_session_request(tmp_path, monkeypatch):
+    import calkit.browser_link
+    import calkit.config
+    import calkit.overleaf
+
+    home = tmp_path / "home"
+    os.makedirs(home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    accepted = []
+
+    class Client:
+        def __init__(self, session):
+            self.session = session
+
+        @property
+        def csrf_token(self):
+            if self.session == "signed-out":
+                raise calkit.overleaf.AuthError("Not signed in")
+            accepted.append(self.session)
+            return "tok"
+
+    saved = []
+
+    class Config:
+        overleaf_session: str | None = None
+        overleaf_token: str | None = None
+
+        def write(self):
+            saved.append(str(self.overleaf_session))
+
+    monkeypatch.setattr(calkit.overleaf, "WebClient", Client)
+    config = Config()
+    monkeypatch.setattr(calkit.config, "read", lambda: config)
+    monkeypatch.setattr(
+        calkit.config, "KeyringOptionalSecret", lambda value: value
+    )
+    # Whether there are credentials here, of either kind
+    has_saved = {"type": "overleaf.credentialsSaved"}
+    assert get_reply(has_saved)["result"] == {"saved": False}
+    config.overleaf_token = "token"
+    assert get_reply(has_saved)["result"] == {"saved": True}
+    config.overleaf_token = None
+    config.overleaf_session = "session"
+    assert get_reply(has_saved)["result"] == {"saved": True}
+    config.overleaf_session = None
+    wanted = {"type": "overleaf.sessionWanted"}
+    # Nothing's handed over unless a command here asked
+    assert get_reply(wanted)["result"] == {"wanted": False}
+    reply = get_reply({"type": "overleaf.saveSession", "session": "abc"})
+    assert not reply["ok"]
+    assert saved == []
+    calkit.browser_link.request_overleaf_session()
+    assert get_reply(wanted)["result"] == {"wanted": True}
+    # A browser that isn't signed in yet leaves the request open
+    reply = get_reply(
+        {"type": "overleaf.saveSession", "session": "signed-out"}
+    )
+    assert not reply["ok"]
+    assert get_reply(wanted)["result"] == {"wanted": True}
+    assert not calkit.browser_link.overleaf_session_given()
+    # Once it is, the session is stored, and no longer asked for
+    reply = get_reply({"type": "overleaf.saveSession", "session": "abc"})
+    assert reply["result"] == {"saved": True}
+    assert (saved, accepted) == (["abc"], ["abc"])
+    assert get_reply(wanted)["result"] == {"wanted": False}
+    assert calkit.browser_link.overleaf_session_given()
+    # A request nobody answered stops being one, and isn't an answer
+    calkit.browser_link.request_overleaf_session()
+    monkeypatch.setattr(calkit.browser_link.time, "time", lambda: 4102444800.0)
+    assert get_reply(wanted)["result"] == {"wanted": False}
+    assert not calkit.browser_link.overleaf_session_given()
+
+
 def test_install_host(tmp_path, monkeypatch):
     if os.name == "nt":
         pytest.skip("Windows registers hosts in the registry")
@@ -258,6 +333,49 @@ def test_install_host(tmp_path, monkeypatch):
         "dev@calkit.io",
     ]
     assert get_manifest("chrome")["path"] == chrome["path"]
+    # The extension is found in a browser's profile, or as one registered
+    # by hand, e.g., unpacked, and only where profiles can be read
+    import calkit.browser_link as browser_link
+
+    assert browser_link.host_installed()
+    assert browser_link.find_extension_browsers() == ["chrome"]
+    install_host()
+    assert browser_link.find_extension_browsers() == []
+    os.makedirs(
+        home
+        / ".config"
+        / "google-chrome"
+        / "Profile 1"
+        / "Extensions"
+        / "idhdomgapfolnpffanajdckdaojencal"
+    )
+    assert browser_link.find_extension_browsers() == ["chrome"]
+    # Firefox keeps one from its store as a file in a profile
+    firefox_extensions = (
+        home / ".mozilla" / "firefox" / "a.default" / "extensions"
+    )
+    os.makedirs(firefox_extensions)
+    (firefox_extensions / "browser-ext@calkit.io.xpi").write_bytes(b"")
+    assert browser_link.find_extension_browsers() == ["chrome", "firefox"]
+    # Each is sent to its own store, the others to Chrome's
+    assert "addons.mozilla.org" in browser_link.get_extension_url("firefox")
+    assert "chromewebstore" in browser_link.get_extension_url("edge")
+    assert "chromewebstore" in browser_link.get_extension_url(None)
+    monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path / "nobody"))
+    assert browser_link.find_extension_browsers() is None
+    assert not browser_link.host_installed()
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    # The default browser is named as the others are, where it's known
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            subprocess,
+            "run",
+            lambda *args, **kwargs: subprocess.CompletedProcess(
+                args, 0, stdout="google-chrome.desktop\n"
+            ),
+        )
+        assert browser_link.get_default_browser() == "chrome"
+    install_host(extension_ids=["abc", "dev@calkit.io"])
     # The launcher starts the host with this Python, which answers
     assert os.access(chrome["path"], os.X_OK)
     msg = json.dumps({"type": "ping", "id": 7}).encode()
@@ -725,7 +843,38 @@ def test_start_job(tmp_path, monkeypatch):
         + ["paper", "--kind", "journal-article"],
         calkit_cmd + ["save", "-a", "-m", "Add files from this machine"],
     ]
+    # With what each is doing, for the extension to show
+    assert creating["steps"] == [
+        "Signing in",
+        "Creating project",
+        "Importing paper",
+        "Saving",
+    ]
     os.remove(calkit.browser_link.get_job_path(creating["id"]))
+    # Trying again where an earlier try made the project picks up where it
+    # stopped, e.g., before the paper could be imported
+    subprocess.check_call(["git", "init", "-q", str(analysis)])
+    (analysis / "calkit.yaml").write_text("owner: me\nname: dye\n")
+    resumed = start_job(create)
+    assert resumed["then"] == creating["then"][1:]
+    assert resumed["steps"] == ["Signing in", "Importing paper", "Saving"]
+    os.remove(calkit.browser_link.get_job_path(resumed["id"]))
+    (analysis / "calkit.yaml").write_text(
+        "owner: me\nname: dye\noverleaf_sync:\n  paper: {}\n"
+    )
+    # One imported, whose first sync may be what failed, is synced again
+    resumed = start_job(create)
+    assert resumed["then"] == [
+        calkit_cmd
+        + ["overleaf", "sync", "paper", "--allow-stale", "--any-branch"],
+        creating["then"][2],
+    ]
+    os.remove(calkit.browser_link.get_job_path(resumed["id"]))
+    # But not in a repo of another project
+    (analysis / "calkit.yaml").write_text("owner: me\nname: other\n")
+    with pytest.raises(ValueError, match="already a Git repo"):
+        start_job(create)
+    (analysis / "calkit.yaml").write_text("owner: me\nname: dye\n")
     for bad, error in [
         ({"location": str(project)}, "already a Git repo"),
         ({"location": str(analysis / "fit.py")}, "isn't a folder"),
@@ -801,6 +950,8 @@ def test_start_job(tmp_path, monkeypatch):
     )
     assert chained["status"] == "failed" and chained["returncode"] == 3
     assert chained["output"] == "One\nTwo"
+    # Which it stopped at
+    assert chained["step"] == 2
     done = run("print('Ran it')")
     assert done["status"] == "succeeded" and done["output"] == "Ran it"
     assert "progress" not in done and not done["log_path"]
@@ -845,6 +996,19 @@ def test_start_job(tmp_path, monkeypatch):
         "raise SystemExit(1)"
     )
     assert failed["error_status"] == 401
+    # One with several steps says which failed
+    with open(job_path) as f:
+        record = json.load(f)
+    with open(job_path, "w") as f:
+        json.dump(record | {"steps": ["Signing in", "Saving"]}, f)
+    failed = run(
+        "print('In')", then=["print('Error: No'); raise SystemExit(1)"]
+    )
+    assert failed["error"] == "Saving failed: No"
+    with open(job_path) as f:
+        record = json.load(f)
+    with open(job_path, "w") as f:
+        json.dump(record | {"steps": None}, f)
     # One whose process died without saying so has failed
     with open(job_path) as f:
         record = json.load(f)
@@ -1722,3 +1886,49 @@ def test_get_printed_numbers(tmp_path):
         {"notebook": "fit.ipynb", "stage": "fit"} | found,
         {"notebook": "clean.ipynb", "stage": "clean"} | found,
     ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Policies in registry")
+def test_get_policy_blocks(tmp_path, monkeypatch):
+    import getpass
+    import plistlib
+
+    from calkit.browser_link import get_policy_blocks
+
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "POLICY_PATHS",
+        {
+            platform.system(): {
+                "chrome": [str(tmp_path / "chrome" / "*.json")],
+                "edge": [str(tmp_path / "{user}" / "edge.plist")],
+            }
+        },
+    )
+    (tmp_path / "chrome").mkdir()
+    # Nothing set, or hosts allowed, blocks nothing
+    assert get_policy_blocks() == {}
+    policy = tmp_path / "chrome" / "policy.json"
+    policy.write_text(json.dumps({"NativeMessagingBlocklist": ["other"]}))
+    assert get_policy_blocks() == {}
+    # Blocking every host, unless Calkit's is allowed
+    policy.write_text(json.dumps({"NativeMessagingBlocklist": ["*"]}))
+    assert "NativeMessagingAllowlist" in get_policy_blocks()["chrome"]
+    policy.write_text(
+        json.dumps(
+            {
+                "NativeMessagingBlocklist": ["*"],
+                "NativeMessagingAllowlist": ["io.calkit.native"],
+            }
+        )
+    )
+    assert get_policy_blocks() == {}
+    # Only allowing hosts installed for every user, from a Mac's managed
+    # preferences for this user
+    user_dir = tmp_path / getpass.getuser()
+    user_dir.mkdir()
+    with open(user_dir / "edge.plist", "wb") as f:
+        plistlib.dump({"NativeMessagingUserLevelHosts": False}, f)
+    assert get_policy_blocks() == {
+        "edge": "only hosts installed for all users allowed"
+    }

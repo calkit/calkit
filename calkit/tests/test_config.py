@@ -662,3 +662,23 @@ def test_read_project_env(tmp_dir, monkeypatch):
     assert config.read().default_editor == "from-project"
     # A process working in projects reads only the machine's settings
     assert config.read(project_env=False).default_editor != "from-project"
+
+
+def test_forget_secret(monkeypatch):
+    import keyring
+
+    import calkit.config
+
+    stored = {"value": None}
+    monkeypatch.setattr(calkit.config, "_uses_security_tool", lambda: False)
+    monkeypatch.setattr(
+        keyring, "get_password", lambda service, username: stored["value"]
+    )
+    calkit.config.forget_secret("overleaf_session")
+    assert calkit.config.get_secret("overleaf_session") is None
+    # Another process stores it, which isn't seen until it's read again
+    stored["value"] = "abc"
+    assert calkit.config.get_secret("overleaf_session") is None
+    calkit.config.forget_secret("overleaf_session")
+    assert calkit.config.get_secret("overleaf_session") == "abc"
+    calkit.config.forget_secret("overleaf_session")

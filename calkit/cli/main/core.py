@@ -4727,14 +4727,15 @@ def run(
         # is probed. Running downstream stages or other pipelines reaches
         # further than the targets' upstream stages.
         gate_stage_names = None
-        if not (
+        targets_bound_run = not (
             target_inputs
             or target_outputs
             or downstream
             or pipeline
             or all_pipelines
             or recursive
-        ):
+        )
+        if targets_bound_run:
             gate_stage_names = calkit.pipeline.get_stages_to_gate(targets)
         # Get system information, with the app versions requirements check
         try:
@@ -4867,17 +4868,6 @@ def run(
                     allow_stale=True,
                     no_build=True,
                 )
-        # The last edit of each Google file this run can reach, so one
-        # edited since it was exported reruns. Nobody is asked to connect
-        # here; the stage exporting a file that can't be reached does that.
-        if _has_google_stages(ck_info):
-            from calkit.cli.google import record_edit_times
-
-            step("Checking Google files", "📽️")
-            try:
-                record_edit_times(ck_info, stage_names=gate_stage_names)
-            except Exception as e:
-                warn(f"Failed to check whether Google files were edited: {e}")
         # The ignore files compiling and running change are staged with what
         # they decide, unless they had changes already, which aren't ours to
         # commit
@@ -4944,6 +4934,22 @@ def run(
             reached = calkit.pipeline.get_stages_to_gate(targets)
             if reached is None or reached - gate_stage_names:
                 gate(None if reached is None else reached - gate_stage_names)
+        # The last edit of each Google file this run can reach, so one
+        # edited since it was exported reruns. Nobody is asked to connect
+        # here; the stage exporting a file that can't be reached does that.
+        if _has_google_stages(ck_info):
+            from calkit.cli.google import record_edit_times
+
+            step("Checking Google files", "📽️")
+            try:
+                record_edit_times(
+                    ck_info,
+                    stage_names=calkit.pipeline.get_stages_to_gate(targets)
+                    if targets_bound_run and not nothing_for_dvc
+                    else None,
+                )
+            except Exception as e:
+                warn(f"Failed to check whether Google files were edited: {e}")
         # Only the stages named run with --single-item, as DVC names them,
         # e.g., a Markdown stage's blocks
         named = None

@@ -1631,11 +1631,11 @@ def test_cli_files(tmp_dir, monkeypatch):
     monkeypatch.setattr(calkit.hub, "get_hub_url", lambda: "http://hub/")
     monkeypatch.setattr(webbrowser, "open", opened.append)
     monkeypatch.setattr(time, "sleep", lambda s: None)
-    monkeypatch.setattr("calkit.core.is_tty", lambda: False)
+    monkeypatch.setattr("calkit.core.is_attended", lambda: False)
     with pytest.raises(requests.HTTPError):
         get_hub_response("post", "/user/google/presentations")
     assert not opened
-    monkeypatch.setattr("calkit.core.is_tty", lambda: True)
+    monkeypatch.setattr("calkit.core.is_attended", lambda: True)
     assert get_hub_response("post", "/user/google/presentations") == {
         "ok": True
     }
@@ -1695,7 +1695,7 @@ def test_cli_files(tmp_dir, monkeypatch):
     assert selected == [f"/user/google/files/{pid}"] * 2
     # Without anyone here to select it, the 404 is raised
     opened.clear()
-    monkeypatch.setattr("calkit.core.is_tty", lambda: False)
+    monkeypatch.setattr("calkit.core.is_attended", lambda: False)
     with pytest.raises(requests.HTTPError):
         get_file_response("get", pid)
     assert not opened
@@ -1721,7 +1721,7 @@ def test_cli_files(tmp_dir, monkeypatch):
     with pytest.raises(RuntimeError, match="403"):
         record_edit_times(ck_info)
     assert not opened
-    monkeypatch.setattr("calkit.core.is_tty", lambda: True)
+    monkeypatch.setattr("calkit.core.is_attended", lambda: True)
     with pytest.raises(RuntimeError, match="403"):
         record_edit_times(ck_info)
     assert not opened

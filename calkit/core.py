@@ -1391,6 +1391,10 @@ def update_readme_content(
     return heading + intro + ("\n" + body if body else "")
 
 
+# Set by ``calkit run`` for its stages when its output reaches a terminal
+RUN_TERMINAL_ENV = "CALKIT_RUN_TERMINAL"
+
+
 def is_terminal(stream: Any) -> bool:
     """True when a stream is a terminal.
 
@@ -1437,6 +1441,16 @@ def is_tty() -> bool:
     :func:`is_terminal`.
     """
     return is_terminal(sys.stdin) and is_terminal(sys.stdout)
+
+
+def is_attended() -> bool:
+    """True when someone can see printed lines and act on them, e.g., open
+    a URL, though not answer a prompt: like :func:`is_tty`, but also in a
+    ``calkit run`` stage, whose output run tees to a terminal line by line.
+    """
+    return is_terminal(sys.stdin) and (
+        is_terminal(sys.stdout) or bool(os.environ.get(RUN_TERMINAL_ENV))
+    )
 
 
 def is_wsl() -> bool:

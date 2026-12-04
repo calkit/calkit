@@ -245,6 +245,17 @@ def test_is_tty(monkeypatch: pytest.MonkeyPatch) -> None:
     if sys.platform != "win32":
         monkeypatch.setattr(sys, "stdin", tty)
         assert calkit.core.is_tty()
+    # Someone sees a calkit run stage's lines through its tee, so it's
+    # attended, though not a TTY, but only with a terminal for input
+    monkeypatch.delenv(calkit.core.RUN_TERMINAL_ENV, raising=False)
+    with open(os.devnull) as f:
+        monkeypatch.setattr(sys, "stdout", f)
+        assert not calkit.core.is_attended()
+        monkeypatch.setenv(calkit.core.RUN_TERMINAL_ENV, "1")
+        if sys.platform != "win32":
+            assert calkit.core.is_attended()
+        monkeypatch.setattr(sys, "stdin", f)
+        assert not calkit.core.is_attended()
 
 
 def test_is_mintty() -> None:

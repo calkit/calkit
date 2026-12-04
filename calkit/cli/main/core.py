@@ -5314,6 +5314,12 @@ def run(
         kwargs["stderr"] = subprocess.STDOUT
         kwargs["universal_newlines"] = True
         kwargs["bufsize"] = 1
+        # Its output still reaches a terminal through this tee, so it can
+        # send someone to a URL, e.g., to connect their Google account
+        if calkit.core.is_terminal(sys.stdout):
+            kwargs["env"] = dict(kwargs.get("env") or os.environ) | {
+                calkit.core.RUN_TERMINAL_ENV: "1"
+            }
         exec_cmd = dvc.stage.run._make_cmd(executable, cmd)
         # Like DVC, ignore SIGINT while the stage runs so it reaches the child
         # process group; only the main thread can set signal handlers

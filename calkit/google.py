@@ -1732,7 +1732,7 @@ def get_hub_response(kind: str, path: str, **kwargs: Any) -> Any:
 
     import requests
 
-    from calkit.core import is_tty
+    from calkit.core import is_attended
 
     request = getattr(calkit.hub, kind)
     try:
@@ -1741,7 +1741,7 @@ def get_hub_response(kind: str, path: str, **kwargs: Any) -> Any:
         if (
             e.response is None
             or e.response.status_code != 403
-            or not is_tty()
+            or not is_attended()
             or calkit.hub.get("/user/connected-accounts").get("google")
         ):
             raise
@@ -1792,7 +1792,7 @@ def get_file_response(
 
     import requests
 
-    from calkit.core import is_tty
+    from calkit.core import is_attended
 
     def link_to_project(resp: Any) -> Any:
         # Best effort, since only someone who can write to the project can
@@ -1823,7 +1823,11 @@ def get_file_response(
     try:
         return link_to_project(get_hub_response(kind, path, **kwargs))
     except requests.HTTPError as e:
-        if e.response is None or e.response.status_code != 404 or not is_tty():
+        if (
+            e.response is None
+            or e.response.status_code != 404
+            or not is_attended()
+        ):
             raise
     # Calkit can only open files it made or that were selected for it
     url = (
@@ -1905,7 +1909,7 @@ def record_edit_times(
     from sqlitedict import SqliteDict
 
     import calkit.markdown
-    from calkit.core import LOCAL_DIR, ensure_local_dir, is_tty
+    from calkit.core import LOCAL_DIR, ensure_local_dir, is_attended
 
     def get_modified_time(
         file_id: str, wdir: str, interactive: bool = False
@@ -1958,7 +1962,7 @@ def record_edit_times(
         }
     # Those that failed are asked for again one at a time, since connecting
     # may take someone here, after which the rest go through
-    interactive = connect and is_tty()
+    interactive = connect and is_attended()
     edited = []
     failures = []
     unreachable = False

@@ -3864,6 +3864,39 @@ def test_run_captures_stage_logs(tmp_dir):
         assert warning.startswith(" used a fallback font")
         assert warning.count("Font family 'Arial' not found") == 1
         assert "not found; see https://docs.calkit.org/" in warning
+    # Stages are told when the tee reaches a terminal, so they can still
+    # send someone to a URL, e.g., to connect their Google account
+    with open("stage_script.py", "w") as f:
+        f.write(
+            "import os\n"
+            "print('TERMINAL:', os.environ.get('CALKIT_RUN_TERMINAL'))\n"
+        )
+    res = subprocess.run(["calkit", "run"], capture_output=True, text=True)
+    assert "TERMINAL: None" in res.stdout
+    if sys.platform == "win32":
+        return
+    import pty
+
+    master_fd, replica_fd = pty.openpty()
+    p = subprocess.Popen(
+        ["calkit", "run", "--force"],
+        stdin=replica_fd,
+        stdout=replica_fd,
+        stderr=replica_fd,
+    )
+    os.close(replica_fd)
+    out = b""
+    while True:
+        try:
+            chunk = os.read(master_fd, 1024)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+    os.close(master_fd)
+    assert p.wait() == 0, out
+    assert b"TERMINAL: 1" in out
 
 
 def test_run_captures_stage_logs_failure(tmp_dir):

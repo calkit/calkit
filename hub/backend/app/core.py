@@ -145,6 +145,8 @@ INVALID_ACCOUNT_NAMES = [
     "tasks",
     "teams",
     "templates",
+    # The hub's terms of service
+    "terms",
     "update",
     "user",
     "users",

@@ -1644,7 +1644,11 @@ def revoke_box_token(credential: UserExternalCredential) -> None:
     """Revoke a Box connection's tokens at Box, so they stop working there
     too. Best effort, since the connection is being removed either way.
     """
-    tokens = json.loads(decrypt_secret(credential.secret_payload))
+    try:
+        tokens = json.loads(decrypt_secret(credential.secret_payload))
+    except ValueError as e:
+        logger.warning(f"Failed to read Box token to revoke: {e}")
+        return
     for token in (tokens.get("refresh_token"), tokens.get("access_token")):
         if not token:
             continue
@@ -1660,6 +1664,33 @@ def revoke_box_token(credential: UserExternalCredential) -> None:
             )
         except requests.RequestException as e:
             logger.warning(f"Failed to revoke Box token: {e}")
+
+
+def revoke_google_token(credential: UserExternalCredential) -> None:
+    """Revoke Calkit's access to a Google account at Google, so it's gone
+    from the user's third-party connections there too. Best effort, since
+    the credential is being removed either way.
+    """
+    try:
+        tokens = json.loads(decrypt_secret(credential.secret_payload))
+    except ValueError as e:
+        logger.warning(f"Failed to read Google token to revoke: {e}")
+        return
+    # Revoking the refresh token revokes the whole grant, access tokens too
+    token = tokens.get("refresh_token") or tokens.get("access_token")
+    if not token:
+        return
+    try:
+        resp = requests.post(
+            "https://oauth2.googleapis.com/revoke",
+            data={"token": token},
+            timeout=15,
+        )
+    except requests.RequestException as e:
+        logger.warning(f"Failed to revoke Google token: {e}")
+        return
+    if not resp.ok:
+        logger.warning(f"Failed to revoke Google token: {resp.status_code}")
 
 
 def save_zotero_request_token(

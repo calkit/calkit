@@ -3864,6 +3864,63 @@ def test_run_captures_stage_logs(tmp_dir):
         assert warning.startswith(" used a fallback font")
         assert warning.count("Font family 'Arial' not found") == 1
         assert "not found; see https://docs.calkit.org/" in warning
+    # Someone at the terminal can answer a stage's prompt, which shows
+    # before it waits, though the stage's output is a pipe
+    with open("stage_script.py", "w") as f:
+        f.write(
+            "import calkit.core\n"
+            "if calkit.core.is_tty():\n"
+            "    print('GOT:', input('Name? '))\n"
+            "else:\n"
+            "    print('NO TTY')\n"
+        )
+    res = subprocess.run(
+        ["calkit", "run", "--force"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout
+    assert "NO TTY" in res.stdout
+    if sys.platform == "win32":
+        return
+    import pty
+    import select
+
+    master_fd, replica_fd = pty.openpty()
+    p = subprocess.Popen(
+        ["calkit", "run", "--force"],
+        stdin=replica_fd,
+        stdout=replica_fd,
+        stderr=replica_fd,
+    )
+    os.close(replica_fd)
+    out = b""
+
+    def read_until(marker: bytes | None) -> None:
+        nonlocal out
+        deadline = time.monotonic() + 120
+        while marker is None or marker not in out:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                p.kill()
+                raise AssertionError(out)
+            if not select.select([master_fd], [], [], remaining)[0]:
+                continue
+            try:
+                chunk = os.read(master_fd, 1024)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                return
+            out += chunk
+
+    read_until(b"Name? ")
+    os.write(master_fd, b"Pat\n")
+    read_until(None)
+    os.close(master_fd)
+    assert p.wait(timeout=60) == 0, out
+    assert b"GOT: Pat" in out
 
 
 def test_run_captures_stage_logs_failure(tmp_dir):

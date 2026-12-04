@@ -11,7 +11,7 @@ from sqlmodel import Session, select
 
 from app import mixpanel, storage, users
 from app.config import settings
-from app.models import User, UserCreate
+from app.models import User, UserCreate, UserSubscription
 from app.security import verify_password
 from app.tests import (
     authentication_token_from_email,
@@ -786,10 +786,59 @@ def test_delete_user_me(client: TestClient, db: Session) -> None:
     tokens = r.json()
     a_token = tokens["access_token"]
     headers = {"Authorization": f"Bearer {a_token}"}
-    r = client.delete(
-        "/user",
-        headers=headers,
+    # Calkit's access to their Google account is revoked at Google too
+    users.save_google_token(
+        session=db,
+        user=user,
+        google_resp={
+            "access_token": "google-access",
+            "refresh_token": "google-refresh",
+            "expires_in": 3600,
+        },
     )
+    # A paid plan is canceled first, so they stop being charged, and the
+    # account is kept if it can't be, so they can try again
+    subscription = db.get(UserSubscription, user_id) or UserSubscription(
+        user_id=user_id, period_months=1, price=0, plan_id=0
+    )
+    subscription.price = 10
+    subscription.plan_id = 1
+    subscription.paid_until = datetime(2100, 1, 1)
+    subscription.processor = "stripe"
+    db.add(subscription)
+    db.commit()
+    subs = [
+        SimpleNamespace(id="sub_own", metadata={}),
+        SimpleNamespace(id="sub_org", metadata={"org_id": "org"}),
+    ]
+    with (
+        patch(
+            "app.stripe.get_user_customers",
+            return_value=[SimpleNamespace(id="cus")],
+        ),
+        patch("app.stripe.get_customer_subscriptions", return_value=subs),
+        patch(
+            "app.stripe.cancel_subscription", side_effect=RuntimeError("down")
+        ),
+    ):
+        r = client.delete("/user", headers=headers)
+    assert r.status_code == 502
+    assert db.get(User, user_id) is not None
+    with (
+        patch(
+            "app.stripe.get_user_customers",
+            return_value=[SimpleNamespace(id="cus")],
+        ),
+        patch("app.stripe.get_customer_subscriptions", return_value=subs),
+        patch("app.stripe.cancel_subscription") as cancel,
+        patch("app.users.requests.post") as revoke,
+    ):
+        r = client.delete(
+            "/user",
+            headers=headers,
+        )
+    cancel.assert_called_once_with("sub_own")
+    assert revoke.call_args.kwargs["data"] == {"token": "google-refresh"}
     assert r.status_code == 200
     deleted_user = r.json()
     assert deleted_user["message"] == "User deleted successfully"
@@ -2445,6 +2494,22 @@ def test_user_google_presentations(
         "api_key": "picker-key",
         "app_id": "123456",
     }
+    # Disconnecting takes back what Calkit shared of the files it linked,
+    # while it still can, then revokes Calkit's access at Google too
+    with (
+        patch("app.projects.unlink_google_files") as unlink,
+        patch("app.users.requests.post") as revoke,
+    ):
+        r = client.delete(
+            "/user/external-credentials/google",
+            headers=normal_user_token_headers,
+        )
+    assert r.status_code == 200
+    assert all(
+        link.user_id == user.id for link in unlink.call_args.kwargs["links"]
+    )
+    assert revoke.call_args.kwargs["data"] == {"token": "google-token"}
+    assert not google_connected()
 
 
 def test_huggingface_login_keeps_storage_account(

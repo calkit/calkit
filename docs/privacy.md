@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-12-02
+Last updated: 2026-12-04
 
 This covers the Calkit hub at [calkit.io](https://calkit.io), the Calkit
 command line tool and Python package, and the Calkit browser extension.
@@ -14,8 +14,8 @@ the information described here. Questions and requests go to
 The short version: we keep what's needed to run your account, count
 anonymous page views to see how the site is used, and, only if you allow
 it, keep a record of which features you use so we can make Calkit better.
-Your data is never sold, never used for advertising, and never shared with
-anyone for their own purposes.
+Your data is never sold, never used for advertising, never used to train
+AI models, and never shared with anyone for their own purposes.
 
 ## How usage information is used
 
@@ -50,6 +50,52 @@ watch what any one person is doing.
 - **Subscription**: your plan, and a customer ID from our payment
   processor. Card details go directly to the payment processor and never
   reach Calkit.
+
+### Google user data
+
+You can sign in to the hub with Google, which gives it your name and
+email address.
+Separately, you can connect Google Drive under Settings → Connected
+accounts, so projects can include Google Slides, Drawings, Docs, and
+Sheets.
+
+- **What it can reach**: only the Drive files Calkit created for you, or
+  that you selected in Calkit's Google file picker.
+  It asks for no access to the rest of your Drive.
+- **What it does with them**: what you or your project's pipeline ask
+  for, e.g., export a presentation to a PDF, put a project's figures in
+  it, read when it was last edited, or share it with the project's
+  collaborators.
+  It shares files with the people who have access to the project,
+  and with anyone who has the link if the project is public,
+  and takes that access back when they leave or the project is deleted or
+  made private.
+  Your collaborators' requests for a file you linked to a project, e.g.,
+  exporting it when they run the pipeline, go through your Google account.
+- **What it keeps**: your Google tokens, encrypted, and which files are
+  linked to which projects, and whom Calkit shared them with.
+  Exports, e.g., a figure exported from a presentation, are saved in the
+  project like any other pipeline output, wherever it keeps them, e.g., in
+  its Git repository or the hub's storage.
+- **Who else sees it**: only those the files are shared with as described
+  above: the project's collaborators, and anyone with a file's link if the
+  project is public.
+  Google user data is never sold, used for advertising, or used to train
+  AI models.
+
+Disconnecting Google under Settings → Connected accounts, or deleting
+your account, tries to take back the access Calkit gave others to the files
+you linked to projects, deletes the record of those links, deletes your
+tokens, and revokes Calkit's access to your Google account.
+Google can refuse to take access back, e.g., when it can't be reached, so
+check your files' sharing in Google Drive afterward.
+You can also remove Calkit's access on
+[Google's third-party access page](https://myaccount.google.com/connections).
+
+Calkit's use and transfer of information received from Google APIs
+adheres to the
+[Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
+including the Limited Use requirements.
 
 ### Usage information
 

@@ -31,8 +31,6 @@ and Prometheus/Loki/Grafana for monitoring.
   Zenodo and Zotero apps, Stripe for paid plans, and Mixpanel for
   analytics. These can be left disabled for a lab-internal instance.
 
-<!-- TODO: needs human review -->
-
 You'll also need your own terms of service.
 The hub's `/terms` page, which everyone agrees to when signing in,
 shows the terms for calkit.io, which don't apply to your instance.

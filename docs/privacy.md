@@ -51,8 +51,6 @@ watch what any one person is doing.
   processor. Card details go directly to the payment processor and never
   reach Calkit.
 
-<!-- TODO: needs human review -->
-
 ### Google user data
 
 You can sign in to the hub with Google, which gives it your name and

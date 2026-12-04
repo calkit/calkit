@@ -1,5 +1,3 @@
-<!-- TODO: needs human review -->
-
 # Terms of service
 
 Last updated: 2026-12-04

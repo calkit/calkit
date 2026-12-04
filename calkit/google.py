@@ -534,7 +534,7 @@ class FigureExport:
 # The figures found in documents, with when each file read for them last
 # changed, since project info is expanded several times a run
 _FIGURES_CACHE: dict[
-    tuple, tuple[dict[str, tuple[int, int] | None], list[Figure]]
+    tuple, tuple[dict[str, tuple[int, int, int] | None], list[Figure]]
 ] = {}
 
 
@@ -546,19 +546,19 @@ def get_cached_figures(
     if none of those files has changed since.
     """
 
-    def get_stamp(path: str) -> tuple[int, int] | None:
+    def get_stamp(path: str) -> tuple[int, int, int] | None:
         try:
             stat = os.stat(path)
         except OSError:
             return None
-        return (stat.st_mtime_ns, stat.st_size)
+        return (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
 
     cached = _FIGURES_CACHE.get(key)
     if cached is not None and all(
         get_stamp(path) == stamp for path, stamp in cached[0].items()
     ):
         return cached[1]
-    stamps: dict[str, tuple[int, int] | None] = {}
+    stamps: dict[str, tuple[int, int, int] | None] = {}
 
     def record(path: str) -> None:
         stamps.setdefault(path, get_stamp(path))
@@ -630,10 +630,22 @@ def get_figure_exports(figures: list[Figure]) -> dict[str, FigureExport]:
     alone. Raises a ``FigureError`` for the first that can't be exported.
     """
     by_id: dict[str, FigureExport] = {}
+    # The files whose stage a figure names, rather than its first figure
+    named = set()
     for figure in figures:
 
         def fail(message: str) -> FigureError:
             return FigureError(message, figure.line, figure.document)
+
+        def check_name(name: str) -> str:
+            # It names a stage, so a single safe path segment
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+                raise fail(
+                    f"Name '{name}' is not valid; names may only contain "
+                    "letters, digits, '.', '_' and '-', and must start with "
+                    "a letter or digit"
+                )
+            return name
 
         try:
             kind = get_file_kind(figure.url)
@@ -679,23 +691,26 @@ def get_figure_exports(figures: list[Figure]) -> dict[str, FigureExport]:
         if export is not None:
             if out_path not in [o["path"] for o in export.outputs]:
                 export.outputs.append(output)
+            if figure.name is not None:
+                if file_id in named and export.name != figure.name:
+                    raise fail(
+                        f"Its export stage is named both '{export.name}' "
+                        f"and '{figure.name}'"
+                    )
+                export.name = check_name(figure.name)
+                named.add(file_id)
             continue
         name = figure.name
-        if name is None:
+        if name is not None:
+            named.add(file_id)
+        else:
             # From its file's name, without what a stage's name can't have
             # or start with
             stem = posixpath.splitext(posixpath.basename(out_path))[0]
             name = re.sub(r"[^A-Za-z0-9._-]+", "-", stem)
             name = re.sub(r"^[^A-Za-z0-9]+", "", name).rstrip("-.") or "figure"
-        # It names a stage, so a single safe path segment
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
-            raise fail(
-                f"Name '{name}' is not valid; names may only contain "
-                "letters, digits, '.', '_' and '-', and must start with a "
-                "letter or digit"
-            )
         by_id[file_id] = FigureExport(
-            name=name,
+            name=check_name(name),
             kind=FILE_KINDS[kind].stage_kind,
             url=get_file_url(kind, file_id),
             outputs=[output],
@@ -722,11 +737,12 @@ def get_figure_stages(
 ) -> dict[str, dict]:
     """The stages exporting the figures LaTeX, Quarto, and MyST stages'
     documents show from Google files, by name, e.g., 'paper/setup' for one
-    the 'paper' stage shows, which freezing or always running a document
-    applies to too.
+    the 'paper' stage shows.
 
-    A figure another stage already exports from the same source, e.g., one
-    a Markdown file shows too, is left to that stage.
+    A figure several documents show is exported by the first's stage, which
+    is frozen only if they all are, and always runs if any does. One another
+    stage already exports from the same source, e.g., one a Markdown file
+    shows too, is left to that stage.
     """
     from pydantic import ValidationError
 
@@ -747,7 +763,7 @@ def get_figure_stages(
     # Each figure's stage and source, so one shown by several documents is
     # exported once, which each depends on, starting with those the
     # pipeline's own stages and Markdown files' export
-    exported: dict[str, tuple[str, str, str | None]] = {}
+    exported: dict[str, tuple[str, str | None, str | None]] = {}
     exporting = dict(stages)
     try:
         exporting |= calkit.markdown.get_image_source_stages(
@@ -758,20 +774,26 @@ def get_figure_stages(
         # Reported when the Markdown is expanded
         results = None
     for name, cfg in exporting.items():
-        if not isinstance(cfg, dict) or cfg.get("kind") not in STAGE_KINDS:
+        if not isinstance(cfg, dict):
             continue
-        try:
-            file_id = get_file_id(str(cfg.get("url")))
-        except ValueError:
-            continue
-        for output in cfg.get("outputs") or []:
+        # What any other kind of stage makes isn't a Google file's to export
+        file_id = None
+        if cfg.get("kind") in STAGE_KINDS:
+            try:
+                file_id = get_file_id(str(cfg.get("url")))
+            except ValueError:
+                continue
+        outputs = cfg.get("outputs")
+        for output in outputs if isinstance(outputs, list) else []:
             path = output.get("path") if isinstance(output, dict) else output
             slide = output.get("slide") if isinstance(output, dict) else None
             if isinstance(path, str):
                 exported.setdefault(
                     posixpath.normpath(path), (name, file_id, slide)
                 )
-    out = {}
+    # The documents' stages showing each figure, and each one's exports
+    shown_by: dict[str, list[str]] = {}
+    stage_exports: dict[str, list[FigureExport]] = {}
     for stage_name, cfg in stages.items():
         if not isinstance(cfg, dict) or cfg.get("kind") not in classes:
             continue
@@ -787,8 +809,16 @@ def get_figure_stages(
             for figure in stage.get_google_figures(wdir, results=results):
                 path = posixpath.normpath(figure.path)
                 source = (get_file_id(figure.url), figure.slide_id)
+                shown_by.setdefault(path, []).append(stage_name)
                 if path not in exported:
                     exported[path] = (stage_name, *source)
+                elif exported[path][1] is None:
+                    raise FigureError(
+                        f"{figure.path} is also made by stage "
+                        f"'{exported[path][0]}'",
+                        figure.line,
+                        figure.document,
+                    )
                 elif exported[path][1:] != source:
                     raise FigureError(
                         f"{figure.path} is shown with a different source by "
@@ -798,14 +828,24 @@ def get_figure_stages(
                     )
                 if exported[path][0] == stage_name:
                     figures.append(figure)
-            exports = get_figure_exports(figures)
+            stage_exports[stage_name] = list(
+                get_figure_exports(figures).values()
+            )
         except ValueError as e:
             raise ValueError(f"Stage '{stage_name}': {e}")
-        for export in exports.values():
+    out = {}
+    for stage_name, exports in stage_exports.items():
+        for export in exports:
             sub = export.stage
-            for key in ("always_run", "frozen"):
-                if cfg.get(key) is not None:
-                    sub[key] = cfg[key]
+            showing = [
+                stages[name]
+                for output in export.outputs
+                for name in shown_by[str(output["path"])]
+            ]
+            if all(cfg.get("frozen") for cfg in showing):
+                sub["frozen"] = True
+            if any(cfg.get("always_run") for cfg in showing):
+                sub["always_run"] = True
             out[
                 stage_name + calkit.markdown.STAGE_NAME_SEPARATOR + export.name
             ] = sub

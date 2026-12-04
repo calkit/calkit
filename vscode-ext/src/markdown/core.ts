@@ -389,7 +389,11 @@ export function findImageSources(text: string): ImageSource[] {
           .replace(/\.[^.]*$/, "");
         name =
           attrs.name ??
-          stem.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+          (stem
+            .replace(/[^A-Za-z0-9._-]+/g, "-")
+            .replace(/^[^A-Za-z0-9]+/, "")
+            .replace(/[-.]+$/, "") ||
+            "figure");
         names.set(fileId, name);
       }
       const url = /^https?:\/\//.test(attrs.url)

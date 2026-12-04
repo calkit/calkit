@@ -56,6 +56,7 @@ pr: ## Get a pull request ready to pass: format, and run the pipelines.
 	@# The examples the branch could make stale, chosen as run-pipeline.yml
 	@# does: all of them if it changes Calkit itself, apart from its tests,
 	@# or how they're run, and otherwise those whose own files it changes
+	@git fetch -q origin main || true
 	@files="$$(git diff --name-only "$$(git merge-base HEAD origin/main)")"; \
 		shared='^(pyproject\.toml|uv\.lock|actions/run/|\.github/workflows/run-pipeline\.yml)'; \
 		if echo "$$files" | grep -qE "$$shared" \

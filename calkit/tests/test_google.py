@@ -886,9 +886,16 @@ def test_get_figure_stages(tmp_path: Path) -> None:
         # A macro's parameter is only known where it's used
         "\\newcommand{\\myfig}[1]"
         f"{{\\ckfigure[google-drawings={drawing}]{{#1}}}}\n"
+        # Nor is one shown as code, left out, or commented after a line
+        # break a figure
+        "\\begin{verbatim}\n"
+        "\\ckfigure[google-drawings=https://x]{figures/code.png}\n"
+        "\\end{verbatim}\n"
+        "\\iffalse\\ckfigure[google-drawings=https://x]{figures/no.png}\\fi\n"
+        "a \\\\% \\ckfigure[google-drawings=https://x]{figures/br.png}\n"
     )
-    # Another document showing the same figure from the same source depends
-    # on the first's export rather than exporting it again
+    # Another document showing the same figure from the same source doesn't
+    # export it again, and since it isn't frozen, neither is the export
     (tmp_path / "talk").mkdir()
     (tmp_path / "talk" / "main.tex").write_text(
         "\\documentclass{beamer}\n"
@@ -957,7 +964,6 @@ def test_get_figure_stages(tmp_path: Path) -> None:
                 {"path": "figures/setup.png", "storage": "git", "slide": "g1"},
                 {"path": "figures/rig.pdf", "storage": "git", "slide": "g2"},
             ],
-            "frozen": True,
         },
         "paper/sketch": {
             "kind": "google-drawings-export",
@@ -999,6 +1005,40 @@ def test_get_figure_stages(tmp_path: Path) -> None:
         {"pipeline": {"stages": stages}}, wdir=str(tmp_path)
     )
     assert again.ck_info["pipeline"]["stages"] == stages
+    # What several documents show is frozen once they all are, and always
+    # runs if any does
+    both = {"frozen": True, "always_run": True}
+    shared = gs.get_figure_stages(
+        {
+            "pipeline": {
+                "stages": ck_info["pipeline"]["stages"]
+                | {"talk": ck_info["pipeline"]["stages"]["talk"] | both}
+            }
+        },
+        wdir=str(tmp_path),
+    )
+    assert shared["paper/setup"] == expected["paper/setup"] | both
+    assert "always_run" not in shared["paper/sketch"]
+    # A figure another kind of stage makes can't be exported too
+    with pytest.raises(
+        ValueError,
+        match="paper/methods.tex, line 2: figures/sketch.svg is also made "
+        "by stage 'draw'",
+    ):
+        gs.get_figure_stages(
+            {
+                "pipeline": {
+                    "stages": {
+                        "draw": {
+                            "kind": "shell-command",
+                            "outputs": ["figures/sketch.svg"],
+                        }
+                    }
+                    | ck_info["pipeline"]["stages"]
+                }
+            },
+            wdir=str(tmp_path),
+        )
     # But not one from another source
     talk = (tmp_path / "talk" / "main.tex").read_text()
     (tmp_path / "talk" / "main.tex").write_text(talk.replace("g1", "g3"))
@@ -1015,6 +1055,11 @@ def test_get_figure_stages(tmp_path: Path) -> None:
         ("slide=g1", "not its presentation"),
         (f"google-drawings={drawing},slide=g1", "Only a presentation"),
         ("google-docs=https://example.com/a", "Not a Google"),
+        (
+            f"google-slides={deck},slide=g5,stage-name=a]{{x.png}}"
+            f"\\ckfigure[google-slides={deck},slide=g6,stage-name=b",
+            "named both 'a' and 'b'",
+        ),
     ]:
         (tmp_path / "paper" / "main.tex").write_text(
             main.replace("width=1cm]{figures/plot.png}", option + "]{a.png}")
@@ -1029,6 +1074,16 @@ def test_get_figure_stages(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="needs its extension"):
         gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+    # A later figure can name its file's stage
+    (tmp_path / "paper" / "main.tex").write_text(
+        main.replace(
+            "width=1cm]{figures/plot.png}",
+            f"google-slides={deck},slide=g5,stage-name=deck]{{x.png}}",
+        )
+    )
+    renamed = gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+    assert "paper/setup" not in renamed
+    assert len(renamed["paper/deck"]["outputs"]) == 3
     # Including what's only known once figures are grouped, and in a file
     # with line breaks only some tools count
     (tmp_path / "paper" / "main.tex").write_text(

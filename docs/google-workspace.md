@@ -139,14 +139,18 @@ and its extension says the format.
 Figures from the same Google file are exported by one stage,
 named for the first; give it `stage-name` to call it something else,
 e.g., if two files' figures have the same name.
-A figure several documents show is exported once.
+A figure several documents show is exported once,
+by a stage named for the first of them,
+which is frozen only if they all are.
+In Quarto, a figure in a file the document includes isn't found;
+put it in the document itself.
 
 For one slide of a presentation, use its URL open at that slide,
 or give the slide's ID with `slide`, e.g.,
 `google-slides=https://docs.google.com/presentation/d/.../edit,slide=g2c3a1b9_0_12`.
-In LaTeX, a `#` in a URL is fine as is,
-except in another command's argument, e.g., `\fbox`, where it's written `\#`,
-and a `%` is always written `\%`.
+In LaTeX, write a `#` in a URL as `\#` and a `%` as `\%`.
+A bare `#` only works outside another command's argument,
+so not, e.g., in `\fbox` or a Beamer frame.
 
 ## What's added to the project
 

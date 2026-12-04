@@ -974,8 +974,21 @@ def find_google_figures(
         # One line each, so a match's line is the newlines before it, which
         # _strip_comments wouldn't keep for a line with, e.g., a form feed
         text = "\n".join(
-            re.sub(r"(?<!\\)%.*", "", line.text.replace("\n", " "))
+            re.sub(
+                r"(?<!\\)((?:\\\\)*)%.*",
+                r"\1",
+                line.text.replace("\n", " "),
+            )
             for line in lines
+        )
+        # What's shown as code, or left out, isn't a figure, with its
+        # line breaks kept
+        text = re.sub(
+            r"\\begin\{(verbatim\*?|Verbatim|lstlisting|minted|comment)\}"
+            r".*?\\end\{\1\}|\\iffalse\b.*?\\fi\b",
+            lambda m: "\n" * m.group(0).count("\n"),
+            text,
+            flags=re.DOTALL,
         )
         if not any(
             "calkit" in (name.strip() for name in m.group(1).split(","))

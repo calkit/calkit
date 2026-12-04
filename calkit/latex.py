@@ -923,36 +923,6 @@ def read_ck_usage(
     return True, list(dict.fromkeys(c for _, c in found))
 
 
-def parse_options(option: str) -> dict[str, str]:
-    """A LaTeX ``key=value`` option list's values by key, without the
-    braces around one, and with ``\\#`` and ``\\%`` read as ``#`` and ``%``,
-    e.g., in a URL.
-    """
-    parts = []
-    depth = 0
-    current = ""
-    for char in option:
-        depth += {"{": 1, "}": -1}.get(char, 0)
-        if char == "," and depth == 0:
-            parts.append(current)
-            current = ""
-        else:
-            current += char
-    parts.append(current)
-    options = {}
-    for part in parts:
-        key, sep, value = part.partition("=")
-        if not key.strip():
-            continue
-        value = value.strip()
-        if value.startswith("{") and value.endswith("}"):
-            value = value[1:-1].strip()
-        options[key.strip()] = (
-            value.replace("\\#", "#").replace("\\%", "%") if sep else ""
-        )
-    return options
-
-
 def find_google_figures(
     document: str, wdir: str | None = None
 ) -> list[calkit.google.Figure]:
@@ -960,42 +930,82 @@ def find_google_figures(
     ``\\ckfigure`` from Google files, by its options, e.g.,
     ``\\ckfigure[google-slides=<URL>,slide=<ID>]{figures/setup.png}``,
     with ``document`` relative to ``wdir``, as errors name it.
+
+    They're found again only when one of those files has changed.
     """
     import calkit.google
 
-    lines = flatten(
-        document,
-        read=lambda path: _read_leniently(os.path.join(wdir or "", path)),
-    )
-    text = "\n".join(_strip_comments(line.text) for line in lines)
-    if not any(
-        "calkit" in (name.strip() for name in m.group(1).split(","))
-        for m in _PACKAGE_RE.finditer(text)
-    ):
-        return []
-    figures = []
-    for match in _CK_COMMAND_RE.finditer(text):
-        if match.group("kind") != "figure" or not match.group("option"):
-            continue
-        # A macro's parameter, e.g., #1, is only known where it's used, as
-        # for components
-        if re.search(
-            r"(?<!\\)#\d", match.group("first") + match.group("option")
+    def parse_options(option: str) -> dict[str, str]:
+        """A ``key=value`` option list's values by key, without the braces
+        around one, and with ``\\#`` and ``\\%`` read as ``#`` and ``%``,
+        e.g., in a URL.
+        """
+        parts = []
+        depth = 0
+        current = ""
+        for char in option:
+            depth += {"{": 1, "}": -1}.get(char, 0)
+            if char == "," and depth == 0:
+                parts.append(current)
+                current = ""
+            else:
+                current += char
+        parts.append(current)
+        options = {}
+        for part in parts:
+            key, sep, value = part.partition("=")
+            if not key.strip():
+                continue
+            value = value.strip()
+            if value.startswith("{") and value.endswith("}"):
+                value = value[1:-1].strip()
+            options[key.strip()] = (
+                value.replace("\\#", "#").replace("\\%", "%") if sep else ""
+            )
+        return options
+
+    def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
+        def read(path: str) -> str | None:
+            full_path = os.path.join(wdir or "", path)
+            record(full_path)
+            return _read_leniently(full_path)
+
+        lines = flatten(document, read=read)
+        # One line each, so a match's line is the newlines before it, which
+        # _strip_comments wouldn't keep for a line with, e.g., a form feed
+        text = "\n".join(
+            re.sub(r"(?<!\\)%.*", "", line.text.replace("\n", " "))
+            for line in lines
+        )
+        if not any(
+            "calkit" in (name.strip() for name in m.group(1).split(","))
+            for m in _PACKAGE_RE.finditer(text)
         ):
-            continue
-        source = lines[text.count("\n", 0, match.start())]
-        path = match.group("first").strip()
-        try:
+            return []
+        figures = []
+        for match in _CK_COMMAND_RE.finditer(text):
+            if match.group("kind") != "figure" or not match.group("option"):
+                continue
+            # A macro's parameter, e.g., #1, is only known where it's used,
+            # as for components
+            if re.search(
+                r"(?<!\\)#\d", match.group("first") + match.group("option")
+            ):
+                continue
+            source = lines[text.count("\n", 0, match.start())]
             figure = calkit.google.get_figure(
-                path, parse_options(match.group("option"))
+                match.group("first").strip(),
+                parse_options(match.group("option")),
+                line=source.lineno,
+                document=source.path,
             )
-        except ValueError as e:
-            raise calkit.google.FigureError(
-                f"{source.path}, line {source.lineno}: {e}"
-            )
-        if figure is not None:
-            figures.append(figure)
-    return figures
+            if figure is not None:
+                figures.append(figure)
+        return figures
+
+    return calkit.google.get_cached_figures(
+        ("latex", os.path.abspath(os.path.join(wdir or "", document))), find
+    )
 
 
 def component_candidates(

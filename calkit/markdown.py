@@ -1560,7 +1560,10 @@ def expand_ck_info(
                 "conflicts with an existing pipeline stage"
             )
         out_stages[name] = stage
-    out_envs = out.setdefault("environments", {})
+    # A key with nothing under it is none
+    if out.get("environments") is None:
+        out["environments"] = {}
+    out_envs = out["environments"]
     if not isinstance(out_envs, dict):
         raise ValueError("Project 'environments' must be a mapping")
     result = MarkdownExpansion(ck_info=out)

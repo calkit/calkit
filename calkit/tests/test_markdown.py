@@ -1955,8 +1955,8 @@ def test_image_sources(tmp_path, monkeypatch):
         "![Rig](<img/rig.png>)\n\n"
         f"<!-- calkit google-slides-export {deck}?slide=id.p#slide=id.p -->\n"
         "![Title](img/title.pdf)\n\n"
-        # Or with its ID, as Google names it
-        f"<!-- calkit google-slides-export {deck} slide=g9 -->\n"
+        # Or with its ID, as Google names it, with or without a URL's 'id.'
+        f"<!-- calkit google-slides-export {deck} slide=id.g9 -->\n"
         "![Notes](img/notes.png)\n\n"
         f"<!-- calkit google-drawings-export {url} storage=none -->\n"
         "![Setup](img/setup.jpg)\n\n"

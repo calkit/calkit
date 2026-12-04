@@ -290,7 +290,7 @@ test("findImageSources finds images from Google files, named like their stages",
     "![Doc](doc.pdf)", // 23
     "<!-- calkit google-docs-export https://docs.google.com/document/d/doc2/edit -->", // 24
     "![Doc](my%20doc%zz.pdf)", // 25
-    `<!-- calkit google-slides-export ${deck} slide=g9 -->`, // 26
+    `<!-- calkit google-slides-export ${deck} slide=id.g9 -->`, // 26
     "![Notes](img/notes.png)", // 27
   ].join("\n");
   assert.deepEqual(findImageSources(text), [

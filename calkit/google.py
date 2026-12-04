@@ -14,7 +14,10 @@ import posixpath
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
 SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
@@ -101,6 +104,9 @@ FIGURE_OPTIONS = {
 }
 # The option naming one slide, as Google's URLs do, e.g., '#slide=id.<ID>'
 SLIDE_OPTION = "slide"
+# The option naming a figure's export stage, since 'name' is a figure's
+# label in Quarto and MyST
+NAME_OPTION = "export-name"
 # What Slides can show
 FIGURE_MIME_TYPES = {
     ".png": "image/png",
@@ -455,11 +461,15 @@ def get_slide_export_format(path: str) -> str:
 
 class FigureError(ValueError):
     """What's wrong with a figure a document shows from a Google file, at
-    its line, if known.
+    its line of its document, if known, which the message starts with.
     """
 
-    def __init__(self, message: str, line: int = 0) -> None:
-        super().__init__(message)
+    def __init__(
+        self, message: str, line: int = 0, document: str = ""
+    ) -> None:
+        super().__init__(
+            f"{document}, line {line}: {message}" if document else message
+        )
         self.line = line
 
 
@@ -476,6 +486,18 @@ class Figure:
     # What its export stage is named, if not for its first figure
     name: str | None = None
     line: int = 0
+    # The file it's written in, relative to the project, for errors, unless
+    # whatever reads it says where itself, as Markdown does
+    document: str = ""
+
+    @property
+    def slide_id(self) -> str | None:
+        """The slide it shows, from its ``slide``, with or without the
+        'id.' a URL has before it, or else its URL.
+        """
+        return (self.slide or "").strip().removeprefix("id.") or get_slide_id(
+            self.url
+        )
 
 
 @dataclass
@@ -491,6 +513,7 @@ class FigureExport:
     # Each figure, by its path in the project, and where it's stored
     outputs: list[dict[str, str | None]]
     line: int = 0
+    document: str = ""
 
     @property
     def stage(self) -> dict:
@@ -501,49 +524,93 @@ class FigureExport:
         }
 
 
+# The figures found in documents, with when each file read for them last
+# changed, since project info is expanded several times a run
+_FIGURES_CACHE: dict[
+    tuple, tuple[dict[str, tuple[int, int] | None], list[Figure]]
+] = {}
+
+
+def get_cached_figures(
+    key: tuple, find: Callable[[Callable[[str], None]], list[Figure]]
+) -> list[Figure]:
+    """The figures ``find`` returns, which calls what it's given with the
+    path of each file it reads, or those it returned last time for ``key``
+    if none of those files has changed since.
+    """
+
+    def get_stamp(path: str) -> tuple[int, int] | None:
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return None
+        return (stat.st_mtime_ns, stat.st_size)
+
+    cached = _FIGURES_CACHE.get(key)
+    if cached is not None and all(
+        get_stamp(path) == stamp for path, stamp in cached[0].items()
+    ):
+        return cached[1]
+    stamps: dict[str, tuple[int, int] | None] = {}
+
+    def record(path: str) -> None:
+        stamps.setdefault(path, get_stamp(path))
+
+    figures = find(record)
+    _FIGURES_CACHE[key] = (stamps, figures)
+    return figures
+
+
 def get_figure(
-    path: str, options: dict[str, str], line: int = 0
+    path: str, options: dict[str, str], line: int = 0, document: str = ""
 ) -> Figure | None:
     """The Google file a figure in LaTeX, Quarto, or MyST is exported from,
     by the option naming its app, e.g., ``google-slides=<URL>``, with
-    ``slide=<ID>`` for one slide, or None if it has none.
+    ``slide=<ID>`` for one slide and ``export-name=<name>`` to name its
+    export stage, or None if it has none.
     """
+
+    def fail(message: str) -> FigureError:
+        return FigureError(message, line, document)
+
     given = [o for o in FIGURE_OPTIONS if options.get(o)]
     if not given:
         if options.get(SLIDE_OPTION):
-            raise FigureError(
+            raise fail(
                 f"{path} has a slide but not its presentation; give it with "
-                "google-slides=<URL>",
-                line,
+                "google-slides=<URL>"
             )
         return None
     if len(given) > 1:
-        raise FigureError(
-            f"{path} is given more than one source: {', '.join(given)}", line
-        )
+        raise fail(f"{path} is given more than one source: {', '.join(given)}")
     # Which a document's tool may otherwise find, e.g., TeX
     if not posixpath.splitext(path)[1]:
-        raise FigureError(
+        raise fail(
             f"{path} needs its extension, e.g., .png, which says what it's "
-            "exported as",
-            line,
+            "exported as"
         )
     option = given[0]
     url = str(options[option]).strip()
     try:
         kind = get_file_kind(url)
     except ValueError as e:
-        raise FigureError(str(e), line)
+        raise fail(str(e))
     if kind != FIGURE_OPTIONS[option]:
         right = next(o for o, k in FIGURE_OPTIONS.items() if k == kind)
-        raise FigureError(
-            f"{url} is a {FILE_KINDS[kind].app} URL, so give it with {right}=",
-            line,
+        raise fail(
+            f"{url} is a {FILE_KINDS[kind].app} URL, so give it with {right}="
         )
     slide = str(options.get(SLIDE_OPTION) or "").strip() or None
     if slide is not None and kind != "presentation":
-        raise FigureError(f"Only a presentation has slides, not {url}", line)
-    return Figure(url=url, path=path, slide=slide, line=line)
+        raise fail(f"Only a presentation has slides, not {url}")
+    return Figure(
+        url=url,
+        path=path,
+        slide=slide,
+        name=str(options.get(NAME_OPTION) or "").strip() or None,
+        line=line,
+        document=document,
+    )
 
 
 def get_figure_exports(figures: list[Figure]) -> dict[str, FigureExport]:
@@ -559,7 +626,7 @@ def get_figure_exports(figures: list[Figure]) -> dict[str, FigureExport]:
     for figure in figures:
 
         def fail(message: str) -> FigureError:
-            return FigureError(message, figure.line)
+            return FigureError(message, figure.line, figure.document)
 
         try:
             kind = get_file_kind(figure.url)
@@ -575,9 +642,7 @@ def get_figure_exports(figures: list[Figure]) -> dict[str, FigureExport]:
             or out_path.startswith("../")
         ):
             raise fail(f"The figure must be a file in the project, not {path}")
-        slide = None
-        if kind == "presentation":
-            slide = figure.slide or get_slide_id(figure.url)
+        slide = figure.slide_id if kind == "presentation" else None
         try:
             if slide is not None:
                 get_slide_export_format(out_path)
@@ -610,8 +675,11 @@ def get_figure_exports(figures: list[Figure]) -> dict[str, FigureExport]:
             continue
         name = figure.name
         if name is None:
+            # From its file's name, without what a stage's name can't have
+            # or start with
             stem = posixpath.splitext(posixpath.basename(out_path))[0]
-            name = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-.")
+            name = re.sub(r"[^A-Za-z0-9._-]+", "-", stem)
+            name = re.sub(r"^[^A-Za-z0-9]+", "", name).rstrip("-.") or "figure"
         # It names a stage, so a single safe path segment
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
             raise fail(
@@ -625,14 +693,18 @@ def get_figure_exports(figures: list[Figure]) -> dict[str, FigureExport]:
             url=get_file_url(kind, file_id),
             outputs=[output],
             line=figure.line,
+            document=figure.document,
         )
     exports: dict[str, FigureExport] = {}
     for export in by_id.values():
         if export.name in exports:
+            # Markdown's directive names it with name
+            option = NAME_OPTION if export.document else "name"
             raise FigureError(
                 f"Two Google files' figures are both named '{export.name}'; "
-                "give one a different name",
+                f"give one a different name, e.g., {option}={export.name}-2",
                 export.line,
+                export.document,
             )
         exports[export.name] = export
     return exports
@@ -645,10 +717,13 @@ def get_figure_stages(
     documents show from Google files, by name, e.g., 'paper/setup' for one
     the 'paper' stage shows, which freezing or always running a document
     applies to too.
+
+    A figure another stage already exports from the same source, e.g., one
+    a Markdown file shows too, is left to that stage.
     """
     from pydantic import ValidationError
 
-    from calkit.markdown import STAGE_NAME_SEPARATOR
+    import calkit.markdown
     from calkit.models.pipeline import LatexStage, MystStage, QuartoStage
 
     classes: dict[str, type[LatexStage | QuartoStage | MystStage]] = {
@@ -657,12 +732,39 @@ def get_figure_stages(
         "myst": MystStage,
     }
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-    if not isinstance(stages, dict):
+    if not isinstance(stages, dict) or not any(
+        isinstance(cfg, dict) and cfg.get("kind") in classes
+        for cfg in stages.values()
+    ):
         return {}
-    out = {}
     # Each figure's stage and source, so one shown by several documents is
-    # exported once, which each depends on
+    # exported once, which each depends on, starting with those the
+    # pipeline's own stages and Markdown files' export
     exported: dict[str, tuple[str, str, str | None]] = {}
+    exporting = dict(stages)
+    try:
+        exporting |= calkit.markdown.get_image_source_stages(
+            ck_info, wdir=wdir
+        )
+        results = calkit.markdown.results_by_name(ck_info)
+    except (ValueError, OSError):
+        # Reported when the Markdown is expanded
+        results = None
+    for name, cfg in exporting.items():
+        if not isinstance(cfg, dict) or cfg.get("kind") not in STAGE_KINDS:
+            continue
+        try:
+            file_id = get_file_id(str(cfg.get("url")))
+        except ValueError:
+            continue
+        for output in cfg.get("outputs") or []:
+            path = output.get("path") if isinstance(output, dict) else output
+            slide = output.get("slide") if isinstance(output, dict) else None
+            if isinstance(path, str):
+                exported.setdefault(
+                    posixpath.normpath(path), (name, file_id, slide)
+                )
+    out = {}
     for stage_name, cfg in stages.items():
         if not isinstance(cfg, dict) or cfg.get("kind") not in classes:
             continue
@@ -675,12 +777,9 @@ def get_figure_stages(
             continue
         figures = []
         try:
-            for figure in stage.get_google_figures(wdir):
+            for figure in stage.get_google_figures(wdir, results=results):
                 path = posixpath.normpath(figure.path)
-                source = (
-                    get_file_id(figure.url),
-                    figure.slide or get_slide_id(figure.url),
-                )
+                source = (get_file_id(figure.url), figure.slide_id)
                 if path not in exported:
                     exported[path] = (stage_name, *source)
                 elif exported[path][1:] != source:
@@ -688,6 +787,7 @@ def get_figure_stages(
                         f"{figure.path} is shown with a different source by "
                         f"stage '{exported[path][0]}'",
                         figure.line,
+                        figure.document,
                     )
                 if exported[path][0] == stage_name:
                     figures.append(figure)
@@ -699,7 +799,9 @@ def get_figure_stages(
             for key in ("always_run", "frozen"):
                 if cfg.get(key) is not None:
                     sub[key] = cfg[key]
-            out[stage_name + STAGE_NAME_SEPARATOR + export.name] = sub
+            out[
+                stage_name + calkit.markdown.STAGE_NAME_SEPARATOR + export.name
+            ] = sub
     return out
 
 

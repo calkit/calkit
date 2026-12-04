@@ -1612,7 +1612,7 @@ def get_status(
             ck_info = calkit.markdown.expand_ck_info(ck_info).ck_info
         except Exception as e:
             result["errors"].append(
-                f"Failed to read markdown stages: {e.__class__.__name__}: {e}"
+                f"Failed to read document stages: {e.__class__.__name__}: {e}"
             )
             return PipelineStatus.model_validate(result)
         environments = ck_info.get("environments", {})

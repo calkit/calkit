@@ -264,17 +264,19 @@
     \fi}
 \fi\fi
 % \ckfigure[graphics options]{path}, where the options can also say what
-% Calkit exports it from, e.g., google-slides={<URL>}, and which slide,
-% which graphicx is told to ignore. They're read with # as a plain
-% character, since a Google Slides URL has one, unless \ckfigure is in
-% another command's argument, which has read it already, where it's written
-% \#. A % starts a comment, as Calkit reads it, so it's written \%.
+% Calkit exports it from, e.g., google-slides={<URL>}, which slide, and
+% its export stage's name, which graphicx is told to ignore. They're read
+% with # as a plain character, since a Google Slides URL has one, unless
+% \ckfigure is in another command's argument, which has read it already,
+% where it's written \#. A % starts a comment, as Calkit reads it, so it's
+% written \%.
 \RequirePackage{keyval}
 \define@key{Gin}{google-slides}{}
 \define@key{Gin}{google-drawings}{}
 \define@key{Gin}{google-docs}{}
 \define@key{Gin}{google-sheets}{}
 \define@key{Gin}{slide}{}
+\define@key{Gin}{export-name}{}
 \newcommand\ckfigure{\begingroup\catcode`\#=12 \ck@figure}
 \newcommand\ck@figure[2][]{%
   \endgroup

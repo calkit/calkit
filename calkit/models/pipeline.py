@@ -1885,10 +1885,12 @@ class LatexStage(Stage):
             calkit.latex.map_ck_components(document)
 
     def get_google_figures(
-        self, project_dir: str | None
+        self, project_dir: str | None, results: dict[str, str] | None = None
     ) -> list[calkit.google.Figure]:
         """The figures its document shows from Google files, e.g., with
         ``\\ckfigure[google-slides=<URL>]{figures/setup.png}``.
+
+        ``results`` is for stages whose documents can name them.
         """
         import calkit.latex
 
@@ -2053,33 +2055,37 @@ class QuartoStage(Stage):
         return get_cleaned_notebook_path(self.project_target_path)
 
     def get_google_figures(
-        self, project_dir: str | None
+        self, project_dir: str | None, results: dict[str, str] | None = None
     ) -> list[calkit.google.Figure]:
         """The figures its document shows from Google files, e.g., with
         ``::: {.ckfigure src="figures/setup.png" google-slides="<URL>"}``.
+
+        ``results`` is for stages whose documents can name them.
         """
         import calkit.quarto
 
-        text = calkit.quarto.read_document_text(
-            os.path.join(project_dir or "", self.project_target_path)
+        document = os.path.join(project_dir or "", self.project_target_path)
+
+        def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
+            record(document)
+            text = calkit.quarto.read_document_text(document)
+            if text is None or not calkit.quarto.has_components(text):
+                return []
+            figures = [
+                calkit.google.get_figure(
+                    c.path,
+                    dict(c.options),
+                    line=c.line,
+                    document=self.project_target_path,
+                )
+                for c in calkit.quarto.extract_components(text)
+                if c.kind == "figure"
+            ]
+            return [f for f in figures if f is not None]
+
+        return calkit.google.get_cached_figures(
+            ("quarto", os.path.abspath(document)), find
         )
-        if text is None or not calkit.quarto.has_components(text):
-            return []
-        figures = []
-        for c in calkit.quarto.extract_components(text):
-            if c.kind != "figure":
-                continue
-            try:
-                figure = calkit.google.get_figure(
-                    c.path, dict(c.options), c.line
-                )
-            except calkit.google.FigureError as e:
-                raise calkit.google.FigureError(
-                    f"{self.project_target_path}, line {c.line}: {e}", c.line
-                )
-            if figure is not None:
-                figures.append(figure)
-        return figures
 
     def preprocess(
         self,
@@ -2326,22 +2332,18 @@ class MystStage(Stage):
         ]
 
     def get_google_figures(
-        self, project_dir: str | None
+        self, project_dir: str | None, results: dict[str, str] | None = None
     ) -> list[calkit.google.Figure]:
         """The figures its documents show from Google files, e.g., with a
         ``ckfigure`` directive's ``:google-slides: <URL>`` option.
 
-        A document that can't be read is left for ``calkit myst build`` to
-        report.
+        ``results`` maps declared results' names to their paths, which its
+        values can name. A document that can't be read is left for
+        ``calkit myst build`` to report.
         """
         import calkit.myst
         import calkit.quarto
-        from calkit.markdown import MarkdownParseError, results_by_name
-
-        def read_text(p: str) -> str | None:
-            return calkit.quarto.read_document_text(
-                os.path.join(project_dir or "", p)
-            )
+        from calkit.markdown import MarkdownParseError
 
         myst_dir, document = calkit.myst.get_target_paths(
             self.project_target_path, wdir=project_dir
@@ -2353,38 +2355,47 @@ class MystStage(Stage):
             if document is not None
             else calkit.myst.find_documents(myst_dir, wdir=project_dir)
         )
-        figures = []
-        results = None
-        for document in documents:
-            # Even with no components, it may include files that have them
-            text = read_text(document)
-            if text is None:
-                continue
-            # For its values, which are read too
-            if results is None:
-                results = results_by_name(
-                    calkit.load_calkit_info(wdir=project_dir, read_only=True)
-                )
-            try:
-                components, _, _ = calkit.myst.extract_document(
-                    text, document, read_text=read_text, results=results
-                )
-            except (MarkdownParseError, ValueError, OSError):
-                continue
-            for c in components:
-                if c.kind != "figure":
+
+        def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
+            def read_text(p: str) -> str | None:
+                path = os.path.join(project_dir or "", p)
+                record(path)
+                return calkit.quarto.read_document_text(path)
+
+            figures = []
+            for document in documents:
+                # Even with no components, it may include files with them
+                text = read_text(document)
+                if text is None:
                     continue
                 try:
+                    components, _, _ = calkit.myst.extract_document(
+                        text, document, read_text=read_text, results=results
+                    )
+                except (MarkdownParseError, ValueError, OSError):
+                    continue
+                for c in components:
+                    if c.kind != "figure":
+                        continue
                     figure = calkit.google.get_figure(
-                        c.path, dict(c.options), c.line
+                        c.path,
+                        dict(c.options),
+                        line=c.line,
+                        document=c.document or document,
                     )
-                except calkit.google.FigureError as e:
-                    raise calkit.google.FigureError(
-                        f"{c.document or document}, line {c.line}: {e}", c.line
-                    )
-                if figure is not None:
-                    figures.append(figure)
-        return figures
+                    if figure is not None:
+                        figures.append(figure)
+            return figures
+
+        return calkit.google.get_cached_figures(
+            (
+                "myst",
+                os.path.abspath(project_dir or "."),
+                tuple(documents),
+                tuple(sorted((results or {}).items())),
+            ),
+            find,
+        )
 
     def preprocess(
         self,

@@ -4786,7 +4786,7 @@ def run(
             markdown = calkit.pipeline.sync_markdown(ck_info=ck_info)
         except Exception as e:
             os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
-            raise_error(f"Failed to read markdown stages: {e}")
+            raise_error(f"Failed to read document stages: {e}")
         # A misspelled stage to skip would otherwise run
         known = set(ck_info.get("pipeline", {}).get("stages", {})) | set(
             markdown.ck_info.get("pipeline", {}).get("stages", {})

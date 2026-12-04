@@ -1015,7 +1015,8 @@ def test_get_figure_stages(tmp_path: Path) -> None:
     (tmp_path / "paper" / "main.tex").write_text(
         main.replace("\\begin{document}", "\\begin{document}\f\u2028").replace(
             "width=1cm]{figures/plot.png}", f"google-docs={doc}]{{a.png}}"
-        )
+        ),
+        encoding="utf-8",
     )
     with pytest.raises(
         ValueError,

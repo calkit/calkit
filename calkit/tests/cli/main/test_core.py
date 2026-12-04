@@ -2019,6 +2019,83 @@ def test_status_with_edited_env_spec(tmp_dir):
     assert not get_pipeline_status()["is_stale"]
 
 
+def test_run_records_requirements(tmp_dir):
+    def get_pipeline_status(cwd: str = ".") -> dict:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json", "--no-env-check"],
+            cwd=cwd,
+        )
+        status: dict = json.loads(out)["pipeline"]
+        return status
+
+    def read_record(cwd: str = ".") -> dict:
+        with open(os.path.join(cwd, ".calkit", "stage-runs.json")) as f:
+            record: dict = json.load(f)["write"]
+        return record
+
+    subprocess.check_call(["calkit", "init"])
+    with open(".gitattributes", "a") as f:
+        f.write("* text=auto eol=lf\n")
+    ck_info = {
+        "environments": {
+            "sys": {
+                "kind": "system",
+                "requirements": [{"kind": "env-var", "name": "HOME"}],
+            },
+        },
+        "pipeline": {
+            "stages": {
+                "write": {
+                    "kind": "shell-command",
+                    "command": "echo hi > out.txt",
+                    "environment": "sys",
+                    "requirements": ["git>=2"],
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                }
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    # The version of each app it required, and only that an env var was set
+    git_version = calkit.extract_version(calkit.get_dep_version("git") or "")
+    assert read_record()["requirements"] == {"git": git_version, "HOME": "set"}
+    # As if it ran on a machine with an older Git than the spec now allows
+    record_path = os.path.join(".calkit", "stage-runs.json")
+    with open(record_path) as f:
+        runs = json.load(f)
+    runs["write"]["requirements"]["git"] = "1.9"
+    with open(record_path, "w") as f:
+        json.dump(runs, f, indent=2)
+    subprocess.check_call(["calkit", "save", "-am", "Run"])
+    # A fresh clone, e.g., in CI, judges it from the committed record
+    clone_path = os.path.abspath(os.path.join("..", "clone"))
+    subprocess.check_call(["git", "clone", "-q", ".", clone_path])
+    status = get_pipeline_status(cwd=clone_path)
+    assert status["is_stale"]
+    assert status["stale_stage_names"] == ["write"]
+    stage = status["stale_stages"]["write"]
+    assert stage["unmet_requirements"] == ["git 1.9 (needs >=2)"]
+    assert stage["modified_inputs"] == []
+    assert stage["stale_outputs"] == ["out.txt"]
+    out = subprocess.check_output(
+        ["calkit", "status", "-c", "pipeline", "--no-env-check"],
+        cwd=clone_path,
+        text=True,
+    )
+    assert "unmet requirements:\n            git 1.9 (needs >=2)" in out
+    # Running it again here, where Git meets the spec, records that
+    subprocess.check_call(["calkit", "run"], cwd=clone_path)
+    assert read_record(clone_path)["requirements"]["git"] == git_version
+    assert not get_pipeline_status(cwd=clone_path)["is_stale"]
+    # A spec any version in the range meets doesn't make it out of date
+    ck_info["pipeline"]["stages"]["write"]["requirements"] = ["git>=2.1"]
+    with open(os.path.join(clone_path, "calkit.yaml"), "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    assert not get_pipeline_status(cwd=clone_path)["is_stale"]
+
+
 def test_status_offers_requirements_for_failed_env_check(
     tmp_dir, monkeypatch: pytest.MonkeyPatch
 ):

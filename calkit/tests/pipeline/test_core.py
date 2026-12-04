@@ -6464,3 +6464,105 @@ def test_find_document_stages(
     monkeypatch.chdir(tmp_path)
     os.remove("calkit.yaml")
     assert find_document_stages("paper/main.tex") == (None, {}, [])
+
+
+def test_get_unmet_run_requirements():
+    ck_info = {
+        "environments": {
+            "docs": {"kind": "system", "requirements": ["pandoc>=3.8"]},
+            "fast": {"kind": "system", "requirements": ["julia>=1.10"]},
+            "slow": {"kind": "system"},
+            "pick": {
+                "kind": "switch",
+                "switch": [{"use": "fast"}, {"use": "slow"}],
+            },
+        },
+        "pipeline": {
+            "stages": {
+                "export": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "docs",
+                    "requirements": ["libreoffice", "pandoc"],
+                },
+                "sim": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "pick",
+                    "iterate_over": [{"arg_name": "n", "values": [1, 2]}],
+                },
+                "frozen": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "docs",
+                    "frozen": True,
+                },
+                "old": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "docs",
+                },
+            }
+        },
+    }
+    envs = ck_info["environments"]
+    stages = ck_info["pipeline"]["stages"]
+    # A stage's own requirements and its environments', each once, with
+    # those of the option a switch picked
+    assert calkit.pipeline.get_stage_requirements(stages["export"], envs) == [
+        {"name": "libreoffice", "kind": "app"},
+        {"name": "pandoc", "kind": "app"},
+        {"name": "pandoc", "kind": "app", "version_spec": ">=3.8"},
+    ]
+    assert calkit.pipeline.get_stage_requirements(
+        stages["sim"], envs, picks={"pick": "fast"}
+    ) == [{"name": "julia", "kind": "app", "version_spec": ">=1.10"}]
+    assert (
+        calkit.pipeline.get_stage_requirements(
+            stages["sim"], envs, picks={"pick": "slow"}
+        )
+        == []
+    )
+    stage_runs = {
+        "export": {
+            "environment": "docs",
+            "requirements": {"libreoffice": "25.8.1.1", "pandoc": "3.1"},
+        },
+        # Judged by the option its run picked
+        "sim@1": {
+            "environment": {"name": "pick", "switch": "fast"},
+            "requirements": {"julia": "1.9.4"},
+        },
+        "sim@2": {
+            "environment": {"name": "pick", "switch": "slow"},
+            "requirements": {},
+        },
+        "frozen": {"requirements": {"pandoc": "3.1"}},
+        # From before runs recorded what they found
+        "old": {"environment": "docs"},
+        # No longer in the pipeline
+        "gone": {"requirements": {"pandoc": "3.1"}},
+    }
+    assert calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {
+        "export": ["pandoc 3.1 (needs >=3.8)"],
+        "sim@1": ["julia 1.9.4 (needs >=1.10)"],
+    }
+    # Any version in the range will do, and one that can't be read isn't
+    # judged
+    stage_runs["export"]["requirements"]["pandoc"] = "3.14"
+    stage_runs["sim@1"]["requirements"]["julia"] = "found"
+    assert (
+        calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {}
+    )
+    # Status shows them as a reason, making the outputs stale
+    stale = calkit.pipeline.StaleStage.from_status_data(
+        [{"unmet requirements": ["pandoc 3.1 (needs >=3.8)"]}],
+        configured_outputs=["out.docx"],
+    )
+    assert stale.unmet_requirements == ["pandoc 3.1 (needs >=3.8)"]
+    assert stale.stale_outputs == ["out.docx"]
+    status = calkit.pipeline.PipelineStatus(
+        has_pipeline=True, stale_stages={"export": stale}
+    )
+    assert status.is_stale
+    assert status.stale_stage_names == ["export"]

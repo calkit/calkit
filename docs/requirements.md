@@ -419,6 +419,34 @@ declared in a stage's, that stage is skipped as one that can't run here;
 and not declared, the stage is skipped too, but the run fails if the
 stage is out of date.
 
+## Versions a run had
+
+<!-- TODO: needs human review -->
+
+When a stage runs, Calkit records what it found for each of the stage's
+requirements and its environments', in `.calkit/stage-runs.json`,
+which is committed with its outputs:
+the version of each app, and only that each env var was set,
+since its value may be a secret.
+These say why outputs differ between machines, or why a stage failed on
+one.
+
+An app's version is also checked against its `version_spec` later,
+e.g., in CI, from the committed record alone.
+If the version the stage last ran with is outside the spec,
+e.g., `pandoc>=3.8` was declared after a run with Pandoc 3.1,
+`calkit status` lists the stage as out of date, with
+`unmet requirements: pandoc 3.1 (needs >=3.8)`,
+and `calkit run` runs it again.
+Any version inside the spec will do, so outputs made on one machine
+count on another with a different version in the range.
+
+An env var is meant to let a stage work, e.g., a token,
+not to change what it makes.
+A value that changes the outputs belongs in the stage's arguments,
+a project parameter, or an input file instead,
+so changing it puts the stage out of date.
+
 ## Pinning the Calkit CLI version
 
 A project can declare which version of the Calkit CLI it needs by

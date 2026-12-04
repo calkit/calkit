@@ -1969,9 +1969,6 @@ def check_app_version(
     way, and refusing to run because we couldn't read one would make the
     field unusable for them. Saying so keeps it from looking checked.
     """
-    from packaging.specifiers import SpecifierSet
-    from packaging.version import InvalidVersion, Version
-
     raw = (system_info or {}).get(f"{name.lower()}_version")
     if raw is None and probe_locally:
         raw = get_dep_version(name)
@@ -1982,25 +1979,44 @@ def check_app_version(
             f"'{spec}' was not checked"
         )
         return None
-    spec_str = spec if spec[0] in "<>=!~" else f"=={spec}"
     try:
-        spec_set = SpecifierSet(spec_str)
-    except Exception as e:
+        meets = version_meets(found, spec)
+    except ValueError as e:
         raise ValueError(f"Invalid version_spec '{spec}' for app {name}: {e}")
-    try:
-        parsed = Version(found)
-    except InvalidVersion:
+    if meets is None:
         print(
             f"Warning: {name} reports version '{found}' on {described_as}, "
             f"which can't be compared against '{spec}'"
         )
         return None
-    if parsed not in spec_set:
+    if not meets:
+        spec_str = spec if spec[0] in "<>=!~" else f"=={spec}"
         raise ValueError(
             f"app '{name}' is version {found} on {described_as}, but "
             f"'{spec_str}' is required"
         )
     return found
+
+
+def version_meets(version: str, spec: str) -> bool | None:
+    """Whether an app's version is in a requirement's ``version_spec``,
+    e.g., ``>=3.8``, or a bare version it must equal.
+
+    None means the version can't be compared, and an invalid spec raises a
+    ``ValueError``.
+    """
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import InvalidVersion, Version
+
+    spec_str = spec if spec[0] in "<>=!~" else f"=={spec}"
+    try:
+        spec_set = SpecifierSet(spec_str)
+    except Exception as e:
+        raise ValueError(str(e))
+    try:
+        return Version(version) in spec_set
+    except InvalidVersion:
+        return None
 
 
 def get_version_checked_app_names(

@@ -1024,6 +1024,14 @@ def test_check_app_version():
     check_app_version("git", "2.39.5", system_info=info)
     with pytest.raises(ValueError, match="but '>=3' is required"):
         check_app_version("git", ">=3", system_info=info)
+    # A recorded version is judged against a spec the same way, with None
+    # for one that can't be compared
+    assert calkit.version_meets("3.14", ">=3.8")
+    assert calkit.version_meets("3.1", ">=3.8") is False
+    assert calkit.version_meets("2.39.5", "2.39.5")
+    assert calkit.version_meets("found", ">=1") is None
+    with pytest.raises(ValueError):
+        calkit.version_meets("1.0", ">>1")
     # An unreadable version is reported rather than failed, since plenty of
     # tools don't answer --version in any parseable way
     check_app_version("mystery", ">=1", system_info={}, probe_locally=False)

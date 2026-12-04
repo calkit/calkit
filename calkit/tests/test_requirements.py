@@ -745,3 +745,34 @@ def test_check_aws_credentials_req(tmp_dir, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     with pytest.raises(ValueError, match="AWS CLI"):
         reqs.check_aws_credentials_req(req, interactive=False)
+
+
+def test_get_found_values():
+    found = reqs.get_found_values(
+        [
+            {"kind": "app", "name": "pandoc", "version_spec": ">=3.8"},
+            {"kind": "app", "name": "mystery"},
+            # Recorded by its declared name, read as the binary it provides
+            {"kind": "app", "name": "vscode"},
+            {"kind": "app", "name": "calkit"},
+            {"kind": "env-var", "name": "TOKEN"},
+            {"kind": "env-var-path", "name": "DATA_DIR"},
+            {"kind": "setup", "name": "logged in", "check_command": "true"},
+            {"kind": "memory-gb", "name": "memory-gb", "min": 8},
+        ],
+        app_versions={
+            "pandoc_version": "pandoc 3.14\nFeatures: +server",
+            "code_version": "1.105.1\nabc123\narm64",
+        },
+    )
+    assert found == {
+        "pandoc": "3.14",
+        "mystery": "found",
+        "vscode": "1.105.1",
+        "calkit": calkit.extract_version(calkit.__version__),
+        # Never an env var's value, which may be a secret
+        "TOKEN": "set",
+        "DATA_DIR": "set",
+        "logged in": "met",
+        "memory-gb": "met",
+    }

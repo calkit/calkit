@@ -79,6 +79,39 @@ def _suggest_version_from_spec(spec: str) -> str | None:
     return m.group(0) if m else None
 
 
+def get_found_values(requirements: list[dict], app_versions: dict) -> dict:
+    """What a run found for each of these normalized requirements, by name,
+    to record with it.
+
+    That's an app's version, from ``app_versions``, keyed like a system
+    description's, e.g., ``pandoc_version``, or ``found`` when it can't be
+    read. An environment variable is only ``set``, since it's meant to let a
+    stage work rather than change what it makes, and may hold a secret.
+    Anything else is ``met``.
+    """
+    from calkit import __version__
+    from calkit.core import extract_version
+    from calkit.install import NAME_ALIASES
+
+    values = {}
+    for req in requirements:
+        name = req["name"]
+        kind = req["kind"]
+        if kind == "app":
+            binary = NAME_ALIASES.get(name, name)
+            raw: str | None
+            if binary == "calkit":
+                raw = __version__
+            else:
+                raw = app_versions.get(f"{binary.lower()}_version")
+            values[name] = (extract_version(raw) if raw else None) or "found"
+        elif kind in ("env-var", "env-var-path"):
+            values[name] = "set"
+        else:
+            values[name] = "met"
+    return values
+
+
 def check_calkit_version(spec: str) -> None:
     """Verify the running calkit satisfies ``spec`` (e.g. ``>=0.38``).
 

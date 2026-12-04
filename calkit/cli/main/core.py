@@ -1337,6 +1337,10 @@ def get_status(
                     typer.echo("          always runs")
                 if stale_stage.modified_command:
                     typer.echo("          modified command")
+                if stale_stage.unmet_requirements:
+                    typer.echo("          unmet requirements:")
+                    for unmet in stale_stage.unmet_requirements:
+                        typer.echo(f"            {unmet}")
                 # Show stale outputs for this stage
                 if stale_stage.stale_outputs:
                     typer.echo("          stale outputs:")
@@ -5411,6 +5415,11 @@ def run(
         else set()
     )
     force_only_thawed = bool(thawed) and thawed == targeted_names
+    # A stage whose last run had an app version its requirements no longer
+    # allow runs again, though DVC sees nothing changed
+    unmet_run_requirements = calkit.pipeline.get_unmet_run_requirements(
+        ck_info
+    )
     # What a stage can say about this run while it's going, e.g., a
     # document showing when the stages it's made from last ran, before
     # their runs are recorded at the end
@@ -5438,6 +5447,7 @@ def run(
             calkit.dvc.dvc_lock_timeout(calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT),
             calkit.dvc.skip_stages(gated_stages, skipped=skipped_stale),
             calkit.dvc.thaw_stages(thawed, force_only=force_only_thawed),
+            calkit.dvc.mark_changed(set(unmet_run_requirements)),
         ):
             res = _run_dvc_repro(["repro"] + args)
     finally:
@@ -5665,6 +5675,8 @@ def run(
         machine_info: dict[str, dict | None] = {}
         # By directory, for a subproject's stages
         lock_stages: dict[str | None, dict] = {}
+        # Each app's version, read once for all the stages requiring it
+        app_versions = dict(system_info)
         # The commit the run started from, which the results' commit will
         # follow, and whether it was all there was
         git_dirty = bool(
@@ -5738,6 +5750,8 @@ def run(
                 else None
             )
             if isinstance(ck_stage, dict):
+                import calkit.requirements
+                from calkit.install import NAME_ALIASES
                 from calkit.models.pipeline import Pipeline
 
                 try:
@@ -5750,6 +5764,37 @@ def run(
                     extra = {}
                 if extra:
                     entry.setdefault("system", {}).update(extra)
+                # What it found for each requirement, reading the versions the
+                # requirements check didn't
+                try:
+                    items = calkit.pipeline.get_stage_items(
+                        base_name, ck_stage, params=ck_info.get("parameters")
+                    )
+                    reqs = calkit.pipeline.get_stage_requirements(
+                        items.get(lock_name) or items.get(base_name, ck_stage),
+                        run_envs,
+                        picks,
+                    )
+                except Exception as e:
+                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
+                    reqs = []
+                for req in reqs:
+                    binary = NAME_ALIASES.get(req["name"], req["name"])
+                    version_key = f"{binary.lower()}_version"
+                    if (
+                        req["kind"] == "app"
+                        and binary != "calkit"
+                        and version_key not in app_versions
+                    ):
+                        app_versions[version_key] = calkit.get_dep_version(
+                            binary
+                        )
+                if reqs:
+                    entry["requirements"] = (
+                        calkit.requirements.get_found_values(
+                            reqs, app_versions
+                        )
+                    )
             stage_runs[lock_dir][lock_name] = entry
             # Replacing a record made from here, from before a subproject's
             # were kept with it

@@ -11,7 +11,7 @@ import posixpath
 import re
 import sys
 import threading
-from collections.abc import Container, Iterator
+from collections.abc import Collection, Container, Iterator
 from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -448,6 +448,39 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
     finally:
         setattr(StageLoader, "load_stage", original_load)
         setattr(dvc.repo.reproduce, "_reproduce", original_reproduce)
+
+
+@contextlib.contextmanager
+def mark_changed(names: Collection[str]) -> Iterator[None]:
+    """Have ``dvc repro`` take these stages as changed while active.
+
+    Keyed by the names DVC runs them under, e.g., ``stage@item``, in the
+    root ``dvc.yaml``. That's how a stage out of date for a reason DVC
+    can't see, e.g., a run with an app version its requirements no longer
+    allow, runs, without forcing every other stage in the plan.
+    """
+    from dvc.stage import Stage
+
+    original_changed = Stage.changed
+
+    def changed(self: Any, *args: Any, **kwargs: Any) -> bool:
+        dvcfile = getattr(self, "dvcfile", None)
+        if (
+            getattr(self, "name", None) in names
+            and dvcfile is not None
+            and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
+        ):
+            return True
+        return bool(original_changed(self, *args, **kwargs))
+
+    if not names:
+        yield
+        return
+    setattr(Stage, "changed", changed)
+    try:
+        yield
+    finally:
+        setattr(Stage, "changed", original_changed)
 
 
 _memoized_hashes_lock = threading.RLock()

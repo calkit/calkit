@@ -1899,6 +1899,41 @@ def test_status(tmp_dir):
         subprocess.check_output(["calkit", "status", "-c", "dvc", "--json"])
     )
     assert [p["path"] for p in status_json["storage"]] == ["data.csv"]
+    # Google files are checked for edits, but being offline only warns
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "export-poster": {
+                "kind": "google-slides-export",
+                "url": (
+                    "https://docs.google.com/presentation/d/"
+                    "1AbCdEfGhIjKlMnOpQrStUv/edit"
+                ),
+                "outputs": ["poster.pdf"],
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # The token's variable is named for the environment, e.g., in tests
+    token_var = "CALKIT" + calkit.config.get_env_suffix(sep="_") + "_TOKEN"
+    env = os.environ | {
+        "CALKIT_HUB_API_BASE_URL": "http://127.0.0.1:9",
+        token_var: "not-a-token",
+    }
+    res = subprocess.run(
+        ["calkit", "status", "-c", "pipeline", "--json"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    assert (
+        "export-poster"
+        in json.loads(res.stdout)["pipeline"]["stale_stage_names"]
+    )
+    assert "Failed to check Google files for edits" in res.stderr
+    assert "couldn't reach the hub" in res.stderr
 
 
 def test_status_offers_requirements_for_failed_env_check(
@@ -2424,6 +2459,69 @@ def test_status_in_subdir_uses_the_parent_dvc_repo(tmp_dir):
     )
     assert "Initializing DVC repository" in proc.stdout + proc.stderr
     assert os.path.isfile(os.path.join("sub", ".dvc", "config"))
+
+
+def test_run_stages_google_edit_times(tmp_dir, monkeypatch):
+    from typer.testing import CliRunner
+
+    import calkit.google
+
+    subprocess.check_call(["calkit", "init"])
+    file_id = "1AbCdEfGhIjKlMnOpQrStUv"
+    edit_time_path = f".calkit/google/{file_id}.json"
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "export-drawing": {
+                "kind": "google-drawings-export",
+                "url": f"https://docs.google.com/drawings/d/{file_id}/edit",
+                "outputs": [{"path": "drawing.png", "storage": "git"}],
+            },
+            "hello": {
+                "kind": "shell-command",
+                "command": "echo hi > hello.txt",
+                "environment": "_system",
+                "outputs": [{"path": "hello.txt", "storage": "git"}],
+            },
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    edit_times = ["t1"]
+    asked_about = []
+
+    def record_edit_times(
+        ck_info, quick=False, connect=False, stage_names=None
+    ):
+        asked_about.append(stage_names)
+        calkit.google.write_edit_time(edit_time_path, edit_times[-1])
+        return []
+
+    monkeypatch.setattr(calkit.google, "record_edit_times", record_edit_times)
+    runner = CliRunner()
+    repo = git.Repo()
+
+    def get_staged() -> list[str]:
+        return repo.git.diff("--cached", "--name-only").split()
+
+    # Recorded before running, it's staged with what the run changed, since
+    # dvc.lock records its hash
+    res = runner.invoke(calkit_app, ["run", "hello"])
+    assert res.exit_code == 0, res.output
+    assert edit_time_path in get_staged()
+    # Only the stages the run can reach are asked about
+    assert asked_about == [{"hello"}]
+    # A later edit is staged too, but not with autostage off
+    repo.git.commit(["-m", "Run"])
+    edit_times.append("t2")
+    subprocess.check_call(["dvc", "config", "core.autostage", "false"])
+    res = runner.invoke(calkit_app, ["run", "hello"])
+    assert res.exit_code == 0, res.output
+    assert edit_time_path not in get_staged()
+    subprocess.check_call(["dvc", "config", "core.autostage", "true"])
+    res = runner.invoke(calkit_app, ["run", "hello"])
+    assert res.exit_code == 0, res.output
+    assert edit_time_path in get_staged()
 
 
 def test_run_ignore_errors(tmp_dir):

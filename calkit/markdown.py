@@ -17,12 +17,20 @@ and lets a plain bulleted list declare an environment's dependencies::
     <!-- calkit environment name=main python=3.13 -->
     - numpy
     - matplotlib
+
+An image can be exported from a Google Workspace file, e.g., a drawing,
+by a stage Calkit adds for it, which goes out of date when the file is
+edited::
+
+    <!-- calkit google-drawings-export https://docs.google.com/drawings/d/.../edit -->
+    ![Setup](img/setup.png)
 """
 
 from __future__ import annotations
 
 import os
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -30,7 +38,14 @@ from typing import Any, Literal
 import ruamel.yaml
 from pydantic import BaseModel
 
-DirectiveKind = Literal["stage", "environment", "output", "value", "values"]
+from calkit.google import STAGE_KINDS
+
+DirectiveKind = Literal[
+    "stage", "environment", "output", "value", "values", "image-source"
+]
+# The stage kinds that can make the image after them, each its own
+# directive, e.g., ``calkit google-drawings-export``
+IMAGE_SOURCE_KEYWORDS = STAGE_KINDS
 # ``output`` blocks are written to, never read: a stage's extracted script
 # must not include what that stage printed, or injecting output would make
 # the stage stale, which would rerun it, which would inject again.
@@ -42,8 +57,9 @@ DIRECTIVE_KINDS: tuple[str, ...] = (
     "output",
     "value",
     "values",
+    *IMAGE_SOURCE_KEYWORDS,
 )
-BlockSource = Literal["fence", "list"]
+BlockSource = Literal["fence", "list", "image"]
 
 # A fence is at least three backticks or tildes, optionally indented. Only
 # the run of fence characters and the info string that follows are captured;
@@ -54,6 +70,13 @@ _FENCE_RE = re.compile(
     r"^(?P<indent>[ ]{0,3})(?P<fence>`{3,}|~{3,})(?P<info>.*)$"
 )
 _LIST_ITEM_RE = re.compile(r"^[ ]{0,3}[-*+][ ]+(?P<item>.*?)\s*$")
+# An image, which may be a link, e.g., to its source, or an HTML <img>
+_SOURCED_IMAGE_RE = re.compile(
+    r"^\s*\[?!\[[^\]]*\]\(\s*(?:<(?P<angled>[^>]+)>|(?P<path>[^)\s]+))"
+    r"(?:\s+[\"'(].*)?\)"
+    r"|^\s*<img\b[^>]*\bsrc=[\"'](?P<src>[^\"']+)[\"']",
+    re.IGNORECASE,
+)
 _COMMENT_OPEN_RE = re.compile(r"^[ ]{0,3}<!--\s*(?P<body>.*)$")
 
 _yaml = ruamel.yaml.YAML(typ="safe")
@@ -186,6 +209,10 @@ def parse_attrs(text: str) -> dict[str, Any]:
     return attrs
 
 
+# An attribute given by name, e.g., ``storage=dvc``
+_ATTR_START_RE = re.compile(r"[A-Za-z_][\w-]*=")
+
+
 def parse_annotation(text: str) -> tuple[DirectiveKind, dict[str, Any]] | None:
     """Parse a ``calkit <kind> ...`` annotation, if ``text`` is one.
 
@@ -214,9 +241,27 @@ def parse_annotation(text: str) -> tuple[DirectiveKind, dict[str, Any]] | None:
         kind = "output"
     elif parts[0] == "value":
         kind = "value"
+    elif parts[0] in IMAGE_SOURCE_KEYWORDS:
+        kind = "image-source"
     else:
         kind = "values"
-    return kind, parse_attrs(parts[1] if len(parts) > 1 else "")
+    attrs_text = parts[1].strip() if len(parts) > 1 else ""
+    if kind != "image-source":
+        return kind, parse_attrs(attrs_text)
+    # Where an image comes from may come first without its name, as in
+    # Python, and a URL may itself contain '=', e.g., '#slide=id.p'
+    attrs = {}
+    if attrs_text and not _ATTR_START_RE.match(attrs_text):
+        raw, i = _split_value(attrs_text, 0)
+        attrs_text = attrs_text[i:]
+        attrs["url"] = _yaml.load(raw)
+    named = parse_attrs(attrs_text)
+    if "url" in attrs and "url" in named:
+        raise ValueError("URL is given twice")
+    # The stage kind it names, which nothing else may set
+    if "kind" in named:
+        raise ValueError(f"'calkit {parts[0]}' doesn't take kind")
+    return kind, attrs | named | {"kind": parts[0]}
 
 
 def _parse_fence_info(
@@ -328,6 +373,21 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
                     path=path,
                     line=i + 1,
                 )
+            source = next(
+                (
+                    a[1]["kind"]
+                    for a in (annotation, pending)
+                    if a is not None and a[0] == "image-source"
+                ),
+                None,
+            )
+            if source is not None:
+                raise MarkdownParseError(
+                    f"'calkit {source}' goes before an image, "
+                    "not a code block",
+                    path=path,
+                    line=pending_line if pending is not None else i + 1,
+                )
             if annotation is not None or pending is not None:
                 try:
                     kind, attrs = _merge(pending, annotation)
@@ -348,6 +408,33 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
             continue
         if pending is not None:
             if not line.strip():
+                i += 1
+                continue
+            if pending[0] == "image-source":
+                image = _SOURCED_IMAGE_RE.match(line)
+                if image is None:
+                    raise MarkdownParseError(
+                        f"'calkit {pending[1]['kind']}' must be followed by "
+                        "an image, e.g., '![Setup](img/setup.png)'",
+                        path=path,
+                        line=pending_line,
+                    )
+                blocks.append(
+                    MarkdownBlock(
+                        kind="image-source",
+                        attrs=pending[1],
+                        # A link's path, as renderers read it, e.g., with
+                        # '%20' for a space
+                        content=urllib.parse.unquote(
+                            image.group("angled")
+                            or image.group("path")
+                            or image.group("src")
+                        ),
+                        source="image",
+                        line=pending_line,
+                    )
+                )
+                pending = None
                 i += 1
                 continue
             items, end = _read_list_items(lines, i)
@@ -385,8 +472,10 @@ def parse_markdown(text: str, path: str | None = None) -> list[MarkdownBlock]:
         i = max(end, i + 1)
     if pending is not None:
         raise MarkdownParseError(
-            "A Calkit directive comment must be followed by a fenced code "
-            "block or a bulleted list",
+            f"'calkit {pending[1]['kind']}' must be followed by an image"
+            if pending[0] == "image-source"
+            else "A Calkit directive comment must be followed by a fenced "
+            "code block or a bulleted list",
             path=path,
             line=pending_line,
         )
@@ -711,6 +800,149 @@ def extract_stages(
     return specs
 
 
+@dataclass
+class ImageSourceSpec:
+    """A Google Workspace file a Markdown file shows images exported from,
+    which a stage exports.
+    """
+
+    name: str
+    # The kind of stage exporting it, e.g., 'google-drawings-export'
+    kind: str
+    url: str
+    # Each image, by its path in the project, and where it's stored
+    outputs: list[dict[str, str | None]]
+    line: int = 0
+
+    @property
+    def stage(self) -> dict:
+        return {
+            "kind": self.kind,
+            "url": self.url,
+            "outputs": [dict(o) for o in self.outputs],
+        }
+
+
+def extract_image_sources(
+    blocks: list[MarkdownBlock], markdown_path: str
+) -> dict[str, ImageSourceSpec]:
+    """Group the images a Markdown file includes by the Google Workspace
+    file they're exported from, each named for its first image unless it
+    has a ``name``.
+
+    Image paths are relative to the Markdown file, as it shows them, and
+    are stored with Git unless ``storage=dvc`` or ``storage=none``, so they
+    show wherever the file is rendered, e.g., on GitHub. A presentation's
+    URL open at a slide, e.g., ``.../edit#slide=id.g2c3a1b9_0_12``, exports
+    that slide alone.
+    """
+    import posixpath
+
+    import calkit.google
+
+    path = Path(markdown_path).as_posix()
+    md_dir = posixpath.dirname(path)
+    by_id: dict[str, ImageSourceSpec] = {}
+    for block in blocks:
+        if block.kind != "image-source":
+            continue
+
+        def fail(message: str) -> MarkdownParseError:
+            return MarkdownParseError(message, path=path, line=block.line)
+
+        stage_kind = block.attrs["kind"]
+        unknown = set(block.attrs) - {"kind", "url", "storage", "name"}
+        if unknown:
+            raise fail(
+                f"'calkit {stage_kind}' doesn't take "
+                + ", ".join(sorted(unknown))
+            )
+        url = block.attrs.get("url")
+        if not isinstance(url, str) or not url:
+            raise fail(
+                f"'calkit {stage_kind}' needs the URL of the file the image "
+                "is exported from"
+            )
+        try:
+            kind = calkit.google.get_file_kind(url)
+            file_id = calkit.google.get_file_id(url)
+        except ValueError as e:
+            raise fail(str(e))
+        file_kind = calkit.google.FILE_KINDS[kind]
+        if file_kind.stage_kind != stage_kind:
+            raise fail(
+                f"{url} is a {file_kind.app} URL, so its images come from "
+                f"'calkit {file_kind.stage_kind}'"
+            )
+        image = block.content
+        out_path = posixpath.normpath(posixpath.join(md_dir, image))
+        if (
+            "://" in image
+            or image.startswith("/")
+            or out_path == ".."
+            or out_path.startswith("../")
+        ):
+            raise fail(f"The image must be a file in the project, not {image}")
+        slide = (
+            calkit.google.get_slide_id(url) if kind == "presentation" else None
+        )
+        try:
+            if slide is not None:
+                calkit.google.get_slide_export_format(out_path)
+            else:
+                calkit.google.get_export_mime_type(kind, out_path)
+        except ValueError as e:
+            raise fail(str(e))
+        # 'none' leaves the image untracked, i.e., made where it's needed
+        storage = block.attrs.get("storage", "git")
+        if storage == "none":
+            storage = None
+        if storage not in ("git", "dvc", None):
+            raise fail(
+                "An image's storage is 'git', 'dvc', or 'none', not "
+                f"{storage!r}"
+            )
+        output: dict[str, str | None] = {"path": out_path, "storage": storage}
+        if slide is not None:
+            output["slide"] = slide
+        # One image can't come from two places
+        for other_id, other in by_id.items():
+            for existing in other.outputs:
+                if existing["path"] != out_path:
+                    continue
+                if other_id != file_id or existing.get("slide") != slide:
+                    raise fail(f"{image} is shown with two different sources")
+        spec = by_id.get(file_id)
+        if spec is not None:
+            if out_path not in [o["path"] for o in spec.outputs]:
+                spec.outputs.append(output)
+            continue
+        name = block.attrs.get("name")
+        if name is None:
+            stem = posixpath.splitext(posixpath.basename(out_path))[0]
+            name = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-.")
+        check_name(str(name), "Image source", path, block.line)
+        by_id[file_id] = ImageSourceSpec(
+            name=str(name),
+            kind=stage_kind,
+            url=calkit.google.get_file_url(kind, file_id),
+            outputs=[output],
+            line=block.line,
+        )
+    specs: dict[str, ImageSourceSpec] = {}
+    for spec in by_id.values():
+        if spec.name in specs:
+            raise MarkdownParseError(
+                f"Two Google files' images are both named '{spec.name}'; give "
+                f"one 'calkit {spec.kind}' a different name, e.g., "
+                "name=setup-2",
+                path=path,
+                line=spec.line,
+            )
+        specs[spec.name] = spec
+    return specs
+
+
 def write_stage_scripts(
     specs: dict[str, MarkdownStageSpec], wdir: str | None = None
 ) -> list[str]:
@@ -750,7 +982,13 @@ def get_stage_names(
     """
     blocks = parse_markdown_file(markdown_path)
     specs = extract_stages(blocks, Path(markdown_path).as_posix())
-    names = [stage_name + STAGE_NAME_SEPARATOR + name for name in specs]
+    image_sources = extract_image_sources(
+        blocks, Path(markdown_path).as_posix()
+    )
+    names = [
+        stage_name + STAGE_NAME_SEPARATOR + name
+        for name in list(specs) + list(image_sources)
+    ]
     if pdf:
         names.append(stage_name + STAGE_NAME_SEPARATOR + "pdf")
     return names
@@ -774,6 +1012,24 @@ def get_markdown_stages(ck_info: dict) -> dict[str, str]:
         # Not a valid stage otherwise; expansion reports that properly
         and cfg.get("target_path")
     }
+
+
+def get_image_source_stages(
+    ck_info: dict, wdir: str | None = None
+) -> dict[str, dict]:
+    """The stages exporting what markdown stages' files include, by name,
+    found without writing anything, e.g., to check their sources for edits.
+    """
+    stages = {}
+    for stage_name, md_path in get_markdown_stages(ck_info).items():
+        read_path = os.path.join(wdir, md_path) if wdir else md_path
+        if not os.path.isfile(read_path):
+            continue
+        blocks = parse_markdown_file(read_path)
+        for source in extract_image_sources(blocks, md_path).values():
+            name = stage_name + STAGE_NAME_SEPARATOR + source.name
+            stages[name] = source.stage
+    return stages
 
 
 class MarkdownDocument(BaseModel):
@@ -1383,11 +1639,14 @@ def expand_ck_info(
         blocks = parse_markdown_file(read_path)
         envs = extract_environments(blocks, md_path)
         specs = extract_stages(blocks, md_path)
-        if not specs and md_stage.pdf is None:
+        image_sources = extract_image_sources(blocks, md_path)
+        if not specs and not image_sources and md_stage.pdf is None:
             raise ValueError(
                 f"Markdown stage '{stage_name}' declares no stages; "
                 "annotate a code block with 'calkit stage name=<name>' "
-                "to define one, or build the file into a PDF with 'pdf'"
+                "to define one, give an image's Google source, e.g., with "
+                "'calkit google-drawings-export', or build the file into a "
+                "PDF with 'pdf'"
             )
         # A file declaring exactly one environment shouldn't have to name
         # it on every block.
@@ -1482,6 +1741,22 @@ def expand_ck_info(
                 sub["environment"] = default_env or "_system"
             if spec.stage_kind == "shell-script" and "shell" not in sub:
                 sub["shell"] = "sh" if spec.language == "sh" else spec.language
+            out_stages[sub_name] = sub
+        # Each Google file whose exports it shows is exported by its own
+        # stage, which goes out of date when the file is edited
+        for source in image_sources.values():
+            sub_name = stage_name + STAGE_NAME_SEPARATOR + source.name
+            if sub_name in out_stages:
+                raise ValueError(
+                    f"Stage '{sub_name}' from '{md_path}' conflicts with an "
+                    "existing pipeline stage"
+                )
+            sub = source.stage
+            # Freezing the file, or always running it, applies to its
+            # exports too, but its inputs and scheduler are for its code
+            for key in ("always_run", "frozen"):
+                if md_cfg.get(key) is not None:
+                    sub[key] = md_cfg[key]
             out_stages[sub_name] = sub
         if md_stage.pdf is not None:
             pdf_name = stage_name + STAGE_NAME_SEPARATOR + "pdf"

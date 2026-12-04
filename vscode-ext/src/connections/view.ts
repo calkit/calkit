@@ -298,7 +298,7 @@ export function buildConnectionsHtml(nonce: string): string {
     dataset: "M3 4.5c0-1.1 2.2-2 5-2s5 .9 5 2-2.2 2-5 2-5-.9-5-2zM3 4.5v7c0 1.1 2.2 2 5 2s5-.9 5-2v-7M3 8c0 1.1 2.2 2 5 2s5-.9 5-2",
     file: "M4 2h5l3 3v9H4zM9 2v3h3",
   };
-  const SYSTEMS = { github: "GitHub", git: "Git remote", "calkit-hub": "Calkit Hub", dvc: "DVC remote", overleaf: "Overleaf", powerpoint: "PowerPoint", "google-slides": "Google Slides", inkscape: "Inkscape", gimp: "GIMP", word: "Word" };
+  const SYSTEMS = { github: "GitHub", git: "Git remote", "calkit-hub": "Calkit Hub", dvc: "DVC remote", overleaf: "Overleaf", powerpoint: "PowerPoint", "google-slides": "Google Slides", "google-drawings": "Google Drawings", "google-docs": "Google Docs", "google-sheets": "Google Sheets", inkscape: "Inkscape", gimp: "GIMP", word: "Word" };
   const vscode = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : { postMessage: function () {} };
   const viewport = document.getElementById("viewport");
   const tooltip = document.getElementById("tooltip");

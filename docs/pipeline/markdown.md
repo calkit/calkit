@@ -227,11 +227,56 @@ The content is also cached as a dependency of the stage,
 so editing the block by hand makes the stage stale rather than leaving the
 file quietly claiming something untrue.
 
+<!-- TODO: needs human review -->
+
+## Images from Google Workspace
+
+An image exported from a Google Slides, Drawings, Docs, or Sheets file
+is kept up to date by naming the file's URL in a comment just before it:
+
+```markdown
+<!-- calkit google-drawings-export https://docs.google.com/drawings/d/.../edit -->
+
+![Setup](img/setup.png)
+```
+
+The comment names the kind of stage that exports the image,
+which is the file's app:
+`google-slides-export`, `google-drawings-export`, `google-docs-export`,
+or `google-sheets-export`.
+Calkit adds that stage,
+named for the image, e.g., `README.md/setup`,
+and that stage goes out of date when the file is edited in Google.
+The image's extension says the format, e.g., a drawing can be exported to
+PNG, JPEG, SVG, or PDF.
+Its path is relative to the Markdown file, as with the image itself.
+
+- Images are kept in Git, so they show wherever the file is rendered,
+  e.g., on GitHub; add `storage=dvc` to keep one with DVC instead,
+  or `storage=none` to leave it untracked.
+- Images from the same Google file are exported by one stage.
+  Give the comment a `name` to call that stage something else.
+- The image can be a link, e.g., to the Google file,
+  or an HTML `<img>` tag.
+- A presentation's URL open at a slide, i.e., ending in
+  `#slide=id.<slide ID>` as it is in the address bar,
+  exports that slide alone, cropped to what's drawn on it,
+  to a PNG or PDF.
+
+In VS Code, the Markdown preview has an **Edit in Google Drawings** link
+under each of these images, and the editor has one above the comment.
+Once you've made your edit and come back to VS Code, the image is
+exported again and the preview shows it.
+
+See [Google Workspace integration](../google-workspace.md) for connecting
+your Google account, which exporting needs.
+
 ## File-level settings
 
 `inputs`, `always_run`, `frozen`, and `scheduler` set on the `markdown`
-stage in `calkit.yaml` apply to every stage the file declares
+stage in `calkit.yaml` apply to every stage the file's code blocks declare
 (a block's own `inputs` are added to the file's).
+`always_run` and `frozen` apply to its images from Google Workspace too.
 `outputs`, `iterate_over`, and `wdir` are not supported on the file as a
 whole; declare them on the blocks.
 

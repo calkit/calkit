@@ -177,6 +177,58 @@ export const AnalyticsStatsSchema = {
   title: "AnalyticsStats",
 } as const
 
+export const ArtifactComponentSchema = {
+  properties: {
+    kind: {
+      type: "string",
+      enum: ["figure", "value", "table"],
+      title: "Kind",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Key",
+    },
+    format: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Format",
+    },
+    slide_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Slide Id",
+    },
+  },
+  type: "object",
+  required: ["kind", "path"],
+  title: "ArtifactComponent",
+  description:
+    "A project figure, value, or table shown in an artifact, e.g., a\nGoogle Slides presentation, as its export recorded it.",
+} as const
+
 export const Body_login_login_access_tokenSchema = {
   properties: {
     analytics_consent: {
@@ -378,6 +430,19 @@ export const Body_projects_post_project_figureSchema = {
   type: "object",
   required: ["path", "title", "description"],
   title: "Body_projects-post_project_figure",
+} as const
+
+export const Body_projects_post_project_google_file_figureSchema = {
+  properties: {
+    file: {
+      type: "string",
+      format: "binary",
+      title: "File",
+    },
+  },
+  type: "object",
+  required: ["file"],
+  title: "Body_projects-post_project_google_file_figure",
 } as const
 
 export const Body_projects_post_project_overleaf_publicationSchema = {
@@ -664,6 +729,19 @@ export const Body_projects_put_project_contentsSchema = {
   type: "object",
   required: ["file"],
   title: "Body_projects-put_project_contents",
+} as const
+
+export const Body_users_post_user_google_presentation_figureSchema = {
+  properties: {
+    file: {
+      type: "string",
+      format: "binary",
+      title: "File",
+    },
+  },
+  type: "object",
+  required: ["file"],
+  title: "Body_users-post_user_google_presentation_figure",
 } as const
 
 export const BoxAccessSchema = {
@@ -3926,6 +4004,345 @@ export const GithubPullRequestSchema = {
   title: "GithubPullRequest",
 } as const
 
+export const GoogleComponentSchema = {
+  properties: {
+    kind: {
+      type: "string",
+      enum: ["figure", "value", "table"],
+      title: "Kind",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    key: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Key",
+    },
+    format: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Format",
+    },
+    slide_id: {
+      type: "string",
+      title: "Slide Id",
+    },
+    element_id: {
+      type: "string",
+      title: "Element Id",
+    },
+    tag: {
+      type: "string",
+      title: "Tag",
+    },
+    text: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Text",
+    },
+    rows: {
+      anyOf: [
+        {
+          items: {
+            items: {
+              type: "string",
+            },
+            type: "array",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Rows",
+    },
+  },
+  type: "object",
+  required: ["kind", "path", "slide_id", "element_id", "tag"],
+  title: "GoogleComponent",
+  description:
+    "A project figure, value, or table a presentation shows, found by\nits alt text title.",
+} as const
+
+export const GoogleComponentsPutSchema = {
+  properties: {
+    values: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Values",
+      default: {},
+    },
+    tables: {
+      additionalProperties: {
+        items: {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        type: "array",
+      },
+      type: "object",
+      title: "Tables",
+      default: {},
+    },
+  },
+  type: "object",
+  title: "GoogleComponentsPut",
+} as const
+
+export const GoogleComponentsPutResponseSchema = {
+  properties: {
+    values: {
+      type: "integer",
+      title: "Values",
+    },
+    tables: {
+      type: "integer",
+      title: "Tables",
+    },
+    modified_time: {
+      type: "string",
+      title: "Modified Time",
+    },
+  },
+  type: "object",
+  required: ["values", "tables", "modified_time"],
+  title: "GoogleComponentsPutResponse",
+} as const
+
+export const GoogleFigurePutSchema = {
+  properties: {
+    replaced: {
+      type: "integer",
+      title: "Replaced",
+    },
+    added: {
+      type: "boolean",
+      title: "Added",
+    },
+    modified_time: {
+      type: "string",
+      title: "Modified Time",
+    },
+  },
+  type: "object",
+  required: ["replaced", "added", "modified_time"],
+  title: "GoogleFigurePut",
+} as const
+
+export const GoogleFileSchema = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+    url: {
+      type: "string",
+      title: "Url",
+    },
+    modified_time: {
+      type: "string",
+      title: "Modified Time",
+    },
+  },
+  type: "object",
+  required: ["id", "title", "kind", "url", "modified_time"],
+  title: "GoogleFile",
+} as const
+
+export const GooglePickerSchema = {
+  properties: {
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    api_key: {
+      type: "string",
+      title: "Api Key",
+    },
+    app_id: {
+      type: "string",
+      title: "App Id",
+    },
+  },
+  type: "object",
+  required: ["access_token", "api_key", "app_id"],
+  title: "GooglePicker",
+} as const
+
+export const GooglePresentationPostSchema = {
+  properties: {
+    title: {
+      type: "string",
+      title: "Title",
+    },
+  },
+  type: "object",
+  required: ["title"],
+  title: "GooglePresentationPost",
+} as const
+
+export const GoogleSlideSchema = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    notes: {
+      type: "string",
+      title: "Notes",
+    },
+    notes_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Notes Id",
+    },
+    is_skipped: {
+      type: "boolean",
+      title: "Is Skipped",
+    },
+    bounds: {
+      anyOf: [
+        {
+          items: {
+            type: "number",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Bounds",
+    },
+  },
+  type: "object",
+  required: ["id", "notes", "notes_id", "is_skipped", "bounds"],
+  title: "GoogleSlide",
+} as const
+
+export const GoogleSlideTagsPostSchema = {
+  properties: {
+    tags: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Tags",
+    },
+  },
+  type: "object",
+  required: ["tags"],
+  title: "GoogleSlideTagsPost",
+} as const
+
+export const GoogleSlideTagsResponseSchema = {
+  properties: {
+    tagged: {
+      type: "integer",
+      title: "Tagged",
+    },
+  },
+  type: "object",
+  required: ["tagged"],
+  title: "GoogleSlideTagsResponse",
+} as const
+
+export const GoogleSlidesSchema = {
+  properties: {
+    page_size: {
+      items: {
+        type: "number",
+      },
+      type: "array",
+      title: "Page Size",
+    },
+    slides: {
+      items: {
+        $ref: "#/components/schemas/GoogleSlide",
+      },
+      type: "array",
+      title: "Slides",
+    },
+  },
+  type: "object",
+  required: ["page_size", "slides"],
+  title: "GoogleSlides",
+} as const
+
+export const GoogleSlidesPresentationPostSchema = {
+  properties: {
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["slides", "poster"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+  },
+  type: "object",
+  required: ["title", "path"],
+  title: "GoogleSlidesPresentationPost",
+} as const
+
 export const HTTPValidationErrorSchema = {
   properties: {
     detail: {
@@ -6993,6 +7410,25 @@ export const PresentationSchema = {
       ],
       title: "Storage",
     },
+    edit_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Edit Url",
+    },
+    components: {
+      items: {
+        $ref: "#/components/schemas/ArtifactComponent",
+      },
+      type: "array",
+      title: "Components",
+      default: [],
+    },
   },
   type: "object",
   required: ["path", "title"],
@@ -8182,6 +8618,11 @@ export const ProjectPatchSchema = {
         },
       ],
       title: "Is Public",
+    },
+    share_google_files: {
+      type: "boolean",
+      title: "Share Google Files",
+      default: false,
     },
   },
   type: "object",

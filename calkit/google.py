@@ -1,0 +1,1969 @@
+"""Functionality for working with Google, e.g., Docs, Sheets, Slides,
+Drawings.
+
+The hub makes these calls with each user's Google token, so the token
+never leaves it; this machine goes through the hub.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import posixpath
+import re
+import uuid
+from typing import Any, NamedTuple
+
+import typer
+
+import calkit
+
+DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
+SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
+
+
+class FileKind(NamedTuple):
+    app: str
+    mime_type: str
+    # The part of its URL before '/d/' and its ID
+    url_part: str
+    # What it can be exported to, by extension
+    export_mime_types: dict[str, str]
+    # The kind of stage that exports it
+    stage_kind: str
+
+
+FILE_KINDS = {
+    "presentation": FileKind(
+        app="Google Slides",
+        mime_type="application/vnd.google-apps.presentation",
+        url_part="presentation",
+        stage_kind="google-slides-export",
+        export_mime_types={
+            ".pdf": "application/pdf",
+            ".pptx": (
+                "application/vnd.openxmlformats-officedocument."
+                "presentationml.presentation"
+            ),
+        },
+    ),
+    "drawing": FileKind(
+        app="Google Drawings",
+        mime_type="application/vnd.google-apps.drawing",
+        url_part="drawings",
+        stage_kind="google-drawings-export",
+        export_mime_types={
+            ".pdf": "application/pdf",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".svg": "image/svg+xml",
+        },
+    ),
+    "document": FileKind(
+        app="Google Docs",
+        mime_type="application/vnd.google-apps.document",
+        url_part="document",
+        stage_kind="google-docs-export",
+        export_mime_types={
+            ".pdf": "application/pdf",
+            ".docx": (
+                "application/vnd.openxmlformats-officedocument."
+                "wordprocessingml.document"
+            ),
+            ".md": "text/markdown",
+            ".txt": "text/plain",
+        },
+    ),
+    "spreadsheet": FileKind(
+        app="Google Sheets",
+        mime_type="application/vnd.google-apps.spreadsheet",
+        url_part="spreadsheets",
+        stage_kind="google-sheets-export",
+        export_mime_types={
+            ".xlsx": (
+                "application/vnd.openxmlformats-officedocument."
+                "spreadsheetml.sheet"
+            ),
+            ".pdf": "application/pdf",
+            ".csv": "text/csv",
+            ".tsv": "text/tab-separated-values",
+        },
+    ),
+}
+APPS = "Google Slides, Drawings, Docs, or Sheets"
+# Each file kind's export stage kind, e.g., 'google-drawings-export'
+STAGE_KINDS = tuple(k.stage_kind for k in FILE_KINDS.values())
+# How long an export waits for Google to say when Calkit's own edits to a
+# presentation happened
+EDIT_WAIT_SECONDS = 10
+# What Slides can show
+FIGURE_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+}
+# What a slide can be exported to as a figure
+SLIDE_EXPORT_FORMATS = {".pdf": "pdf", ".png": "png"}
+# Put in an image's alt text title to say which project figure it shows,
+# or in a slide's speaker notes to say which figure it's exported to
+FIGURE_TAG_PREFIX = "calkit:"
+EMU_PER_POINT = 12700
+CONNECT_ADVICE = (
+    "Connect Google Drive in your Calkit account settings, under "
+    "Connected accounts."
+)
+NOT_FOUND_ADVICE = (
+    "Calkit can only open files it created, or ones selected for it in "
+    "Calkit's Google file picker."
+)
+
+
+class GoogleError(RuntimeError):
+    """A request Google refused, with the HTTP status it gave."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _match_url(url: str) -> re.Match | None:
+    """Match a Google Workspace file's URL, including one with an account
+    number, e.g., '.../document/u/1/d/<id>/edit', from someone signed in to
+    more than one, raising for a published copy's, which isn't the file.
+    """
+    parts = "|".join(re.escape(k.url_part) for k in FILE_KINDS.values())
+    match = re.match(
+        rf"(?:https?://)?docs\.google\.com/(?P<part>{parts})/(?:u/\d+/)?"
+        r"d/(?P<id>[A-Za-z0-9_-]+)",
+        url.strip(),
+    )
+    # Published to the web, i.e., '.../d/e/2PACX-.../pub'
+    if match is not None and match.group("id") == "e":
+        raise ValueError(
+            f"{url} is a published copy, not the file; use the file's own "
+            "link, e.g., from Share > Copy link"
+        )
+    return match
+
+
+def get_file_id(url: str) -> str:
+    """The ID of a Google Workspace file, from its URL or the ID itself."""
+    match = _match_url(url)
+    if match is not None:
+        return str(match.group("id"))
+    if re.fullmatch(r"[A-Za-z0-9_-]{20,}", url.strip()):
+        return url.strip()
+    raise ValueError(f"Not a {APPS} URL: {url}")
+
+
+def get_file_kind(url: str) -> str:
+    """The kind of Google Workspace file a URL is for, e.g., 'drawing'."""
+    match = _match_url(url)
+    if match is not None:
+        for name, kind in FILE_KINDS.items():
+            if kind.url_part == match.group("part"):
+                return name
+    raise ValueError(f"Not a {APPS} URL: {url}")
+
+
+def get_file_url(kind: str, file_id: str) -> str:
+    return (
+        f"https://docs.google.com/{FILE_KINDS[kind].url_part}/d/{file_id}/edit"
+    )
+
+
+def get_export_mime_type(kind: str, path: str) -> str:
+    """What a Google Workspace file of ``kind`` is exported as to ``path``,
+    from its extension.
+    """
+    file_kind = FILE_KINDS[kind]
+    ext = posixpath.splitext(path)[1].lower()
+    if ext not in file_kind.export_mime_types:
+        raise ValueError(
+            f"{file_kind.app} can't export {path}; outputs must be "
+            + ", ".join(file_kind.export_mime_types)
+        )
+    return file_kind.export_mime_types[ext]
+
+
+def get_edit_time_path(file_id: str) -> str:
+    """Where the time a file was last edited is recorded, relative to the
+    project, which a stage exporting it depends on.
+    """
+    return f".calkit/google/{file_id}.json"
+
+
+def get_components_path(presentation_id: str) -> str:
+    """Where the figures, values, and tables a presentation shows are
+    recorded, relative to the project.
+    """
+    return f".calkit/google/{presentation_id}-components.json"
+
+
+def write_components(path: str, components: list[dict]) -> None:
+    """Record the figures, values, and tables a presentation shows, as
+    ``Client.get_components`` found them, by slide and place on it.
+    """
+    keep = ["kind", "path", "key", "format", "slide_id", "element_id"]
+    content = (
+        json.dumps([{k: c.get(k) for k in keep} for c in components], indent=2)
+        + "\n"
+    )
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w") as f:
+        f.write(content)
+
+
+def write_edit_time(path: str, modified_time: str) -> bool:
+    """Record when a file was last edited, returning whether that changed."""
+    content = json.dumps({"modified_time": modified_time}, indent=2) + "\n"
+    if os.path.isfile(path):
+        with open(path) as f:
+            if f.read() == content:
+                return False
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w") as f:
+        f.write(content)
+    return True
+
+
+def get_default_stage_name(path: str) -> str:
+    """The name of the stage exporting a file to ``path``, unless another is
+    given, e.g., 'export-poster' for 'poster/poster.pdf'.
+    """
+    return "export-" + posixpath.splitext(posixpath.basename(path))[0]
+
+
+def add_file(
+    ck_info: dict,
+    info: dict,
+    outputs: list[str],
+    stage_name: str | None = None,
+    figures: list[str] = [],
+    presentation_kind: str | None = None,
+) -> str:
+    """Add the stage exporting a Google Workspace file to ``outputs`` to a
+    project's ``ck_info``, given what the hub says about it, e.g., its URL,
+    and return the stage's name.
+
+    A presentation's PDFs are added as presentations, and a drawing's
+    exports as figures. ``figures`` are put in a presentation, so must be
+    images Slides can show.
+
+    Raises ``ValueError`` if it can't be added, e.g., if something is
+    already at one of ``outputs``.
+    """
+    from pydantic import ValidationError
+
+    from calkit.models.pipeline import GOOGLE_EXPORT_STAGES, Pipeline
+    from calkit.pipeline import get_stage_for_output
+
+    kind = info["kind"]
+    if presentation_kind is not None and presentation_kind not in [
+        "slides",
+        "poster",
+    ]:
+        raise ValueError(
+            "Presentation kind must be either 'slides' or 'poster'"
+        )
+    if not outputs:
+        raise ValueError("Give at least one file to export it to")
+    if stage_name is None:
+        stage_name = get_default_stage_name(outputs[0])
+    for figure in figures:
+        get_figure_mime_type(figure)
+    try:
+        stage = GOOGLE_EXPORT_STAGES[kind].model_validate(
+            {"url": info["url"], "inputs": figures, "outputs": outputs}
+        )
+    except Exception as e:
+        raise ValueError(f"Invalid stage specification: {e}")
+    stages = ck_info.setdefault("pipeline", {}).setdefault("stages", {})
+    if stage_name in stages:
+        raise ValueError(f"Stage '{stage_name}' already exists")
+    for out in outputs:
+        other = get_stage_for_output(out, ck_info)
+        if other is not None:
+            raise ValueError(f"{out} is already an output of stage '{other}'")
+    # Only one stage may export a presentation whole
+    google_stages = {
+        name: s
+        for name, s in stages.items()
+        if isinstance(s, dict) and s.get("kind") == stage.kind
+    }
+    try:
+        Pipeline.model_validate(
+            {"stages": google_stages | {stage_name: stage.to_ck_dict()}}
+        )
+    except ValidationError as e:
+        raise ValueError(
+            e.errors()[0]["msg"].removeprefix("Value error, ")
+        ) from None
+    if kind == "presentation":
+        presentations = ck_info.get("presentations") or []
+        for out in outputs:
+            if not out.lower().endswith(".pdf"):
+                continue
+            if any(p.get("path") == out for p in presentations):
+                raise ValueError(f"Presentation at path {out} already exists")
+            presentation = {"path": out}
+            if info.get("title"):
+                presentation["title"] = info["title"]
+            if presentation_kind is not None:
+                presentation["kind"] = presentation_kind
+            presentations = presentations + [presentation]
+        ck_info["presentations"] = presentations
+    elif kind == "drawing":
+        existing = ck_info.get("figures") or []
+        added = [
+            {"path": out, "title": info.get("title") or out}
+            for out in outputs
+            if not any(f.get("path") == out for f in existing)
+        ]
+        ck_info["figures"] = existing + added
+    stages[stage_name] = stage.to_ck_dict()
+    return stage_name
+
+
+def add_slides_presentation(
+    ck_info: dict,
+    info: dict,
+    path: str,
+    kind: str | None = None,
+    stage_name: str | None = None,
+    figures: list[str] = [],
+    pptx: bool = True,
+) -> None:
+    """Add a Google Slides presentation to a project's ``ck_info``, with the
+    stage that exports it to ``path``, a PDF, and a PowerPoint copy next to
+    it unless ``pptx`` is false.
+
+    Raises ``ValueError`` if it can't be added, e.g., if something is
+    already at ``path``.
+    """
+    if not path.lower().endswith(".pdf"):
+        raise ValueError(
+            f"The exported presentation must be a PDF, not {path}"
+        )
+    outputs = [path]
+    if pptx:
+        outputs.append(path[:-4] + ".pptx")
+    add_file(
+        ck_info,
+        info,
+        outputs,
+        stage_name=stage_name,
+        figures=figures,
+        presentation_kind=kind,
+    )
+
+
+def get_figure_tag(path: str) -> str:
+    return FIGURE_TAG_PREFIX + posixpath.normpath(path.replace("\\", "/"))
+
+
+def get_value_tag(path: str, key: str, fmt: str | None = None) -> str:
+    """The alt text title of a text box showing a value from a results
+    file, e.g., 'calkit:results/wake.json#mean_deficit:.2f', with the same
+    path, key, and format as ``\\ckvalue`` in LaTeX.
+    """
+    tag = f"{get_figure_tag(path)}#{key}"
+    return f"{tag}:{fmt}" if fmt else tag
+
+
+def get_tag_parts(title: str | None) -> tuple[str, str | None, str | None]:
+    """The path, key, and format a Calkit alt text title names, e.g.,
+    ``('results/wake.json', 'mean_deficit', '.2f')``, with no key or format
+    for a figure or a table.
+
+    Raises ``ValueError`` for a title that isn't Calkit's.
+    """
+    if not title or not title.startswith(FIGURE_TAG_PREFIX):
+        raise ValueError(f"{title!r} isn't a Calkit tag")
+    rest = title[len(FIGURE_TAG_PREFIX) :].strip()
+    path, sep, key = rest.partition("#")
+    if not sep:
+        return path, None, None
+    key, sep, fmt = key.rpartition(":") if ":" in key else (key, "", "")
+    return path, key, fmt or None
+
+
+def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
+    """A value from a results file as text, formatted with a Python format
+    spec, e.g., '.2f', if it's a number.
+    """
+    from calkit.questions import parse_evidence_text, resolve_key
+
+    with open(path, encoding="utf-8") as f:
+        data = parse_evidence_text(f.read(), path)
+    value = resolve_key(data, key)
+    if fmt and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return format(value, fmt)
+    return str(value)
+
+
+def get_table_rows(path: str) -> list[list[str]]:
+    """The cells of a table file, a CSV or TSV, header first."""
+    import csv
+
+    ext = posixpath.splitext(path)[1].lower()
+    if ext not in (".csv", ".tsv"):
+        raise ValueError(
+            f"A table in a presentation comes from a CSV or TSV, not {path}"
+        )
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f, delimiter="\t" if ext == ".tsv" else ","))
+    if not rows:
+        raise ValueError(f"{path} is empty")
+    return rows
+
+
+def get_figure_mime_type(path: str) -> str:
+    ext = posixpath.splitext(path)[1].lower()
+    if ext not in FIGURE_MIME_TYPES:
+        raise ValueError(
+            f"Google Slides can't show {path}; figures in a presentation "
+            "must be PNG, JPEG, or GIF"
+        )
+    return FIGURE_MIME_TYPES[ext]
+
+
+def get_slide_id(url: str) -> str | None:
+    """The ID of the slide a presentation URL shows, e.g., 'g2c3a1b9_0_12'
+    for one ending '#slide=id.g2c3a1b9_0_12'.
+    """
+    match = re.search(r"[#&?]slide=id\.([A-Za-z0-9_-]+)", url)
+    return match.group(1) if match is not None else None
+
+
+def get_slide_export_format(path: str) -> str:
+    """What a slide is exported to a figure as, from the figure's path."""
+    ext = posixpath.splitext(path)[1].lower()
+    if ext not in SLIDE_EXPORT_FORMATS:
+        raise ValueError(
+            f"A slide can't be exported to {path}; figures from slides must "
+            "be .pdf or .png"
+        )
+    return SLIDE_EXPORT_FORMATS[ext]
+
+
+def get_export_stage_name(
+    ck_info: dict, file_id: str, title: str | None
+) -> str:
+    """The stage that exports a Google Workspace file: the one already
+    exporting it, if there is one, or else a new name from its title.
+    """
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for name, stage in stages.items():
+        if (
+            isinstance(stage, dict)
+            and stage.get("kind") in STAGE_KINDS
+            and get_file_id(stage.get("url", "")) == file_id
+        ):
+            return str(name)
+    slug = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")
+    return f"export-{slug or 'google'}"
+
+
+def add_slide_figure(
+    ck_info: dict,
+    info: dict,
+    slide_id: str,
+    path: str,
+    stage_name: str,
+) -> None:
+    """Have ``stage_name`` export a slide to the figure at ``path``, adding
+    the stage if it doesn't exist yet, given what the hub says about the
+    presentation, e.g., its URL.
+
+    Raises ``ValueError`` if it can't, e.g., if another stage already makes
+    the figure.
+    """
+    from calkit.models.pipeline import GoogleSlidesExportStage
+    from calkit.pipeline import get_stage_for_output
+
+    get_slide_export_format(path)
+    stages = ck_info.setdefault("pipeline", {}).setdefault("stages", {})
+    stage = dict(stages.get(stage_name) or {})
+    if stage and (
+        stage.get("kind") != "google-slides-export"
+        or get_file_id(stage.get("url", "")) != info["id"]
+    ):
+        raise ValueError(
+            f"Stage '{stage_name}' doesn't export this presentation"
+        )
+    # However another stage writes it, e.g., from its wdir
+    other = get_stage_for_output(
+        path,
+        {
+            "pipeline": {
+                "stages": {n: s for n, s in stages.items() if n != stage_name}
+            }
+        },
+    )
+    if other is not None:
+        raise ValueError(f"Stage '{other}' already makes {path}")
+    if not stage:
+        stage = {"kind": "google-slides-export", "url": info["url"]}
+    outputs = [
+        o
+        for o in stage.get("outputs") or []
+        if (o if isinstance(o, str) else o.get("path")) != path
+    ]
+    stage["outputs"] = outputs + [{"path": path, "slide": slide_id}]
+    try:
+        GoogleSlidesExportStage.model_validate(stage)
+    except Exception as e:
+        raise ValueError(f"Invalid stage specification: {e}")
+    stages[stage_name] = stage
+
+
+def get_slide_export(
+    deck_pdf: bytes,
+    index: int,
+    bounds: list[float],
+    page_size: list[float],
+    path: str,
+    dpi: int = 300,
+    margin: float = 4.0,
+) -> bytes:
+    """A figure made from one page of a presentation's PDF, cropped to what's
+    drawn on it, as a PDF or PNG, depending on ``path``.
+
+    ``bounds`` are what's drawn on the slide, in points from its top left,
+    as ``get_slides`` gives them, and ``page_size`` is the slide's size.
+    ``margin``, in points, keeps outlines, which straddle a shape's edge,
+    from being cut in half.
+    """
+    import io
+
+    import pypdfium2 as pdfium
+
+    fmt = get_slide_export_format(path)
+    src = pdfium.PdfDocument(deck_pdf)
+    page = src[index]
+    width, height = page.get_size()
+    # The PDF's points should be the slide's, but are scaled to be sure
+    sx, sy = width / page_size[0], height / page_size[1]
+    left = max(bounds[0] * sx - margin, 0)
+    right = min(bounds[2] * sx + margin, width)
+    bottom = max(height - bounds[3] * sy - margin, 0)
+    top = min(height - bounds[1] * sy + margin, height)
+    buf = io.BytesIO()
+    try:
+        if fmt == "pdf":
+            out = pdfium.PdfDocument.new()
+            try:
+                out.import_pages(src, [index])
+                out_page = out[0]
+                out_page.set_mediabox(left, bottom, right, top)
+                out_page.set_cropbox(left, bottom, right, top)
+                out.save(buf)
+            finally:
+                out.close()
+            # pdfium gives each save a random ID, and its creation time, so
+            # the same slide would export to a new file every time. The ID
+            # is in the trailer, after every offset the file records, and
+            # only encrypted PDFs need one. The time is before some, so it's
+            # replaced with one as long.
+            data = re.sub(
+                rb"(/CreationDate\(D:)\d{14}",
+                rb"\g<1>20000101000000",
+                buf.getvalue(),
+            )
+            at = data.rfind(b"trailer")
+            return data[:at] + re.sub(
+                rb"/ID\s*\[\s*<[0-9A-Fa-f]*>\s*<[0-9A-Fa-f]*>\s*\]",
+                b"",
+                data[at:],
+            )
+        else:
+            bitmap = page.render(
+                scale=dpi / 72,
+                crop=(left, bottom, width - right, height - top),
+            )
+            bitmap.to_pil().save(buf, format="PNG")
+    finally:
+        src.close()
+    return buf.getvalue()
+
+
+def is_same_export(old: bytes, new: bytes, path: str) -> bool:
+    """Whether two exports of a file differ only in what an export
+    stamps on its own, e.g., the date, so keeping the old file avoids
+    rerunning everything downstream of it.
+
+    Anything that can't be read is taken as changed.
+    """
+    import io
+    import zipfile
+
+    def get_pdf_content(data: bytes) -> bytes:
+        for pattern in [
+            # Info dictionary dates, as literal or hex strings
+            rb"/(CreationDate|ModDate)\s*(\([^)]*\)|<[0-9A-Fa-f]*>)",
+            # The trailer ID, which is usually derived from the date
+            rb"/ID\s*\[\s*<[0-9A-Fa-f]*>\s*<[0-9A-Fa-f]*>\s*\]",
+            # XMP metadata, when it isn't compressed
+            rb"<(xmp:CreateDate|xmp:ModifyDate|xmp:MetadataDate|"
+            rb"xmpMM:DocumentID|xmpMM:InstanceID)>[^<]*</\1>",
+        ]:
+            data = re.sub(pattern, b"", data)
+        return data
+
+    def get_zip_content(data: bytes) -> dict[str, bytes] | None:
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                content = {name: z.read(name) for name in z.namelist()}
+        except (zipfile.BadZipFile, KeyError):
+            return None
+        # Its creation and modification times, but not, e.g., its title
+        if "docProps/core.xml" in content:
+            content["docProps/core.xml"] = re.sub(
+                rb"<(dcterms:created|dcterms:modified)\b[^>]*>[^<]*</\1>",
+                b"",
+                content["docProps/core.xml"],
+            )
+        return content
+
+    if old == new:
+        return True
+    ext = posixpath.splitext(path)[1].lower()
+    if ext == ".pdf":
+        return get_pdf_content(old) == get_pdf_content(new)
+    if ext in (".pptx", ".docx", ".xlsx"):
+        old_content = get_zip_content(old)
+        return old_content is not None and old_content == get_zip_content(new)
+    return False
+
+
+def get_info(file: dict) -> dict:
+    """What Calkit uses about a Google Workspace file, from Drive's
+    metadata for it.
+
+    Raises ``GoogleError`` for a file that isn't one Calkit can export.
+    """
+    kind = next(
+        (
+            n
+            for n, k in FILE_KINDS.items()
+            if k.mime_type == file.get("mimeType")
+        ),
+        None,
+    )
+    if kind is None:
+        raise GoogleError(f"That file isn't from {APPS}", 422)
+    return {
+        "id": file["id"],
+        "title": file.get("name"),
+        "kind": kind,
+        "url": get_file_url(kind, file["id"]),
+        "modified_time": file["modifiedTime"],
+    }
+
+
+class Client:
+    """Google Drive and Slides, with a user's OAuth token, which needs
+    only the ``drive.file`` scope.
+    """
+
+    def __init__(self, token: str) -> None:
+        import requests
+
+        class Session(requests.Session):
+            # Not reaching Google is a Google error too, so callers handle it
+            def request(self, *args: Any, **kwargs: Any) -> Any:
+                try:
+                    return super().request(*args, **kwargs)
+                except requests.RequestException as e:
+                    raise GoogleError(f"Failed to reach Google: {e}", 503)
+
+        self.http = Session()
+        self.http.headers["Authorization"] = f"Bearer {token}"
+
+    def _check(self, resp: Any, action: str) -> None:
+        if resp.ok:
+            return
+        try:
+            error = resp.json().get("error", {})
+            message = error.get("message", "")
+            reasons = {e.get("reason") for e in error.get("errors", [])}
+            reasons |= {
+                d.get("reason")
+                for d in error.get("details", [])
+                if "reason" in d
+            }
+        except Exception:
+            message, reasons = "", set()
+        if resp.status_code == 401 or reasons & {
+            "insufficientPermissions",
+            "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
+        }:
+            raise GoogleError(
+                f"Google refused to let Calkit {action}. " + CONNECT_ADVICE,
+                401,
+            )
+        if resp.status_code == 404:
+            raise GoogleError(
+                f"Google couldn't find the file to {action}. "
+                + NOT_FOUND_ADVICE,
+                404,
+            )
+        detail = f": {message}" if message else ""
+        raise GoogleError(
+            f"Failed to {action} (Google said HTTP {resp.status_code}"
+            f"{detail})",
+            resp.status_code,
+        )
+
+    def get_file_info(self, file_id: str) -> dict:
+        """A Google Workspace file's ID, title, kind, e.g., 'drawing', URL,
+        and when it was last edited.
+        """
+        resp = self.http.get(
+            f"{DRIVE_API_URL}/{file_id}",
+            params={"fields": "id,name,mimeType,modifiedTime"},
+            timeout=30,
+        )
+        self._check(resp, "open the file")
+        return get_info(resp.json())
+
+    def create_presentation(self, title: str) -> dict:
+        """Create a blank presentation, returning what ``get_file_info``
+        does.
+        """
+        resp = self.http.post(
+            DRIVE_API_URL,
+            params={"fields": "id,name,mimeType,modifiedTime"},
+            json={
+                "name": title,
+                "mimeType": FILE_KINDS["presentation"].mime_type,
+            },
+            timeout=30,
+        )
+        self._check(resp, "create a presentation")
+        return get_info(resp.json())
+
+    def export_file(self, file_id: str, mime_type: str) -> bytes:
+        """A Google Workspace file exported as ``mime_type``, e.g., a PDF."""
+        resp = self.http.get(
+            f"{DRIVE_API_URL}/{file_id}/export",
+            params={"mimeType": mime_type},
+            timeout=300,
+        )
+        # The export API stops at 10 MB, which a poster's images can pass,
+        # but the file's own export link doesn't
+        if resp.status_code == 403 and "exportSizeLimitExceeded" in resp.text:
+            links = self.http.get(
+                f"{DRIVE_API_URL}/{file_id}",
+                params={"fields": "exportLinks"},
+                timeout=30,
+            )
+            self._check(links, "export the file")
+            link = links.json().get("exportLinks", {}).get(mime_type)
+            if link is not None:
+                resp = self.http.get(link, timeout=300)
+        self._check(resp, "export the file")
+        content: bytes = resp.content
+        return content
+
+    def put_figure(
+        self, presentation_id: str, figure_path: str, image_url: str
+    ) -> dict:
+        """Replace every image tagged as showing a figure with its latest
+        version, fetched by Slides from ``image_url``, keeping each one's
+        place and size, or, if none is, add it to the first slide, tagged,
+        for someone to move into place.
+
+        Returns how many images were replaced, whether one was added, and
+        when the presentation was then last edited.
+        """
+        tag = get_figure_tag(figure_path)
+
+        def get_tagged_ids(elements: list[dict]) -> list[str]:
+            ids = []
+            for element in elements:
+                if "elementGroup" in element:
+                    ids += get_tagged_ids(
+                        element["elementGroup"].get("children", [])
+                    )
+                elif "image" in element and element.get("title") == tag:
+                    ids.append(element["objectId"])
+            return ids
+
+        resp = self.http.get(
+            f"{SLIDES_API_URL}/{presentation_id}",
+            params={"fields": "slides(objectId,pageElements)"},
+            timeout=60,
+        )
+        self._check(resp, "read the presentation")
+        slides = resp.json().get("slides", [])
+        image_ids = []
+        for slide in slides:
+            image_ids += get_tagged_ids(slide.get("pageElements", []))
+        if not image_ids and not slides:
+            raise GoogleError(
+                "The presentation has no slides to put the figure on", 422
+            )
+        batch: list[dict[str, Any]]
+        if image_ids:
+            batch = [
+                {
+                    "replaceImage": {
+                        "imageObjectId": image_id,
+                        "url": image_url,
+                        "imageReplaceMethod": "CENTER_INSIDE",
+                    }
+                }
+                for image_id in image_ids
+            ]
+        else:
+            object_id = f"calkit_{uuid.uuid4().hex}"
+            batch = [
+                {
+                    "createImage": {
+                        "objectId": object_id,
+                        "url": image_url,
+                        "elementProperties": {
+                            "pageObjectId": slides[0]["objectId"]
+                        },
+                    }
+                },
+                {
+                    "updatePageElementAltText": {
+                        "objectId": object_id,
+                        "title": tag,
+                    }
+                },
+            ]
+        resp = self.http.post(
+            f"{SLIDES_API_URL}/{presentation_id}:batchUpdate",
+            json={"requests": batch},
+            timeout=120,
+        )
+        self._check(resp, "put the figure in the presentation")
+        info = self.get_file_info(presentation_id)
+        return {
+            "replaced": len(image_ids),
+            "added": not image_ids,
+            "modified_time": info["modified_time"],
+        }
+
+    def get_slides(self, presentation_id: str) -> dict:
+        """The presentation's slides, in order, each with its ID, its speaker
+        notes, whether it's skipped, and the bounds of what's drawn on it,
+        in points from its top left, along with the size of a slide.
+        """
+
+        def get_points(dim: dict | None) -> float:
+            if not dim:
+                return 0.0
+            magnitude = float(dim.get("magnitude", 0))
+            return (
+                magnitude / EMU_PER_POINT
+                if dim.get("unit") == "EMU"
+                else magnitude
+            )
+
+        def get_matrix(transform: dict | None) -> list[float]:
+            # Omitted fields are zero, but an omitted transform is identity
+            if transform is None:
+                return [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+            unit = EMU_PER_POINT if transform.get("unit") == "EMU" else 1
+            return [
+                float(transform.get("scaleX", 0)),
+                float(transform.get("shearY", 0)),
+                float(transform.get("shearX", 0)),
+                float(transform.get("scaleY", 0)),
+                float(transform.get("translateX", 0)) / unit,
+                float(transform.get("translateY", 0)) / unit,
+            ]
+
+        def compose(outer: list[float], inner: list[float]) -> list[float]:
+            a, b, c, d, e, f = outer
+            a2, b2, c2, d2, e2, f2 = inner
+            return [
+                a * a2 + c * b2,
+                b * a2 + d * b2,
+                a * c2 + c * d2,
+                b * c2 + d * d2,
+                a * e2 + c * f2 + e,
+                b * e2 + d * f2 + f,
+            ]
+
+        def get_text(shape: dict) -> str:
+            return "".join(
+                t.get("textRun", {}).get("content", "")
+                for t in (shape.get("text") or {}).get("textElements", [])
+            )
+
+        def get_corners(
+            elements: list[dict], parent: list[float]
+        ) -> list[tuple[float, float]]:
+            corners = []
+            for element in elements:
+                matrix = compose(parent, get_matrix(element.get("transform")))
+                if "elementGroup" in element:
+                    corners += get_corners(
+                        element["elementGroup"].get("children", []), matrix
+                    )
+                    continue
+                shape = element.get("shape") or {}
+                # An empty placeholder, e.g., "Click to add title", isn't
+                # drawn
+                if "placeholder" in shape and not get_text(shape).strip():
+                    continue
+                size = element.get("size") or {}
+                w, h = (
+                    get_points(size.get("width")),
+                    get_points(size.get("height")),
+                )
+                a, b, c, d, e, f = matrix
+                for x, y in [(0, 0), (w, 0), (0, h), (w, h)]:
+                    corners.append((a * x + c * y + e, b * x + d * y + f))
+            return corners
+
+        resp = self.http.get(
+            f"{SLIDES_API_URL}/{presentation_id}",
+            params={
+                "fields": (
+                    "pageSize,slides(objectId,pageElements,slideProperties("
+                    "isSkipped,notesPage(notesProperties,pageElements)))"
+                )
+            },
+            timeout=60,
+        )
+        self._check(resp, "read the presentation")
+        deck = resp.json()
+        page_size = [
+            get_points(deck.get("pageSize", {}).get("width")),
+            get_points(deck.get("pageSize", {}).get("height")),
+        ]
+        slides = []
+        for slide in deck.get("slides", []):
+            props = slide.get("slideProperties") or {}
+            notes_page = props.get("notesPage") or {}
+            notes_id = (notes_page.get("notesProperties") or {}).get(
+                "speakerNotesObjectId"
+            )
+            notes = "".join(
+                get_text(e.get("shape") or {})
+                for e in notes_page.get("pageElements", [])
+                if e.get("objectId") == notes_id
+            )
+            corners = get_corners(
+                slide.get("pageElements", []), get_matrix(None)
+            )
+            bounds = None
+            if corners:
+                xs = [x for x, _ in corners]
+                ys = [y for _, y in corners]
+                # What hangs off the slide isn't exported
+                bounds = [
+                    max(min(xs), 0.0),
+                    max(min(ys), 0.0),
+                    min(max(xs), page_size[0]),
+                    min(max(ys), page_size[1]),
+                ]
+                if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
+                    bounds = None
+            slides.append(
+                {
+                    "id": slide["objectId"],
+                    "notes": notes,
+                    "notes_id": notes_id,
+                    "is_skipped": bool(props.get("isSkipped")),
+                    "bounds": bounds,
+                }
+            )
+        return {"page_size": page_size, "slides": slides}
+
+    def tag_slides(self, presentation_id: str, tags: dict[str, str]) -> int:
+        """Say in each slide's speaker notes which figures it's exported to,
+        given slide IDs by figure path, unless they already do, returning
+        how many tags were added.
+        """
+        slides = {
+            s["id"]: s for s in self.get_slides(presentation_id)["slides"]
+        }
+        batch = []
+        for path, slide_id in tags.items():
+            slide = slides.get(slide_id)
+            tag = get_figure_tag(path)
+            if slide is None or slide["notes_id"] is None:
+                continue
+            if tag in slide["notes"].splitlines():
+                continue
+            batch.append(
+                {
+                    "insertText": {
+                        "objectId": slide["notes_id"],
+                        "insertionIndex": 0,
+                        "text": tag + "\n",
+                    }
+                }
+            )
+        if batch:
+            resp = self.http.post(
+                f"{SLIDES_API_URL}/{presentation_id}:batchUpdate",
+                json={"requests": batch},
+                timeout=120,
+            )
+            self._check(resp, "tag the slides")
+        return len(batch)
+
+    def get_components(self, presentation_id: str) -> list[dict]:
+        """The project figures, values, and tables a presentation shows,
+        found by their alt text titles, e.g., 'calkit:figures/rates.png',
+        each with its kind, path, key, format, slide, and what's needed to
+        update it.
+        """
+
+        def get_text(text: dict | None) -> str:
+            # A text box always ends with a newline
+            content = "".join(
+                e.get("textRun", {}).get("content", "")
+                for e in (text or {}).get("textElements", [])
+            )
+            return content[:-1] if content.endswith("\n") else content
+
+        def get_found(element: dict, slide_id: str) -> list[dict]:
+            if "elementGroup" in element:
+                return [
+                    c
+                    for child in element["elementGroup"].get("children", [])
+                    for c in get_found(child, slide_id)
+                ]
+            try:
+                path, key, fmt = get_tag_parts(element.get("title"))
+            except ValueError:
+                return []
+            found = {
+                "path": path,
+                "key": key,
+                "format": fmt,
+                "slide_id": slide_id,
+                "element_id": element["objectId"],
+                "tag": element["title"],
+            }
+            if "image" in element and key is None:
+                return [dict(found, kind="figure")]
+            if "shape" in element and key is not None:
+                text = get_text(element["shape"].get("text"))
+                return [dict(found, kind="value", text=text)]
+            if "table" in element and key is None:
+                rows = [
+                    [get_text(cell.get("text")) for cell in row["tableCells"]]
+                    for row in element["table"].get("tableRows", [])
+                ]
+                return [dict(found, kind="table", rows=rows)]
+            return []
+
+        resp = self.http.get(
+            f"{SLIDES_API_URL}/{presentation_id}",
+            params={"fields": "slides(objectId,pageElements)"},
+            timeout=60,
+        )
+        self._check(resp, "read the presentation")
+        return [
+            c
+            for slide in resp.json().get("slides", [])
+            for element in slide.get("pageElements", [])
+            for c in get_found(element, slide["objectId"])
+        ]
+
+    def put_components(
+        self,
+        presentation_id: str,
+        values: dict[str, str],
+        tables: dict[str, list[list[str]]],
+    ) -> dict:
+        """Put values in the text boxes, and tables in the tables, tagged
+        with them, given text and rows by tag, keeping each one's style.
+
+        Returns how many text boxes and tables were changed, and when the
+        presentation was then last edited.
+        """
+
+        def get_length(text: str) -> int:
+            return len(text.encode("utf-16-le")) // 2
+
+        def get_text_requests(target: dict, text: str, old: str) -> list[dict]:
+            # Inserting before the old text takes on its style, then the old
+            # text goes, and text already right is left alone, so an
+            # unchanged presentation isn't edited
+            if text == old:
+                return []
+            if not old:
+                return (
+                    [{"insertText": dict(target, text=text)}] if text else []
+                )
+            if not text:
+                return [
+                    {"deleteText": dict(target, textRange={"type": "ALL"})}
+                ]
+            return [
+                {"insertText": dict(target, text=text, insertionIndex=0)},
+                {
+                    "deleteText": dict(
+                        target,
+                        textRange={
+                            "type": "FROM_START_INDEX",
+                            "startIndex": get_length(text),
+                        },
+                    )
+                },
+            ]
+
+        batch: list[dict[str, Any]] = []
+        n_values = 0
+        n_tables = 0
+        for c in self.get_components(presentation_id):
+            if c["kind"] == "value" and c["tag"] in values:
+                requests = get_text_requests(
+                    {"objectId": c["element_id"]}, values[c["tag"]], c["text"]
+                )
+                n_values += bool(requests)
+                batch += requests
+            elif c["kind"] == "table" and c["tag"] in tables:
+                rows = tables[c["tag"]]
+                n_cols = max(len(r) for r in rows)
+                cells = c["rows"]
+                n_before = len(batch)
+                table_id = c["element_id"]
+                # Rows and columns are added after the last, or removed from
+                # the end, so the rest keep their formatting
+                if len(rows) > len(cells):
+                    batch.append(
+                        {
+                            "insertTableRows": {
+                                "tableObjectId": table_id,
+                                "cellLocation": {"rowIndex": len(cells) - 1},
+                                "insertBelow": True,
+                                "number": len(rows) - len(cells),
+                            }
+                        }
+                    )
+                for i in range(len(cells) - 1, len(rows) - 1, -1):
+                    batch.append(
+                        {
+                            "deleteTableRow": {
+                                "tableObjectId": table_id,
+                                "cellLocation": {"rowIndex": i},
+                            }
+                        }
+                    )
+                width = len(cells[0]) if cells else 0
+                if n_cols > width:
+                    batch.append(
+                        {
+                            "insertTableColumns": {
+                                "tableObjectId": table_id,
+                                "cellLocation": {"columnIndex": width - 1},
+                                "insertRight": True,
+                                "number": n_cols - width,
+                            }
+                        }
+                    )
+                for j in range(width - 1, n_cols - 1, -1):
+                    batch.append(
+                        {
+                            "deleteTableColumn": {
+                                "tableObjectId": table_id,
+                                "cellLocation": {"columnIndex": j},
+                            }
+                        }
+                    )
+                for i, row in enumerate(rows):
+                    for j in range(n_cols):
+                        old = (
+                            cells[i][j] if i < len(cells) and j < width else ""
+                        )
+                        batch += get_text_requests(
+                            {
+                                "objectId": table_id,
+                                "cellLocation": {
+                                    "rowIndex": i,
+                                    "columnIndex": j,
+                                },
+                            },
+                            row[j] if j < len(row) else "",
+                            old,
+                        )
+                n_tables += len(batch) > n_before
+        if batch:
+            resp = self.http.post(
+                f"{SLIDES_API_URL}/{presentation_id}:batchUpdate",
+                json={"requests": batch},
+                timeout=120,
+            )
+            self._check(resp, "put values and tables in the presentation")
+        info = self.get_file_info(presentation_id)
+        return {
+            "values": n_values,
+            "tables": n_tables,
+            "modified_time": info["modified_time"],
+        }
+
+    def get_permission(
+        self, file_id: str, email: str | None = None
+    ) -> dict | None:
+        """The permission letting the Google account with ``email`` reach a
+        file, or, without an email, anyone with its link, as its ``id`` and
+        ``role``, if there is one.
+        """
+        params: dict[str, Any] = {
+            "fields": "nextPageToken,permissions(id,type,emailAddress,role)",
+            "pageSize": 100,
+        }
+        while True:
+            resp = self.http.get(
+                f"{DRIVE_API_URL}/{file_id}/permissions",
+                params=params,
+                timeout=30,
+            )
+            self._check(resp, "check who the file is shared with")
+            data = resp.json()
+            for p in data.get("permissions", []):
+                if (
+                    p.get("type") == "anyone"
+                    if email is None
+                    else (p.get("emailAddress") or "").lower() == email.lower()
+                ):
+                    return {"id": str(p["id"]), "role": p.get("role")}
+            if not data.get("nextPageToken"):
+                return None
+            params["pageToken"] = data["nextPageToken"]
+
+    def share_file(
+        self, file_id: str, email: str | None = None, role: str = "writer"
+    ) -> str:
+        """Let the Google account with ``email`` reach a file as ``role``,
+        e.g., 'writer' or 'reader', without emailing them, or, without an
+        email, anyone with its link view it, returning the permission's ID.
+        """
+        permission: dict[str, Any]
+        if email is not None:
+            permission = {
+                "type": "user",
+                "role": role,
+                "emailAddress": email,
+            }
+            params = {"sendNotificationEmail": "false"}
+        else:
+            permission = {
+                "type": "anyone",
+                "role": "reader",
+                "allowFileDiscovery": False,
+            }
+            params = {}
+        resp = self.http.post(
+            f"{DRIVE_API_URL}/{file_id}/permissions",
+            params=params,
+            json=permission,
+            timeout=30,
+        )
+        self._check(resp, "share the file")
+        return str(resp.json()["id"])
+
+    def set_permission_role(
+        self, file_id: str, permission_id: str, role: str
+    ) -> None:
+        """Change what a permission lets its account do with a file, e.g.,
+        to 'writer'.
+        """
+        resp = self.http.patch(
+            f"{DRIVE_API_URL}/{file_id}/permissions/{permission_id}",
+            json={"role": role},
+            timeout=30,
+        )
+        self._check(resp, "change who can edit the file")
+
+    def unshare_file(
+        self, file_id: str, permission_id: str = "anyoneWithLink"
+    ) -> None:
+        """Take back a permission to reach a file, by default the one letting
+        anyone with its link view it, if it's there.
+
+        Drive says a permission isn't there both when it's gone and when the
+        file can't be seen, so the second raises ``GoogleError``.
+        """
+        resp = self.http.delete(
+            f"{DRIVE_API_URL}/{file_id}/permissions/{permission_id}",
+            timeout=30,
+        )
+        if resp.status_code == 404:
+            self.get_file_info(file_id)
+            return
+        self._check(resp, "stop sharing the file")
+
+
+# How long a quick check, e.g., in ``calkit status``, trusts the last time
+# a file was checked for edits, so it doesn't ask the hub every time
+QUICK_CHECK_TTL_SECONDS = 5 * 60
+
+
+def get_hub_response(kind: str, path: str, **kwargs: Any) -> Any:
+    """Return the hub's response to a request that uses the user's Google
+    account, first connecting it in the browser if it isn't connected and
+    someone is here to.
+    """
+    import time
+    import webbrowser
+
+    import requests
+
+    from calkit.core import is_tty
+
+    request = getattr(calkit.hub, kind)
+    try:
+        return request(path, **kwargs)
+    except requests.HTTPError as e:
+        if (
+            e.response is None
+            or e.response.status_code != 403
+            or not is_tty()
+            or calkit.hub.get("/user/connected-accounts").get("google")
+        ):
+            raise
+    url = (
+        calkit.hub.get_hub_url().rstrip("/")
+        + "/settings?tab=connected-accounts&connect=google"
+    )
+    typer.echo("Connect your Google account to Calkit by opening this URL:")
+    typer.echo(url)
+    typer.echo("Waiting for it to be connected (Ctrl+C to stop)")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    deadline = time.monotonic() + 600
+    while not calkit.hub.get("/user/connected-accounts").get("google"):
+        if time.monotonic() > deadline:
+            raise RuntimeError("Google wasn't connected within 10 minutes")
+        time.sleep(2)
+    typer.echo("Google is connected")
+    return request(path, **kwargs)
+
+
+def get_file_response(
+    kind: str,
+    file_id: str,
+    suffix: str = "",
+    wdir: str | None = None,
+    connect: bool = True,
+    link: bool = False,
+    **kwargs: Any,
+) -> Any:
+    """Return the hub's response to a request about a Google Workspace
+    file, e.g., ``suffix="/export"``, made of the project's route, which
+    reaches it through the Google account of whoever linked it to the
+    project, or otherwise of the user's own.
+
+    The user's own route is for a project the hub doesn't know, or a file
+    nobody linked to it. With ``connect``, someone here is asked to connect
+    their Google account if it isn't, and to select the file in Calkit's
+    Google file picker if Calkit can't open it yet, e.g., one they made in
+    Google Drive. With ``link``, a file only the user's own route reaches is
+    linked to the project, so it reaches it for everyone from then on, e.g.,
+    one a stage written by hand exports.
+    """
+    import time
+    import webbrowser
+
+    import requests
+
+    from calkit.core import is_tty
+
+    def link_to_project(resp: Any) -> Any:
+        # Best effort, since only someone who can write to the project can
+        if link and project is not None:
+            try:
+                calkit.hub.post(f"/projects/{project}/google/files/{file_id}")
+            except Exception:
+                pass
+        return resp
+
+    try:
+        project = calkit.detect_project_name(wdir=wdir)
+    except Exception:
+        project = None
+    request = getattr(calkit.hub, kind)
+    if project is not None:
+        try:
+            return request(
+                f"/projects/{project}/google/files/{file_id}{suffix}",
+                **kwargs,
+            )
+        except requests.HTTPError as e:
+            if e.response is None or e.response.status_code not in (403, 404):
+                raise
+    path = f"/user/google/files/{file_id}{suffix}"
+    if not connect:
+        return link_to_project(request(path, **kwargs))
+    try:
+        return link_to_project(get_hub_response(kind, path, **kwargs))
+    except requests.HTTPError as e:
+        if e.response is None or e.response.status_code != 404 or not is_tty():
+            raise
+    # Calkit can only open files it made or that were selected for it
+    url = (
+        calkit.hub.get_hub_url().rstrip("/")
+        + f"/settings?tab=connected-accounts&select_google={file_id}"
+    )
+    typer.echo("Select the file for Calkit by opening this URL:")
+    typer.echo(url)
+    typer.echo("Waiting for it to be selected (Ctrl+C to stop)")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    deadline = time.monotonic() + 600
+    while True:
+        try:
+            calkit.hub.get(f"/user/google/files/{file_id}")
+            break
+        except requests.HTTPError as e:
+            if e.response is None or e.response.status_code != 404:
+                raise
+        if time.monotonic() > deadline:
+            raise RuntimeError("The file wasn't selected within 10 minutes")
+        time.sleep(2)
+    typer.echo("The file is selected")
+    return link_to_project(request(path, **kwargs))
+
+
+def link_file(file_id: str) -> None:
+    """Link a Google Workspace file to the project on the hub, so everyone
+    with access to the project reaches it through the user's Google
+    account, and it's shared with them in Google.
+
+    A project the hub doesn't know is left alone.
+    """
+    import requests
+
+    from calkit.cli import warn
+
+    try:
+        project = calkit.detect_project_name()
+    except Exception:
+        return
+    try:
+        calkit.hub.post(f"/projects/{project}/google/files/{file_id}")
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 404:
+            return
+        warn(f"Failed to link the file to {project} on the hub: {e}")
+    except Exception as e:
+        warn(f"Failed to link the file to {project} on the hub: {e}")
+
+
+def record_edit_times(
+    ck_info: dict,
+    quick: bool = False,
+    connect: bool = False,
+    stage_names: set[str] | None = None,
+) -> list[str]:
+    """Record when each Google Workspace file the pipeline, or a
+    subproject's, exports was last edited, asking the hub, and return the
+    stages an edit put out of date, e.g., 'sub/dvc.yaml:export-poster' in a
+    subproject.
+
+    ``quick`` makes one short attempt per file, for checks that must
+    not hold things up, e.g., in ``calkit status``, and skips files checked
+    in the last ``QUICK_CHECK_TTL_SECONDS``, whether or not they could be
+    reached. Times that could be
+    fetched are recorded even if others couldn't, which are then raised as
+    a ``RuntimeError``. With ``connect``, someone in a terminal is asked to
+    log in, connect their Google account, or select a file, as needed.
+    ``stage_names`` limits the project's own stages to those, e.g., the
+    ones a run can reach.
+    """
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import requests
+    from sqlitedict import SqliteDict
+
+    import calkit.markdown
+    from calkit.core import LOCAL_DIR, ensure_local_dir, is_tty
+
+    def get_modified_time(
+        file_id: str, wdir: str, interactive: bool = False
+    ) -> str:
+        info = get_file_response(
+            "get",
+            file_id,
+            wdir=wdir,
+            connect=interactive,
+            allow_login=interactive,
+            max_retries=0 if quick else 2,
+            timeout=(2, 5) if quick else (10, 120),
+        )
+        return str(info["modified_time"])
+
+    # Each file's exporting stages, by project directory
+    exporters: dict[str, dict[str, list[str]]] = {}
+    for wdir, info in calkit.iter_projects(ck_info=ck_info):
+        stages = (info.get("pipeline") or {}).get("stages") or {}
+        stages = stages | calkit.markdown.get_image_source_stages(
+            info, wdir=wdir
+        )
+        for name, stage in stages.items():
+            if not (
+                isinstance(stage, dict) and stage.get("kind") in STAGE_KINDS
+            ):
+                continue
+            if wdir == "." and stage_names is not None:
+                if name not in stage_names:
+                    continue
+            file_id = get_file_id(stage["url"])
+            label = name if wdir == "." else f"{wdir}/dvc.yaml:{name}"
+            exporters.setdefault(file_id, {}).setdefault(wdir, []).append(
+                label
+            )
+    # When each file was last checked on this machine, kept out of Git
+    ensure_local_dir()
+    checked_at = SqliteDict(
+        os.path.join(LOCAL_DIR, "google-checks.sqlite"), autocommit=True
+    )
+    if quick:
+        exporters = {
+            file_id: wdirs
+            for file_id, wdirs in exporters.items()
+            if time.time() - checked_at.get(file_id, 0)
+            > QUICK_CHECK_TTL_SECONDS
+        }
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {
+            file_id: pool.submit(get_modified_time, file_id, next(iter(wdirs)))
+            for file_id, wdirs in exporters.items()
+        }
+    # Those that failed are asked for again one at a time, since connecting
+    # may take someone here, after which the rest go through
+    interactive = connect and is_tty()
+    edited = []
+    failures = []
+    unreachable = False
+    with checked_at:
+        for file_id, future in futures.items():
+            try:
+                modified_time = future.result()
+            except (requests.ConnectionError, requests.Timeout):
+                unreachable = True
+                # One that fails would otherwise be asked for every time
+                if quick:
+                    checked_at[file_id] = time.time()
+                continue
+            except Exception as e:
+                if not interactive:
+                    failures.append(f"{file_id}: {e}")
+                    if quick:
+                        checked_at[file_id] = time.time()
+                    continue
+                try:
+                    modified_time = get_modified_time(
+                        file_id,
+                        next(iter(exporters[file_id])),
+                        interactive=True,
+                    )
+                except Exception as e:
+                    failures.append(f"{file_id}: {e}")
+                    continue
+            checked_at[file_id] = time.time()
+            for wdir, labels in exporters[file_id].items():
+                path = os.path.join(wdir, get_edit_time_path(file_id))
+                if write_edit_time(path, modified_time):
+                    edited += labels
+    if unreachable:
+        raise RuntimeError("couldn't reach the hub")
+    if failures:
+        raise RuntimeError("; ".join(failures))
+    return edited
+
+
+def export_file(
+    url: str,
+    file_kind: str,
+    outputs: list[str],
+    figures: list[str] = [],
+    slides: list[str] = [],
+    inputs: list[str] = [],
+    edit_time_path: str | None = None,
+    components_path: str | None = None,
+) -> None:
+    """Export a Google Workspace file of a kind, e.g., 'drawing', to
+    ``outputs``, by extension.
+
+    A presentation has the project's ``figures`` put in it first, and the
+    values and tables from its ``inputs`` that it shows, and has figures
+    exported from its ``slides``, each given as its path and the slide's
+    ID, e.g., 'figures/setup.pdf=g2c3a1b9_0_12'.
+    """
+    import posixpath
+    import time
+
+    from calkit.cli import raise_error, warn
+
+    exports: dict[str, bytes] = {}
+    n_requests = 0
+
+    def ask_hub(kind: str, suffix: str, action: str, **kwargs: Any) -> Any:
+        nonlocal n_requests
+        n_requests += 1
+        # The first links a file nobody linked to the project, e.g., one
+        # from a Markdown file, so collaborators can export it too
+        try:
+            return get_file_response(
+                kind, file_id, suffix, link=n_requests == 1, **kwargs
+            )
+        except Exception as e:
+            raise_error(f"Failed to {action}: {e}")
+
+    def get_export(fmt: str) -> bytes:
+        if fmt not in exports:
+            exports[fmt] = ask_hub(
+                "get",
+                "/export",
+                f"export it as {fmt}",
+                params={"format": fmt},
+                as_json=False,
+            ).content
+        return exports[fmt]
+
+    def write(path: str, content: bytes) -> None:
+        # An unchanged file exports to a file that differs only in
+        # its date, which would rerun everything downstream of it
+        if os.path.isfile(path):
+            with open(path, "rb") as existing:
+                if is_same_export(existing.read(), content, path):
+                    typer.echo(f"{path} is unchanged, so it was kept")
+                    return
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "wb") as out:
+            out.write(content)
+
+    try:
+        if get_file_kind(url) != file_kind:
+            app = FILE_KINDS[file_kind].app
+            raise ValueError(f"Not a {app} URL: {url}")
+        file_id = get_file_id(url)
+        for p in outputs:
+            get_export_mime_type(file_kind, p)
+        figure_mime_types = [get_figure_mime_type(p) for p in figures]
+        slide_ids = {}
+        for spec in slides:
+            path, sep, slide_id = spec.rpartition("=")
+            if not sep or not path or not slide_id:
+                raise ValueError(
+                    f"A slide is given as its figure's path and its ID, e.g., "
+                    f"'figures/setup.pdf=g2c3a1b9_0_12', not {spec!r}"
+                )
+            get_slide_export_format(path)
+            slide_ids[path] = slide_id
+    except ValueError as e:
+        raise_error(str(e))
+    if file_kind != "presentation":
+        info = ask_hub("get", "", "check when it was last edited")
+        for path in outputs:
+            typer.echo(f"Exporting {path}")
+            write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
+        write_edit_time(
+            edit_time_path or get_edit_time_path(file_id),
+            info["modified_time"],
+        )
+        return
+    # When it was last edited before anything is put in it
+    time_before = ask_hub("get", "", "check when it was last edited")[
+        "modified_time"
+    ]
+    n_edits = 0
+    for figure, mime_type in zip(figures, figure_mime_types):
+        if not os.path.isfile(figure):
+            raise_error(f"Figure {figure} does not exist")
+        with open(figure, "rb") as f:
+            content = f.read()
+        resp = ask_hub(
+            "post",
+            "/figures",
+            f"put {figure} in the presentation",
+            params={"path": figure},
+            files={"file": (posixpath.basename(figure), content, mime_type)},
+        )
+        n_edits += 1
+        if resp["added"]:
+            typer.echo(
+                f"Added {figure} to the first slide; move it into place in "
+                "Google Slides"
+            )
+        else:
+            typer.echo(f"Updated {figure} in {resp['replaced']} place(s)")
+    # Values and tables shown in text boxes and tables tagged with them,
+    # e.g., 'calkit:results/wake.json#mean_deficit:.2f'
+    components = ask_hub(
+        "get", "/components", "find what the presentation shows"
+    )
+    values: dict[str, str] = {}
+    tables: dict[str, list[list[str]]] = {}
+    # Only files the project says the presentation shows are read, since
+    # anyone who can edit it can tag a text box with any path
+    declared = {posixpath.normpath(p) for p in inputs + figures}
+    for c in components:
+        if c["kind"] == "figure" or c["tag"] in values or c["tag"] in tables:
+            continue
+        where = f"a {'text box' if c['kind'] == 'value' else 'table'} tagged '{c['tag']}'"
+        if posixpath.normpath(c["path"]) not in declared:
+            warn(
+                f"{c['path']} isn't an input of the stage exporting the "
+                f"presentation, which shows it in {where}, so it was left "
+                "as it is; add it to the stage's inputs to fill it in"
+            )
+            continue
+        try:
+            if c["kind"] == "value":
+                values[c["tag"]] = get_value_text(
+                    c["path"], c["key"], c["format"]
+                )
+            else:
+                tables[c["tag"]] = get_table_rows(c["path"])
+        except KeyError:
+            raise_error(f"{c['path']} has no {c['key']}, shown in {where}")
+        except (OSError, ValueError) as e:
+            raise_error(f"Failed to read what's shown in {where}: {e}")
+    if values or tables:
+        resp = ask_hub(
+            "put",
+            "/components",
+            "put values and tables in the presentation",
+            json={"values": values, "tables": tables},
+        )
+        if resp["values"] or resp["tables"]:
+            n_edits += 1
+            typer.echo(
+                f"Updated {resp['values']} value(s) and {resp['tables']} "
+                "table(s)"
+            )
+    # Each slide's notes say which figure it makes, so editors can tell,
+    # which edits the presentation, so it's done before its edit time is read
+    if slide_ids:
+        layout = ask_hub("get", "/slides", "read the slides")
+        by_id = {s["id"]: s for s in layout["slides"]}
+        for path, slide_id in slide_ids.items():
+            if slide_id in by_id:
+                continue
+            # A slide copied, e.g., from a deleted one keeps its notes
+            tag = get_figure_tag(path)
+            tagged = [
+                s["id"]
+                for s in layout["slides"]
+                if tag in s["notes"].splitlines()
+            ]
+            hint = (
+                f"; the slide whose notes say '{tag}' is '{tagged[0]}', so "
+                "set that as its slide in calkit.yaml"
+                if tagged
+                else "; link it to a slide again with 'calkit new figure "
+                f"{path} --google-slide <the slide's URL>'"
+            )
+            raise_error(
+                f"The slide {path} is exported from ({slide_id}) is no "
+                f"longer in the presentation{hint}"
+            )
+        n_edits += ask_hub(
+            "post",
+            "/slide-tags",
+            "tag the slides",
+            json={"tags": slide_ids},
+        )["tagged"]
+    # Taken before exporting, since putting things in edited it, and so an
+    # edit made while exporting is seen as one next time
+    info = ask_hub("get", "", "check when it was last edited")
+    # Google can take a few seconds to say Calkit's own edits happened,
+    # which would otherwise look like someone's edit next time
+    deadline = time.monotonic() + EDIT_WAIT_SECONDS
+    while (
+        n_edits
+        and info["modified_time"] == time_before
+        and time.monotonic() < deadline
+    ):
+        time.sleep(min(1, EDIT_WAIT_SECONDS))
+        info = ask_hub("get", "", "check when it was last edited")
+    for path in outputs:
+        typer.echo(f"Exporting {path}")
+        write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
+    if slide_ids:
+        import pypdfium2
+
+        # If the PDF leaves skipped slides out, its pages are the others
+        deck = pypdfium2.PdfDocument(get_export("pdf"))
+        n_pages = len(deck)
+        deck.close()
+        pages = [s["id"] for s in layout["slides"]]
+        if n_pages != len(pages):
+            pages = [s["id"] for s in layout["slides"] if not s["is_skipped"]]
+        for path, slide_id in slide_ids.items():
+            if slide_id not in pages:
+                raise_error(
+                    f"The slide {path} is exported from is skipped, so "
+                    "Google leaves it out of exports; unskip it"
+                )
+            bounds = by_id[slide_id]["bounds"]
+            if bounds is None:
+                raise_error(f"Nothing is drawn on the slide {path} is from")
+            typer.echo(f"Exporting {path} from slide {slide_id}")
+            write(
+                path,
+                get_slide_export(
+                    get_export("pdf"),
+                    pages.index(slide_id),
+                    bounds,
+                    layout["page_size"],
+                    path,
+                ),
+            )
+    write_edit_time(
+        edit_time_path or get_edit_time_path(file_id),
+        info["modified_time"],
+    )
+    # What it shows, for the hub to list, in the order it shows them, by
+    # what exports it whole, so others only exporting slides don't share it
+    if outputs:
+        write_components(
+            components_path or get_components_path(file_id),
+            components,
+        )
+
+
+def add_project_file(
+    info: dict,
+    outputs: list[str],
+    stage_name: str | None,
+    figures: list[str],
+    presentation_kind: str | None,
+    no_commit: bool,
+) -> None:
+    """Add a Google Workspace file to the project, with the stage that
+    exports it to ``outputs``, given what the hub said about it.
+    """
+    from calkit.cli import raise_error
+    from calkit.core import ryaml
+
+    ck_info = calkit.load_calkit_info()
+    try:
+        stage_name = add_file(
+            ck_info,
+            info,
+            outputs,
+            stage_name=stage_name,
+            figures=figures,
+            presentation_kind=presentation_kind,
+        )
+    except ValueError as e:
+        raise_error(str(e))
+    with open("calkit.yaml", "w") as f:
+        ryaml.dump(ck_info, f)
+    edit_time_path = get_edit_time_path(info["id"])
+    write_edit_time(edit_time_path, info["modified_time"])
+    typer.echo(
+        f"Added {info['url']}, exported to {', '.join(outputs)} by stage "
+        f"'{stage_name}'"
+    )
+    link_file(info["id"])
+    if not no_commit:
+        repo = calkit.git.get_repo()
+        repo.git.add(["calkit.yaml", edit_time_path])
+        app = FILE_KINDS[info["kind"]].app
+        repo.git.commit(
+            [
+                "calkit.yaml",
+                edit_time_path,
+                "-m",
+                f"Add {outputs[0]} from {app}",
+            ]
+        )
+
+
+def import_file(
+    url: str,
+    file_kind: str,
+    outputs: list[str],
+    stage_name: str | None = None,
+    figures: list[str] = [],
+    presentation_kind: str | None = None,
+    no_commit: bool = False,
+) -> None:
+    """Add the Google Workspace file of a kind, e.g., 'drawing', at a URL
+    to the project, with the stage that exports it to ``outputs``.
+    """
+    from calkit.cli import raise_error
+
+    try:
+        if get_file_kind(url) != file_kind:
+            app = FILE_KINDS[file_kind].app
+            raise ValueError(f"Not a {app} URL: {url}")
+        file_id = get_file_id(url)
+    except ValueError as e:
+        raise_error(str(e))
+    try:
+        info = get_file_response("get", file_id)
+    except Exception as e:
+        raise_error(f"Failed to open the file: {e}")
+    add_project_file(
+        info,
+        outputs=outputs,
+        stage_name=stage_name,
+        figures=figures,
+        presentation_kind=presentation_kind,
+        no_commit=no_commit,
+    )
+
+
+def add_slide_figure_from_url(
+    ck_info: dict, url: str, path: str, stage_name: str | None
+) -> str:
+    """Have the stage exporting a presentation export a slide, given its
+    URL, to the figure at ``path``, adding the stage if needed, and return
+    the stage's name.
+    """
+    from calkit.cli import raise_error
+
+    try:
+        if get_file_kind(url) != "presentation":
+            raise ValueError(f"Not a Google Slides URL: {url}")
+        presentation_id = get_file_id(url)
+        get_slide_export_format(path)
+    except ValueError as e:
+        raise_error(str(e))
+    slide_id = get_slide_id(url)
+    if slide_id is None:
+        raise_error(
+            "That URL doesn't say which slide; open the slide in Google "
+            "Slides and copy the URL, which ends with '#slide=id.' and its ID"
+        )
+    try:
+        info = get_file_response("get", presentation_id)
+        layout = get_file_response("get", presentation_id, "/slides")
+    except Exception as e:
+        raise_error(f"Failed to open the presentation: {e}")
+    slide = next((s for s in layout["slides"] if s["id"] == slide_id), None)
+    if slide is None:
+        raise_error(f"The presentation has no slide '{slide_id}'")
+    if stage_name is None:
+        stage_name = get_export_stage_name(
+            ck_info, presentation_id, info.get("title")
+        )
+    try:
+        add_slide_figure(ck_info, info, slide_id, path, stage_name=stage_name)
+    except ValueError as e:
+        raise_error(str(e))
+    write_edit_time(
+        get_edit_time_path(presentation_id),
+        info["modified_time"],
+    )
+    typer.echo(f"Stage '{stage_name}' exports slide {slide_id} to {path}")
+    link_file(presentation_id)
+    if slide["bounds"] is None:
+        typer.echo("Nothing is drawn on the slide yet")
+    return stage_name

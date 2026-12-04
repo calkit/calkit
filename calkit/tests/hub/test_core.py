@@ -46,6 +46,12 @@ def test_hub_urls(monkeypatch):
     assert hub.env_for_hub("https://calkit.io/") == "production"
     assert hub.env_for_hub("https://staging.calkit.io") == "staging"
     assert hub.env_for_hub("http://localhost:5173") == "local"
+    assert hub.env_for_hub("localhost") == "local"
+    assert hub.env_for_hub("http://localhost/") == "local"
+    assert hub.env_for_hub("localhost:8080") is None
+    monkeypatch.setenv("CALKIT_HUB", "localhost")
+    assert hub.get_hub_url() == "http://localhost:5173"
+    assert hub.get_base_url() == "http://api.localhost"
     assert hub.env_for_hub("https://other-calkit.io") is None
 
 

@@ -958,6 +958,18 @@ def get_status(
             # reporting status
             step("Syncing zip files")
             calkit.dvc.zip.sync_all(direction="to-zip")
+            if _has_google_stages(ck_info):
+                from calkit.google import record_edit_times
+
+                step("Checking Google files")
+                try:
+                    record_edit_times(ck_info, quick=True)
+                except Exception as e:
+                    warn(
+                        f"Failed to check Google files for edits ({e}), so "
+                        "edited ones may not show as out of date",
+                        err=as_json,
+                    )
             pipeline_status = get_pipeline_status()
             unmet = None
             if pipeline_status.failed_environment_checks:
@@ -2580,8 +2592,21 @@ def _warn_on_hub_mismatch() -> None:
         )
 
 
+# What ``calkit pull`` can bring in, in the order it does
+PULL_TARGETS = ["git", "dvc", "google"]
+
+
 @app.command(name="pull")
 def pull(
+    targets: Annotated[
+        Optional[list[str]],
+        typer.Argument(
+            help=(
+                "What to pull: 'git', 'dvc', 'google' (whether Google files "
+                "the pipeline exports were edited), or 'all'. Defaults to all."
+            ),
+        ),
+    ] = None,
     no_check_auth: Annotated[bool, typer.Option("--no-check-auth")] = False,
     no_dvc: Annotated[
         bool, typer.Option("--no-dvc", help="Do not pull from DVC.")
@@ -2612,14 +2637,32 @@ def pull(
         ),
     ] = False,
 ) -> None:
-    """Pull with both Git and DVC."""
+    """Pull with Git and DVC, and check whether Google files the pipeline
+    exports were edited.
+    """
+    selected = set(PULL_TARGETS)
+    if targets:
+        selected = set()
+        for target in targets:
+            if target == "all":
+                selected.update(PULL_TARGETS)
+            elif target in PULL_TARGETS:
+                selected.add(target)
+            else:
+                raise_error(
+                    f"Invalid target to pull: '{target}'; choose from "
+                    + ", ".join(PULL_TARGETS + ["all"])
+                )
+    for target, excluded in [("dvc", no_dvc), ("git", no_git)]:
+        if excluded:
+            selected.discard(target)
     _warn_on_hub_mismatch()
     if force:
         if "-f" not in git_args and "--force" not in git_args:
             git_args.append("-f")
         if "-f" not in dvc_args and "--force" not in dvc_args:
             dvc_args.append("-f")
-    if not no_git:
+    if "git" in selected:
         typer.echo("Git pulling")
         # So Git merges dvc.lock and stage run records stage by stage
         calkit.merge.configure_driver()
@@ -2649,7 +2692,9 @@ def pull(
     except NotDvcRepoError:
         # E.g., a project that keeps everything in Git
         has_dvc = False
-    if not no_dvc and has_dvc:
+    if targets and "dvc" in targets and not has_dvc:
+        typer.echo("This isn't a DVC repo, so there's nothing to DVC pull")
+    if "dvc" in selected and has_dvc:
         typer.echo("DVC pulling")
         if not no_check_auth:
             # Check that our dvc remotes all have our DVC token set for them
@@ -2674,7 +2719,7 @@ def pull(
         if result != 0:
             raise_error("DVC pull failed")
         calkit.dvc.zip.sync_all(direction="to-workspace")
-    if not no_dvc and not no_recursive:
+    if "dvc" in selected and not no_recursive:
         # Pull DVC in isolated subprojects (those with their own .dvc folder)
         for sp_path in calkit.dvc.get_isolated_subproject_paths():
             typer.echo(f"DVC pulling subproject: {sp_path}")
@@ -2699,6 +2744,48 @@ def pull(
             f"source: {', '.join(updated)}; run 'calkit sync import "
             "<path>' to bring one in"
         )
+    # Google files edited since they were exported
+    ck_info = calkit.load_calkit_info()
+    if "google" in selected and _has_google_stages(ck_info):
+        from calkit.google import record_edit_times
+
+        typer.echo("Checking Google files")
+        try:
+            edited = record_edit_times(ck_info, connect=True)
+        except Exception as e:
+            # Only a failure of what was asked for by name fails the pull
+            msg = f"Failed to check whether Google files were edited: {e}"
+            if targets and "google" in targets:
+                raise_error(msg)
+            warn(msg)
+        else:
+            typer.echo(
+                "Edited in Google, so out of date: " + ", ".join(edited)
+                if edited
+                else "No Google files were edited"
+            )
+    elif targets and "google" in targets:
+        typer.echo("The project exports no Google files")
+
+
+def _has_google_stages(ck_info: dict) -> bool:
+    import calkit.markdown
+    from calkit.google import STAGE_KINDS
+
+    for wdir, info in calkit.iter_projects(ck_info=ck_info):
+        stages = (info.get("pipeline") or {}).get("stages") or {}
+        if any(
+            isinstance(s, dict) and s.get("kind") in STAGE_KINDS
+            for s in stages.values()
+        ):
+            return True
+        # A Markdown file that can't be read is reported by compiling it
+        try:
+            if calkit.markdown.get_image_source_stages(info, wdir=wdir):
+                return True
+        except ValueError:
+            pass
+    return False
 
 
 # What ``calkit push`` can send, in the order it sends them
@@ -4640,14 +4727,15 @@ def run(
         # is probed. Running downstream stages or other pipelines reaches
         # further than the targets' upstream stages.
         gate_stage_names = None
-        if not (
+        targets_bound_run = not (
             target_inputs
             or target_outputs
             or downstream
             or pipeline
             or all_pipelines
             or recursive
-        ):
+        )
+        if targets_bound_run:
             gate_stage_names = calkit.pipeline.get_stages_to_gate(targets)
         # Get system information, with the app versions requirements check
         try:
@@ -4846,6 +4934,22 @@ def run(
             reached = calkit.pipeline.get_stages_to_gate(targets)
             if reached is None or reached - gate_stage_names:
                 gate(None if reached is None else reached - gate_stage_names)
+        # The last edit of each Google file this run can reach, so one
+        # edited since it was exported reruns. Nobody is asked to connect
+        # here; the stage exporting a file that can't be reached does that.
+        if _has_google_stages(ck_info):
+            from calkit.google import record_edit_times
+
+            step("Checking Google files", "📽️")
+            try:
+                record_edit_times(
+                    ck_info,
+                    stage_names=calkit.pipeline.get_stages_to_gate(targets)
+                    if targets_bound_run and not nothing_for_dvc
+                    else None,
+                )
+            except Exception as e:
+                warn(f"Failed to check whether Google files were edited: {e}")
         # Only the stages named run with --single-item, as DVC names them,
         # e.g., a Markdown stage's blocks
         named = None
@@ -5733,6 +5837,22 @@ def run(
                     warn(message)
         except Exception as e:
             warn(f"Couldn't check where the stages' outputs are stored: {e}")
+    # When each Google file was last edited, which its export stage depends
+    # on, so dvc.lock's hashes for them match what's committed
+    if not dry and _has_google_stages(ck_info):
+        try:
+            if calkit.dvc.autostage_enabled():
+                edit_time_dirs = [
+                    path
+                    for wdir, _ in calkit.iter_projects(ck_info=ck_info)
+                    if os.path.isdir(
+                        path := os.path.join(wdir, ".calkit", "google")
+                    )
+                ]
+                if edit_time_dirs:
+                    repo.git.add(["-A", "--", *edit_time_dirs])
+        except Exception as e:
+            warn(f"Failed to stage when Google files were last edited: {e}")
     # Matplotlib only logs a font it can't find, and draws with another
     for stage_name, messages in _get_matplotlib_font_warnings_by_stage(
         log_content

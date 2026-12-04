@@ -944,6 +944,9 @@ class Project(ProjectBase, table=True):
     overleaf_links: list["OverleafLink"] = Relationship(
         back_populates="project", cascade_delete=True
     )
+    google_files: list["ProjectGoogleFile"] = Relationship(
+        back_populates="project", cascade_delete=True
+    )
     project_comments: list["ProjectComment"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -1902,6 +1905,59 @@ class OverleafLink(SQLModel, table=True):
     project: Project = Relationship(back_populates="overleaf_links")
 
 
+class ProjectGoogleFile(SQLModel, table=True):
+    """A Google Drive file linked to a project, e.g., a Google Slides
+    presentation its pipeline exports, and who linked it.
+
+    The project's calkit.yaml says what's done with the file. This records
+    whose Google account reaches it, since Calkit can only open files a
+    user created or opened with Calkit, so everyone with access to the
+    project reaches the file through the account of whoever linked it.
+    """
+
+    project_id: uuid.UUID = Field(foreign_key="project.id", primary_key=True)
+    file_id: str = Field(primary_key=True, max_length=255)
+    user_id: uuid.UUID = Field(foreign_key="user.id", ondelete="CASCADE")
+    created: datetime = Field(default_factory=utcnow)
+    # Whether Calkit let anyone with its link view it, so only that sharing
+    # is stopped when the project is made private
+    made_public: bool = False
+    # Relationships
+    project: Project = Relationship(back_populates="google_files")
+    user: User = Relationship()
+    grants: list["ProjectGoogleFileGrant"] = Relationship(
+        back_populates="file", cascade_delete=True
+    )
+
+
+class ProjectGoogleFileGrant(SQLModel, table=True):
+    """Edit access to a project's Google file that Calkit gave one of its
+    users in Google Drive, so it can be taken back when they leave.
+
+    Access someone already had isn't recorded, so it's never taken away.
+    """
+
+    __table_args__ = (
+        sqlalchemy.ForeignKeyConstraint(
+            ["project_id", "file_id"],
+            ["projectgooglefile.project_id", "projectgooglefile.file_id"],
+            ondelete="CASCADE",
+        ),
+    )
+    project_id: uuid.UUID = Field(primary_key=True)
+    file_id: str = Field(primary_key=True, max_length=255)
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", primary_key=True, ondelete="CASCADE"
+    )
+    # Drive's ID for the permission, which is the same for every project
+    # sharing the file with that account
+    permission_id: str = Field(max_length=255)
+    created: datetime = Field(default_factory=utcnow)
+    # Relationships
+    file: ProjectGoogleFile = Relationship(back_populates="grants")
+    user: User = Relationship()
+
+
 class FileLock(SQLModel, table=True):
     project_id: uuid.UUID = Field(foreign_key="project.id", primary_key=True)
     path: str = Field(primary_key=True)
@@ -2247,6 +2303,19 @@ class QuestionPut(SQLModel):
 PresentationKind = CkPresentationKind
 
 
+class ArtifactComponent(BaseModel):
+    """A project figure, value, or table shown in an artifact, e.g., a
+    Google Slides presentation, as its export recorded it.
+    """
+
+    kind: Literal["figure", "value", "table"]
+    path: str
+    key: str | None = None
+    format: str | None = None
+    # Where it is, e.g., the slide it's on
+    slide_id: str | None = None
+
+
 class Presentation(_DeclaredArtifact):
     """A presentation declared in calkit.yaml, or auto-detected in the repo."""
 
@@ -2260,6 +2329,75 @@ class Presentation(_DeclaredArtifact):
     stage_info: DvcPipelineStage | None = None
     url: str | None = None
     storage: Literal["git", "dvc", "dvc-zip"] | None = None
+    # Where it's edited, when that's somewhere else, e.g., Google Slides
+    edit_url: str | None = None
+    # The project figures, values, and tables it shows
+    components: list[ArtifactComponent] = []
+
+
+class GoogleFile(BaseModel):
+    id: str
+    title: str | None
+    # E.g., "presentation" or "drawing"
+    kind: str
+    url: str
+    modified_time: str
+
+
+class GoogleFigurePut(BaseModel):
+    replaced: int
+    added: bool
+    modified_time: str
+
+
+class GoogleSlide(BaseModel):
+    id: str
+    notes: str
+    notes_id: str | None
+    is_skipped: bool
+    bounds: list[float] | None
+
+
+class GoogleSlides(BaseModel):
+    page_size: list[float]
+    slides: list[GoogleSlide]
+
+
+class GoogleSlideTagsPost(BaseModel):
+    tags: dict[str, str]
+
+
+class GoogleSlideTagsResponse(BaseModel):
+    tagged: int
+
+
+class GoogleComponent(BaseModel):
+    """A project figure, value, or table a presentation shows, found by
+    its alt text title.
+    """
+
+    kind: Literal["figure", "value", "table"]
+    path: str
+    key: str | None = None
+    format: str | None = None
+    slide_id: str
+    element_id: str
+    tag: str
+    # What a value's text box, or each of a table's cells, says now
+    text: str | None = None
+    rows: list[list[str]] | None = None
+
+
+class GoogleComponentsPut(BaseModel):
+    # Text by tag, for values, and rows by tag, for tables
+    values: dict[str, str] = {}
+    tables: dict[str, list[list[str]]] = {}
+
+
+class GoogleComponentsPutResponse(BaseModel):
+    values: int
+    tables: int
+    modified_time: str
 
 
 class Notebook(BaseModel):

@@ -665,7 +665,7 @@ def new_project(
 def new_figure(
     path: str,
     title: Annotated[str, typer.Option("--title")],
-    description: Annotated[str, typer.Option("--description")],
+    description: Annotated[str | None, typer.Option("--description")] = None,
     stage_name: Annotated[
         str | None,
         typer.Option(
@@ -729,6 +729,16 @@ def new_figure(
             ),
         ),
     ] = [],
+    google_slide: Annotated[
+        str | None,
+        typer.Option(
+            "--google-slide",
+            help=(
+                "URL of a Google Slides slide to export the figure from, "
+                "cropped to what's drawn on it, e.g., a diagram."
+            ),
+        ),
+    ] = None,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
     overwrite: Annotated[
         bool,
@@ -749,6 +759,11 @@ def new_figure(
         raise_error(f"Figure at path {path} already exists")
     elif overwrite and path in paths:
         figures = [fig for fig in figures if fig.get("path") != path]
+    if google_slide is not None and (cmd or deps or outs or outs_from_stage):
+        raise_error(
+            "A figure from a slide is exported by the presentation's stage, "
+            "so it takes no command, inputs, or outputs"
+        )
     if cmd is not None and stage_name is None:
         raise_error("Stage name must be provided if command is specified")
     if (deps or outs or outs_from_stage) and not cmd:
@@ -765,7 +780,12 @@ def new_figure(
     obj: dict = dict(path=path, title=title)
     if description is not None:
         obj["description"] = description
-    if stage_name is not None:
+    if google_slide is not None:
+        from calkit.google import add_slide_figure_from_url
+
+        # The figure's stage is found from its outputs
+        add_slide_figure_from_url(ck_info, google_slide, path, stage_name)
+    elif stage_name is not None:
         obj["stage"] = stage_name
     if created_by is not None:
         obj["created_by"] = created_by
@@ -813,6 +833,8 @@ def new_figure(
         repo.git.add("calkit.yaml")
         if cmd:
             repo.git.add("dvc.yaml")
+        if google_slide is not None:
+            repo.git.add(".calkit/google")
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Add figure {path}"])
 
@@ -967,6 +989,87 @@ def new_presentation(
         no_commit,
         overwrite,
         obj_kind=kind,
+    )
+
+
+@new_app.command(name="google-slides")
+def new_google_slides(
+    title: Annotated[str, typer.Option("--title", help="Its title.")],
+    path: Annotated[
+        str,
+        typer.Option(
+            "--path", help="PDF to export it to, e.g., 'poster/poster.pdf'."
+        ),
+    ],
+    kind: Annotated[
+        str | None,
+        typer.Option(
+            "--kind",
+            help="Kind of presentation, either 'slides' or 'poster'.",
+        ),
+    ] = None,
+    stage_name: Annotated[
+        str | None,
+        typer.Option(
+            "--stage",
+            help="Name of the stage that exports it. Defaults to 'export-' "
+            "and the PDF's name.",
+        ),
+    ] = None,
+    figures: Annotated[
+        list[str],
+        typer.Option(
+            "--figure",
+            help="Project figure to put in it, a PNG, JPEG, or GIF.",
+        ),
+    ] = [],
+    no_pptx: Annotated[
+        bool,
+        typer.Option(
+            "--no-pptx", help="Don't keep a PowerPoint copy in the project."
+        ),
+    ] = False,
+    no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+) -> None:
+    """Create a Google Slides presentation and add it to the project, with a
+    stage that exports it.
+    """
+    import calkit.google
+    from calkit.google import add_project_file, get_hub_response
+
+    # Checked before it's created, so one that can't be added isn't left
+    # behind in Drive
+    stand_in = {
+        "id": "x" * 20,
+        "title": title,
+        "kind": "presentation",
+        "url": calkit.google.get_file_url("presentation", "x" * 20),
+    }
+    try:
+        calkit.google.add_slides_presentation(
+            calkit.load_calkit_info(),
+            stand_in,
+            path=path,
+            kind=kind,
+            stage_name=stage_name,
+            figures=figures,
+            pptx=not no_pptx,
+        )
+    except ValueError as e:
+        raise_error(str(e))
+    try:
+        info = get_hub_response(
+            "post", "/user/google/presentations", json={"title": title}
+        )
+    except Exception as e:
+        raise_error(f"Failed to create the presentation: {e}")
+    add_project_file(
+        info,
+        outputs=[path] + ([] if no_pptx else [path[:-4] + ".pptx"]),
+        stage_name=stage_name,
+        figures=figures,
+        presentation_kind=kind,
+        no_commit=no_commit,
     )
 
 

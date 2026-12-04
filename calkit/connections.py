@@ -20,10 +20,13 @@ DOCUMENT_STAGE_KINDS = (
 # The app a stage's source is edited in, for stage kinds that have one
 STAGE_KIND_SYSTEMS = {
     "pptx-export": "powerpoint",
-    "google-slides-export": "google-slides",
     "inkscape-export": "inkscape",
     "gimp-export": "gimp",
     "word-to-pdf": "word",
+    "google-slides-export": "google-slides",
+    "google-drawings-export": "google-drawings",
+    "google-docs-export": "google-docs",
+    "google-sheets-export": "google-sheets",
 }
 # calkit.yaml's lists whose entries say what kind of thing a path is
 ARTIFACT_LIST_KINDS = {
@@ -109,6 +112,7 @@ def get_graph(
     ``calkit.reproducibility.find_literals_in_project`` found.
     """
     import calkit
+    import calkit.google
     from calkit.detect import DATASET_EXTENSIONS
     from calkit.dvc import detect_calkit_remote_type
     from calkit.latex import _GRAPHICS_EXTS
@@ -298,9 +302,12 @@ def get_graph(
             for out in outs:
                 if get_path_kind(out) in ("publication", "presentation"):
                     kind = get_path_kind(out)
-        system, url = STAGE_KIND_SYSTEMS.get(stage_kind), None
-        if isinstance(stage.get("presentation_url"), str):
-            url = stage["presentation_url"]
+        system = STAGE_KIND_SYSTEMS.get(stage_kind)
+        url = None
+        if stage_kind in calkit.google.STAGE_KINDS and isinstance(
+            stage.get("url"), str
+        ):
+            url = stage["url"]
         component_ids[name] = add_node(
             f"stage:{name}",
             role="component",
@@ -617,6 +624,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     import calkit.git
     import calkit.hub
     import calkit.latex
+    import calkit.markdown
     import calkit.pipeline
     import calkit.provenance
     import calkit.questions
@@ -631,6 +639,19 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
             return calkit.ryaml.load(f) or {}
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    # With the stages exporting images Markdown files show from Google
+    try:
+        source_stages = calkit.markdown.get_image_source_stages(
+            ck_info, wdir=wdir
+        )
+    except ValueError:
+        source_stages = {}
+    if source_stages:
+        pipeline = ck_info.get("pipeline") or {}
+        ck_info = ck_info | {
+            "pipeline": pipeline
+            | {"stages": (pipeline.get("stages") or {}) | source_stages}
+        }
     dvc_yaml, dvc_lock = read_yaml("dvc.yaml"), read_yaml("dvc.lock")
     # dvc.lock keeps entries for stages since removed or renamed
     dvc_lock = {
@@ -651,6 +672,16 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
             continue
         shown[name] = []
         target = stage.get("target_path")
+        if stage.get("kind") == "markdown":
+            shown[name] = [
+                {"path": out["path"]}
+                for source_name, source in source_stages.items()
+                if source_name.startswith(
+                    name + calkit.markdown.STAGE_NAME_SEPARATOR
+                )
+                for out in source["outputs"]
+            ]
+            continue
         if stage.get("kind") != "latex" or not isinstance(target, str):
             continue
         document = posixpath.join(stage.get("wdir") or "", target)

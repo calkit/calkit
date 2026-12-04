@@ -152,8 +152,18 @@ def create_subscription(
     )
 
 
-def cancel_subscription(subscription_id):
+def cancel_subscription(subscription_id: str) -> stripe.Subscription:
     return stripe.Subscription.delete(subscription_id)
+
+
+def cancel_user_subscriptions(user: User) -> None:
+    """Cancel a user's own active subscriptions, not their orgs', e.g.,
+    before deleting their account, so they stop being charged.
+    """
+    for customer in get_user_customers(user):
+        for sub in get_customer_subscriptions(customer.id, status="active"):
+            if not sub.metadata.get("org_id"):
+                cancel_subscription(sub.id)
 
 
 def update_subscription(subscription_id, **kwargs):

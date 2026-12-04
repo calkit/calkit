@@ -4474,6 +4474,24 @@ def run(
     def gate(stage_names: set[str] | None) -> None:
         """Skip the stages that can't run here, of these or all of them."""
         expanded = calkit.markdown.expand_ck_info(ck_info).ck_info
+        # A frozen stage named with --force runs, so whether it can is
+        # checked like any other's
+        stages = expanded.get("pipeline", {}).get("stages", {})
+        thawing = {
+            n
+            for n in {t.split("@")[0] for t in targets or []}
+            if force
+            and isinstance(stages.get(n), dict)
+            and stages[n].get("frozen")
+        }
+        if thawing:
+            expanded = expanded | {
+                "pipeline": expanded["pipeline"]
+                | {
+                    "stages": stages
+                    | {n: stages[n] | {"frozen": False} for n in thawing}
+                }
+            }
         try:
             # What's missing is said once it's known whether anything that
             # would run needs it, rather than through the spinner

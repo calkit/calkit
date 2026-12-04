@@ -5340,8 +5340,8 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     assert by_requirements["in-lab"] == [
         {"kind": "env-var", "name": "CK_TEST_TOKEN"}
     ]
-    assert "'calkit check reqs --stale'" in gated["needs-token"]
-    assert "'calkit check reqs --stale'" in gated["no-app"]
+    assert "see 'calkit check reqs'" in gated["needs-token"]
+    assert "see 'calkit check reqs'" in gated["no-app"]
     assert "calkit check reqs" not in gated["on-cluster"]
     # As are those skipped for what they're waiting on
     assert blocked_by == {
@@ -5475,8 +5475,8 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     )
     assert gated == {
         "engines@calkit-no-such-app": (
-            "app 'calkit-no-such-app' not found on this machine; 'calkit "
-            "check reqs --stale' offers to install or set up what's missing"
+            "app 'calkit-no-such-app' not found on this machine; see "
+            "'calkit check reqs'"
         )
     }
     assert errors == {}

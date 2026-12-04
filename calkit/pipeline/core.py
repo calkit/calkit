@@ -1148,9 +1148,7 @@ def get_unmet_run_requirements(
 
 
 # Where to go for requirements a stage needs that this machine doesn't meet
-REQUIREMENTS_FIX_HINT = (
-    "'calkit check reqs --stale' offers to install or set up what's missing"
-)
+REQUIREMENTS_FIX_HINT = "see 'calkit check reqs'"
 
 
 def get_gated_stages(

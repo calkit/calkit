@@ -5630,7 +5630,7 @@ def test_run_offers_requirements_of_stages_that_would_run(
     assert res.exit_code == 0, res.output
     assert res.output.count("Missing env var 'CK_TEST_TOKEN'") == 1
     assert "skipping 2 out-of-date stage" in res.output
-    assert "'calkit check reqs --stale'" in res.output
+    assert "see 'calkit check reqs'" in res.output
     with open("data.txt") as f:
         assert f.read().strip() == "second"
     for args in (["run", "fetch"], ["run", "--strict"]):
@@ -5726,6 +5726,30 @@ def test_run_offers_requirements_of_stages_that_would_run(
     assert "Missing env var 'CK_TEST_DOC'" in res.output
     with open("one.txt") as f:
         assert f.read().strip() == "docs"
+    # A frozen stage's requirements are only checked when it's named with
+    # --force, which says it can't run rather than running it
+    info["pipeline"]["stages"]["frozen"] = {
+        "kind": "shell-command",
+        "command": "printenv CK_TEST_FROZEN > frozen.txt",
+        "environment": "_system",
+        "requirements": [{"kind": "env-var", "name": "CK_TEST_FROZEN"}],
+        "outputs": [{"path": "frozen.txt", "storage": "git"}],
+        "frozen": True,
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(info, f)
+    res = subprocess.run(
+        ["calkit", "run", "--force", "frozen"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    assert res.returncode != 0
+    assert (
+        "Stage 'frozen' can't run on this machine, skipping: env-var "
+        "'CK_TEST_FROZEN' not found"
+    ) in res.stdout + res.stderr
+    assert not os.path.exists("frozen.txt")
 
 
 def test_run_offers_apps_environments_are_built_with(

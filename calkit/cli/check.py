@@ -1973,7 +1973,9 @@ def check_project_requirements(
         typer.Option(
             "--verbose",
             "-v",
-            help="List each requirement checked and how it's met.",
+            # Each requirement is always listed now, so this only says more
+            # about loading .env
+            hidden=True,
         ),
     ] = False,
     no_cache: Annotated[
@@ -2015,20 +2017,18 @@ def check_project_requirements(
     import calkit.markdown
 
     def check(where: str, **kwargs: Any) -> None:
-        """Check some requirements, noting what's wrong rather than
-        stopping, so everything is reported at once."""
-        if verbose:
-            typer.echo(f"Checking requirements of {where}")
+        """Check some requirements, listing how each is met, and what isn't
+        rather than stopping, so everything is reported at once."""
+        typer.echo(f"Checking requirements of {where}")
         try:
             calkit.check_requirements(
                 use_cache=not no_cache,
                 checked=checked,
-                report=(lambda line: typer.echo(f"  {line}"))
-                if verbose
-                else None,
+                report=lambda line: typer.echo(f"  {line}"),
                 **kwargs,
             )
         except Exception as e:
+            typer.echo(f"  {e}")
             problems.append(f"{where}: {e}")
 
     def add_env(
@@ -2051,7 +2051,6 @@ def check_project_requirements(
         env_names.extend(n for n in used if n not in env_names)
         return used
 
-    typer.echo("Checking project requirements")
     dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
     if no_cache:
         calkit.requirements.cache_clear()
@@ -2117,8 +2116,23 @@ def check_project_requirements(
             except ValueError:
                 # Said when the project's are checked
                 project_requirements = []
+            # A frozen stage never runs, unless named with 'calkit run
+            # --force', so nor do environments only frozen stages use
+            frozen_env_names: set[str] = set()
             for name, stage in stages.items():
                 qualified = calkit.qualify_with_project(wdir, name)
+                if isinstance(stage, dict) and stage.get("frozen"):
+                    frozen_env_names.update(
+                        str(stage.get("environment") or "").split(
+                            envs_mod.COMPOSITE_ENV_SEP
+                        )
+                    )
+                    if stage.get("requirements"):
+                        calkit.echo(
+                            f"Not checking stage '{qualified}', since it's "
+                            "frozen"
+                        )
+                    continue
                 if not isinstance(stage, dict) or (
                     stale is not None and qualified not in stale
                 ):
@@ -2161,7 +2175,10 @@ def check_project_requirements(
                             # Said when what it picks is resolved
                             pass
                 for env_name in envs:
-                    if env_name not in options:
+                    if env_name not in options and (
+                        env_name in used_by_stages
+                        or env_name not in frozen_env_names
+                    ):
                         add_env(
                             env_name,
                             envs,

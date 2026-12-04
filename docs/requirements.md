@@ -342,9 +342,10 @@ Both cover subprojects too.
 
 <!-- TODO: needs human review -->
 
-With `--verbose`, it lists each requirement it checks and how it's met,
-e.g., where an app was found and its version, or that a setup step's
-last pass was reused from the cache.
+It lists each requirement it checks under where it's declared,
+and how it's met, e.g., where an app was found and its version,
+or that a setup step's last pass was reused from the cache,
+or what's wrong if it isn't.
 An env var is only said to be set, since its value may be a secret.
 
 <!-- TODO: needs human review -->

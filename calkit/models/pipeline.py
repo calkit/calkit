@@ -27,6 +27,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 from typing_extensions import Annotated
 
+import calkit.google
 import calkit.latex
 from calkit.models.base import Model
 from calkit.models.io import (
@@ -1883,6 +1884,20 @@ class LatexStage(Stage):
         if write_files and self._loads_calkit:
             calkit.latex.map_ck_components(document)
 
+    def get_google_figures(
+        self, project_dir: str | None, results: dict[str, str] | None = None
+    ) -> list[calkit.google.Figure]:
+        """The figures its document shows from Google files, e.g., with
+        ``\\ckfigure[google-slides=<URL>]{figures/setup.png}``.
+
+        ``results`` is for stages whose documents can name them.
+        """
+        import calkit.latex
+
+        return calkit.latex.find_google_figures(
+            posixpath.join(self.wdir or "", self.target_path), wdir=project_dir
+        )
+
     @property
     def component_copies(self) -> list[str]:
         """What the document reads its components from, relative to the
@@ -2038,6 +2053,39 @@ class QuartoStage(Stage):
         from calkit.notebooks import get_cleaned_notebook_path
 
         return get_cleaned_notebook_path(self.project_target_path)
+
+    def get_google_figures(
+        self, project_dir: str | None, results: dict[str, str] | None = None
+    ) -> list[calkit.google.Figure]:
+        """The figures its document shows from Google files, e.g., with
+        ``::: {.ckfigure src="figures/setup.png" google-slides="<URL>"}``.
+
+        ``results`` is for stages whose documents can name them.
+        """
+        import calkit.quarto
+
+        document = os.path.join(project_dir or "", self.project_target_path)
+
+        def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
+            record(document)
+            text = calkit.quarto.read_document_text(document)
+            if text is None or not calkit.quarto.has_components(text):
+                return []
+            figures = [
+                calkit.google.get_figure(
+                    c.path,
+                    dict(c.options),
+                    line=c.line,
+                    document=self.project_target_path,
+                )
+                for c in calkit.quarto.extract_components(text)
+                if c.kind == "figure"
+            ]
+            return [f for f in figures if f is not None]
+
+        return calkit.google.get_cached_figures(
+            ("quarto", os.path.abspath(document)), find
+        )
 
     def preprocess(
         self,
@@ -2282,6 +2330,72 @@ class MystStage(Stage):
             PathOutput(path=p, storage=self.output_storage)
             for p in self._built_paths
         ]
+
+    def get_google_figures(
+        self, project_dir: str | None, results: dict[str, str] | None = None
+    ) -> list[calkit.google.Figure]:
+        """The figures its documents show from Google files, e.g., with a
+        ``ckfigure`` directive's ``:google-slides: <URL>`` option.
+
+        ``results`` maps declared results' names to their paths, which its
+        values can name. A document that can't be read is left for
+        ``calkit myst build`` to report.
+        """
+        import calkit.myst
+        import calkit.quarto
+        from calkit.markdown import MarkdownParseError
+
+        myst_dir, document = calkit.myst.get_target_paths(
+            self.project_target_path, wdir=project_dir
+        )
+        if myst_dir is None:
+            return []
+        documents = (
+            [document]
+            if document is not None
+            else calkit.myst.find_documents(myst_dir, wdir=project_dir)
+        )
+
+        def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
+            def read_text(p: str) -> str | None:
+                path = os.path.join(project_dir or "", p)
+                record(path)
+                return calkit.quarto.read_document_text(path)
+
+            figures = []
+            for document in documents:
+                # Even with no components, it may include files with them
+                text = read_text(document)
+                if text is None:
+                    continue
+                try:
+                    components, _, _ = calkit.myst.extract_document(
+                        text, document, read_text=read_text, results=results
+                    )
+                except (MarkdownParseError, ValueError, OSError):
+                    continue
+                for c in components:
+                    if c.kind != "figure":
+                        continue
+                    figure = calkit.google.get_figure(
+                        c.path,
+                        dict(c.options),
+                        line=c.line,
+                        document=c.document or document,
+                    )
+                    if figure is not None:
+                        figures.append(figure)
+            return figures
+
+        return calkit.google.get_cached_figures(
+            (
+                "myst",
+                os.path.abspath(project_dir or "."),
+                tuple(documents),
+                tuple(sorted((results or {}).items())),
+            ),
+            find,
+        )
 
     def preprocess(
         self,

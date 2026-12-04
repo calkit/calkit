@@ -389,14 +389,25 @@ export function findImageSources(text: string): ImageSource[] {
           .replace(/\.[^.]*$/, "");
         name =
           attrs.name ??
-          stem.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+          (stem
+            .replace(/[^A-Za-z0-9._-]+/g, "-")
+            .replace(/^[^A-Za-z0-9]+/, "")
+            .replace(/[-.]+$/, "") ||
+            "figure");
         names.set(fileId, name);
       }
+      const url = /^https?:\/\//.test(attrs.url)
+        ? attrs.url
+        : `https://${attrs.url}`;
       sources.push({
-        // One written without its scheme still opens
-        url: /^https?:\/\//.test(attrs.url)
-          ? attrs.url
-          : `https://${attrs.url}`,
+        // One written without its scheme still opens, at its slide if it
+        // names one
+        url: attrs.slide
+          ? `${url.replace(/#.*$/, "")}#slide=id.${attrs.slide.replace(
+              /^id\./,
+              "",
+            )}`
+          : url,
         app: GOOGLE_APPS[google[1]],
         image: imagePath,
         name,

@@ -38,7 +38,7 @@ from typing import Any, Literal
 import ruamel.yaml
 from pydantic import BaseModel
 
-from calkit.google import STAGE_KINDS
+from calkit.google import STAGE_KINDS, FigureExport
 
 DirectiveKind = Literal[
     "stage", "environment", "output", "value", "values", "image-source"
@@ -800,32 +800,9 @@ def extract_stages(
     return specs
 
 
-@dataclass
-class ImageSourceSpec:
-    """A Google Workspace file a Markdown file shows images exported from,
-    which a stage exports.
-    """
-
-    name: str
-    # The kind of stage exporting it, e.g., 'google-drawings-export'
-    kind: str
-    url: str
-    # Each image, by its path in the project, and where it's stored
-    outputs: list[dict[str, str | None]]
-    line: int = 0
-
-    @property
-    def stage(self) -> dict:
-        return {
-            "kind": self.kind,
-            "url": self.url,
-            "outputs": [dict(o) for o in self.outputs],
-        }
-
-
 def extract_image_sources(
     blocks: list[MarkdownBlock], markdown_path: str
-) -> dict[str, ImageSourceSpec]:
+) -> dict[str, FigureExport]:
     """Group the images a Markdown file includes by the Google Workspace
     file they're exported from, each named for its first image unless it
     has a ``name``.
@@ -833,8 +810,8 @@ def extract_image_sources(
     Image paths are relative to the Markdown file, as it shows them, and
     are stored with Git unless ``storage=dvc`` or ``storage=none``, so they
     show wherever the file is rendered, e.g., on GitHub. A presentation's
-    URL open at a slide, e.g., ``.../edit#slide=id.g2c3a1b9_0_12``, exports
-    that slide alone.
+    URL open at a slide, e.g., ``.../edit#slide=id.g2c3a1b9_0_12``, or a
+    ``slide``, exports that slide alone.
     """
     import posixpath
 
@@ -842,7 +819,7 @@ def extract_image_sources(
 
     path = Path(markdown_path).as_posix()
     md_dir = posixpath.dirname(path)
-    by_id: dict[str, ImageSourceSpec] = {}
+    figures = []
     for block in blocks:
         if block.kind != "image-source":
             continue
@@ -851,7 +828,13 @@ def extract_image_sources(
             return MarkdownParseError(message, path=path, line=block.line)
 
         stage_kind = block.attrs["kind"]
-        unknown = set(block.attrs) - {"kind", "url", "storage", "name"}
+        unknown = set(block.attrs) - {
+            "kind",
+            "url",
+            "storage",
+            "name",
+            "slide",
+        }
         if unknown:
             raise fail(
                 f"'calkit {stage_kind}' doesn't take "
@@ -864,83 +847,42 @@ def extract_image_sources(
                 "is exported from"
             )
         try:
-            kind = calkit.google.get_file_kind(url)
-            file_id = calkit.google.get_file_id(url)
+            file_kind = calkit.google.FILE_KINDS[
+                calkit.google.get_file_kind(url)
+            ]
         except ValueError as e:
             raise fail(str(e))
-        file_kind = calkit.google.FILE_KINDS[kind]
         if file_kind.stage_kind != stage_kind:
             raise fail(
                 f"{url} is a {file_kind.app} URL, so its images come from "
                 f"'calkit {file_kind.stage_kind}'"
             )
         image = block.content
-        out_path = posixpath.normpath(posixpath.join(md_dir, image))
-        if (
-            "://" in image
-            or image.startswith("/")
-            or out_path == ".."
-            or out_path.startswith("../")
-        ):
+        if "://" in image or image.startswith("/"):
             raise fail(f"The image must be a file in the project, not {image}")
-        slide = (
-            calkit.google.get_slide_id(url) if kind == "presentation" else None
-        )
-        try:
-            if slide is not None:
-                calkit.google.get_slide_export_format(out_path)
-            else:
-                calkit.google.get_export_mime_type(kind, out_path)
-        except ValueError as e:
-            raise fail(str(e))
         # 'none' leaves the image untracked, i.e., made where it's needed
         storage = block.attrs.get("storage", "git")
-        if storage == "none":
-            storage = None
-        if storage not in ("git", "dvc", None):
-            raise fail(
-                "An image's storage is 'git', 'dvc', or 'none', not "
-                f"{storage!r}"
-            )
-        output: dict[str, str | None] = {"path": out_path, "storage": storage}
-        if slide is not None:
-            output["slide"] = slide
-        # One image can't come from two places
-        for other_id, other in by_id.items():
-            for existing in other.outputs:
-                if existing["path"] != out_path:
-                    continue
-                if other_id != file_id or existing.get("slide") != slide:
-                    raise fail(f"{image} is shown with two different sources")
-        spec = by_id.get(file_id)
-        if spec is not None:
-            if out_path not in [o["path"] for o in spec.outputs]:
-                spec.outputs.append(output)
-            continue
+        slide = block.attrs.get("slide")
+        if (
+            slide is not None
+            and file_kind.stage_kind != "google-slides-export"
+        ):
+            raise fail(f"Only a presentation has slides, not {url}")
         name = block.attrs.get("name")
-        if name is None:
-            stem = posixpath.splitext(posixpath.basename(out_path))[0]
-            name = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-.")
-        check_name(str(name), "Image source", path, block.line)
-        by_id[file_id] = ImageSourceSpec(
-            name=str(name),
-            kind=stage_kind,
-            url=calkit.google.get_file_url(kind, file_id),
-            outputs=[output],
-            line=block.line,
-        )
-    specs: dict[str, ImageSourceSpec] = {}
-    for spec in by_id.values():
-        if spec.name in specs:
-            raise MarkdownParseError(
-                f"Two Google files' images are both named '{spec.name}'; give "
-                f"one 'calkit {spec.kind}' a different name, e.g., "
-                "name=setup-2",
-                path=path,
-                line=spec.line,
+        figures.append(
+            calkit.google.Figure(
+                url=url,
+                path=posixpath.join(md_dir, image),
+                slide=None if slide is None else str(slide),
+                storage=None if storage == "none" else storage,
+                name=None if name is None else str(name),
+                line=block.line,
             )
-        specs[spec.name] = spec
-    return specs
+        )
+    try:
+        return calkit.google.get_figure_exports(figures)
+    except calkit.google.FigureError as e:
+        raise MarkdownParseError(str(e), path=path, line=e.line)
 
 
 def write_stage_scripts(
@@ -1576,7 +1518,9 @@ class MarkdownExpansion:
 def expand_ck_info(
     ck_info: dict, wdir: str | None = None
 ) -> MarkdownExpansion:
-    """Return project info with markdown stages replaced by what they declare.
+    """Return project info with markdown stages replaced by what they
+    declare, and stages added to export the figures other documents show
+    from Google files.
 
     A markdown stage stands in for however many stages and environments
     its file declares. Expanding here rather than at compile time means
@@ -1593,6 +1537,8 @@ def expand_ck_info(
     """
     from copy import deepcopy
 
+    import calkit.google
+
     stages = ck_info.get("pipeline", {}).get("stages", {})
     if not isinstance(stages, dict):
         return MarkdownExpansion(ck_info=ck_info)
@@ -1601,11 +1547,23 @@ def expand_ck_info(
         for name, cfg in stages.items()
         if isinstance(cfg, dict) and cfg.get("kind") == "markdown"
     ]
-    if not md_stage_names:
+    figure_stages = calkit.google.get_figure_stages(ck_info, wdir=wdir)
+    if not md_stage_names and not figure_stages:
         return MarkdownExpansion(ck_info=ck_info)
     out = deepcopy(ck_info)
     out_stages = out["pipeline"]["stages"]
-    out_envs = out.setdefault("environments", {})
+    for name, stage in figure_stages.items():
+        # The same stage is this expansion's own, e.g., expanding again
+        if name in out_stages and out_stages[name] != stage:
+            raise ValueError(
+                f"Stage '{name}', which exports a figure a document shows, "
+                "conflicts with an existing pipeline stage"
+            )
+        out_stages[name] = stage
+    # A key with nothing under it is none
+    if out.get("environments") is None:
+        out["environments"] = {}
+    out_envs = out["environments"]
     if not isinstance(out_envs, dict):
         raise ValueError("Project 'environments' must be a mapping")
     result = MarkdownExpansion(ck_info=out)

@@ -584,6 +584,8 @@ def test_expand_ck_components(tmp_dir):
             "Error: \\ckvalue[.2f]{results/m.json}{rmse}.\n"
             "Run: \\ckvalue{results/m.json}{label}.\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
+            "\\ckfigure[google-slides={https://docs.google.com/presentation/"
+            "d/abc/edit#slide=id.p}, height=2cm,stage-name=x]{figures/plot}\n"
             "\\ckfigure{figures/plot} {\\small (a) left}\n"
             "\\cktable{tables/t}\n"
             "\\ckinclude{tables/n.tex}\n"
@@ -601,6 +603,8 @@ def test_expand_ck_components(tmp_dir):
     assert "Split: \\cknum[]{0.456}." in text
     assert "Run: run\\_b." in text
     assert "\\includegraphics[width=1cm]{../figures/plot.png}" in text
+    # Without the options \includegraphics doesn't take
+    assert "\\includegraphics[ height=2cm]{../figures/plot.png}" in text
     # A brace group after a figure isn't taken for an argument
     assert (
         "\\includegraphics[]{../figures/plot.png} {\\small (a) left}" in text

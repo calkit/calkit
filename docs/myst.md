@@ -102,7 +102,10 @@ Each run's fit.
 
 Paths are relative to the project.
 `ckfigure` shows an image as a numbered figure, with `figure`'s options,
-e.g., `width`, `cktable` a CSV or TSV file as a numbered table,
+e.g., `width`, and which Google file it's exported from, if any,
+e.g., `:google-slides: <URL>`
+(see [Google Workspace](google-workspace.md#showing-one-in-latex-quarto-or-myst)),
+`cktable` a CSV or TSV file as a numbered table,
 up to `:rows:` rows (25 by default),
 and `ckinclude` a Markdown file's content, with its images found
 relative to it, or any other file by its path.

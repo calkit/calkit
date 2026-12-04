@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     # a type hint.
     import git
 
+    import calkit.google
+
 # Where revisions are checked out and the marked-up document is built.
 # Inside the project so a containerized TeX environment, which only sees
 # the working directory, can read them; under .calkit/local, which is
@@ -921,6 +923,110 @@ def read_ck_usage(
     return True, list(dict.fromkeys(c for _, c in found))
 
 
+def split_options(option: str) -> list[str]:
+    """A ``key=value`` option list's parts, split at the commas outside
+    braces.
+    """
+    parts = []
+    depth = 0
+    current = ""
+    for char in option:
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    return parts + [current]
+
+
+def find_google_figures(
+    document: str, wdir: str | None = None
+) -> list[calkit.google.Figure]:
+    """The figures a document, and the files it inputs, show with
+    ``\\ckfigure`` from Google files, by its options, e.g.,
+    ``\\ckfigure[google-slides=<URL>,slide=<ID>]{figures/setup.png}``,
+    with ``document`` relative to ``wdir``, as errors name it.
+
+    They're found again only when one of those files has changed.
+    """
+    import calkit.google
+
+    def parse_options(option: str) -> dict[str, str]:
+        """A ``key=value`` option list's values by key, without the braces
+        around one, and with ``\\#`` and ``\\%`` read as ``#`` and ``%``,
+        e.g., in a URL.
+        """
+        options = {}
+        for part in split_options(option):
+            key, sep, value = part.partition("=")
+            if not key.strip():
+                continue
+            value = value.strip()
+            if value.startswith("{") and value.endswith("}"):
+                value = value[1:-1].strip()
+            options[key.strip()] = (
+                value.replace("\\#", "#").replace("\\%", "%") if sep else ""
+            )
+        return options
+
+    def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
+        def read(path: str) -> str | None:
+            full_path = os.path.join(wdir or "", path)
+            record(full_path)
+            return _read_leniently(full_path)
+
+        lines = flatten(document, read=read)
+        # One line each, so a match's line is the newlines before it, which
+        # _strip_comments wouldn't keep for a line with, e.g., a form feed
+        text = "\n".join(
+            re.sub(
+                r"(?<!\\)((?:\\\\)*)%.*",
+                r"\1",
+                line.text.replace("\n", " "),
+            )
+            for line in lines
+        )
+        # What's shown as code, or left out, isn't a figure, with its
+        # line breaks kept
+        text = re.sub(
+            r"\\begin\{(verbatim\*?|Verbatim|lstlisting|minted|comment)\}"
+            r".*?\\end\{\1\}|\\iffalse\b.*?\\fi\b",
+            lambda m: "\n" * m.group(0).count("\n"),
+            text,
+            flags=re.DOTALL,
+        )
+        if not any(
+            "calkit" in (name.strip() for name in m.group(1).split(","))
+            for m in _PACKAGE_RE.finditer(text)
+        ):
+            return []
+        figures = []
+        for match in _CK_COMMAND_RE.finditer(text):
+            if match.group("kind") != "figure" or not match.group("option"):
+                continue
+            # A macro's parameter, e.g., #1, is only known where it's used,
+            # as for components
+            if re.search(
+                r"(?<!\\)#\d", match.group("first") + match.group("option")
+            ):
+                continue
+            source = lines[text.count("\n", 0, match.start())]
+            figure = calkit.google.get_figure(
+                match.group("first").strip(),
+                parse_options(match.group("option")),
+                line=source.lineno,
+                document=source.path,
+            )
+            if figure is not None:
+                figures.append(figure)
+        return figures
+
+    return calkit.google.get_cached_figures(
+        ("latex", os.path.abspath(os.path.join(wdir or "", document))), find
+    )
+
+
 def component_candidates(
     component: CkComponent,
 ) -> tuple[list[str], str | None]:
@@ -1542,9 +1648,15 @@ def expand_ck_components(
     a ``\\cknum`` of the number, which calkit.sty formats. A command whose
     component can't be found is left alone, to print as ``??``.
     """
+    import calkit.google
     from calkit.questions import read_evidence_file, resolve_key
 
     doc_dir = os.path.dirname(document)
+    own_options = {
+        *calkit.google.FIGURE_OPTIONS,
+        calkit.google.SLIDE_OPTION,
+        calkit.google.NAME_OPTION,
+    }
 
     def is_file(rel: str) -> bool:
         path = os.path.join(data_root, rel)
@@ -1562,7 +1674,13 @@ def expand_ck_components(
             return match.group(0)
         if kind == "figure":
             name = posixpath.relpath(rel, doc_dir or ".")
-            return f"\\includegraphics[{option or ''}]{{{name}}}"
+            # Without the options only \ckfigure takes
+            option = ",".join(
+                part
+                for part in split_options(option or "")
+                if part.partition("=")[0].strip() not in own_options
+            )
+            return f"\\includegraphics[{option}]{{{name}}}"
         if kind in ("table", "include"):
             return _read_leniently(os.path.join(data_root, rel)) or ""
         try:

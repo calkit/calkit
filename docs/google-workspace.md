@@ -99,6 +99,60 @@ with no stage to write, by naming the file's URL in a comment above it:
 The file needs a `markdown` stage, which Calkit uses to add the export.
 See [Runnable Markdown](pipeline/markdown.md#images-from-google-workspace).
 
+<!-- TODO: needs human review -->
+
+### Showing one in LaTeX, Quarto, or MyST
+
+A figure in LaTeX, Quarto, or MyST can say which Google file it's
+exported from, with an option naming the file's app:
+`google-slides`, `google-drawings`, `google-docs`, or `google-sheets`.
+In LaTeX:
+
+```latex
+\ckfigure[width=0.5\linewidth,google-drawings={https://docs.google.com/drawings/d/.../edit}]{figures/setup.png}
+```
+
+In Quarto:
+
+```markdown
+::: {.ckfigure src="figures/setup.png" google-drawings="https://docs.google.com/drawings/d/.../edit"}
+Setup
+:::
+```
+
+In MyST:
+
+````markdown
+```{ckfigure} figures/setup.png
+:google-drawings: https://docs.google.com/drawings/d/.../edit
+
+Setup
+```
+````
+
+Calkit adds a stage that exports the file to the figure,
+named for the document's stage and the figure, e.g., `paper/setup`,
+which goes out of date when the file is edited in Google,
+so the document is built after it.
+The figure's path is relative to the project, as for any `ckfigure`,
+and its extension says the format.
+Figures from the same Google file are exported by one stage,
+named for the first; give it `stage-name` to call it something else,
+e.g., if two files' figures have the same name.
+A figure several documents show is exported once,
+by a stage named for the first of them,
+which is frozen only if they all are.
+In Quarto, a figure in a file the document includes isn't found;
+put it in the document itself.
+
+For one slide of a presentation, use its URL open at that slide,
+or give the slide's ID with `slide`, e.g.,
+`google-slides=https://docs.google.com/presentation/d/.../edit,slide=g2c3a1b9_0_12`.
+In LaTeX, write a `#` in a URL as `\#` and a `%` as `\%`.
+A bare `#` only works outside another command's argument,
+so not, e.g., in `\fbox` or a Beamer frame.
+These options are `\ckfigure`'s alone; `\includegraphics` doesn't take them.
+
 ## What's added to the project
 
 The file itself stays in Google Drive.

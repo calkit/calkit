@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -854,6 +855,311 @@ def test_components(tmp_path, monkeypatch):
         if k == "insertText"
     ]
     assert cells_set == [(0, 1), (1, 0), (1, 1)]
+
+
+def test_get_figure_stages(tmp_path: Path) -> None:
+    from calkit.markdown import expand_ck_info
+
+    deck = "https://docs.google.com/presentation/d/deck1/edit"
+    drawing = "https://docs.google.com/drawings/d/draw1/edit"
+    drawing2 = "https://docs.google.com/drawings/d/draw2/edit"
+    sheet = "https://docs.google.com/spreadsheets/d/sheet1/edit"
+    doc = "https://docs.google.com/document/d/doc1/edit"
+    (tmp_path / "paper").mkdir()
+    (tmp_path / "paper" / "main.tex").write_text(
+        "\\documentclass{article}\n"
+        "\\usepackage{calkit}\n"
+        "\\begin{document}\n"
+        f"\\ckfigure[width=1cm,google-slides={{{deck}#slide=id.g1}}]"
+        "{figures/setup.png}\n"
+        "\\input{methods}\n"
+        "% \\ckfigure[google-drawings=https://x]{figures/commented.png}\n"
+        "\\ckfigure[width=1cm]{figures/plot.png}\n"
+        "\\end{document}\n"
+    )
+    # Two slides of one deck are one stage's, named for the first, and one
+    # written in another command's argument has its # escaped
+    (tmp_path / "paper" / "methods.tex").write_text(
+        f"\\ckfigure[google-slides={deck}, slide=id.g2]{{figures/rig.pdf}}\n"
+        f"\\fbox{{\\ckfigure[google-drawings={drawing}\\#x]"
+        "{figures/sketch.svg}}\n"
+        # A macro's parameter is only known where it's used
+        "\\newcommand{\\myfig}[1]"
+        f"{{\\ckfigure[google-drawings={drawing}]{{#1}}}}\n"
+        # Nor is one shown as code, left out, or commented after a line
+        # break a figure
+        "\\begin{verbatim}\n"
+        "\\ckfigure[google-drawings=https://x]{figures/code.png}\n"
+        "\\end{verbatim}\n"
+        "\\iffalse\\ckfigure[google-drawings=https://x]{figures/no.png}\\fi\n"
+        "a \\\\% \\ckfigure[google-drawings=https://x]{figures/br.png}\n"
+    )
+    # Another document showing the same figure from the same source doesn't
+    # export it again, and since it isn't frozen, neither is the export
+    (tmp_path / "talk").mkdir()
+    (tmp_path / "talk" / "main.tex").write_text(
+        "\\documentclass{beamer}\n"
+        "\\usepackage{calkit}\n"
+        f"\\ckfigure[google-slides={deck},slide=g1]{{figures/setup.png}}\n"
+    )
+    (tmp_path / "report.qmd").write_text(
+        "# Report\n\n"
+        f'::: {{.ckfigure src="figures/table.pdf" google-sheets="{sheet}"}}\n'
+        "Table\n:::\n\n"
+        # A second file's figure of the same name is given another, and a
+        # name is made from one that can't start a stage's
+        f'::: {{.ckfigure src="figures/b/table.pdf" google-docs="{doc}" '
+        'stage-name="notes"}\n:::\n\n'
+        '::: {.ckfigure src="figures/_sketch.png" '
+        f'google-drawings="{drawing2}"}}\n:::\n\n'
+        "```\n"
+        f'::: {{.ckfigure src="figures/example.pdf" google-docs="{doc}"}}\n'
+        "```\n"
+    )
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "myst.yml").write_text("version: 1\nproject: {}\n")
+    # Figures in a file an entry only includes are found, as are those in
+    # one with a named value
+    (tmp_path / "site" / "index.md").write_text(":::{include} part.md\n:::\n")
+    (tmp_path / "site" / "part.md").write_text(
+        "# Site\n\n"
+        "We ran {ckvalue}`metrics n` trials.\n\n"
+        "```{ckfigure} figures/doc.pdf\n"
+        f":google-docs: {doc}\n"
+        "```\n"
+    )
+    ck_info: dict = {
+        "results": [{"name": "metrics", "path": "results/metrics.json"}],
+        "pipeline": {
+            "stages": {
+                "paper": {
+                    "kind": "latex",
+                    "environment": "_system",
+                    "target_path": "paper/main.tex",
+                    "frozen": True,
+                },
+                "talk": {
+                    "kind": "latex",
+                    "environment": "_system",
+                    "target_path": "talk/main.tex",
+                },
+                "report": {
+                    "kind": "quarto",
+                    "environment": "_system",
+                    "target_path": "report.qmd",
+                },
+                "site": {
+                    "kind": "myst",
+                    "environment": "_system",
+                    "target_path": "site",
+                },
+            }
+        },
+    }
+    expected = {
+        "paper/setup": {
+            "kind": "google-slides-export",
+            "url": deck,
+            "outputs": [
+                {"path": "figures/setup.png", "storage": "git", "slide": "g1"},
+                {"path": "figures/rig.pdf", "storage": "git", "slide": "g2"},
+            ],
+        },
+        "paper/sketch": {
+            "kind": "google-drawings-export",
+            "url": drawing,
+            "outputs": [{"path": "figures/sketch.svg", "storage": "git"}],
+            "frozen": True,
+        },
+        "report/table": {
+            "kind": "google-sheets-export",
+            "url": sheet,
+            "outputs": [{"path": "figures/table.pdf", "storage": "git"}],
+        },
+        "report/notes": {
+            "kind": "google-docs-export",
+            "url": doc,
+            "outputs": [{"path": "figures/b/table.pdf", "storage": "git"}],
+        },
+        "report/sketch": {
+            "kind": "google-drawings-export",
+            "url": drawing2,
+            "outputs": [{"path": "figures/_sketch.png", "storage": "git"}],
+        },
+        "site/doc": {
+            "kind": "google-docs-export",
+            "url": doc,
+            "outputs": [{"path": "figures/doc.pdf", "storage": "git"}],
+        },
+    }
+    assert gs.get_figure_stages(ck_info, wdir=str(tmp_path)) == expected
+    assert gs.get_document_stages(ck_info, wdir=str(tmp_path)) == expected
+    # They're added to the pipeline like any other stage
+    stages = expand_ck_info(ck_info, wdir=str(tmp_path)).ck_info["pipeline"][
+        "stages"
+    ]
+    assert {k: stages[k] for k in expected} == expected
+    assert "paper" in stages
+    # Expanding again finds the same stages
+    again = expand_ck_info(
+        {"pipeline": {"stages": stages}}, wdir=str(tmp_path)
+    )
+    assert again.ck_info["pipeline"]["stages"] == stages
+    # What several documents show is frozen once they all are, and always
+    # runs if any does
+    both = {"frozen": True, "always_run": True}
+    shared = gs.get_figure_stages(
+        {
+            "pipeline": {
+                "stages": ck_info["pipeline"]["stages"]
+                | {"talk": ck_info["pipeline"]["stages"]["talk"] | both}
+            }
+        },
+        wdir=str(tmp_path),
+    )
+    assert shared["paper/setup"] == expected["paper/setup"] | both
+    assert "always_run" not in shared["paper/sketch"]
+    # A figure another kind of stage makes can't be exported too
+    with pytest.raises(
+        ValueError,
+        match="paper/methods.tex, line 2: figures/sketch.svg is also made "
+        "by stage 'draw'",
+    ):
+        gs.get_figure_stages(
+            {
+                "pipeline": {
+                    "stages": {
+                        "draw": {
+                            "kind": "shell-command",
+                            "outputs": ["figures/sketch.svg"],
+                        }
+                    }
+                    | ck_info["pipeline"]["stages"]
+                }
+            },
+            wdir=str(tmp_path),
+        )
+    # But not one from another source
+    talk = (tmp_path / "talk" / "main.tex").read_text()
+    (tmp_path / "talk" / "main.tex").write_text(talk.replace("g1", "g3"))
+    with pytest.raises(
+        ValueError, match="Stage 'talk': .* different source by stage 'paper'"
+    ):
+        gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+    (tmp_path / "talk" / "main.tex").write_text(talk)
+    # What's wrong with one is said where it's written
+    main = (tmp_path / "paper" / "main.tex").read_text()
+    for option, match in [
+        (f"google-drawings={deck}", "so give it with google-slides="),
+        (f"google-slides={deck},google-docs={doc}", "more than one source"),
+        ("slide=g1", "not its presentation"),
+        (f"google-drawings={drawing},slide=g1", "Only a presentation"),
+        ("google-docs=https://example.com/a", "Not a Google"),
+        (
+            f"google-slides={deck},slide=g5,stage-name=a]{{x.png}}"
+            f"\\ckfigure[google-slides={deck},slide=g6,stage-name=b",
+            "named both 'a' and 'b'",
+        ),
+    ]:
+        (tmp_path / "paper" / "main.tex").write_text(
+            main.replace("width=1cm]{figures/plot.png}", option + "]{a.png}")
+        )
+        with pytest.raises(ValueError, match=match) as e:
+            gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+        assert "Stage 'paper': paper/main.tex, line 7" in str(e.value)
+    (tmp_path / "paper" / "main.tex").write_text(
+        main.replace(
+            "width=1cm]{figures/plot.png}", f"google-docs={doc}]{{a}}"
+        )
+    )
+    with pytest.raises(ValueError, match="needs its extension"):
+        gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+    # A later figure can name its file's stage
+    (tmp_path / "paper" / "main.tex").write_text(
+        main.replace(
+            "width=1cm]{figures/plot.png}",
+            f"google-slides={deck},slide=g5,stage-name=deck]{{x.png}}",
+        )
+    )
+    renamed = gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+    assert "paper/setup" not in renamed
+    assert len(renamed["paper/deck"]["outputs"]) == 3
+    # Including what's only known once figures are grouped, and in a file
+    # with line breaks only some tools count
+    (tmp_path / "paper" / "main.tex").write_text(
+        main.replace("\\begin{document}", "\\begin{document}\f\u2028").replace(
+            "width=1cm]{figures/plot.png}", f"google-docs={doc}]{{a.png}}"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ValueError,
+        match="paper/main.tex, line 7: Google Docs can't export a.png",
+    ):
+        gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+    (tmp_path / "paper" / "main.tex").write_text(main)
+    # As it is in Quarto and MyST
+    report = (tmp_path / "report.qmd").read_text()
+    (tmp_path / "report.qmd").write_text(
+        report.replace('google-sheets="', 'google-docs="')
+    )
+    with pytest.raises(
+        ValueError, match="report.qmd, line 3: .* google-sheets="
+    ):
+        gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+    (tmp_path / "report.qmd").write_text(report)
+    part = (tmp_path / "site" / "part.md").read_text()
+    (tmp_path / "site" / "part.md").write_text(
+        part.replace(":google-docs:", ":slide: g1\n:google-docs:")
+    )
+    with pytest.raises(ValueError, match="site/part.md, line 5: Only a"):
+        gs.get_figure_stages(ck_info, wdir=str(tmp_path))
+    (tmp_path / "site" / "part.md").write_text(part)
+    # A figure a stage in the pipeline or a Markdown file already exports
+    # from the same source is left to it
+    (tmp_path / "README.md").write_text(
+        f"<!-- calkit google-drawings-export {drawing} -->\n"
+        "![Sketch](figures/sketch.svg)\n"
+    )
+    others: dict[str, dict] = {
+        "export-rig": {
+            "kind": "google-slides-export",
+            "url": deck,
+            "outputs": [{"path": "figures/rig.pdf", "slide": "g2"}],
+        },
+        "readme": {"kind": "markdown", "target_path": "README.md"},
+    }
+    with_others: dict = {
+        "environments": None,
+        "pipeline": {"stages": ck_info["pipeline"]["stages"] | others},
+    }
+    figure_stages = gs.get_figure_stages(with_others, wdir=str(tmp_path))
+    assert "paper/sketch" not in figure_stages
+    assert figure_stages["paper/setup"]["outputs"] == [
+        {"path": "figures/setup.png", "storage": "git", "slide": "g1"}
+    ]
+    stages = expand_ck_info(with_others, wdir=str(tmp_path)).ck_info[
+        "pipeline"
+    ]["stages"]
+    assert "readme/sketch" in stages and "paper/sketch" not in stages
+    others["export-rig"]["outputs"][0]["slide"] = "g7"
+    with pytest.raises(
+        ValueError,
+        match="paper/methods.tex, line 1: .* by stage 'export-rig'",
+    ):
+        gs.get_figure_stages(with_others, wdir=str(tmp_path))
+    # A stage of the same name is a conflict
+    ck_info["pipeline"]["stages"]["paper/sketch"] = {"kind": "shell-command"}
+    with pytest.raises(ValueError, match="conflicts with an existing"):
+        expand_ck_info(ck_info, wdir=str(tmp_path))
+    # A document that doesn't load calkit.sty can't show any
+    (tmp_path / "paper" / "main.tex").write_text(
+        main.replace("\\usepackage{calkit}\n", "")
+    )
+    del ck_info["pipeline"]["stages"]["paper/sketch"]
+    assert "paper/setup" not in gs.get_figure_stages(
+        ck_info, wdir=str(tmp_path)
+    )
 
 
 def test_cli_files(tmp_dir, monkeypatch):

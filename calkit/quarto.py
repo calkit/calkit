@@ -458,7 +458,14 @@ local KINDS = {ckfigure = "figure", cktable = "table", ckinclude = "include"}
 local MARKDOWN_EXTS = {[".md"] = true, [".qmd"] = true}
 local TABLE_READERS = {[".csv"] = "csv", [".tsv"] = "tsv"}
 -- What a component takes for itself rather than passing to its figure
-local OWN_ATTRIBUTES = {src = true, rows = true, provenance = true}
+-- Calkit's, rather than the image's, including where a figure is exported
+-- from, e.g., google-slides="<URL>", and its slide
+local OWN_ATTRIBUTES = {
+  src = true, rows = true, provenance = true, slide = true,
+  ["stage-name"] = true,
+  ["google-slides"] = true, ["google-drawings"] = true,
+  ["google-docs"] = true, ["google-sheets"] = true,
+}
 
 local function is_off(value)
   value = (value or ""):lower()
@@ -1773,6 +1780,11 @@ class Component:
     rows: int = TABLE_ROW_LIMIT
     # Whether to show where it came from
     provenance: bool = True
+    # As given, e.g., google-slides=<URL> for where a figure is exported from
+    options: tuple[tuple[str, str], ...] = ()
+    # The file it's written in, relative to the project, if not the
+    # document, e.g., one MyST includes
+    document: str = ""
 
 
 def has_components(text: str) -> bool:
@@ -1805,6 +1817,7 @@ def get_component(
         rows=rows,
         provenance=str(options.get("provenance", "true")).strip().lower()
         not in ("false", "no", "0", "off"),
+        options=tuple((str(k), str(v)) for k, v in options.items()),
     )
 
 

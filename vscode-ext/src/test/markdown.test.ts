@@ -290,8 +290,12 @@ test("findImageSources finds images from Google files, named like their stages",
     "![Doc](doc.pdf)", // 23
     "<!-- calkit google-docs-export https://docs.google.com/document/d/doc2/edit -->", // 24
     "![Doc](my%20doc%zz.pdf)", // 25
-    "<!-- calkit google-drawings-export docs.google.com/drawings/d/d3/edit -->", // 26
-    "![Bare](bare.png)", // 27
+    `<!-- calkit google-slides-export ${deck} slide=id.g9 -->`, // 26
+    "![Notes](img/notes.png)", // 27
+    "<!-- calkit google-drawings-export docs.google.com/drawings/d/d3/edit -->", // 28
+    "![Bare](bare.png)", // 29
+    "<!-- calkit google-drawings-export https://docs.google.com/drawings/d/d4/edit -->", // 30
+    "![Sketch](_sketch.png)", // 31
   ].join("\n");
   assert.deepEqual(findImageSources(text), [
     {
@@ -337,11 +341,25 @@ test("findImageSources finds images from Google files, named like their stages",
       line: 24,
     },
     {
+      url: `${deck}#slide=id.g9`,
+      app: "Google Slides",
+      image: "img/notes.png",
+      name: "rig",
+      line: 26,
+    },
+    {
       url: "https://docs.google.com/drawings/d/d3/edit",
       app: "Google Drawings",
       image: "bare.png",
       name: "bare",
-      line: 26,
+      line: 28,
+    },
+    {
+      url: "https://docs.google.com/drawings/d/d4/edit",
+      app: "Google Drawings",
+      image: "_sketch.png",
+      name: "sketch",
+      line: 30,
     },
   ]);
 });

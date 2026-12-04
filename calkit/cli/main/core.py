@@ -1328,11 +1328,17 @@ def get_status(
                         prefix="",
                     )
                 if stale_stage.cannot_run_here:
-                    warn(
-                        "          can't run on this machine: "
-                        f"{stale_stage.cannot_run_here}",
-                        prefix="",
-                    )
+                    # 'calkit check reqs' details requirements, so the line
+                    # stays short; anything else is said here
+                    reason = stale_stage.cannot_run_here
+                    if calkit.pipeline.REQUIREMENTS_FIX_HINT in reason:
+                        line = (
+                            "can't run on this machine; "
+                            "see 'calkit check reqs' for details"
+                        )
+                    else:
+                        line = f"can't run on this machine: {reason}"
+                    warn(f"          {line}", prefix="")
                 if stale_stage.always_run:
                     typer.echo("          always runs")
                 if stale_stage.modified_command:

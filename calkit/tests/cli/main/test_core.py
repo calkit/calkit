@@ -5653,15 +5653,20 @@ def test_run_offers_requirements_of_stages_that_would_run(
     assert res.exit_code == 0, res.output
     assert "Missing env var" not in res.output
     assert "skipping 2 out-of-date stage" in res.output
-    # Status says where to get what's missing
+    # Status points at where what's missing is detailed, in a short line
     out = subprocess.check_output(
         ["calkit", "status"], text=True, stdin=subprocess.DEVNULL
     )
-    assert (
-        "can't run on this machine: env-var 'CK_TEST_TOKEN' not found; "
-        "'calkit check reqs --stale' offers to install or set up what's "
-        "missing"
-    ) in out
+    line = (
+        "          can't run on this machine; "
+        "see 'calkit check reqs' for details"
+    )
+    assert line in out.splitlines()
+    assert len(line) < 80
+    out = subprocess.check_output(
+        ["calkit", "status", "--json"], text=True, stdin=subprocess.DEVNULL
+    )
+    assert "env-var 'CK_TEST_TOKEN' not found" in out
     # With --single-item, a stage before the one named that's out of date
     # won't run, so doesn't put it out of date
     monkeypatch.setattr(calkit.core, "is_tty", lambda: True)

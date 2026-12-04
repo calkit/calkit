@@ -2046,9 +2046,10 @@ def test_run_records_requirements(tmp_dir, monkeypatch):
     subprocess.check_call(["calkit", "init"])
     with open(".gitattributes", "a") as f:
         f.write("* text=auto eol=lf\n")
-    with open("in.txt", "w") as f:
+    # Written with LF, as a clone checks them out, so their hashes match
+    with open("in.txt", "w", newline="\n") as f:
         f.write("hi\n")
-    with open("doc.md", "w") as f:
+    with open("doc.md", "w", newline="\n") as f:
         f.write(
             "```sh calkit stage name=one environment=_system "
             'requirements=["git>=2"] '
@@ -6504,9 +6505,9 @@ def test_run_records_app_version(tmp_dir):
         )
     subprocess.check_call(["calkit", "run"], env=env)
     with open(STAGE_RUNS_FPATH) as f:
-        system = json.load(f)["export-setup"]["system"]
-    assert system["inkscape_version"] == "1.3.2"
-    assert system["os"] == platform.system()
+        record = json.load(f)["export-setup"]
+    assert record["requirements"] == {"apps": {"inkscape": "1.3.2"}}
+    assert record["system"]["os"] == platform.system()
 
 
 def test_clone_data_not_available(tmp_dir, monkeypatch):

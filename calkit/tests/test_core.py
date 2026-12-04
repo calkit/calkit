@@ -1030,6 +1030,11 @@ def test_check_app_version():
     assert calkit.version_meets("3.1", ">=3.8") is False
     assert calkit.version_meets("2.39.5", "2.39.5")
     assert calkit.version_meets("found", ">=1") is None
+    # A development build meets what its release does, and what names it
+    assert calkit.version_meets("0.55.1.dev5+gd338009f0", ">=0.38")
+    assert calkit.version_meets("0.53.2.dev3", "==0.53.2.dev3")
+    assert calkit.version_meets("0.53.2.dev3", "0.53.2")
+    assert calkit.version_meets("0.53.2.dev3", ">=0.54") is False
     with pytest.raises(ValueError):
         calkit.version_meets("1.0", ">>1")
     # An unreadable version is reported rather than failed, since plenty of

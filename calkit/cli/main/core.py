@@ -5418,7 +5418,7 @@ def run(
     # A stage whose last run had an app version its requirements no longer
     # allow runs again, though DVC sees nothing changed
     unmet_run_requirements = calkit.pipeline.get_unmet_run_requirements(
-        ck_info
+        markdown.ck_info
     )
     # What a stage can say about this run while it's going, e.g., a
     # document showing when the stages it's made from last ran, before
@@ -5447,7 +5447,7 @@ def run(
             calkit.dvc.dvc_lock_timeout(calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT),
             calkit.dvc.skip_stages(gated_stages, skipped=skipped_stale),
             calkit.dvc.thaw_stages(thawed, force_only=force_only_thawed),
-            calkit.dvc.mark_changed(set(unmet_run_requirements)),
+            calkit.dvc.force_stages(set(unmet_run_requirements)),
         ):
             res = _run_dvc_repro(["repro"] + args)
     finally:
@@ -5595,7 +5595,7 @@ def run(
     }
     # Which environment each switch picked, so where results were made is
     # recorded even though nothing in the project says
-    run_envs = ck_info.get("environments", {})
+    run_envs = markdown.ck_info.get("environments", {})
     switch_picks = {}
     for env_name, env in run_envs.items():
         if env.get("kind") == calkit.environments.SWITCH_KIND:
@@ -5605,8 +5605,9 @@ def run(
                 )
             except ValueError:
                 switch_picks[env_name] = None
-    # Each stage's environment, and what the switches in it picked
-    run_stages = ck_info.get("pipeline", {}).get("stages", {})
+    # Each stage's environment, and what the switches in it picked, with
+    # Markdown blocks' stages among them
+    run_stages = markdown.ck_info.get("pipeline", {}).get("stages", {})
     stage_envs = {
         n: str(
             (run_stages.get(n.split("@")[0]) or {}).get("environment") or ""
@@ -5675,8 +5676,9 @@ def run(
         machine_info: dict[str, dict | None] = {}
         # By directory, for a subproject's stages
         lock_stages: dict[str | None, dict] = {}
-        # Each app's version, read once for all the stages requiring it
-        app_versions = dict(system_info)
+        # Each app's version, read once for all the stages requiring it,
+        # except one not read before, which may have been installed since
+        app_versions = {k: v for k, v in system_info.items() if v is not None}
         # The commit the run started from, which the results' commit will
         # follow, and whether it was all there was
         git_dirty = bool(

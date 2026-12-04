@@ -451,36 +451,38 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def mark_changed(names: Collection[str]) -> Iterator[None]:
-    """Have ``dvc repro`` take these stages as changed while active.
+def force_stages(names: Collection[str]) -> Iterator[None]:
+    """Run these stages in ``dvc repro`` while active, as ``--force`` would,
+    without forcing the rest.
 
     Keyed by the names DVC runs them under, e.g., ``stage@item``, in the
     root ``dvc.yaml``. That's how a stage out of date for a reason DVC
     can't see, e.g., a run with an app version its requirements no longer
-    allow, runs, without forcing every other stage in the plan.
+    allow, runs. Forced, its command runs rather than DVC restoring its
+    outputs from the run cache, since inputs and command are unchanged.
     """
     from dvc.stage import Stage
 
-    original_changed = Stage.changed
+    original_reproduce = Stage.reproduce
 
-    def changed(self: Any, *args: Any, **kwargs: Any) -> bool:
+    def reproduce(self: Any, *args: Any, **kwargs: Any) -> Any:
         dvcfile = getattr(self, "dvcfile", None)
         if (
             getattr(self, "name", None) in names
             and dvcfile is not None
             and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
         ):
-            return True
-        return bool(original_changed(self, *args, **kwargs))
+            kwargs["force"] = True
+        return original_reproduce(self, *args, **kwargs)
 
     if not names:
         yield
         return
-    setattr(Stage, "changed", changed)
+    setattr(Stage, "reproduce", reproduce)
     try:
         yield
     finally:
-        setattr(Stage, "changed", original_changed)
+        setattr(Stage, "reproduce", original_reproduce)
 
 
 _memoized_hashes_lock = threading.RLock()

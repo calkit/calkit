@@ -2002,8 +2002,11 @@ def version_meets(version: str, spec: str) -> bool | None:
     """Whether an app's version is in a requirement's ``version_spec``,
     e.g., ``>=3.8``, or a bare version it must equal.
 
-    None means the version can't be compared, and an invalid spec raises a
-    ``ValueError``.
+    A development or pre-release build also meets a spec its release does,
+    since under PEP 440 a development build of X sorts before X, so someone
+    running one, e.g., anyone working on Calkit itself, would be told to
+    upgrade to what they're already running. None means the version can't
+    be compared, and an invalid spec raises a ``ValueError``.
     """
     from packaging.specifiers import SpecifierSet
     from packaging.version import InvalidVersion, Version
@@ -2014,9 +2017,14 @@ def version_meets(version: str, spec: str) -> bool | None:
     except Exception as e:
         raise ValueError(str(e))
     try:
-        return Version(version) in spec_set
+        parsed = Version(version)
     except InvalidVersion:
         return None
+    if parsed in spec_set:
+        return True
+    if parsed.is_devrelease or parsed.is_prerelease:
+        return Version(parsed.base_version) in spec_set
+    return False
 
 
 def get_version_checked_app_names(

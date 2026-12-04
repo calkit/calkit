@@ -85,9 +85,9 @@ def get_found_values(requirements: list[dict], app_versions: dict) -> dict:
 
     That's an app's version, from ``app_versions``, keyed like a system
     description's, e.g., ``pandoc_version``, or ``found`` when it can't be
-    read. An environment variable is only ``set``, since it's meant to let a
-    stage work rather than change what it makes, and may hold a secret.
-    Anything else is ``met``.
+    read, and Calkit's own as it's running. An environment variable is only
+    ``set``, since it's meant to let a stage work rather than change what it
+    makes, and may hold a secret. Anything else is ``met``.
     """
     from calkit import __version__
     from calkit.core import extract_version
@@ -99,11 +99,12 @@ def get_found_values(requirements: list[dict], app_versions: dict) -> dict:
         kind = req["kind"]
         if kind == "app":
             binary = NAME_ALIASES.get(name, name)
-            raw: str | None
+            # Calkit's own in full, since a spec may name a development
+            # build, e.g., calkit==0.53.2.dev3
             if binary == "calkit":
-                raw = __version__
-            else:
-                raw = app_versions.get(f"{binary.lower()}_version")
+                values[name] = __version__
+                continue
+            raw = app_versions.get(f"{binary.lower()}_version")
             values[name] = (extract_version(raw) if raw else None) or "found"
         elif kind in ("env-var", "env-var-path"):
             values[name] = "set"
@@ -121,9 +122,6 @@ def check_calkit_version(spec: str) -> None:
     ``0.38`` is interpreted as ``==0.38`` so users can write
     ``- calkit==0.38`` or simply ``- calkit>=0.38`` in ``calkit.yaml``.
     """
-    from packaging.specifiers import SpecifierSet
-    from packaging.version import InvalidVersion, Version
-
     import calkit
 
     raw = (spec or "").strip()
@@ -131,27 +129,12 @@ def check_calkit_version(spec: str) -> None:
         return
     spec_str = raw if raw[0] in "<>=!~" else f"=={raw}"
     try:
-        spec_set = SpecifierSet(spec_str)
-    except Exception as e:
+        meets = calkit.version_meets(calkit.__version__, raw)
+    except ValueError as e:
         raise ValueError(f"Invalid calkit version spec '{spec}': {e}")
-    try:
-        current = Version(calkit.__version__)
-    except InvalidVersion:
-        # A dev/editable install with an unparseable version: don't block.
+    # A dev/editable install with an unparseable version doesn't block
+    if meets is not False:
         return
-    if current in spec_set:
-        return
-    # A development build of X sorts *before* X under PEP 440, so someone
-    # running a dev build of the very version a project asks for would be
-    # told to upgrade to what they are already running -- which is exactly
-    # the position anyone working on Calkit itself is in. Judge it by the
-    # release it is a development of.
-    if current.is_devrelease or current.is_prerelease:
-        try:
-            if Version(current.base_version) in spec_set:
-                return
-        except InvalidVersion:
-            pass
     suggested = _suggest_version_from_spec(spec_str)
     msg = (
         f"calkit{spec_str} required, but installed version is "

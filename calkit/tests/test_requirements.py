@@ -769,7 +769,8 @@ def test_get_found_values():
         "pandoc": "3.14",
         "mystery": "found",
         "vscode": "1.105.1",
-        "calkit": calkit.extract_version(calkit.__version__),
+        # Calkit's in full, since a spec may name a development build
+        "calkit": calkit.__version__,
         # Never an env var's value, which may be a secret
         "TOKEN": "set",
         "DATA_DIR": "set",

@@ -1777,11 +1777,12 @@ def get_status(
             if failed_env_checks:
                 return PipelineStatus.model_validate(result)
         else:
+            # For every environment, since a target may be an output or a
+            # 'dvc.yaml:stage' name, which only the status filter below
+            # resolves to stages
             try:
                 result["environment_states"] = (
-                    calkit.environments.get_cached_env_states(
-                        ck_info=ck_info, targets=targets
-                    )
+                    calkit.environments.get_cached_env_states(ck_info=ck_info)
                 )
             except Exception as e:
                 result["errors"].append(
@@ -1835,7 +1836,12 @@ def get_status(
                 changed_specs[Path(str(lock_path)).as_posix()] = Path(
                     os.path.expandvars(env["path"])
                 ).as_posix()
-        unmet_run_requirements = get_unmet_run_requirements(ck_info)
+        unmet_run_requirements = get_unmet_run_requirements(
+            calkit.markdown.expand_ck_info(ck_info).ck_info
+        )
+        # The outputs of each stage DVC has, by name, which for an item of an
+        # iterated stage calkit.yaml doesn't give
+        dvc_stage_outs: dict[str, list[str]] = {}
         dvc_repo = None
         try:
             dvc_repo = calkit.dvc.get_dvc_repo()
@@ -1873,9 +1879,13 @@ def get_status(
                 # A run with an app version its requirements no longer allow
                 # is stale too, which DVC can't see, since versions aren't
                 # inputs
-                addressings = {s.addressing for s in dvc_repo.index.stages}
+                for stage in dvc_repo.index.stages:
+                    dvc_stage_outs[stage.addressing] = [
+                        Path(os.path.relpath(out.fs_path)).as_posix()
+                        for out in stage.outs
+                    ]
                 for run_name, unmet in unmet_run_requirements.items():
-                    if run_name in addressings:
+                    if run_name in dvc_stage_outs:
                         raw_status.setdefault(run_name, []).append(
                             {"unmet requirements": unmet}
                         )
@@ -2085,6 +2095,8 @@ def get_status(
                 continue
             if subproject is None:
                 stage_cfg = root_stages_config.get(bare_name, {})
+                if not stage_cfg and bare_name in dvc_stage_outs:
+                    stage_cfg = {"outputs": dvc_stage_outs[bare_name]}
             else:
                 stage_cfg = sp_stages_config.get(subproject, {}).get(
                     bare_name, {}

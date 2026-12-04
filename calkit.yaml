@@ -154,6 +154,8 @@ pipeline:
       environment: pipeline
       requirements:
         - libreoffice
+        # Older versions lay out aligned equations differently
+        - pandoc>=3.8
       description: >-
         Export the LaTeX/Word example to Word and merge it back, with no
         edits, and count what went out and came back.

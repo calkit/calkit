@@ -68,6 +68,7 @@ from app.models import (
     OnboardingFlagPost,
     OnboardingFlags,
     Project,
+    ProjectGoogleFile,
     RefreshToken,
     StorageUsage,
     SubscriptionUpdate,
@@ -394,6 +395,19 @@ def post_verify_email(
     return Message(message="Email verified")
 
 
+def cancel_subscriptions(user: User) -> None:
+    """Cancel a user's paid subscription before deleting them, so they stop
+    being charged, refusing to go on if it can't be.
+    """
+    if user.subscription is None or user.subscription.processor != "stripe":
+        return
+    try:
+        app.stripe.cancel_user_subscriptions(user)
+    except Exception as e:
+        logger.error(f"Failed to cancel subscription for {user.email}: {e}")
+        raise HTTPException(502, "Failed to cancel subscription; try again")
+
+
 @router.delete("/user")
 def delete_current_user(
     session: SessionDep, current_user: CurrentUser
@@ -404,14 +418,18 @@ def delete_current_user(
             status_code=403,
             detail="Super users are not allowed to delete themselves",
         )
-    # TODO: If the user has a paid subscription, cancel it
     # TODO: If they user is the owner of any orgs, delete them and cancel
     # their subscriptions, if applicable
+    cancel_subscriptions(current_user)
     # Before their Google account is forgotten, since it may be how projects
     # shared files with others; what fails is logged
     app.projects.revoke_google_file_grants(
         session=session, user=current_user, everywhere=True
     )
+    if credential := users.get_external_credential(
+        session=session, user=current_user, provider="google"
+    ):
+        users.revoke_google_token(credential)
     session.delete(current_user)
     session.commit()
     return Message(message="User deleted successfully")
@@ -565,9 +583,14 @@ def delete_user(
             status_code=403,
             detail="Super users are not allowed to delete themselves",
         )
+    cancel_subscriptions(user)
     app.projects.revoke_google_file_grants(
         session=session, user=user, everywhere=True
     )
+    if credential := users.get_external_credential(
+        session=session, user=user, provider="google"
+    ):
+        users.revoke_google_token(credential)
     session.delete(user)
     session.commit()
     return Message(message="User deleted successfully")
@@ -1945,6 +1968,18 @@ def disconnect_account(
     if credential:
         if provider == "box":
             users.revoke_box_token(credential)
+        elif provider == "google":
+            # Nothing can take back what Calkit shared through the account
+            # once it's revoked
+            linked = session.exec(
+                select(ProjectGoogleFile).where(
+                    ProjectGoogleFile.user_id == user.id
+                )
+            ).all()
+            app.projects.unlink_google_files(
+                session=session, links=list(linked)
+            )
+            users.revoke_google_token(credential)
         session.delete(credential)
     # Also delete legacy tokens if they exist
     if provider == "zenodo" and user.zenodo_token:

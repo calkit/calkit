@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import csv
+import io
 import json
+import locale
 import logging
 import os
 import posixpath
@@ -5312,8 +5315,12 @@ def run(
     def _patched_run(executable: str, cmd: str, **kwargs: Any) -> None:
         kwargs["stdout"] = subprocess.PIPE
         kwargs["stderr"] = subprocess.STDOUT
-        kwargs["universal_newlines"] = True
-        kwargs["bufsize"] = 1
+        # Its output still reaches a terminal through this tee, which passes
+        # on prompts as they come, so it can still ask someone there
+        if calkit.core.is_terminal(sys.stdout):
+            kwargs["env"] = dict(kwargs.get("env") or os.environ) | {
+                calkit.core.RUN_TERMINAL_ENV: "1"
+            }
         exec_cmd = dvc.stage.run._make_cmd(executable, cmd)
         # Like DVC, ignore SIGINT while the stage runs so it reaches the child
         # process group; only the main thread can set signal handlers
@@ -5324,17 +5331,30 @@ def run(
             log_f.write(STAGE_OUTPUT_START + "\n")
             log_f.flush()
             try:
-                kwargs.setdefault("errors", "replace")
                 p = subprocess.Popen(exec_cmd, **kwargs)
                 if in_main_thread:
                     old_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
                     handler_set = True
                 assert p.stdout is not None  # Type guard; set above
-                for line in p.stdout:
-                    sys.stdout.write(line)
+                # Passed on as it arrives rather than by line, so a prompt
+                # shows before it waits for an answer
+                decoder = io.IncrementalNewlineDecoder(
+                    codecs.getincrementaldecoder(
+                        locale.getpreferredencoding(False)
+                    )(errors="replace"),
+                    translate=True,
+                )
+                fd = p.stdout.fileno()
+                while True:
+                    chunk = os.read(fd, 65536)
+                    text = decoder.decode(chunk, final=not chunk)
+                    sys.stdout.write(text)
                     sys.stdout.flush()
-                    log_f.write(line)
+                    log_f.write(text)
                     log_f.flush()
+                    if not chunk:
+                        break
+                p.stdout.close()
                 p.wait()
                 if p.returncode != 0:
                     raise dvc.stage.run.StageCmdFailedError(cmd, p.returncode)

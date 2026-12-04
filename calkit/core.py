@@ -17,6 +17,7 @@ import platform
 import posixpath
 import re
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -1391,6 +1392,10 @@ def update_readme_content(
     return heading + intro + ("\n" + body if body else "")
 
 
+# Set by ``calkit run`` for its stages when its output reaches a terminal
+RUN_TERMINAL_ENV = "CALKIT_RUN_TERMINAL"
+
+
 def is_terminal(stream: Any) -> bool:
     """True when a stream is a terminal.
 
@@ -1427,7 +1432,9 @@ def is_terminal(stream: Any) -> bool:
 
 
 def is_tty() -> bool:
-    """True only when both stdin and stdout are TTYs.
+    """True only when someone at a terminal can answer a prompt: stdin is a
+    TTY, and so is stdout, or it's the pipe ``calkit run`` passes a stage's
+    output to one through.
 
     Stdout matters because the prompt needs to render; stdin matters because
     we need to read the user's answer. CI environments fail at least one
@@ -1436,7 +1443,17 @@ def is_tty() -> bool:
     Neither counts on Windows when it's the NUL device; see
     :func:`is_terminal`.
     """
-    return is_terminal(sys.stdin) and is_terminal(sys.stdout)
+    if not is_terminal(sys.stdin):
+        return False
+    if is_terminal(sys.stdout):
+        return True
+    if not os.environ.get(RUN_TERMINAL_ENV):
+        return False
+    # Not when the stage sends its output elsewhere, e.g., to a file
+    try:
+        return stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode)
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 def is_wsl() -> bool:

@@ -762,20 +762,20 @@ async function handle(
       for (const path of ["/user/overleaf-session", "/user/overleaf-token"]) {
         try {
           await request(path);
-          return true;
+          return { hub: true, local: false };
         } catch (e) {
           if (!(e instanceof ApiError && e.status === 404)) throw e;
         }
       }
-      // Or Calkit on this machine, e.g., from 'calkit overleaf login', which
-      // a project made here imports with
+      // Or only Calkit on this machine, e.g., from 'calkit overleaf login',
+      // which only a project made here imports with
       try {
         const local = await askLocal<{ saved: boolean }>({
           type: "overleaf.credentialsSaved",
         });
-        return local.saved;
+        return { hub: false, local: local.saved };
       } catch {
-        return false;
+        return { hub: false, local: false };
       }
     }
     case "overleaf.giveLocalSession": {

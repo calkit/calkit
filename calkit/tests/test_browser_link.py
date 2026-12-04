@@ -862,8 +862,13 @@ def test_start_job(tmp_path, monkeypatch):
     (analysis / "calkit.yaml").write_text(
         "owner: me\nname: dye\noverleaf_sync:\n  paper: {}\n"
     )
+    # One imported, whose first sync may be what failed, is synced again
     resumed = start_job(create)
-    assert resumed["then"] == creating["then"][2:]
+    assert resumed["then"] == [
+        calkit_cmd
+        + ["overleaf", "sync", "paper", "--allow-stale", "--any-branch"],
+        creating["then"][2],
+    ]
     os.remove(calkit.browser_link.get_job_path(resumed["id"]))
     # But not in a repo of another project
     (analysis / "calkit.yaml").write_text("owner: me\nname: other\n")

@@ -900,7 +900,14 @@ def test_configure_github_credentials(tmp_dir, monkeypatch, httpserver):
     assert calkit.git.get_github_credential_args() == []
     assert not calkit.git.configure_github_credentials(own)
     assert "password=users" in fill("github.com", cwd="own")
+    # Also in a file the user's config includes
+    included_config = os.path.join(tmp_dir, "included.gitconfig")
+    os.rename(global_config, included_config)
+    with open(global_config, "w") as f:
+        f.write(f"[include]\n\tpath = {Path(included_config).as_posix()}\n")
+    assert calkit.git.has_own_github_helper()
     open(global_config, "w").close()
+    assert not calkit.git.has_own_github_helper()
     # Without a token from the hub, Git is told why and gets nothing
     httpserver.clear()
     httpserver.no_handler_status_code = 401

@@ -596,11 +596,12 @@ def clone(
         location = url.split("/")[-1].removesuffix(".git")
     typer.echo(f"Moving into repo dir: {location}")
     os.chdir(location)
+    cloned = calkit.git.get_repo()
     if hub_credentials:
-        cloned = calkit.git.get_repo()
         calkit.git.configure_github_credentials(cloned)
-        for key, value in calkit.git.configure_identity(cloned).items():
-            typer.echo(f"Set Git {key} to {value} from your hub account")
+    # Over SSH or from any URL too, while signed in, if Git has none
+    for key, value in calkit.git.configure_identity(cloned).items():
+        typer.echo(f"Set Git {key} to {value} from your hub account")
     calkit.record_project_path()
     # So Git merges dvc.lock and stage run records stage by stage
     calkit.merge.configure_driver()

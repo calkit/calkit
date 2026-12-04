@@ -1598,13 +1598,21 @@ def start_job(msg: dict) -> dict:
                 + (["--public"] if msg.get("isPublic") else [])
             )
             steps.append("Creating project")
+        # Import records the folder before its first sync, which may be
+        # what failed, so an imported one is synced again
         if path not in (prior_info.get("overleaf_sync") or {}):
             then.append(
                 calkit_cmd
                 + ["overleaf", "import", overleaf_url, path]
                 + ["--kind", doc_kind]
             )
-            steps.append("Importing paper")
+        else:
+            then.append(
+                calkit_cmd
+                + ["overleaf", "sync", path]
+                + ["--allow-stale", "--any-branch"]
+            )
+        steps.append("Importing paper")
         then.append(
             calkit_cmd + ["save", "-a", "-m", "Add files from this machine"]
         )

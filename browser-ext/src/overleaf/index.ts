@@ -2282,6 +2282,7 @@ async function renderAttachForm(
     );
   clear(container).append(loading("Checking your GitHub connection"));
   let githubName: string;
+  let overleafOnHub = false;
   try {
     const auth = await send({ type: "auth.state" });
     if (!auth.user?.github_username) {
@@ -2304,10 +2305,12 @@ async function renderAttachForm(
     }
     // Before the project's made, rather than when its paper is imported,
     // which leaves it half done
-    if (!(await send({ type: "overleaf.connected" }))) {
+    const overleaf = await send({ type: "overleaf.connected" });
+    if (!overleaf.hub && !overleaf.local) {
       renderTokenForm(clear(container), "", retry);
       return;
     }
+    overleafOnHub = overleaf.hub;
   } catch (e) {
     // The hub's GitHub token can be expired or revoked even with a GitHub
     // username on the account, which reconnecting fixes
@@ -2487,6 +2490,11 @@ async function renderAttachForm(
       }
       if (existsOnGithub.checked && !chosenRepo) {
         throw new Error("Select a GitHub repo");
+      }
+      // The hub imports a project it makes, so it needs its own
+      if (!analysisFolder && !overleafOnHub) {
+        renderTokenForm(clear(container), "", retry);
+        return;
       }
       // Made on this machine, which signs in to the hub if it needs to
       if (analysisFolder) {

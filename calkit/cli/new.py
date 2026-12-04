@@ -462,8 +462,11 @@ def new_project(
                 repo.git.remote(["set-url", existing_remote.name, new_url])
             else:
                 typer.echo("Adding Git remote URL for hub repo")
-                repo.git.remote(["add", "origin", resp["git_repo_url"]])
-            calkit.git.configure_github_credentials(repo)
+                new_url = resp["git_repo_url"]
+                repo.git.remote(["add", "origin", new_url])
+            # Not for an SSH remote kept above, which doesn't need it
+            if new_url.startswith("https://"):
+                calkit.git.configure_github_credentials(repo)
         try:
             remote_name = calkit.dvc.configure_remote(wdir=abs_path)
             calkit.dvc.set_remote_auth(remote_name=remote_name, wdir=abs_path)

@@ -430,7 +430,8 @@ export interface ResponseMap {
   "overleaf.sync": OverleafSyncResponse;
   "overleaf.setToken": { message: string };
   "overleaf.connectSession": { message: string };
-  "overleaf.connected": boolean;
+  /** Where Overleaf credentials are; this machine's only checked without the hub's. */
+  "overleaf.connected": { hub: boolean; local: boolean };
   "overleaf.giveLocalSession": { saved: boolean };
   "overleaf.openTokenSettings": null;
   "overleaf.tokenTab": { requested: boolean };

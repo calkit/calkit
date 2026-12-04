@@ -1041,6 +1041,9 @@ def has_own_github_helper() -> bool:
                 "git",
                 "config",
                 "--global",
+                # Which --global turns off, e.g., for a helper set up in a
+                # file it includes
+                "--includes",
                 "--get-urlmatch",
                 "credential.helper",
                 "https://github.com",

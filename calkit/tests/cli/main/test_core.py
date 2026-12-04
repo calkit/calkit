@@ -2042,6 +2042,7 @@ def test_run_records_requirements(tmp_dir, monkeypatch):
             json.dump(records, f, indent=2)
 
     monkeypatch.setenv("CK_TEST_TOKEN", "secret")
+    monkeypatch.setenv("CK_TEST_THREADS", "8")
     subprocess.check_call(["calkit", "init"])
     with open(".gitattributes", "a") as f:
         f.write("* text=auto eol=lf\n")
@@ -2059,7 +2060,14 @@ def test_run_records_requirements(tmp_dir, monkeypatch):
         "environments": {
             "sys": {
                 "kind": "system",
-                "requirements": [{"kind": "env-var", "name": "CK_TEST_TOKEN"}],
+                "requirements": [
+                    {"kind": "env-var", "name": "CK_TEST_TOKEN"},
+                    {
+                        "kind": "env-var",
+                        "name": "CK_TEST_THREADS",
+                        "record": True,
+                    },
+                ],
             },
         },
         "pipeline": {
@@ -2088,12 +2096,13 @@ def test_run_records_requirements(tmp_dir, monkeypatch):
         calkit.ryaml.dump(ck_info, f)
     subprocess.check_call(["calkit", "run"])
     # The version of each app it required, and only that an env var was set,
-    # for an iterated stage's items and a Markdown block's stage too
+    # unless it asks for its value, for an iterated stage's items and a
+    # Markdown block's stage too
     git_version = calkit.extract_version(calkit.get_dep_version("git") or "")
     records = read_records()
     assert records["write"]["requirements"] == {
         "apps": {"git": git_version},
-        "env_vars": ["CK_TEST_TOKEN"],
+        "env_vars": {"CK_TEST_THREADS": "8", "CK_TEST_TOKEN": None},
     }
     assert records["items@a"]["requirements"] == {"apps": {"git": git_version}}
     assert records["doc/one"]["requirements"] == {"apps": {"git": git_version}}

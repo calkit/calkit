@@ -34,7 +34,7 @@ import re
 import shlex
 import subprocess
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 # Path constants are duplicated from ``calkit/dvc/zip.py`` rather than
 # imported to avoid pulling the DVC stack in for a simple dep check.
@@ -79,23 +79,33 @@ def _suggest_version_from_spec(spec: str) -> str | None:
     return m.group(0) if m else None
 
 
-def get_found_values(requirements: list[dict], app_versions: dict) -> dict:
+def get_found_values(
+    requirements: list[dict],
+    app_versions: dict,
+    environ: Mapping[str, str] | None = None,
+) -> dict:
     """What a run found for these normalized requirements, to record with it,
     by kind, so names of different kinds can't collide.
 
     ``apps`` has each app's version, from ``app_versions``, keyed like a
     system description's, e.g., ``pandoc_version``, or ``found`` when it
     can't be read. Calkit's own is the run's ``calkit_version``.
-    ``env_vars`` lists the environment variables that were set, never their
-    values, since they're meant to let a stage work rather than change what
-    it makes, and may hold secrets. ``setup`` lists the setup steps that
-    passed. Machine properties are the run's ``system``.
+    ``env_vars`` has each environment variable that was set, with what its
+    requirement's ``record`` says to keep of its value, from ``environ``:
+    None for nothing, which is the default, since they're meant to let a
+    stage work rather than change what it makes, and may hold secrets, the
+    value itself, or ``{"sha-256": ...}``. A variable declared more than
+    once keeps the most, but a hash over the value, since a hash is asked
+    for to keep it secret. ``setup`` lists the setup steps that passed.
+    Machine properties are the run's ``system``.
     """
     from calkit.core import extract_version, system_property_requirement_kinds
     from calkit.install import NAME_ALIASES
 
+    if environ is None:
+        environ = os.environ
     apps: dict[str, str] = {}
-    env_vars: list[str] = []
+    env_var_modes: dict[str, bool | str] = {}
     setup: list[str] = []
     for req in requirements:
         name = req["name"]
@@ -107,14 +117,26 @@ def get_found_values(requirements: list[dict], app_versions: dict) -> dict:
             raw = app_versions.get(f"{binary.lower()}_version")
             apps[name] = (extract_version(raw) if raw else None) or "found"
         elif kind in ("env-var", "env-var-path"):
-            env_vars.append(name)
+            mode = req.get("record") or False
+            if env_var_modes.get(name) != "hash":
+                env_var_modes[name] = mode or env_var_modes.get(name, False)
         elif kind not in system_property_requirement_kinds():
             setup.append(name)
+    env_vars: dict[str, Any] = {}
+    for name, mode in sorted(env_var_modes.items()):
+        value = environ.get(name)
+        if not mode or value is None:
+            env_vars[name] = None
+        elif mode == "hash":
+            sha = hashlib.sha256(value.encode("utf-8")).hexdigest()
+            env_vars[name] = {"sha-256": sha}
+        else:
+            env_vars[name] = value
     found: dict[str, Any] = {}
     if apps:
         found["apps"] = apps
     if env_vars:
-        found["env_vars"] = sorted(set(env_vars))
+        found["env_vars"] = env_vars
     if setup:
         found["setup"] = sorted(set(setup))
     return found

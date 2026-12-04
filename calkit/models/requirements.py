@@ -33,6 +33,7 @@ class RequirementAttrs(Model):
     account_id: str | None = None
     profile: str | None = None
     search_paths: str | list[str] | None = None
+    record: bool | Literal["hash"] = False
     notes: str | None = None
 
 
@@ -121,6 +122,15 @@ class Requirement(Model):
         "`~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version "
         "that sorts highest in a pattern comes first.",
     )
+    record: bool | Literal["hash"] = Field(
+        default=False,
+        description="What a run records of an 'env-var' or 'env-var-path' "
+        "value, which is never used to decide whether a stage is out of "
+        "date: false (default) only that it was set, true the value, or "
+        "'hash' its SHA-256, which a short or guessable value can be "
+        "recovered from. Declare a value that changes outputs as an input "
+        "instead.",
+    )
     notes: str | None = None
 
     @model_validator(mode="after")
@@ -129,6 +139,11 @@ class Requirement(Model):
             raise ValueError(
                 f"A '{self.kind}' requirement can't have 'search_paths', "
                 "since only an 'env-var-path' names a path to look for"
+            )
+        if self.record and self.kind not in ("env-var", "env-var-path"):
+            raise ValueError(
+                f"A '{self.kind}' requirement can't have 'record', since "
+                "only an env var's value is recorded"
             )
         return self
 

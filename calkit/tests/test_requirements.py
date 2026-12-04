@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 from unittest import mock
@@ -759,7 +760,13 @@ def test_get_found_values():
             # An env var named like an app is kept apart from it
             {"kind": "env-var", "name": "pandoc"},
             {"kind": "env-var", "name": "TOKEN"},
-            {"kind": "env-var-path", "name": "DATA_DIR"},
+            {"kind": "env-var-path", "name": "DATA_DIR", "record": True},
+            {"kind": "env-var", "name": "THREADS", "record": True},
+            {"kind": "env-var", "name": "KEY", "record": "hash"},
+            # Declared again, the most is kept, but never the value of one
+            # to hash
+            {"kind": "env-var", "name": "THREADS"},
+            {"kind": "env-var", "name": "KEY", "record": True},
             {"kind": "setup", "name": "logged in", "check_command": "true"},
             # The machine's properties are the run's system
             {"kind": "memory-gb", "name": "memory-gb", "min": 8},
@@ -768,11 +775,43 @@ def test_get_found_values():
             "pandoc_version": "pandoc 3.14\nFeatures: +server",
             "code_version": "1.105.1\nabc123\narm64",
         },
+        environ={
+            "pandoc": "x",
+            "TOKEN": "secret",
+            "DATA_DIR": "/data",
+            "THREADS": "8",
+            "KEY": "abc",
+        },
     )
     assert found == {
         "apps": {"pandoc": "3.14", "mystery": "found", "vscode": "1.105.1"},
-        # Never an env var's value, which may be a secret
-        "env_vars": ["DATA_DIR", "TOKEN", "pandoc"],
+        # Only that an env var was set, unless its requirement asks for
+        # more, since it may be a secret
+        "env_vars": {
+            "DATA_DIR": "/data",
+            "KEY": {"sha-256": hashlib.sha256(b"abc").hexdigest()},
+            "THREADS": "8",
+            "TOKEN": None,
+            "pandoc": None,
+        },
         "setup": ["logged in"],
     }
     assert reqs.get_found_values([], app_versions={}) == {}
+    # Only an env var's value can be recorded, as true, false, or a hash
+    from calkit.core import _normalize_requirement
+    from calkit.models.requirements import Requirement
+
+    for bad in [
+        {"kind": "app", "name": "pandoc", "record": True},
+        {"kind": "env-var", "name": "X", "record": "value"},
+    ]:
+        with pytest.raises(ValueError, match="record"):
+            _normalize_requirement(bad)
+        with pytest.raises(ValueError, match="record"):
+            Requirement.model_validate(bad)
+    assert (
+        _normalize_requirement({"X": {"kind": "env-var", "record": "hash"}})[
+            "record"
+        ]
+        == "hash"
+    )

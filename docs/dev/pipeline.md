@@ -72,10 +72,22 @@ Locked system environments may take that over someday.
 
 An environment variable a stage requires is meant to let it work,
 e.g., a token, not to change what it makes.
-So a run records only that each was set, never its value or a hash of it,
+So by default a run records only that each was set,
+never its value or a hash of it,
 since a hash of a weak secret can be checked against guesses.
-A value that changes outputs belongs in a parameter or an input file,
-where it's tracked.
+A requirement can opt in to recording its value, or a hash of it,
+which is evidence for diagnosis only, never judged,
+since a recorded value that triggered reruns would be a second kind of
+input.
+A value that changes outputs is declared as an input,
+or better, a parameter or an input file, where it's kept with the project.
+
+Calkit loads all of `.env` before a run, so every stage sees every
+variable in it, declared or not, and one can change outputs without
+anything recording it.
+Only documentation guards against that today;
+giving each stage only the `.env` variables it declares would make it
+structural.
 
 ## What each command does
 

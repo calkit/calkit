@@ -1714,6 +1714,19 @@ def _normalize_requirement(req) -> dict:
                 f"Malformed requirement {req!r}; only an 'env-var-path' can "
                 "have 'search_paths', since it's what names a path to look for"
             )
+        if out.get("record") and out["kind"] not in (
+            "env-var",
+            "env-var-path",
+        ):
+            raise ValueError(
+                f"Malformed requirement {req!r}; only an env var's value can "
+                "be recorded"
+            )
+        if out.get("record") not in (None, True, False, "hash"):
+            raise ValueError(
+                f"Malformed requirement {req!r}; 'record' is true, false, or "
+                "'hash'"
+            )
 
     if isinstance(req, str):
         # Split on the first version operator so a string like

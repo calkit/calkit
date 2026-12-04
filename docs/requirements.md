@@ -122,6 +122,74 @@ requirements:
 In non-interactive contexts (CI), the same missing variable still
 raises a clear error so failures aren't silent.
 
+### Env vars that change outputs
+
+<!-- TODO: needs human review -->
+
+An `env-var` requirement is for a value that lets a stage work,
+e.g., a token or a client ID, not one that changes what it makes.
+Calkit doesn't track its value,
+so changing it doesn't put the stage out of date,
+and the outputs no longer say how they were made.
+Every variable in `.env` reaches every stage,
+so it's easy to start reading one, e.g., `MODE=fast`,
+and get outputs nobody else can reproduce.
+
+Declare each env var by what it does:
+
+| The env var...                               | Declare it as                     | Changing it                     |
+| -------------------------------------------- | --------------------------------- | ------------------------------- |
+| changes outputs, e.g., a mode or a threshold | a stage input                     | puts the stage out of date      |
+| lets the stage work, e.g., a token           | a requirement                     | doesn't                         |
+| shouldn't change outputs, but might          | a requirement with `record: true` | doesn't, but the run records it |
+| is a secret, but which one matters           | a requirement with `record: hash` | doesn't, but the run records it |
+
+A stage input makes the stage depend on the env var's value,
+so changing it runs the stage again:
+
+```yaml
+pipeline:
+  stages:
+    fit:
+      kind: python-script
+      script_path: scripts/fit.py
+      environment: py
+      inputs:
+        - kind: env-var
+          name: FIT_MODE
+```
+
+Better still, if you can,
+use a project parameter, a stage argument, or an input file,
+which are kept with the project,
+so anyone running it gets the same value.
+
+`record` says what a run keeps of a requirement's value,
+in `.calkit/stage-runs.json`, as described in
+[versions a run had](#versions-a-run-had):
+
+- `false`, the default: only that it was set
+- `true`: the value itself, e.g., for `OMP_NUM_THREADS`, which may change
+  results slightly, or the path an `env-var-path` points to
+- `hash`: its SHA-256, e.g., to tell which account's token fetched some
+  data, without keeping the token
+
+```yaml
+requirements:
+  - kind: env-var
+    name: OMP_NUM_THREADS
+    record: true
+  - kind: env-var
+    name: HF_TOKEN
+    record: hash
+```
+
+A recorded value never puts a stage out of date;
+it's there to explain why outputs differ between machines.
+Only use `hash` for values that are long and random, e.g., an API token,
+since a short or guessable one, e.g., a password,
+can be found by hashing guesses.
+
 ## Apps collaborators install themselves
 
 <!-- TODO: needs human review -->
@@ -433,7 +501,11 @@ don't collide:
 ```json
 "requirements": {
   "apps": {"pandoc": "3.8.2", "inkscape": "1.4"},
-  "env_vars": ["ZENODO_TOKEN"],
+  "env_vars": {
+    "ZENODO_TOKEN": null,
+    "OMP_NUM_THREADS": "8",
+    "HF_TOKEN": {"sha-256": "9f86d081884c7d65..."}
+  },
   "setup": ["logged in to the cluster"]
 }
 ```
@@ -441,8 +513,10 @@ don't collide:
 `apps` has the version of each app,
 including one the stage runs without declaring it,
 e.g., Inkscape for an `inkscape-export` stage.
-`env_vars` lists those that were set, never their values,
-which may be secrets.
+`env_vars` has each env var that was set,
+with what its requirement's `record` says to keep of its value:
+`null` for nothing, the default, since it may be a secret,
+the value, or its hash.
 `setup` lists the setup steps that passed.
 Calkit's own version and the machine's, e.g., its memory,
 are recorded with every run, as `calkit_version` and `system`.
@@ -459,11 +533,10 @@ and `calkit run` runs it again.
 Any version inside the spec will do, so outputs made on one machine
 count on another with a different version in the range.
 
-An env var is meant to let a stage work, e.g., a token,
-not to change what it makes.
-A value that changes the outputs belongs in the stage's arguments,
-a project parameter, or an input file instead,
-so changing it puts the stage out of date.
+An env var requirement is meant to let a stage work, e.g., a token,
+not to change what it makes,
+so its recorded value is never judged;
+see [env vars that change outputs](#env-vars-that-change-outputs).
 
 ## Pinning the Calkit CLI version
 

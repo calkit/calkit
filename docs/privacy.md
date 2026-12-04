@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-12-02
+Last updated: 2026-12-04
 
 This covers the Calkit hub at [calkit.io](https://calkit.io), the Calkit
 command line tool and Python package, and the Calkit browser extension.
@@ -50,6 +50,49 @@ watch what any one person is doing.
 - **Subscription**: your plan, and a customer ID from our payment
   processor. Card details go directly to the payment processor and never
   reach Calkit.
+
+<!-- TODO: needs human review -->
+
+### Google user data
+
+You can sign in to the hub with Google, which gives it your name and
+email address.
+Separately, you can connect Google Drive under Settings → Connected
+accounts, so projects can include Google Slides, Drawings, Docs, and
+Sheets.
+
+- **What it can reach**: only the Drive files Calkit created for you, or
+  that you selected in Calkit's Google file picker.
+  It asks for no access to the rest of your Drive.
+- **What it does with them**: what you or your project's pipeline ask
+  for, e.g., export a presentation to a PDF, put a project's figures in
+  it, read when it was last edited, or share it with the project's
+  collaborators.
+  It shares files with the people who have access to the project,
+  and with anyone who has the link if the project is public,
+  and takes that access back when they leave or the project is deleted or
+  made private.
+  Your collaborators' requests for a file you linked to a project, e.g.,
+  exporting it when they run the pipeline, go through your Google account.
+- **What it keeps**: your Google tokens, encrypted, and which files are
+  linked to which projects, and whom Calkit shared them with.
+  Exported files go to you, not into the hub's storage.
+- **Who else sees it**: nobody, other than the collaborators the files are
+  shared with as described above.
+  Google user data is never sold, used for advertising, or used to train
+  AI models.
+
+Disconnecting Google under Settings → Connected accounts deletes your
+tokens.
+Deleting your account also takes back the access Calkit gave others to
+your files, and deletes the record of which files are linked to projects.
+To also remove Calkit's access from your Google account, use
+[Google's third-party access page](https://myaccount.google.com/connections).
+
+Calkit's use and transfer of information received from Google APIs
+adheres to the
+[Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
+including the Limited Use requirements.
 
 ### Usage information
 

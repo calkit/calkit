@@ -2744,7 +2744,6 @@ def pull(
             f"source: {', '.join(updated)}; run 'calkit sync import "
             "<path>' to bring one in"
         )
-
     # Google files edited since they were exported
     ck_info = calkit.load_calkit_info()
     if "google" in selected and _has_google_stages(ck_info):
@@ -4868,14 +4867,15 @@ def run(
                     allow_stale=True,
                     no_build=True,
                 )
-        # Each Google file's last edit, so one edited since
-        # it was exported reruns. Asking takes too long for every status.
+        # The last edit of each Google file this run can reach, so one
+        # edited since it was exported reruns. Nobody is asked to connect
+        # here; the stage exporting a file that can't be reached does that.
         if _has_google_stages(ck_info):
             from calkit.cli.google import record_edit_times
 
             step("Checking Google files", "📽️")
             try:
-                record_edit_times(ck_info, connect=True)
+                record_edit_times(ck_info, stage_names=gate_stage_names)
             except Exception as e:
                 warn(f"Failed to check whether Google files were edited: {e}")
         # The ignore files compiling and running change are staged with what

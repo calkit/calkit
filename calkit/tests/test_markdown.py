@@ -2051,13 +2051,13 @@ def test_image_sources(tmp_path, monkeypatch):
     stage = Pipeline.model_validate({"stages": stages}).stages["docs/setup"]
     assert stage.dvc_deps == [".calkit/google/abc123.json"]
     assert stage.dvc_cmd == (
-        f"calkit export google {url} -o docs/img/setup.png "
+        f"calkit export google-drawings {url} -o docs/img/setup.png "
         "-o docs/img/setup.svg -o docs/img/setup.jpg "
         '-o "docs/img/my setup.jpeg"'
     )
     stage = Pipeline.model_validate({"stages": stages}).stages["docs/rig"]
     assert stage.dvc_cmd.startswith(
-        f"calkit export google {deck} --slide docs/img/rig.png=g2c_0_12 "
+        f"calkit export google-slides {deck} --slide docs/img/rig.png=g2c_0_12 "
         "--slide docs/img/title.pdf=p"
     )
     # Mistakes are reported where they're written

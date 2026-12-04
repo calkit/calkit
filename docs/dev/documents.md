@@ -94,7 +94,7 @@ There are two ways to use one, and importing it is optional:
   and when it was last edited is kept out of sight under
   `.calkit/google/`.
 - **Imported to a path**,
-  e.g., `calkit import google <url> figures/setup.gdraw`,
+  e.g., `calkit import google-drawings <url> figures/setup.gdraw`,
   which writes a small pointer file with the URL and when the file was
   last edited, using the extensions Google Drive for desktop uses.
   The pointer is shown with the project's files,

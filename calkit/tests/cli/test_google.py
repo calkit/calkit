@@ -1,12 +1,14 @@
 import json
 import os
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
 
 import calkit
+import calkit.google
 from calkit.cli.export import export_app
 from calkit.cli.google import (
     get_file_response,
@@ -79,6 +81,7 @@ def test_google_files(tmp_dir, monkeypatch):
     monkeypatch.setattr(calkit.hub, "get", hub_get)
     monkeypatch.setattr(calkit.hub, "post", hub_post)
     monkeypatch.setattr(calkit.hub, "put", hub_put)
+    monkeypatch.setattr(calkit.google, "EDIT_WAIT_SECONDS", 0)
     os.makedirs("figures")
     with open("figures/rates.png", "wb") as f:
         f.write(b"png")
@@ -121,7 +124,9 @@ def test_google_files(tmp_dir, monkeypatch):
     )
     assert not repo.git.status("--porcelain", edit_time_path)
     # The same path or stage can't be added twice
-    res = runner.invoke(import_app, ["google", url, "-o", "poster/poster.pdf"])
+    res = runner.invoke(
+        import_app, ["google-slides", url, "-o", "poster/poster.pdf"]
+    )
     assert res.exit_code != 0
     assert "already exists" in res.output
     # Nor can an output of another stage, and a presentation that can't be
@@ -147,7 +152,7 @@ def test_google_files(tmp_dir, monkeypatch):
     res = runner.invoke(
         import_app,
         [
-            "google",
+            "google-slides",
             decks[other]["url"],
             "-o",
             "talk.pdf",
@@ -161,7 +166,7 @@ def test_google_files(tmp_dir, monkeypatch):
     res = runner.invoke(
         export_app,
         [
-            "google",
+            "google-slides",
             url,
             "-o",
             "poster/poster.pdf",
@@ -183,7 +188,9 @@ def test_google_files(tmp_dir, monkeypatch):
     # Exporting what's already there keeps the file, so nothing downstream
     # of it reruns
     mtime = os.path.getmtime("poster/poster.pdf")
-    res = runner.invoke(export_app, ["google", url, "-o", "poster/poster.pdf"])
+    res = runner.invoke(
+        export_app, ["google-slides", url, "-o", "poster/poster.pdf"]
+    )
     assert res.exit_code == 0, res.output
     assert "poster/poster.pdf is unchanged, so it was kept" in res.output
     assert os.path.getmtime("poster/poster.pdf") == mtime
@@ -197,7 +204,9 @@ def test_google_files(tmp_dir, monkeypatch):
         return resp
 
     monkeypatch.setattr(calkit.hub, "get", hub_get_edited)
-    res = runner.invoke(export_app, ["google", url, "-o", "poster/poster.pdf"])
+    res = runner.invoke(
+        export_app, ["google-slides", url, "-o", "poster/poster.pdf"]
+    )
     assert res.exit_code == 0, res.output
     with open(edit_time_path) as f:
         assert json.load(f) == {"modified_time": "t2"}
@@ -208,6 +217,9 @@ def test_google_files(tmp_dir, monkeypatch):
     assert record_edit_times(ck_info) == []
     decks[other]["modified_time"] = "t3"
     assert record_edit_times(ck_info) == ["export-talk"]
+    # Only the stages asked about are checked, e.g., those a run can reach
+    decks[other]["modified_time"] = "t4"
+    assert record_edit_times(ck_info, stage_names={"export-poster"}) == []
     # A quick check, e.g., in calkit status, skips files checked recently
     decks[other]["modified_time"] = "t5"
     assert record_edit_times(ck_info, quick=True) == []
@@ -226,6 +238,12 @@ def test_google_files(tmp_dir, monkeypatch):
         record_edit_times(ck_info)
     with open(edit_time_path) as f:
         assert json.load(f) == {"modified_time": "t5"}
+    # Nor is one that failed a quick check asked for again straight away
+    with pytest.raises(RuntimeError, match="404"):
+        record_edit_times(ck_info, quick=True)
+    monkeypatch.setattr(calkit.cli.google, "QUICK_CHECK_TTL_SECONDS", 300)
+    assert record_edit_times(ck_info, quick=True) == []
+    monkeypatch.setattr(calkit.cli.google, "QUICK_CHECK_TTL_SECONDS", 0)
     monkeypatch.setattr(calkit.hub, "get", hub_get)
     # A subproject's presentations are checked too
     os.makedirs("sub")
@@ -268,7 +286,8 @@ def test_google_files(tmp_dir, monkeypatch):
         "modified_time": "t1",
     }
     res = runner.invoke(
-        import_app, ["google", drawing_url, "-o", "docs/img/overview.png"]
+        import_app,
+        ["google-drawings", drawing_url, "-o", "docs/img/overview.png"],
     )
     assert res.exit_code == 0, res.output
     ck_info = calkit.load_calkit_info()
@@ -284,7 +303,8 @@ def test_google_files(tmp_dir, monkeypatch):
         "Add docs/img/overview.png from Google Drawings"
     )
     res = runner.invoke(
-        export_app, ["google", drawing_url, "-o", "docs/img/overview.png"]
+        export_app,
+        ["google-drawings", drawing_url, "-o", "docs/img/overview.png"],
     )
     assert res.exit_code == 0, res.output
     with open("docs/img/overview.png") as f:
@@ -293,22 +313,32 @@ def test_google_files(tmp_dir, monkeypatch):
         assert json.load(f) == {"modified_time": "t1"}
     for args, match in [
         (["-o", "o.csv"], "Google Drawings can't export o.csv"),
-        (["-o", "o.png", "--figure", "figures/rates.png"], "Only a present"),
+        (["-o", "o.png", "--figure", "figures/rates.png"], "No such option"),
     ]:
-        res = runner.invoke(export_app, ["google", drawing_url] + args)
+        res = runner.invoke(
+            export_app, ["google-drawings", drawing_url] + args
+        )
         assert res.exit_code != 0
         assert match in res.output
     res = runner.invoke(
         import_app,
-        ["google", drawing_url, "-o", "o.png", "--kind", "poster"],
+        ["google-drawings", drawing_url, "-o", "o.png", "--kind", "poster"],
     )
     assert res.exit_code != 0
-    assert "Only a presentation" in res.output
+    assert "No such option" in res.output
+    # Each command takes only its own app's files
+    for cli, args in [
+        (export_app, ["google-slides", drawing_url, "-o", "o.pdf"]),
+        (import_app, ["google-docs", url, "-o", "o.pdf"]),
+    ]:
+        res = runner.invoke(cli, args)
+        assert res.exit_code != 0
+        assert "Not a Google" in res.output
     # Figures Slides can't show are refused before anything is sent
     n_posted = len(posted)
     res = runner.invoke(
         export_app,
-        ["google", url, "-o", "p.pdf", "--figure", "figures/rates.pdf"],
+        ["google-slides", url, "-o", "p.pdf", "--figure", "figures/rates.pdf"],
     )
     assert res.exit_code != 0
     assert "PNG, JPEG, or GIF" in res.output
@@ -372,7 +402,7 @@ def test_google_files(tmp_dir, monkeypatch):
     res = runner.invoke(
         export_app,
         [
-            "google",
+            "google-slides",
             url,
             "-o",
             "poster/poster.pdf",
@@ -392,7 +422,7 @@ def test_google_files(tmp_dir, monkeypatch):
     res = runner.invoke(
         export_app,
         [
-            "google",
+            "google-slides",
             url,
             "-o",
             "poster/poster.pdf",
@@ -423,7 +453,7 @@ def test_google_files(tmp_dir, monkeypatch):
     res = runner.invoke(
         export_app,
         [
-            "google",
+            "google-slides",
             url,
             "-o",
             "poster/poster.pdf",
@@ -437,7 +467,6 @@ def test_google_files(tmp_dir, monkeypatch):
     components.clear()
     # Without Google connected, someone at a terminal is sent to connect it,
     # and the request is made again once they have
-    import time
     import webbrowser
 
     import requests
@@ -583,6 +612,26 @@ def test_google_files(tmp_dir, monkeypatch):
         f"/projects/me/unknown/google/files/{pid}",
         f"/projects/me/known/google/files/{pid}",
     ]
+    # So is one only the user's own account reaches, when asked for, e.g.,
+    # by an export of one a Markdown file shows, but not one the project
+    # reaches already
+    linked.clear()
+
+    def hub_get_unlinked(path, **kwargs):
+        if path.startswith("/projects/me/known/"):
+            resp = requests.Response()
+            resp.status_code = 404
+            raise requests.HTTPError("404: Not Found", response=resp)
+        return {"modified_time": "t12"}
+
+    monkeypatch.setattr(calkit.hub, "get", hub_get_unlinked)
+    get_file_response("get", pid)
+    assert linked == []
+    get_file_response("get", pid, link=True)
+    assert linked == [f"/projects/me/known/google/files/{pid}"]
+    monkeypatch.setattr(calkit.hub, "get", lambda path, **kw: {})
+    get_file_response("get", pid, link=True)
+    assert len(linked) == 1
 
 
 def test_google_slide_figures(tmp_dir, monkeypatch):
@@ -615,6 +664,8 @@ def test_google_slide_figures(tmp_dir, monkeypatch):
         },
     ]
     tagged = []
+    # The edit times Google gives, the last of them from then on
+    edit_times = ["t1"]
 
     def hub_get(path, **kwargs):
         if path.endswith("/components"):
@@ -628,7 +679,9 @@ def test_google_slide_figures(tmp_dir, monkeypatch):
             "title": "Diagrams",
             "kind": "presentation",
             "url": url,
-            "modified_time": "t1",
+            "modified_time": edit_times.pop(0)
+            if len(edit_times) > 1
+            else edit_times[0],
         }
 
     def hub_post(path, **kwargs):
@@ -637,6 +690,7 @@ def test_google_slide_figures(tmp_dir, monkeypatch):
 
     monkeypatch.setattr(calkit.hub, "get", hub_get)
     monkeypatch.setattr(calkit.hub, "post", hub_post)
+    monkeypatch.setattr(calkit.google, "EDIT_WAIT_SECONDS", 0)
     # The figure's slide comes from the URL of the slide being viewed
     res = runner.invoke(
         new_app,
@@ -699,7 +753,7 @@ def test_google_slide_figures(tmp_dir, monkeypatch):
     assert "no slide 'missing'" in res.output
     # Exporting tags the slide, and crops it to what's drawn, plus a margin
     args = [
-        "google",
+        "google-slides",
         url,
         "--slide",
         "figures/setup.pdf=s2",
@@ -708,6 +762,18 @@ def test_google_slide_figures(tmp_dir, monkeypatch):
     ]
     res = runner.invoke(export_app, args)
     assert res.exit_code == 0, res.output
+    # Google can be slow to say Calkit's own edit happened, so it's waited
+    # for, or the presentation would look edited by someone next time
+    slept: list[float] = []
+    monkeypatch.setattr(calkit.google, "EDIT_WAIT_SECONDS", 10)
+    monkeypatch.setattr(time, "sleep", slept.append)
+    edit_times[:] = ["t1", "t1", "t1", "t2"]
+    res = runner.invoke(export_app, args)
+    assert res.exit_code == 0, res.output
+    assert slept == [1, 1]
+    with open(f".calkit/google/{pid}.json") as f:
+        assert json.load(f) == {"modified_time": "t2"}
+    monkeypatch.setattr(calkit.google, "EDIT_WAIT_SECONDS", 0)
     assert tagged[-1] == {
         "figures/setup.pdf": "s2",
         "figures/setup.png": "s2",
@@ -722,12 +788,12 @@ def test_google_slide_figures(tmp_dir, monkeypatch):
     res = runner.invoke(export_app, args)
     assert res.exit_code != 0
     assert "is 'copied'" in res.output
-    res = runner.invoke(export_app, ["google", url, "--slide", "bad"])
+    res = runner.invoke(export_app, ["google-slides", url, "--slide", "bad"])
     assert res.exit_code != 0
     assert "its figure's path and its ID" in res.output
     # Nothing drawn on the slide can't make a figure
     res = runner.invoke(
-        export_app, ["google", url, "--slide", "figures/t.pdf=title"]
+        export_app, ["google-slides", url, "--slide", "figures/t.pdf=title"]
     )
     assert res.exit_code != 0
     assert "Nothing is drawn" in res.output

@@ -5,12 +5,12 @@ from an Inkscape SVG.
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import typer
 from typing_extensions import Annotated
 
-from calkit.cli import raise_error, warn
+from calkit.cli import raise_error
 
 if TYPE_CHECKING:
     from calkit.export import Exporter
@@ -508,24 +508,29 @@ def export_pptx(
         raise_error(str(e))
 
 
-@export_app.command(name="google")
-def export_google(
-    url: Annotated[
-        str,
-        typer.Argument(
-            help="URL of the Google Slides presentation, drawing, document, "
-            "or spreadsheet."
-        ),
-    ],
-    outputs: Annotated[
-        list[str],
-        typer.Option(
-            "--output",
-            "-o",
-            help="File to export to, by extension, e.g., a .pdf, .png, or "
-            ".csv.",
-        ),
-    ] = [],
+GoogleUrl = Annotated[str, typer.Argument(help="Its URL.")]
+GoogleOutputs = Annotated[
+    list[str],
+    typer.Option(
+        "--output",
+        "-o",
+        help="File to export to, by extension, e.g., a .pdf, .png, or .csv.",
+    ),
+]
+GoogleEditTimePath = Annotated[
+    str | None,
+    typer.Option(
+        "--edit-time-path", help="Where to record when it was last edited."
+    ),
+]
+
+
+# One command per Google app, like stage kinds, since each has its own
+# options, and 'google' alone could be any of its products
+@export_app.command(name="google-slides")
+def export_google_slides(
+    url: GoogleUrl,
+    outputs: GoogleOutputs = [],
     figures: Annotated[
         list[str],
         typer.Option(
@@ -557,13 +562,7 @@ def export_google(
             ),
         ),
     ] = [],
-    edit_time_path: Annotated[
-        str | None,
-        typer.Option(
-            "--edit-time-path",
-            help="Where to record when it was last edited.",
-        ),
-    ] = None,
+    edit_time_path: GoogleEditTimePath = None,
     components_path: Annotated[
         str | None,
         typer.Option(
@@ -572,222 +571,54 @@ def export_google(
         ),
     ] = None,
 ) -> None:
-    """Export a Google Workspace file, e.g., a drawing, putting figures,
-    values, and tables in a presentation first, and exporting figures from
-    its slides.
+    """Export a Google Slides presentation, putting figures, values, and
+    tables in it first, and exporting figures from its slides.
     """
-    import posixpath
+    from calkit.cli.google import export_file
 
-    import calkit.google
-    from calkit.cli.google import get_file_response
-
-    exports: dict[str, bytes] = {}
-
-    def ask_hub(kind: str, suffix: str, action: str, **kwargs: Any) -> Any:
-        try:
-            return get_file_response(kind, file_id, suffix, **kwargs)
-        except Exception as e:
-            raise_error(f"Failed to {action}: {e}")
-
-    def get_export(fmt: str) -> bytes:
-        if fmt not in exports:
-            exports[fmt] = ask_hub(
-                "get",
-                "/export",
-                f"export it as {fmt}",
-                params={"format": fmt},
-                as_json=False,
-            ).content
-        return exports[fmt]
-
-    def write(path: str, content: bytes) -> None:
-        # An unchanged file exports to a file that differs only in
-        # its date, which would rerun everything downstream of it
-        if os.path.isfile(path):
-            with open(path, "rb") as existing:
-                if calkit.google.is_same_export(
-                    existing.read(), content, path
-                ):
-                    typer.echo(f"{path} is unchanged, so it was kept")
-                    return
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        with open(path, "wb") as out:
-            out.write(content)
-
-    try:
-        file_kind = calkit.google.get_file_kind(url)
-        file_id = calkit.google.get_file_id(url)
-        for p in outputs:
-            calkit.google.get_export_mime_type(file_kind, p)
-        if file_kind != "presentation" and (figures or slides or inputs):
-            raise ValueError(
-                "Only a presentation can show figures, values, or tables, "
-                "or have figures exported from its slides"
-            )
-        figure_mime_types = [
-            calkit.google.get_figure_mime_type(p) for p in figures
-        ]
-        slide_ids = {}
-        for spec in slides:
-            path, sep, slide_id = spec.rpartition("=")
-            if not sep or not path or not slide_id:
-                raise ValueError(
-                    f"A slide is given as its figure's path and its ID, e.g., "
-                    f"'figures/setup.pdf=g2c3a1b9_0_12', not {spec!r}"
-                )
-            calkit.google.get_slide_export_format(path)
-            slide_ids[path] = slide_id
-    except ValueError as e:
-        raise_error(str(e))
-    if file_kind != "presentation":
-        info = ask_hub("get", "", "check when it was last edited")
-        for path in outputs:
-            typer.echo(f"Exporting {path}")
-            write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
-        calkit.google.write_edit_time(
-            edit_time_path or calkit.google.get_edit_time_path(file_id),
-            info["modified_time"],
-        )
-        return
-    for figure, mime_type in zip(figures, figure_mime_types):
-        if not os.path.isfile(figure):
-            raise_error(f"Figure {figure} does not exist")
-        with open(figure, "rb") as f:
-            content = f.read()
-        resp = ask_hub(
-            "post",
-            "/figures",
-            f"put {figure} in the presentation",
-            params={"path": figure},
-            files={"file": (posixpath.basename(figure), content, mime_type)},
-        )
-        if resp["added"]:
-            typer.echo(
-                f"Added {figure} to the first slide; move it into place in "
-                "Google Slides"
-            )
-        else:
-            typer.echo(f"Updated {figure} in {resp['replaced']} place(s)")
-    # Values and tables shown in text boxes and tables tagged with them,
-    # e.g., 'calkit:results/wake.json#mean_deficit:.2f'
-    components = ask_hub(
-        "get", "/components", "find what the presentation shows"
+    export_file(
+        url,
+        "presentation",
+        outputs,
+        figures=figures,
+        slides=slides,
+        inputs=inputs,
+        edit_time_path=edit_time_path,
+        components_path=components_path,
     )
-    values: dict[str, str] = {}
-    tables: dict[str, list[list[str]]] = {}
-    # Only files the project says the presentation shows are read, since
-    # anyone who can edit it can tag a text box with any path
-    declared = {posixpath.normpath(p) for p in inputs + figures}
-    for c in components:
-        if c["kind"] == "figure" or c["tag"] in values or c["tag"] in tables:
-            continue
-        where = f"a {'text box' if c['kind'] == 'value' else 'table'} tagged '{c['tag']}'"
-        if posixpath.normpath(c["path"]) not in declared:
-            warn(
-                f"{c['path']} isn't an input of the stage exporting the "
-                f"presentation, which shows it in {where}, so it was left "
-                "as it is; add it to the stage's inputs to fill it in"
-            )
-            continue
-        try:
-            if c["kind"] == "value":
-                values[c["tag"]] = calkit.google.get_value_text(
-                    c["path"], c["key"], c["format"]
-                )
-            else:
-                tables[c["tag"]] = calkit.google.get_table_rows(c["path"])
-        except KeyError:
-            raise_error(f"{c['path']} has no {c['key']}, shown in {where}")
-        except (OSError, ValueError) as e:
-            raise_error(f"Failed to read what's shown in {where}: {e}")
-    if values or tables:
-        resp = ask_hub(
-            "put",
-            "/components",
-            "put values and tables in the presentation",
-            json={"values": values, "tables": tables},
-        )
-        if resp["values"] or resp["tables"]:
-            typer.echo(
-                f"Updated {resp['values']} value(s) and {resp['tables']} "
-                "table(s)"
-            )
-    # Each slide's notes say which figure it makes, so editors can tell,
-    # which edits the presentation, so it's done before its edit time is read
-    if slide_ids:
-        layout = ask_hub("get", "/slides", "read the slides")
-        by_id = {s["id"]: s for s in layout["slides"]}
-        for path, slide_id in slide_ids.items():
-            if slide_id in by_id:
-                continue
-            # A slide copied, e.g., from a deleted one keeps its notes
-            tag = calkit.google.get_figure_tag(path)
-            tagged = [
-                s["id"]
-                for s in layout["slides"]
-                if tag in s["notes"].splitlines()
-            ]
-            hint = (
-                f"; the slide whose notes say '{tag}' is '{tagged[0]}', so "
-                "set that as its slide in calkit.yaml"
-                if tagged
-                else "; link it to a slide again with 'calkit new figure "
-                f"{path} --google-slide <the slide's URL>'"
-            )
-            raise_error(
-                f"The slide {path} is exported from ({slide_id}) is no "
-                f"longer in the presentation{hint}"
-            )
-        ask_hub(
-            "post",
-            "/slide-tags",
-            "tag the slides",
-            json={"tags": slide_ids},
-        )
-    # Taken before exporting, since putting things in edited it, and so an
-    # edit made while exporting is seen as one next time
-    info = ask_hub("get", "", "check when it was last edited")
-    for path in outputs:
-        typer.echo(f"Exporting {path}")
-        write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
-    if slide_ids:
-        import pypdfium2
 
-        # If the PDF leaves skipped slides out, its pages are the others
-        deck = pypdfium2.PdfDocument(get_export("pdf"))
-        n_pages = len(deck)
-        deck.close()
-        pages = [s["id"] for s in layout["slides"]]
-        if n_pages != len(pages):
-            pages = [s["id"] for s in layout["slides"] if not s["is_skipped"]]
-        for path, slide_id in slide_ids.items():
-            if slide_id not in pages:
-                raise_error(
-                    f"The slide {path} is exported from is skipped, so "
-                    "Google leaves it out of exports; unskip it"
-                )
-            bounds = by_id[slide_id]["bounds"]
-            if bounds is None:
-                raise_error(f"Nothing is drawn on the slide {path} is from")
-            typer.echo(f"Exporting {path} from slide {slide_id}")
-            write(
-                path,
-                calkit.google.get_slide_export(
-                    get_export("pdf"),
-                    pages.index(slide_id),
-                    bounds,
-                    layout["page_size"],
-                    path,
-                ),
-            )
-    calkit.google.write_edit_time(
-        edit_time_path or calkit.google.get_edit_time_path(file_id),
-        info["modified_time"],
-    )
-    # What it shows, for the hub to list, in the order it shows them, by
-    # what exports it whole, so others only exporting slides don't share it
-    if outputs:
-        calkit.google.write_components(
-            components_path or calkit.google.get_components_path(file_id),
-            components,
-        )
+
+@export_app.command(name="google-drawings")
+def export_google_drawings(
+    url: GoogleUrl,
+    outputs: GoogleOutputs = [],
+    edit_time_path: GoogleEditTimePath = None,
+) -> None:
+    """Export a Google Drawings drawing."""
+    from calkit.cli.google import export_file
+
+    export_file(url, "drawing", outputs, edit_time_path=edit_time_path)
+
+
+@export_app.command(name="google-docs")
+def export_google_docs(
+    url: GoogleUrl,
+    outputs: GoogleOutputs = [],
+    edit_time_path: GoogleEditTimePath = None,
+) -> None:
+    """Export a Google Docs document."""
+    from calkit.cli.google import export_file
+
+    export_file(url, "document", outputs, edit_time_path=edit_time_path)
+
+
+@export_app.command(name="google-sheets")
+def export_google_sheets(
+    url: GoogleUrl,
+    outputs: GoogleOutputs = [],
+    edit_time_path: GoogleEditTimePath = None,
+) -> None:
+    """Export a Google Sheets spreadsheet."""
+    from calkit.cli.google import export_file
+
+    export_file(url, "spreadsheet", outputs, edit_time_path=edit_time_path)

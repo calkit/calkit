@@ -108,6 +108,9 @@ SLIDE_OPTION = "slide"
 # which goes after its document's stage name, e.g., 'paper/<name>', as for
 # a Markdown file's; not 'name', a figure's label in Quarto and MyST
 NAME_OPTION = "stage-name"
+# How long an export waits for Google to say when Calkit's own edits to a
+# presentation happened
+EDIT_WAIT_SECONDS = 10
 # What Slides can show
 FIGURE_MIME_TYPES = {
     ".png": "image/png",

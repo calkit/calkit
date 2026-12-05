@@ -789,7 +789,7 @@ def test_get_found_values():
         # more, since it may be a secret
         "env_vars": {
             "DATA_DIR": "/data",
-            "KEY": {"sha-256": hashlib.sha256(b"abc").hexdigest()},
+            "KEY": {"sha256": hashlib.sha256(b"abc").hexdigest()},
             "THREADS": "8",
             "TOKEN": None,
             "pandoc": None,

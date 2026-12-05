@@ -504,7 +504,7 @@ don't collide:
   "env_vars": {
     "ZENODO_TOKEN": null,
     "OMP_NUM_THREADS": "8",
-    "HF_TOKEN": {"sha-256": "9f86d081884c7d65..."}
+    "HF_TOKEN": {"sha256": "9f86d081884c7d65..."}
   },
   "setup": ["logged in to the cluster"]
 }

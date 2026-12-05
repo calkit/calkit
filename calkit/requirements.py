@@ -94,7 +94,7 @@ def get_found_values(
     requirement's ``record`` says to keep of its value, from ``environ``:
     None for nothing, which is the default, since they're meant to let a
     stage work rather than change what it makes, and may hold secrets, the
-    value itself, or ``{"sha-256": ...}``. A variable declared more than
+    value itself, or ``{"sha256": ...}``. A variable declared more than
     once keeps the most, but a hash over the value, since a hash is asked
     for to keep it secret. ``setup`` lists the setup steps that passed.
     Machine properties are the run's ``system``.
@@ -129,7 +129,7 @@ def get_found_values(
             env_vars[name] = None
         elif mode == "hash":
             sha = hashlib.sha256(value.encode("utf-8")).hexdigest()
-            env_vars[name] = {"sha-256": sha}
+            env_vars[name] = {"sha256": sha}
         else:
             env_vars[name] = value
     found: dict[str, Any] = {}

@@ -244,3 +244,30 @@ Calkit has to make integration so painless that it happens by default:
   after a one-time setup.
   When something has to be asked,
   it's asked once, when the answer pays off.
+
+<!-- TODO: needs human review -->
+
+## The pipeline contract
+
+What the pipeline makes has to be reproducible,
+so whatever a stage runs is managed:
+its environment, the apps it needs from the system,
+and a record of the versions that made each output.
+Anything outside the pipeline is a throwaway and needs none of that,
+e.g., a `.docx` made from the CLI to send a coauthor for comments.
+Supporting something as a stage is what commits Calkit to making it
+reproducible.
+
+Who's responsible for a requirement depends on who chose it:
+
+- **What Calkit chooses, Calkit manages.**
+  When a stage's kind, one of its parameters,
+  or its environment's kind sets the app it runs,
+  e.g., Word for a `word-to-pdf` stage or Conda for a `conda` environment,
+  that app is a requirement without being declared,
+  and Calkit checks it and offers to install it.
+- **What the user writes into a command, the user declares.**
+  When an app is named in a command stage's arguments,
+  e.g., `--engine word`,
+  Calkit can't know it's needed,
+  so the stage or its environment declares it.

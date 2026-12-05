@@ -2465,16 +2465,24 @@ def runs_elsewhere(env: dict) -> bool:
 
 
 # The app each kind of environment is built and run with, which a stage
-# using one needs whether or not the project says so. Docker and MATLAB
-# aren't here, since Docker offers itself when it's needed, nor is renv, whose
-# app depends on the R version.
+# using one needs whether or not the project says so. MATLAB runs in Docker.
+# renv isn't here, since its app depends on the R version.
 KIND_APPS = {
     "conda": "conda",
+    "docker": "docker",
     "julia": "julia",
+    "matlab": "docker",
     "nix": "nix",
     "pixi": "pixi",
     "uv": "uv",
     "uv-venv": "uv",
+}
+# The app each kind of stage runs from the system, which it needs whatever
+# environment it's in
+STAGE_KIND_APPS = {
+    "gimp-export": "gimp",
+    "inkscape-export": "inkscape",
+    "word-to-pdf": "word",
 }
 
 
@@ -2495,38 +2503,24 @@ def describe_missing_app(env_name: str, app: str, env: dict) -> str:
     )
 
 
-def get_implied_requirements(
+def get_declared_app_names(
     stage: dict, used: list[tuple[str, dict]], project_requirements: list
-) -> dict[str, str]:
-    """Get the apps a stage needs here to build its environments, e.g.,
-    Conda, by the name of the environment needing each.
+) -> set[str]:
+    """Get the names of the apps declared where a stage runs, and of those
+    they provide, e.g., ``Rscript`` with ``R``.
 
-    ``used`` is the stage's environments, with what a switch picks here. A
-    Python script's own environment, named by the script's path, needs uv.
-    A stage sent to another machine needs none here. An app declared where
-    the stage runs, i.e., by the project, or by the stage or its
-    environments unless one is another machine, is left out, so it's
-    checked and offered as declared, e.g., with a ``version_spec``. So is
-    one a declared app provides, e.g., ``Rscript`` with ``R``.
+    That's the project's, and the stage's and its environments' unless one
+    is another machine.
     """
     from calkit.core import _normalize_requirement
-    from calkit.environments.inline import get_stage_script_path
-    from calkit.environments.renv import get_required_app
     from calkit.install import NAME_ALIASES, PROVIDES
 
-    def get_app(env: dict) -> str | None:
-        kind = str(env.get("kind"))
-        return get_required_app(env) if kind == "renv" else KIND_APPS.get(kind)
-
-    elsewhere = any(runs_elsewhere(env) for _, env in used)
-    if elsewhere and stage.get("kind") in STAGE_KINDS_SENT_TO_OUTER_ENV:
-        return {}
     declared = list(project_requirements)
-    if not elsewhere:
+    if not any(runs_elsewhere(env) for _, env in used):
         declared += stage.get("requirements") or []
         for _, env in used:
             declared += env.get("requirements") or []
-    declared_names: set[str] = set()
+    names: set[str] = set()
     for raw in declared:
         try:
             req = _normalize_requirement(raw)
@@ -2536,8 +2530,34 @@ def get_implied_requirements(
         if req["kind"] != "app":
             continue
         name = NAME_ALIASES.get(req["name"], req["name"])
-        declared_names.add(name)
-        declared_names.update(PROVIDES.get(name, []))
+        names.add(name)
+        names.update(PROVIDES.get(name, []))
+    return names
+
+
+def get_implied_requirements(
+    stage: dict, used: list[tuple[str, dict]], project_requirements: list
+) -> dict[str, str]:
+    """Get the apps a stage needs here to build its environments, e.g.,
+    Conda, by the name of the environment needing each.
+
+    ``used`` is the stage's environments, with what a switch picks here. A
+    Python script's own environment, named by the script's path, needs uv.
+    A stage sent to another machine needs none here. An app declared where
+    the stage runs is left out, so it's checked and offered as declared,
+    e.g., with a ``version_spec``, as is one a declared app provides.
+    """
+    from calkit.environments.inline import get_stage_script_path
+    from calkit.environments.renv import get_required_app
+
+    def get_app(env: dict) -> str | None:
+        kind = str(env.get("kind"))
+        return get_required_app(env) if kind == "renv" else KIND_APPS.get(kind)
+
+    elsewhere = any(runs_elsewhere(env) for _, env in used)
+    if elsewhere and stage.get("kind") in STAGE_KINDS_SENT_TO_OUTER_ENV:
+        return {}
+    declared_names = get_declared_app_names(stage, used, project_requirements)
     # Those composed in with 'with' are TeX Live, which Calkit installs
     built = list(used)
     script_path = get_stage_script_path(stage)
@@ -2548,6 +2568,20 @@ def get_implied_requirements(
         for env_name, env in built
         if (app := get_app(env)) and app not in declared_names
     }
+
+
+def get_implied_stage_app(
+    stage: dict, used: list[tuple[str, dict]], project_requirements: list
+) -> str | None:
+    """Get the app a stage's kind runs here from the system, e.g., Word,
+    unless it's declared where the stage runs.
+    """
+    app = STAGE_KIND_APPS.get(str(stage.get("kind")))
+    if app is None or any(runs_elsewhere(env) for _, env in used):
+        return None
+    if app in get_declared_app_names(stage, used, project_requirements):
+        return None
+    return app
 
 
 def get_pipeline_env_names(

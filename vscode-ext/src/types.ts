@@ -198,6 +198,10 @@ export interface DvcStage {
   // Present on iterate_over stages: a map of arg name to its list of values.
   // The deps/outs are templated with `${item.<arg>}` against this.
   matrix?: Record<string, unknown[]>;
+  // Present instead of a matrix on stages iterating over a table: items by
+  // the name DVC gives each, with the stage's body under `do`.
+  foreach?: Record<string, Record<string, unknown>>;
+  do?: DvcStage;
   [key: string]: unknown;
 }
 

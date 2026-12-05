@@ -532,6 +532,11 @@ e.g., `pandoc>=3.8` was declared after a run with Pandoc 3.1,
 and `calkit run` runs it again.
 Any version inside the spec will do, so outputs made on one machine
 count on another with a different version in the range.
+If results depend on a tool's exact version instead,
+lock it in a `system` environment's [`lock`](environments.md#system),
+e.g., `gcc-version`,
+so any change to it puts the stages using it out of date:
+requirements gate, locks pin.
 
 An env var requirement is meant to let a stage work, e.g., a token,
 not to change what it makes,

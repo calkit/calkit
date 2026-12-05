@@ -27,7 +27,9 @@ without building an environment or asking the machine anything.
 
 What a stage declares it needs is its contract:
 
-- its environments' specs, e.g., an `environment.yml`
+- its environments' specs, e.g., an `environment.yml`,
+  or the properties a `system` environment locks, e.g., `gcc-version`
+- its environments' setup commands, e.g., `module load` on a cluster
 - the requirements of the stage and of its environments,
   e.g., an app, an environment variable, or a setup step
 
@@ -39,6 +41,7 @@ What a run had is its evidence:
 
 - the lock of each environment,
   and a hash of the spec it was made from
+- the setup commands in the compiled command it depends on
 - the value found for each requirement, recorded with the run
 
 A stage is out of date when its evidence no longer meets its contract,
@@ -66,7 +69,15 @@ spec, but only when a stage runs, so a slow one, e.g., MATLAB,
 costs time then and not on every status.
 Without a spec, it isn't judged, but it says why outputs differ between
 machines, or why a stage failed on one.
-Locked system environments may take that over someday.
+
+A spec is for when any version in a range will do.
+When results depend on the exact version of a tool Calkit doesn't manage,
+a `system` environment locks it instead,
+e.g., `gcc-version`, or `gcc-version-minor` to ignore patch releases,
+which is judged by equality like any other lock.
+The lock is read on the machine the environment names,
+so it's also the evidence for a stage that runs on another machine,
+whose requirements are checked there but not recorded.
 
 ## Environment variables only enable a stage
 

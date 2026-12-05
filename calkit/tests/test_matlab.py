@@ -249,8 +249,8 @@ def test_find_installs(tmp_dir, monkeypatch):
     monkeypatch.setattr(calkit.matlab.shutil, "which", lambda name: None)
     installs = calkit.matlab.find_installs()
     # The newest first, when none is on the PATH
-    assert calkit.matlab.find_exe() == os.path.join(
-        releases_dir, "R2025b", "bin", "matlab"
+    assert calkit.matlab.find_exe() == calkit.matlab.get_exe_path(
+        os.path.join(releases_dir, "R2025b")
     )
     assert installs == {
         "R2025b": os.path.join(releases_dir, "R2025b"),
@@ -277,12 +277,14 @@ def test_find_installs(tmp_dir, monkeypatch):
         lambda name: os.path.join(bin_dir, name) if name == "matlab" else None,
     )
     assert calkit.matlab.find_root() == installs["R2024b"]
-    assert calkit.matlab.find_exe() == os.path.join(bin_dir, "matlab")
+    assert calkit.matlab.find_exe() == calkit.matlab.get_exe_path(
+        installs["R2024b"]
+    )
     assert calkit.matlab.get_version(installs["R2024b"]) is None
     # Run with batch licensing's launcher only where it's beside MATLAB
     cmd = calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)", wdir="sub")
     assert cmd == [
-        os.path.join(bin_dir, "matlab"),
+        calkit.matlab.get_exe_path(installs["R2024b"]),
         "-sd",
         os.path.abspath("sub"),
         "-noFigureWindows",
@@ -297,5 +299,5 @@ def test_find_installs(tmp_dir, monkeypatch):
         "disp(1)",
     ]
     assert calkit.matlab.get_run_cmd(installs["R2025b"], "disp(1)")[0] == (
-        os.path.join(installs["R2025b"], "bin", "matlab")
+        calkit.matlab.get_exe_path(installs["R2025b"])
     )

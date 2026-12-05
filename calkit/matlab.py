@@ -440,14 +440,21 @@ def get_deps_from_matlab(
     list[str]
         List of dependency file paths in POSIX format.
     """
+    import calkit
+
     # Build command as a list to avoid shell injection
     cmd_list = []
+    runs_code = False
     if environment != "_system":
         cmd_list.extend(
             ["calkit", "xenv", "-n", environment, "--no-check", "--"]
         )
-    cmd_list.append("matlab")
-    cmd_list.append("-batch")
+        # A MATLAB environment runs what it's given as MATLAB code
+        envs = calkit.load_calkit_info().get("environments") or {}
+        kind = (envs.get(environment) or {}).get("kind")
+        runs_code = kind in ("matlab", "matlab-docker")
+    if not runs_code:
+        cmd_list += ["matlab", "-batch"]
     # Quote the filepath for MATLAB and escape single quotes
     quoted = filepath.replace("'", "''")
     # MATLAB code that adds the current folder to path and

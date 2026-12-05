@@ -917,6 +917,7 @@ Create a new Calkit object.
 | [`julia-env`](#subcommand-new-create-julia-env)                           | Create a new Julia environment or add an existing one to calkit.yaml.                             |
 | [`renv`](#subcommand-new-create-renv)                                     | Create a new R environment with renv.                                                             |
 | [`texlive-env`](#subcommand-new-create-texlive-env)                       | Create a new TeX Live environment, which builds LaTeX documents without Docker or a system TeX.   |
+| [`matlab-env`](#subcommand-new-create-matlab-env)                         | Create a new MATLAB environment, with a locked MATLAB release, products, and packages from mip.   |
 | [`nix-env`](#subcommand-new-create-nix-env)                               | Create a new Nix flake-based environment.                                                         |
 | [`status`](#subcommand-new-create-status)                                 | Add a new project status to the log.                                                              |
 | [`python-script-stage`](#subcommand-new-create-python-script-stage)       | Add a stage to the pipeline that runs a Python script.                                            |
@@ -1654,6 +1655,37 @@ Options:
 | `--overwrite`, `-f` | boolean | no       | False   | Overwrite an existing environment.                                                                      |
 | `--no-check`        | boolean | no       | False   | Don't lock and install it now.                                                                          |
 | `--no-commit`       | boolean | no       | False   | Do not commit changes.                                                                                  |
+
+<a id="subcommand-new-create-matlab-env"></a>
+
+#### `calkit new|create matlab-env`
+
+Create a new MATLAB environment, with a locked MATLAB release, products, and packages from mip.
+
+Usage:
+
+```text
+calkit new|create matlab-env [OPTIONS] [PACKAGES...]
+```
+
+Arguments:
+
+| Argument   | Type      | Required | Default | Description                                                       |
+| ---------- | --------- | -------- | ------- | ----------------------------------------------------------------- |
+| `packages` | list[str] | no       |         | Packages to install with mip, e.g., 'chebfun' or 'chebfun@1.2.0'. |
+
+Options:
+
+| Option              | Type      | Required | Default  | Description                                                                                                         |
+| ------------------- | --------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`      | str       | no       | matlab   | Environment name.                                                                                                   |
+| `--path`            | str       | no       | mip.yaml | mip.yaml to list packages in, created if needed.                                                                    |
+| `--matlab`, `-m`    | str       | no       |          | MATLAB release, e.g., 'R2025b'; defaults to the one on the PATH, written out so it only changes when you change it. |
+| `--product`, `-p`   | list[str] | no       |          | MATLAB product needed, e.g., 'Optimization Toolbox'. Can be given more than once.                                   |
+| `--description`     | str       | no       |          | Description.                                                                                                        |
+| `--overwrite`, `-f` | boolean   | no       | False    | Overwrite an existing environment.                                                                                  |
+| `--no-check`        | boolean   | no       | False    | Don't lock and install it now.                                                                                      |
+| `--no-commit`       | boolean   | no       | False    | Do not commit changes.                                                                                              |
 
 <a id="subcommand-new-create-nix-env"></a>
 
@@ -4400,7 +4432,7 @@ Check things.
 | [`docker-env`](#subcommand-check-docker-env)                | Check that Docker environment is up-to-date.                                                                 |
 | [`conda-env`](#subcommand-check-conda-env)                  | Check a conda environment and rebuild if necessary.                                                          |
 | [`venv`](#subcommand-check-venv)                            | Check a Python virtual environment (uv or virtualenv).                                                       |
-| [`matlab-env`](#subcommand-check-matlab-env)                | Check a MATLAB environment matches its spec and export a JSON lock file.                                     |
+| [`matlab-docker-env`](#subcommand-check-matlab-docker-env)  | Check a MATLAB Docker environment matches its spec and export a JSON lock file.                              |
 | [`reqs\|requirements`](#subcommand-check-reqs-requirements) | Check that this machine meets the project's requirements.                                                    |
 | [`stage-runs`](#subcommand-check-stage-runs)                | Check each stage in dvc.lock matches the recorded run that made it.                                          |
 | [`env-vars`](#subcommand-check-env-vars)                    | Check that the project's required environmental variables exist.                                             |
@@ -4644,16 +4676,16 @@ Options:
 | `--quiet`        | boolean   | no       | False   | Do not print any output                                                                                                                                       |
 | `--verbose`      | boolean   | no       | False   | Print verbose output.                                                                                                                                         |
 
-<a id="subcommand-check-matlab-env"></a>
+<a id="subcommand-check-matlab-docker-env"></a>
 
-#### `calkit check matlab-env`
+#### `calkit check matlab-docker-env`
 
-Check a MATLAB environment matches its spec and export a JSON lock file.
+Check a MATLAB Docker environment matches its spec and export a JSON lock file.
 
 Usage:
 
 ```text
-calkit check matlab-env [OPTIONS]
+calkit check matlab-docker-env [OPTIONS]
 ```
 
 Options:

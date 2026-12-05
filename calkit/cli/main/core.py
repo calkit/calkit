@@ -55,7 +55,7 @@ from calkit.cli.check import (
     check_app,
     check_conda_env,
     check_environment,
-    check_matlab_env,
+    check_matlab_docker_env,
     check_venv,
 )
 from calkit.cli.config import config_app
@@ -6886,9 +6886,28 @@ def run_in_env(
                 f"with status {status}"
             )
     elif env["kind"] == "matlab":
+        from calkit.environments import matlab as env_matlab
+
+        # Checked even with --no-check, since that's what finds MATLAB and
+        # the packages, and it only reads the lock when the env is ready
+        try:
+            found = env_matlab.check(env_name, env, verbose=verbose)
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+        save_env_check_cache()
+        # What's run is MATLAB code, as for a stage's command
+        status = env_matlab.run(
+            found, " ".join(cmd), wdir=wdir, verbose=verbose
+        )
+        if status:
+            raise_error(
+                "Failed to run in MATLAB environment: MATLAB exited with "
+                f"status {status}"
+            )
+    elif env["kind"] == "matlab-docker":
         if not no_check:
             with checking():
-                check_matlab_env(
+                check_matlab_docker_env(
                     env_name=env_name,
                     output_fpath=get_env_lock_fpath(
                         env=env, env_name=env_name, as_posix=False

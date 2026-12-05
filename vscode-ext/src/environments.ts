@@ -3,6 +3,7 @@ export type EnvKind =
   | "docker"
   | "julia"
   | "matlab"
+  | "matlab-docker"
   | "pixi"
   | "renv"
   | "slurm"
@@ -278,6 +279,7 @@ export function makeCalkitEnvKernelSourceCandidates(
     "docker",
     "julia",
     "matlab",
+    "matlab-docker",
     "pixi",
     "renv",
     "uv",

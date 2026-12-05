@@ -12,6 +12,7 @@ from unittest import mock
 import git
 import pytest
 import typer
+import yaml
 from typer.testing import CliRunner
 
 import calkit
@@ -624,6 +625,37 @@ def test_new_texlive_env(tmp_dir, texlive_user_home, monkeypatch):
     subprocess.check_call(cmd + ["-f"])
     env = calkit.load_calkit_info()["environments"]["tex"]
     assert env == {"kind": "texlive", "release": 2024}
+
+
+def test_new_matlab_env(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    # Packages go in mip.yaml, keeping what's there, and the release is
+    # written as MathWorks does
+    with open("mip.yaml", "w") as f:
+        f.write("dependencies:\n  - chebfun\n")
+    cmd = ["calkit", "new", "matlab-env", "--no-check", "-m", "r2025B"]
+    subprocess.check_call(
+        cmd + ["chebfun", "cvx@2.2.2", "-p", "Optimization Toolbox"]
+    )
+    env = calkit.load_calkit_info()["environments"]["matlab"]
+    assert env == {
+        "kind": "matlab",
+        "path": "mip.yaml",
+        "matlab": "R2025b",
+        "products": ["Optimization Toolbox"],
+    }
+    with open("mip.yaml") as f:
+        assert yaml.safe_load(f) == {"dependencies": ["chebfun", "cvx@2.2.2"]}
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Add MATLAB environment matlab"
+    assert "mip.yaml" in repo.git.ls_files().split()
+    # A name already taken is refused unless overwriting it, and a release
+    # that isn't one is said
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
+    out = subprocess.run(
+        cmd[:-1] + ["2025b", "-f"], capture_output=True, text=True
+    )
+    assert out.returncode != 0 and "isn't a MATLAB release" in out.stderr
 
 
 def test_new_uv_venv(tmp_dir):

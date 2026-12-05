@@ -424,7 +424,7 @@ def language_from_env(env: dict) -> str | None:
         return "julia"
     if kind == "renv":
         return "r"
-    if kind == "matlab":
+    if kind in ("matlab", "matlab-docker"):
         return "matlab"
     if kind in ["conda", "pixi", "uv", "uv-venv", "venv"]:
         return "python"
@@ -709,7 +709,7 @@ def get_env_lock_fpath(
             )
             if for_dvc:
                 lock_fpath = os.path.dirname(lock_fpath)
-    elif env_kind in ("matlab", "texlive"):
+    elif env_kind in ("matlab", "matlab-docker", "texlive"):
         # A TeX Live lock covers every platform it was locked for, so
         # there's one
         lock_fpath += ".json"
@@ -2055,11 +2055,14 @@ def spec_changed_since_lock(
     """Whether an env's spec changed since its lock was resolved from it.
 
     Read from the hash recorded when it was locked, which is committed, so
-    this is known on any machine without checking the env. Only conda and
-    venv envs record one; a lock with no record isn't taken as changed.
+    this is known on any machine without checking the env. Only conda,
+    venv, and MATLAB envs record one; a lock with no record isn't taken as
+    changed.
     """
     kind = env.get("kind")
-    if kind not in ("conda", "venv", "uv-venv") or not env.get("path"):
+    if kind not in ("conda", "venv", "uv-venv", "matlab") or not env.get(
+        "path"
+    ):
         return False
     lock_fpath = get_env_lock_fpath(env=env, env_name=env_name)
     recorded = read_env_spec_hash(str(lock_fpath), wdir=wdir)
@@ -4040,7 +4043,7 @@ def detect_env_for_stage(
         "python": ["uv", "uv-venv", "venv", "conda", "pixi"],
         "r": ["renv", "conda", "pixi"],
         "julia": ["julia"],
-        "matlab": ["matlab"],
+        "matlab": ["matlab", "matlab-docker"],
         "latex": ["docker", "texlive"],
         "shell": ["system"],
     }

@@ -3302,6 +3302,117 @@ def new_texlive_env(
         repo.git.commit(["-m", f"Add TeX Live environment {name}"])
 
 
+@new_app.command("matlab-env")
+def new_matlab_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ] = "matlab",
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages to install with mip, e.g., 'chebfun' or "
+            "'chebfun@1.2.0'."
+        ),
+    ] = None,
+    path: Annotated[
+        str,
+        typer.Option(
+            "--path", help="mip.yaml to list packages in, created if needed."
+        ),
+    ] = "mip.yaml",
+    matlab: Annotated[
+        str | None,
+        typer.Option(
+            "--matlab",
+            "-m",
+            help="MATLAB release, e.g., 'R2025b'; defaults to the one on "
+            "the PATH, written out so it only changes when you change it.",
+        ),
+    ] = None,
+    products: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--product",
+            "-p",
+            help="MATLAB product needed, e.g., 'Optimization Toolbox'. Can "
+            "be given more than once.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite", "-f", help="Overwrite an existing environment."
+        ),
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option("--no-check", help="Don't lock and install it now."),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new MATLAB environment, with a locked MATLAB release,
+    products, and packages from mip.
+    """
+    import yaml
+
+    from calkit.cli.check import check_environment
+    from calkit.environments import ENV_SPEC_HASHES_FPATH
+    from calkit.environments import matlab as env_matlab
+
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    try:
+        if matlab is None:
+            root = env_matlab.find_root({})
+            matlab = env_matlab.get_release(root)
+        else:
+            matlab = env_matlab.normalize_release(matlab)
+    except ValueError as e:
+        raise_error(f"{e}; select a release with --matlab")
+    # Packages are listed in mip's own spec, so mip can use it too
+    spec: dict = {}
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            spec = yaml.safe_load(f) or {}
+    deps = list(spec.get("dependencies") or [])
+    deps += [p for p in packages or [] if p not in deps]
+    spec["dependencies"] = deps
+    if os.path.dirname(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(spec, f, sort_keys=False)
+    env: dict = {"kind": "matlab", "path": pathlib.Path(path).as_posix()}
+    if matlab is not None:
+        env["matlab"] = matlab
+    if products:
+        env["products"] = products
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    calkit.save_calkit_info(ck_info)
+    repo = calkit.git.get_repo()
+    repo.git.add(["calkit.yaml", path])
+    if not no_check:
+        env_lock_fpath = check_environment(env_name=name)
+        if env_lock_fpath is not None:
+            repo.git.add(env_lock_fpath)
+        if os.path.isfile(ENV_SPEC_HASHES_FPATH):
+            repo.git.add(ENV_SPEC_HASHES_FPATH)
+    if not no_commit and repo.git.diff("--staged"):
+        repo.git.commit(["-m", f"Add MATLAB environment {name}"])
+
+
 @new_app.command("nix-env")
 def new_nix_env(
     packages: Annotated[

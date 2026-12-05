@@ -1182,9 +1182,79 @@ project.
 
 ### MATLAB
 
-Adding a MATLAB environment to a project will cause Calkit to automatically
-generate a Docker image based on its `version` and `products`
-attributes.
+<!-- TODO: needs human review -->
+
+A MATLAB environment says which MATLAB release a project runs with,
+which products, e.g., toolboxes, it needs,
+and which packages it installs with [mip](https://mip.sh).
+Create one with:
+
+```sh
+calkit new matlab-env chebfun -p "Optimization Toolbox"
+```
+
+That lists the packages in `mip.yaml`,
+mip's own file for them, and adds the environment to `calkit.yaml`:
+
+```yaml
+# In calkit.yaml
+environments:
+  matlab:
+    kind: matlab
+    path: mip.yaml
+    matlab: R2025b
+    products:
+      - Optimization Toolbox
+      - Statistics and Machine Learning Toolbox
+
+pipeline:
+  stages:
+    my-matlab-script:
+      kind: matlab-script
+      script_path: scripts/run_sim.m
+      environment: matlab
+      outputs:
+        - results/sim-results.mat
+```
+
+```yaml
+# In mip.yaml
+dependencies:
+  - chebfun
+  - cvx@2.2.2
+  - matnwb
+dev_dependencies:
+  - matlab2tikz
+channels:
+  - mip-org/labs
+```
+
+Packages are found in mip's core channel first, then those in `channels`.
+
+Calkit locks the release, the products, and the exact version of every
+package into `.calkit/env-locks/matlab.json`,
+so stages using the environment rerun when any of them change.
+Packages are downloaded once into `~/.calkit/matlab`,
+shared by every project on the machine,
+and put on MATLAB's path when a stage runs,
+so MATLAB's own saved path is left alone.
+
+MATLAB itself isn't installed by Calkit,
+since it needs a license.
+If the release or a product isn't installed,
+Calkit says so with the
+[`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html)
+command that installs it.
+Without `matlab`, the environment runs with the MATLAB on the PATH,
+whose release isn't locked.
+On GitHub Actions, MATLAB set up by MathWorks'
+[`setup-matlab`](https://github.com/matlab-actions/setup-matlab)
+action is run with its batch licensing.
+
+### MATLAB in Docker
+
+A `matlab-docker` environment builds a Docker image from MathWorks' MATLAB
+image, based on its `version` and `products`.
 A `MATLAB_LICENSE_SERVER` environmental variable must be set so the
 container can properly contact a license server.
 This can be done with:
@@ -1197,29 +1267,16 @@ Note that environmental variables set this way will be ignored by Git,
 and so will need to be set on each new machine on which the project is to
 be run.
 
-A MATLAB environment (and a pipeline stage that uses it) looks like:
-
 ```yaml
 # In calkit.yaml
 environments:
   my-matlab-2024b:
-    kind: matlab
+    kind: matlab-docker
     version: R2024b
     products:
       - Simulink
       - Global_Optimization_Toolbox
       - Parallel_Computing_Toolbox
-
-pipeline:
-  stages:
-    my-matlab-script:
-      kind: matlab-script
-      script_path: scripts/run_sim.m
-      environment: my-matlab-2024b
-      inputs:
-        - config/my-sim-config.json
-      outputs:
-        - results/sim-results.h5
 ```
 
 ### Pixi
@@ -1649,6 +1706,19 @@ Model class: `MatlabEnvironment`
 | Parameter   | Type                     | Required | Description                                                                                                                                                                             |
 | ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | kind        | Literal['matlab']        | yes      | What kind of environment this is.                                                                                                                                                       |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| path        | str                      | yes      | Path to the mip.yaml listing the packages to install with mip. Calkit locks them, so stages rerun only when what's installed changes.                                                   |
+| matlab      | str                      | no       | MATLAB release to run with, e.g., 'R2025b'. Defaults to the one on the PATH, which isn't locked.                                                                                        |
+| products    | list[str]                | no       | MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.                                                                                        |
+| description | str                      | no       | A description of the environment.                                                                                                                                                       |
+
+#### `matlab-docker`
+
+Model class: `MatlabDockerEnvironment`
+
+| Parameter   | Type                     | Required | Description                                                                                                                                                                             |
+| ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind        | Literal['matlab-docker'] | yes      | What kind of environment this is.                                                                                                                                                       |
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
 | version     | str                      | no       | MATLAB version to use.                                                                                                                                                                  |
 | products    | list[str]                | no       | MATLAB products (toolboxes) required.                                                                                                                                                   |

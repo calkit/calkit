@@ -6695,6 +6695,83 @@
       "title": "MatlabCommandStage",
       "type": "object"
     },
+    "MatlabDockerEnvironment": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "matlab-docker",
+          "default": "matlab-docker",
+          "title": "Kind",
+          "type": "string"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products (toolboxes) required.",
+          "title": "Products"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB version to use.",
+          "title": "Version"
+        }
+      },
+      "title": "MatlabDockerEnvironment",
+      "type": "object"
+    },
     "MatlabEnvironment": {
       "properties": {
         "description": {
@@ -6739,6 +6816,24 @@
           "title": "Kind",
           "type": "string"
         },
+        "matlab": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release to run with, e.g., 'R2025b'. Defaults to the one on the PATH, which isn't locked.",
+          "title": "Matlab"
+        },
+        "path": {
+          "description": "Path to the mip.yaml listing the packages to install with mip. Calkit locks them, so stages rerun only when what's installed changes.",
+          "title": "Path",
+          "type": "string"
+        },
         "products": {
           "anyOf": [
             {
@@ -6752,23 +6847,13 @@
             }
           ],
           "default": null,
-          "description": "MATLAB products (toolboxes) required.",
+          "description": "MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.",
           "title": "Products"
-        },
-        "version": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "MATLAB version to use.",
-          "title": "Version"
         }
       },
+      "required": [
+        "path"
+      ],
       "title": "MatlabEnvironment",
       "type": "object"
     },
@@ -13372,6 +13457,7 @@
                   "docker": "#/$defs/DockerEnvironment",
                   "julia": "#/$defs/JuliaEnvironment",
                   "matlab": "#/$defs/MatlabEnvironment",
+                  "matlab-docker": "#/$defs/MatlabDockerEnvironment",
                   "nix": "#/$defs/NixEnvironment",
                   "pbs": "#/$defs/PBSEnvironment",
                   "pixi": "#/$defs/PixiEnvironment",
@@ -13397,6 +13483,9 @@
                 },
                 {
                   "$ref": "#/$defs/MatlabEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/MatlabDockerEnvironment"
                 },
                 {
                   "$ref": "#/$defs/PixiEnvironment"
@@ -15191,6 +15280,7 @@
             "docker": "#/$defs/DockerEnvironment",
             "julia": "#/$defs/JuliaEnvironment",
             "matlab": "#/$defs/MatlabEnvironment",
+            "matlab-docker": "#/$defs/MatlabDockerEnvironment",
             "nix": "#/$defs/NixEnvironment",
             "pbs": "#/$defs/PBSEnvironment",
             "pixi": "#/$defs/PixiEnvironment",
@@ -15217,6 +15307,9 @@
           },
           {
             "$ref": "#/$defs/MatlabEnvironment"
+          },
+          {
+            "$ref": "#/$defs/MatlabDockerEnvironment"
           },
           {
             "$ref": "#/$defs/PixiEnvironment"

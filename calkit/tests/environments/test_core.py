@@ -3216,7 +3216,7 @@ def test_get_implied_requirements() -> None:
         "renv": {"kind": "renv", "path": "DESCRIPTION"},
         "nix": {"kind": "nix", "path": "flake.nix"},
         "docker": {"kind": "docker", "image": "ubuntu"},
-        "matlab": {"kind": "matlab", "version": "R2024a"},
+        "matlab": {"kind": "matlab-docker", "version": "R2024a"},
         "here": {"kind": "system"},
         "slurm": {"kind": "slurm"},
         "venv": {"kind": "venv", "path": "requirements.txt"},

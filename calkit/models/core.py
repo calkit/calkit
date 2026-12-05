@@ -776,6 +776,7 @@ class Environment(Model):
         "docker",
         "julia",
         "matlab",
+        "matlab-docker",
         "nix",
         "pbs",
         "slurm",
@@ -790,7 +791,7 @@ class Environment(Model):
     ] = Field(description="What kind of environment this is.")
     # Note: ``path`` is declared on the specific subclasses that need it (most
     # of them, required; optional for Docker) rather than here, so subclasses
-    # without a spec file (e.g. Matlab/Slurm/PBS) don't carry an unused field
+    # without a spec file (e.g. MATLAB in Docker/Slurm/PBS) don't carry an unused field
     # and a required ``path`` doesn't conflict with the base's optional one.
     description: str | None = Field(
         default=None, description="A description of the environment."
@@ -1246,6 +1247,25 @@ class JuliaEnvironment(ComposableEnvironment):
 
 class MatlabEnvironment(Environment):
     kind: Literal["matlab"] = "matlab"
+    path: str = Field(
+        description="Path to the mip.yaml listing the packages to install "
+        "with mip. Calkit locks them, so stages rerun only when what's "
+        "installed changes."
+    )
+    matlab: str | None = Field(
+        default=None,
+        description="MATLAB release to run with, e.g., 'R2025b'. Defaults "
+        "to the one on the PATH, which isn't locked.",
+    )
+    products: list[str] | None = Field(
+        default=None,
+        description="MATLAB products, e.g., toolboxes, needed, as MathWorks "
+        "names them, e.g., 'Optimization Toolbox'.",
+    )
+
+
+class MatlabDockerEnvironment(Environment):
+    kind: Literal["matlab-docker"] = "matlab-docker"
     version: str | None = Field(
         default=None, description="MATLAB version to use."
     )
@@ -1566,6 +1586,7 @@ InlineEnvironment = Annotated[
     | DockerEnvironment
     | JuliaEnvironment
     | MatlabEnvironment
+    | MatlabDockerEnvironment
     | PixiEnvironment
     | REnvironment
     | SlurmEnvironment
@@ -2533,6 +2554,7 @@ class ProjectInfo(Model):
             | DockerEnvironment
             | JuliaEnvironment
             | MatlabEnvironment
+            | MatlabDockerEnvironment
             | PixiEnvironment
             | REnvironment
             | SlurmEnvironment

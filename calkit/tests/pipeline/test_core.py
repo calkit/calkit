@@ -5547,7 +5547,7 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
     check_dep_exists = calkit.core.check_dep_exists
 
     def fake_check_dep_exists(name: str, *args: Any, **kwargs: Any) -> bool:
-        if name in ("pixi", "julia", "juliaup", "uv"):
+        if name in ("pixi", "julia", "juliaup", "uv", "word"):
             return name not in hidden
         return check_dep_exists(name, *args, **kwargs)
 
@@ -5690,6 +5690,24 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
             f"installed; {hint}"
         )
     }
+    # So can a stage's kind, whatever environment it's in
+    ck_info["pipeline"]["stages"]["doc"] = {
+        "kind": "word-to-pdf",
+        "word_doc_path": "a.docx",
+    }
+    hidden.add("word")
+    by_requirements = {}
+    gated, errors = calkit.pipeline.get_gated_stages(
+        ck_info,
+        stage_names=["doc"],
+        interactive=False,
+        system_info={},
+        requirements_by_stage=by_requirements,
+    )
+    assert gated == {} and errors == {
+        "doc": f"word-to-pdf stages need word, which isn't installed; {hint}"
+    }
+    assert by_requirements == {"doc": ["word"]}
     # Once they're here, nothing's skipped for them
     hidden.clear()
     monkeypatch.setattr(calkit.conda, "find_conda_exe", lambda: sys.executable)

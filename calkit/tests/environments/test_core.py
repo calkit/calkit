@@ -3228,8 +3228,8 @@ def test_get_implied_requirements() -> None:
     get = calkit.environments.get_implied_requirements
     used = list(envs.items())[:-1]
     stage: dict = {"kind": "shell-command", "command": "true"}
-    # Each environment's, and none for Docker, which offers itself, or for
-    # kinds built with nothing beyond Calkit
+    # Each environment's, and none for kinds built with nothing beyond
+    # Calkit
     assert get(stage, used, []) == {
         "conda": "conda",
         "uv": "uv",
@@ -3238,6 +3238,8 @@ def test_get_implied_requirements() -> None:
         "julia": "julia",
         "renv": "Rscript",
         "nix": "nix",
+        "docker": "docker",
+        "matlab": "docker",
     }
     assert get(stage, [], []) == {}
     # A script's own environment is uv's
@@ -3259,7 +3261,7 @@ def test_get_implied_requirements() -> None:
             project_requirements,
         )
         assert left_out not in implied.values()
-        assert len(set(implied.values())) == 5
+        assert len(set(implied.values())) == 6
     # Mamba doesn't provide Conda, which the environment check runs
     assert get(stage, used, ["mamba"])["conda"] == "conda"
     envs["here"]["requirements"] = ["pixi"]
@@ -3275,3 +3277,20 @@ def test_get_implied_requirements() -> None:
     notebook = {"kind": "jupyter-notebook", "requirements": ["conda"]}
     assert get(notebook, remote, []) == {"conda": "conda"}
     assert get(notebook, remote, ["conda"]) == {}
+    # A stage's kind can run an app from the system, whatever environment
+    # it's in, even another machine, since it runs here anyway, unless
+    # that's declared here
+    get_app = calkit.environments.get_implied_stage_app
+    word = {"kind": "word-to-pdf", "word_doc_path": "a.docx"}
+    here = [("_system", {"kind": "system"})]
+    assert get_app(word, here, []) == "word"
+    assert get_app(word | {"environment": "conda"}, used[:1], []) == "word"
+    assert get_app({"kind": "inkscape-export"}, [], []) == "inkscape"
+    assert get_app(word, here, ["word"]) is None
+    assert get_app(word | {"requirements": ["word>=16"]}, here, []) is None
+    far = envs["far"] | {"requirements": ["word"]}
+    assert get_app(word, [("far", far)], []) == "word"
+    assert (
+        get_app(word | {"requirements": ["word"]}, [("far", far)], []) is None
+    )
+    assert get_app(stage, here, []) is None

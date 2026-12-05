@@ -1328,15 +1328,25 @@ def get_status(
                         prefix="",
                     )
                 if stale_stage.cannot_run_here:
-                    warn(
-                        "          can't run on this machine: "
-                        f"{stale_stage.cannot_run_here}",
-                        prefix="",
-                    )
+                    # 'calkit check reqs' details requirements, so the line
+                    # stays short; anything else is said here
+                    reason = stale_stage.cannot_run_here
+                    if calkit.pipeline.REQUIREMENTS_FIX_HINT in reason:
+                        line = (
+                            "can't run on this machine; "
+                            "see 'calkit check reqs' for details"
+                        )
+                    else:
+                        line = f"can't run on this machine: {reason}"
+                    warn(f"          {line}", prefix="")
                 if stale_stage.always_run:
                     typer.echo("          always runs")
                 if stale_stage.modified_command:
                     typer.echo("          modified command")
+                if stale_stage.unmet_requirements:
+                    typer.echo("          unmet requirements:")
+                    for unmet in stale_stage.unmet_requirements:
+                        typer.echo(f"            {unmet}")
                 # Show stale outputs for this stage
                 if stale_stage.stale_outputs:
                     typer.echo("          stale outputs:")
@@ -4464,6 +4474,24 @@ def run(
     def gate(stage_names: set[str] | None) -> None:
         """Skip the stages that can't run here, of these or all of them."""
         expanded = calkit.markdown.expand_ck_info(ck_info).ck_info
+        # A frozen stage named with --force runs, so whether it can is
+        # checked like any other's
+        stages = expanded.get("pipeline", {}).get("stages", {})
+        thawing = {
+            n
+            for n in {t.split("@")[0] for t in targets or []}
+            if force
+            and isinstance(stages.get(n), dict)
+            and stages[n].get("frozen")
+        }
+        if thawing:
+            expanded = expanded | {
+                "pipeline": expanded["pipeline"]
+                | {
+                    "stages": stages
+                    | {n: stages[n] | {"frozen": False} for n in thawing}
+                }
+            }
         try:
             # What's missing is said once it's known whether anything that
             # would run needs it, rather than through the spinner
@@ -5411,6 +5439,11 @@ def run(
         else set()
     )
     force_only_thawed = bool(thawed) and thawed == targeted_names
+    # A stage whose last run had an app version its requirements no longer
+    # allow runs again, though DVC sees nothing changed
+    unmet_run_requirements = calkit.pipeline.get_unmet_run_requirements(
+        markdown.ck_info
+    )
     # What a stage can say about this run while it's going, e.g., a
     # document showing when the stages it's made from last ran, before
     # their runs are recorded at the end
@@ -5438,6 +5471,7 @@ def run(
             calkit.dvc.dvc_lock_timeout(calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT),
             calkit.dvc.skip_stages(gated_stages, skipped=skipped_stale),
             calkit.dvc.thaw_stages(thawed, force_only=force_only_thawed),
+            calkit.dvc.force_stages(set(unmet_run_requirements)),
         ):
             res = _run_dvc_repro(["repro"] + args)
     finally:
@@ -5585,7 +5619,7 @@ def run(
     }
     # Which environment each switch picked, so where results were made is
     # recorded even though nothing in the project says
-    run_envs = ck_info.get("environments", {})
+    run_envs = markdown.ck_info.get("environments", {})
     switch_picks = {}
     for env_name, env in run_envs.items():
         if env.get("kind") == calkit.environments.SWITCH_KIND:
@@ -5595,8 +5629,9 @@ def run(
                 )
             except ValueError:
                 switch_picks[env_name] = None
-    # Each stage's environment, and what the switches in it picked
-    run_stages = ck_info.get("pipeline", {}).get("stages", {})
+    # Each stage's environment, and what the switches in it picked, with
+    # Markdown blocks' stages among them
+    run_stages = markdown.ck_info.get("pipeline", {}).get("stages", {})
     stage_envs = {
         n: str(
             (run_stages.get(n.split("@")[0]) or {}).get("environment") or ""
@@ -5665,6 +5700,9 @@ def run(
         machine_info: dict[str, dict | None] = {}
         # By directory, for a subproject's stages
         lock_stages: dict[str | None, dict] = {}
+        # Each app's version, read once for all the stages requiring it,
+        # except one not read before, which may have been installed since
+        app_versions = {k: v for k, v in system_info.items() if v is not None}
         # The commit the run started from, which the results' commit will
         # follow, and whether it was all there was
         git_dirty = bool(
@@ -5729,8 +5767,9 @@ def run(
                 }
                 if isinstance(props.get("memory_gb"), (int, float)):
                     entry["system"]["memory_gb"] = round(props["memory_gb"], 1)
-            # What the stage itself says to record, e.g., the version of an
-            # app it runs, read here, so only for a run on this machine
+            # What it found for each requirement, and the versions of apps it
+            # runs without declaring them, read here, so only for a run on
+            # this machine
             base_name = lock_name.split("@")[0]
             ck_stage = (
                 run_stages.get(base_name)
@@ -5738,18 +5777,53 @@ def run(
                 else None
             )
             if isinstance(ck_stage, dict):
+                import calkit.requirements
+                from calkit.install import NAME_ALIASES
                 from calkit.models.pipeline import Pipeline
 
                 try:
                     model = Pipeline.model_validate(
                         {"stages": {base_name: ck_stage}}
                     ).stages[base_name]
-                    extra = model.run_properties()
+                    undeclared = model.get_app_versions()
                 except Exception as e:
                     warn(f"Couldn't read what {stage_name} records: {e}")
-                    extra = {}
-                if extra:
-                    entry.setdefault("system", {}).update(extra)
+                    undeclared = {}
+                try:
+                    items = calkit.pipeline.get_stage_items(
+                        base_name, ck_stage, params=ck_info.get("parameters")
+                    )
+                    reqs = calkit.pipeline.get_stage_requirements(
+                        items.get(lock_name) or items.get(base_name, ck_stage),
+                        run_envs,
+                        picks,
+                    )
+                except Exception as e:
+                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
+                    reqs = []
+                for req in reqs:
+                    binary = NAME_ALIASES.get(req["name"], req["name"])
+                    version_key = f"{binary.lower()}_version"
+                    if (
+                        req["kind"] == "app"
+                        and binary != "calkit"
+                        and version_key not in app_versions
+                    ):
+                        app_versions[version_key] = calkit.get_dep_version(
+                            binary
+                        )
+                found = calkit.requirements.get_found_values(
+                    reqs, app_versions
+                )
+                undeclared = {
+                    name: version
+                    for name, version in undeclared.items()
+                    if version is not None
+                }
+                if undeclared:
+                    found["apps"] = undeclared | found.get("apps", {})
+                if found:
+                    entry["requirements"] = found
             stage_runs[lock_dir][lock_name] = entry
             # Replacing a record made from here, from before a subproject's
             # were kept with it

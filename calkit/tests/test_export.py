@@ -91,16 +91,16 @@ def test_exporter_here(tmp_path, monkeypatch):
     assert inkscape.version() == "1.3.2"
     # and what a run of its stage records
     stage = InkscapeExportStage(source_path="a.svg", outputs=["a.png"])
-    assert stage.run_properties() == {"inkscape_version": "1.3.2"}
+    assert stage.get_app_versions() == {"inkscape": "1.3.2"}
     # A stage that runs no such app records nothing more
-    assert ManualStepStage(message="Do it").run_properties() == {}
+    assert ManualStepStage(message="Do it").get_app_versions() == {}
     # Not installed
     monkeypatch.setattr(
         inkscape, "executables", ["calkit-test-no-such-inkscape"]
     )
     assert inkscape.find_executable() is None
     assert inkscape.version() is None
-    assert stage.run_properties() == {"inkscape_version": None}
+    assert stage.get_app_versions() == {"inkscape": None}
 
 
 def test_get_slide_environment() -> None:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import time
 from unittest import mock
 
 import pytest
@@ -95,6 +97,7 @@ def test_check_setup_dep(tmp_dir):
     marker = tmp_dir / "marker"
     check_command = f"test -f {marker}"
     setup_command = f"touch {marker}"
+    reported: list[str] = []
     with mock.patch("builtins.input", return_value="y"):
         ok = reqs.check_setup_dep(
             {
@@ -104,9 +107,16 @@ def test_check_setup_dep(tmp_dir):
                 "setup_command": setup_command,
             },
             interactive=True,
+            report=reported.append,
         )
     assert ok is True
     assert marker.exists()
+    assert reported == ["gamma: passed after setup"]
+    # How long ago a cached pass was is in its largest whole unit
+    entry = {"passed_at": time.time() - 2 * 3600 - 120}
+    assert reqs.describe_cache_hit("gamma", entry) == (
+        "gamma: passed 2h ago (cached)"
+    )
     # Interactive "n" declines and returns False; setup does not run.
     not_run = tmp_dir / "not-run"
     with mock.patch("builtins.input", return_value="n"):
@@ -736,3 +746,72 @@ def test_check_aws_credentials_req(tmp_dir, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     with pytest.raises(ValueError, match="AWS CLI"):
         reqs.check_aws_credentials_req(req, interactive=False)
+
+
+def test_get_found_values():
+    found = reqs.get_found_values(
+        [
+            {"kind": "app", "name": "pandoc", "version_spec": ">=3.8"},
+            {"kind": "app", "name": "mystery"},
+            # Recorded by its declared name, read as the binary it provides
+            {"kind": "app", "name": "vscode"},
+            # Calkit's is the run's own calkit_version
+            {"kind": "app", "name": "calkit"},
+            # An env var named like an app is kept apart from it
+            {"kind": "env-var", "name": "pandoc"},
+            {"kind": "env-var", "name": "TOKEN"},
+            {"kind": "env-var-path", "name": "DATA_DIR", "record": True},
+            {"kind": "env-var", "name": "THREADS", "record": True},
+            {"kind": "env-var", "name": "KEY", "record": "hash"},
+            # Declared again, the most is kept, but never the value of one
+            # to hash
+            {"kind": "env-var", "name": "THREADS"},
+            {"kind": "env-var", "name": "KEY", "record": True},
+            {"kind": "setup", "name": "logged in", "check_command": "true"},
+            # The machine's properties are the run's system
+            {"kind": "memory-gb", "name": "memory-gb", "min": 8},
+        ],
+        app_versions={
+            "pandoc_version": "pandoc 3.14\nFeatures: +server",
+            "code_version": "1.105.1\nabc123\narm64",
+        },
+        environ={
+            "pandoc": "x",
+            "TOKEN": "secret",
+            "DATA_DIR": "/data",
+            "THREADS": "8",
+            "KEY": "abc",
+        },
+    )
+    assert found == {
+        "apps": {"pandoc": "3.14", "mystery": "found", "vscode": "1.105.1"},
+        # Only that an env var was set, unless its requirement asks for
+        # more, since it may be a secret
+        "env_vars": {
+            "DATA_DIR": "/data",
+            "KEY": {"sha-256": hashlib.sha256(b"abc").hexdigest()},
+            "THREADS": "8",
+            "TOKEN": None,
+            "pandoc": None,
+        },
+        "setup": ["logged in"],
+    }
+    assert reqs.get_found_values([], app_versions={}) == {}
+    # Only an env var's value can be recorded, as true, false, or a hash
+    from calkit.core import _normalize_requirement
+    from calkit.models.requirements import Requirement
+
+    for bad in [
+        {"kind": "app", "name": "pandoc", "record": True},
+        {"kind": "env-var", "name": "X", "record": "value"},
+    ]:
+        with pytest.raises(ValueError, match="record"):
+            _normalize_requirement(bad)
+        with pytest.raises(ValueError, match="record"):
+            Requirement.model_validate(bad)
+    assert (
+        _normalize_requirement({"X": {"kind": "env-var", "record": "hash"}})[
+            "record"
+        ]
+        == "hash"
+    )

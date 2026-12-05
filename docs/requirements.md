@@ -122,6 +122,74 @@ requirements:
 In non-interactive contexts (CI), the same missing variable still
 raises a clear error so failures aren't silent.
 
+### Env vars that change outputs
+
+<!-- TODO: needs human review -->
+
+An `env-var` requirement is for a value that lets a stage work,
+e.g., a token or a client ID, not one that changes what it makes.
+Calkit doesn't track its value,
+so changing it doesn't put the stage out of date,
+and the outputs no longer say how they were made.
+Every variable in `.env` reaches every stage,
+so it's easy to start reading one, e.g., `MODE=fast`,
+and get outputs nobody else can reproduce.
+
+Declare each env var by what it does:
+
+| The env var...                               | Declare it as                     | Changing it                     |
+| -------------------------------------------- | --------------------------------- | ------------------------------- |
+| changes outputs, e.g., a mode or a threshold | a stage input                     | puts the stage out of date      |
+| lets the stage work, e.g., a token           | a requirement                     | doesn't                         |
+| shouldn't change outputs, but might          | a requirement with `record: true` | doesn't, but the run records it |
+| is a secret, but which one matters           | a requirement with `record: hash` | doesn't, but the run records it |
+
+A stage input makes the stage depend on the env var's value,
+so changing it runs the stage again:
+
+```yaml
+pipeline:
+  stages:
+    fit:
+      kind: python-script
+      script_path: scripts/fit.py
+      environment: py
+      inputs:
+        - kind: env-var
+          name: FIT_MODE
+```
+
+Better still, if you can,
+use a project parameter, a stage argument, or an input file,
+which are kept with the project,
+so anyone running it gets the same value.
+
+`record` says what a run keeps of a requirement's value,
+in `.calkit/stage-runs.json`, as described in
+[versions a run had](#versions-a-run-had):
+
+- `false`, the default: only that it was set
+- `true`: the value itself, e.g., for `OMP_NUM_THREADS`, which may change
+  results slightly, or the path an `env-var-path` points to
+- `hash`: its SHA-256, e.g., to tell which account's token fetched some
+  data, without keeping the token
+
+```yaml
+requirements:
+  - kind: env-var
+    name: OMP_NUM_THREADS
+    record: true
+  - kind: env-var
+    name: HF_TOKEN
+    record: hash
+```
+
+A recorded value never puts a stage out of date;
+it's there to explain why outputs differ between machines.
+Only use `hash` for values that are long and random, e.g., an API token,
+since a short or guessable one, e.g., a password,
+can be found by hashing guesses.
+
 ## Apps collaborators install themselves
 
 <!-- TODO: needs human review -->
@@ -316,6 +384,18 @@ If that puts another stage using them out of date, it's offered next.
 Declining, or an install that fails, skips the stage as before,
 as does running without a terminal, e.g., in CI.
 
+Some skips still fail the run, after the stages that can run have run:
+
+- One of the stages named on the command line, e.g.,
+  `calkit run fetch`, is out of date and can't run.
+- A stage is out of date and can't run because something is wrong
+  rather than because the project says so, e.g., its machine can't be
+  reached, one of its environments failed its check, or the app one is
+  built with isn't installed.
+- Any stage is out of date and can't run, with `calkit run --strict`,
+  e.g., in CI for a project whose stages should all run there.
+  The `calkit/run` action takes it as `run_args: --strict`.
+
 <!-- TODO: needs human review -->
 
 `calkit check reqs` checks everything a machine needs to run the whole
@@ -328,17 +408,13 @@ the project's requirements, and those of the stages `calkit status`
 lists as out of date and of their environments.
 Both cover subprojects too.
 
-Some skips still fail the run, after the stages that can run have run:
+<!-- TODO: needs human review -->
 
-- One of the stages named on the command line, e.g.,
-  `calkit run fetch`, is out of date and can't run.
-- A stage is out of date and can't run because something is wrong
-  rather than because the project says so, e.g., its machine can't be
-  reached, one of its environments failed its check, or the app one is
-  built with isn't installed.
-- Any stage is out of date and can't run, with `calkit run --strict`,
-  e.g., in CI for a project whose stages should all run there.
-  The `calkit/run` action takes it as `run_args: --strict`.
+It lists each requirement it checks under where it's declared,
+and how it's met, e.g., where an app was found and its version,
+or that a setup step's last pass was reused from the cache,
+or what's wrong if it isn't.
+An env var is only said to be set, since its value may be a secret.
 
 <!-- TODO: needs human review -->
 
@@ -411,6 +487,61 @@ stage runs;
 declared in a stage's, that stage is skipped as one that can't run here;
 and not declared, the stage is skipped too, but the run fails if the
 stage is out of date.
+
+## Versions a run had
+
+<!-- TODO: needs human review -->
+
+When a stage runs, Calkit records what it found for each of the stage's
+requirements and its environments', in `.calkit/stage-runs.json`,
+which is committed with its outputs.
+They're grouped by kind, so an app and an env var with the same name
+don't collide:
+
+```json
+"requirements": {
+  "apps": {"pandoc": "3.8.2", "inkscape": "1.4"},
+  "env_vars": {
+    "ZENODO_TOKEN": null,
+    "OMP_NUM_THREADS": "8",
+    "HF_TOKEN": {"sha-256": "9f86d081884c7d65..."}
+  },
+  "setup": ["logged in to the cluster"]
+}
+```
+
+`apps` has the version of each app,
+including one the stage runs without declaring it,
+e.g., Inkscape for an `inkscape-export` stage.
+`env_vars` has each env var that was set,
+with what its requirement's `record` says to keep of its value:
+`null` for nothing, the default, since it may be a secret,
+the value, or its hash.
+`setup` lists the setup steps that passed.
+Calkit's own version and the machine's, e.g., its memory,
+are recorded with every run, as `calkit_version` and `system`.
+These say why outputs differ between machines, or why a stage failed on
+one.
+
+An app's version is also checked against its `version_spec` later,
+e.g., in CI, from the committed record alone.
+If the version the stage last ran with is outside the spec,
+e.g., `pandoc>=3.8` was declared after a run with Pandoc 3.1,
+`calkit status` lists the stage as out of date, with
+`unmet requirements: pandoc 3.1 (needs >=3.8)`,
+and `calkit run` runs it again.
+Any version inside the spec will do, so outputs made on one machine
+count on another with a different version in the range.
+If results depend on a tool's exact version instead,
+lock it in a `system` environment's [`lock`](environments.md#system),
+e.g., `gcc-version`,
+so any change to it puts the stages using it out of date:
+requirements gate, locks pin.
+
+An env var requirement is meant to let a stage work, e.g., a token,
+not to change what it makes,
+so its recorded value is never judged;
+see [env vars that change outputs](#env-vars-that-change-outputs).
 
 ## Pinning the Calkit CLI version
 

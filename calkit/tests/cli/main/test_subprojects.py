@@ -522,7 +522,7 @@ def test_targeted_status_uses_full_subproject_status_for_stage_targets(
     }
 
     class FakeRepo:
-        index = SimpleNamespace(outs=[])
+        index = SimpleNamespace(outs=[], stages=[])
 
         def status(self, targets=None):
             if targets is None:

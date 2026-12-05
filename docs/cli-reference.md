@@ -4680,11 +4680,10 @@ calkit check reqs|requirements [OPTIONS]
 
 Options:
 
-| Option            | Type    | Required | Default | Description                                                                                                                 |
-| ----------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `--verbose`, `-v` | boolean | no       | False   | Print verbose output                                                                                                        |
-| `--no-cache`      | boolean | no       | False   | Re-probe every setup requirement, ignoring (and clearing) the cache at .calkit/local/dep-checks.sqlite.                     |
-| `--stale`         | boolean | no       | False   | Only check what 'calkit run' needs now: the project's requirements, and those of out-of-date stages and their environments. |
+| Option       | Type    | Required | Default | Description                                                                                                                 |
+| ------------ | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `--no-cache` | boolean | no       | False   | Re-probe every setup requirement, ignoring (and clearing) the cache at .calkit/local/dep-checks.sqlite.                     |
+| `--stale`    | boolean | no       | False   | Only check what 'calkit run' needs now: the project's requirements, and those of out-of-date stages and their environments. |
 
 <a id="subcommand-check-stage-runs"></a>
 

@@ -199,9 +199,7 @@ def test_export_slides(
     [(width, height)] = pdf_sizes("figs/setup.pdf")
     assert 400 < width < 460 and 100 < height < 130
     # and the app that did it, as a run records it
-    assert stage.run_properties() == {
-        "libreoffice_version": LIBREOFFICE.version()
-    }
+    assert stage.get_app_versions() == {"libreoffice": LIBREOFFICE.version()}
     # As a PNG, at 300 DPI unless asked
     export("slides.pptx", "-o", "3=setup.png")
     assert Image.open("setup.png").size == (
@@ -250,9 +248,7 @@ def test_export_slides(
         assert w == pytest.approx(width, abs=2)
         assert h == pytest.approx(height, abs=2)
         assert pdf_sizes("ppt/s-2.pdf")[0][0] < 960
-        assert stage.run_properties() == {
-            "powerpoint_version": POWERPOINT.version()
-        }
+        assert stage.get_app_versions() == {"powerpoint": POWERPOINT.version()}
     # LibreOffice's image, when it's here, in a Docker environment
     image = "ghcr.io/calkit/libreoffice:0.1.0"
     if (

@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   classifyStaleStage,
+  countStageIterations,
   dvcStageOutputPaths,
   expandDvcMatrix,
+  expandIteratedPath,
+  getStageIterationItems,
   outputEntryPath,
+  toDvcStr,
 } from "../pipeline/core";
 
 test("expandDvcMatrix produces the cartesian product, flattening nested values", () => {
@@ -61,8 +65,109 @@ test("dvcStageOutputPaths expands matrix-templated outs into concrete files", ()
     }),
     ["static/legend.json", "runs/a.json", "runs/b.json"],
   );
+  // A stage iterating over a table is a foreach, with its body under do.
+  assert.deepEqual(
+    dvcStageOutputPaths({
+      foreach: { "3-mm": { size: 3, unit: "mm" } },
+      do: { outs: ["runs/${item.size}${item.unit}.json"] },
+    }),
+    ["runs/3mm.json"],
+  );
   // No outs: empty list.
   assert.deepEqual(dvcStageOutputPaths({}), []);
+});
+
+test("getStageIterationItems names iterations like DVC and expands paths", () => {
+  // Mirrors a mermaid stage iterating over one argument.
+  const single = getStageIterationItems({
+    matrix: { name: ["taxonomy", "evaluation"] },
+  });
+  assert.deepEqual(single, [
+    { name: "taxonomy", values: { name: "taxonomy" } },
+    { name: "evaluation", values: { name: "evaluation" } },
+  ]);
+  // Multiple arguments: every combination, named by values joined with "-".
+  assert.deepEqual(
+    getStageIterationItems({ matrix: { problem: ["a"], seed: [1, 2] } }),
+    [
+      { name: "a-1", values: { problem: "a", seed: "1" } },
+      { name: "a-2", values: { problem: "a", seed: "2" } },
+    ],
+  );
+  // A table row left in the matrix is named after its position.
+  assert.deepEqual(
+    getStageIterationItems({
+      matrix: { _arg0: [{ size: 3, unit: "mm" }], seed: [1] },
+    }),
+    [{ name: "_arg00-1", values: { size: "3", unit: "mm", seed: "1" } }],
+  );
+  // A foreach keeps its item names.
+  assert.deepEqual(
+    getStageIterationItems({
+      foreach: { "3-mm-1": { size: 3, unit: "mm", seed: 1 } },
+      do: {},
+    }),
+    [{ name: "3-mm-1", values: { size: "3", unit: "mm", seed: "1" } }],
+  );
+  // Not iterated, or no stage at all.
+  assert.deepEqual(getStageIterationItems({ cmd: "echo" }), []);
+  assert.deepEqual(getStageIterationItems(undefined), []);
+  // Values are formatted as DVC formats them.
+  assert.deepEqual(
+    getStageIterationItems({ matrix: { tol: [1e-6], on: [true] } }),
+    [{ name: "1e-06-true", values: { tol: "1e-06", on: "true" } }],
+  );
+  // Counted without listing them.
+  assert.equal(
+    countStageIterations({ matrix: { a: [1, 2, 3], b: [1, 2] } }),
+    6,
+  );
+  assert.equal(countStageIterations({ foreach: { x: {}, y: {} }, do: {} }), 2);
+  assert.equal(countStageIterations({ cmd: "echo" }), 0);
+  assert.equal(countStageIterations(undefined), 0);
+  // A templated path is filled in once per iteration; others stay as written,
+  // as do braces that aren't an argument.
+  assert.deepEqual(expandIteratedPath("figs/{name}.tex", single), [
+    "figs/taxonomy.tex",
+    "figs/evaluation.tex",
+  ]);
+  assert.deepEqual(expandIteratedPath("figs/main.tex", single), [
+    "figs/main.tex",
+  ]);
+  assert.deepEqual(expandIteratedPath("figs/{other}/{name}.tex", single), [
+    "figs/{other}/taxonomy.tex",
+    "figs/{other}/evaluation.tex",
+  ]);
+  assert.deepEqual(expandIteratedPath("figs/{name}.tex", []), [
+    "figs/{name}.tex",
+  ]);
+  // Iterations sharing a path list it once.
+  assert.deepEqual(
+    expandIteratedPath(
+      "run.py",
+      getStageIterationItems({ matrix: { n: [1, 2] } }),
+    ),
+    ["run.py"],
+  );
+});
+
+test("toDvcStr formats values like Python's str", () => {
+  const cases: [unknown, string][] = [
+    [1e-6, "1e-06"],
+    [1.5e-7, "1.5e-07"],
+    [1e-100, "1e-100"],
+    [0.0001, "0.0001"],
+    [2.5, "2.5"],
+    [10 ** 21, "1000000000000000000000"],
+    [-3, "-3"],
+    [true, "true"],
+    [false, "false"],
+    [null, "None"],
+    ["a/b", "a/b"],
+  ];
+  for (const [value, expected] of cases) {
+    assert.equal(toDvcStr(value), expected);
+  }
 });
 
 test("classifyStaleStage attributes a script edit to the script row", () => {

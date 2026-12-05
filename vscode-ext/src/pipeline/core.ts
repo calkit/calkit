@@ -63,21 +63,130 @@ function applyMatrixItem(
 }
 
 // The concrete output paths declared by a DVC stage. A plain stage returns its
-// `outs` as written; an iterate_over (matrix) stage has its templated `outs`
-// expanded into one concrete path per iteration so the real files---rather than
-// a single non-existent templated path---are recognized as pipeline outputs.
+// `outs` as written; an iterate_over stage has its templated `outs` expanded
+// into one concrete path per iteration so the real files---rather than a
+// single non-existent templated path---are recognized as pipeline outputs.
+// Calkit writes an iterate_over stage as a `matrix`, or as a `foreach` over
+// named items with its body under `do` when it iterates over a table.
 export function dvcStageOutputPaths(stage: DvcStage): string[] {
-  const rawPaths = (stage.outs ?? []).flatMap((out) =>
+  const foreach = getForeachItems(stage);
+  const body = foreach ? stage.do ?? {} : stage;
+  const rawPaths = (body.outs ?? []).flatMap((out) =>
     typeof out === "string" ? [out] : Object.keys(out),
   );
   const matrix = stage.matrix as Record<string, unknown[]> | undefined;
-  if (!matrix || Object.keys(matrix).length === 0) {
+  const items = foreach
+    ? Object.values(foreach).map(stringifyValues)
+    : matrix && Object.keys(matrix).length > 0
+    ? expandDvcMatrix(matrix)
+    : undefined;
+  if (!items) {
     return rawPaths;
   }
-  const items = expandDvcMatrix(matrix);
   return rawPaths.flatMap((p) =>
     p.includes("${item.") ? items.map((item) => applyMatrixItem(p, item)) : [p],
   );
+}
+
+// A `foreach` stage's items by name, or undefined if it isn't one.
+function getForeachItems(
+  stage: DvcStage,
+): Record<string, Record<string, unknown>> | undefined {
+  const foreach = stage.foreach;
+  if (!foreach || typeof foreach !== "object" || Array.isArray(foreach)) {
+    return undefined;
+  }
+  return foreach as Record<string, Record<string, unknown>>;
+}
+
+function stringifyValues(
+  values: Record<string, unknown> | undefined,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values ?? {})) {
+    result[key] = String(value);
+  }
+  return result;
+}
+
+// One iteration of an iterate_over stage.
+export interface StageIterationItem {
+  // What DVC calls it, after the "@" in "stage@item"
+  name: string;
+  // Each argument's value, by the name calkit.yaml gives it
+  values: Record<string, string>;
+}
+
+// The iterations of a stage in the compiled dvc.yaml, named as DVC names them.
+// Mirrors calkit's `get_iteration_items`: a matrix item is named after its
+// values joined by "-", except a table row, which DVC names after its position,
+// e.g., "_arg00".
+export function getStageIterationItems(
+  stage: DvcStage | undefined,
+): StageIterationItem[] {
+  if (!stage) {
+    return [];
+  }
+  const foreach = getForeachItems(stage);
+  if (foreach) {
+    return Object.entries(foreach).map(([name, values]) => ({
+      name,
+      values: stringifyValues(values),
+    }));
+  }
+  const matrix = stage.matrix;
+  if (!matrix || typeof matrix !== "object") {
+    return [];
+  }
+  const keys = Object.keys(matrix).filter((k) => Array.isArray(matrix[k]));
+  if (keys.length === 0) {
+    return [];
+  }
+  let items: StageIterationItem[] = [{ name: "", values: {} }];
+  for (const key of keys) {
+    const next: StageIterationItem[] = [];
+    for (const item of items) {
+      matrix[key].forEach((value, i) => {
+        const isRow = value !== null && typeof value === "object";
+        const fragment = isRow ? `${key}${i}` : String(value);
+        next.push({
+          name: item.name ? `${item.name}-${fragment}` : fragment,
+          values: {
+            ...item.values,
+            ...(isRow
+              ? stringifyValues(value as Record<string, unknown>)
+              : { [key]: String(value) }),
+          },
+        });
+      });
+    }
+    items = next;
+  }
+  return items;
+}
+
+// Fill an iteration's values into a calkit.yaml path, e.g., "{name}.tex".
+// Mirrors calkit's `fill_item_values`: other braces are left as they are.
+export function fillItemValues(
+  template: string,
+  values: Record<string, string>,
+): string {
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    name in values ? values[name] : match,
+  );
+}
+
+// A calkit.yaml path once per iteration, or as written if it isn't templated.
+export function expandIteratedPath(
+  template: string,
+  items: StageIterationItem[],
+): string[] {
+  if (items.length === 0 || !template.includes("{")) {
+    return [template];
+  }
+  return [
+    ...new Set(items.map((item) => fillItemValues(template, item.values))),
+  ];
 }
 
 // The pieces of a stage's configuration needed to attribute its DVC-reported

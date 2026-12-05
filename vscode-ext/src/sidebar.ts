@@ -19,6 +19,8 @@ import { pipelineLatexDiffs, getUnlistedLatexDocuments } from "./latex/core";
 import {
   classifyStaleStage,
   dvcStageOutputPaths,
+  expandIteratedPath,
+  getStageIterationItems,
   type StaleClassification,
   outputEntryPath,
 } from "./pipeline/core";
@@ -588,6 +590,8 @@ export class CalkitSidebarProvider
         }
         return this.getStageProps(stageName);
       }
+      case "stage-iterations":
+        return this.getIterationItems(element.nodeId ?? "");
       case "notebook":
         return this.getNotebookProps(element.nodeId ?? "");
       case "figure":
@@ -1447,7 +1451,20 @@ export class CalkitSidebarProvider
       "stage",
       stageName,
     );
-    item.description = isRunning ? "running" : isStale ? "stale" : undefined;
+    const nIterations = getStageIterationItems(
+      this.dvcYaml?.stages?.[stageName],
+    ).length;
+    item.description =
+      [
+        isRunning ? "running" : isStale ? "stale" : undefined,
+        nIterations === 1
+          ? "1 iteration"
+          : nIterations
+          ? `${nIterations} iterations`
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join(", ") || undefined;
     item.iconPath = isRunning
       ? new vscode.ThemeIcon("loading~spin")
       : isStale
@@ -1526,6 +1543,25 @@ export class CalkitSidebarProvider
   private getStageProps(stageName: string): SidebarItem[] {
     const calkitStage = this.calkitConfig?.pipeline?.stages?.[stageName];
     const items: SidebarItem[] = [];
+    // An iterate_over stage's paths are templated, e.g., "{name}.tex", so
+    // show the file each iteration uses
+    const iterations = calkitStage?.iterate_over
+      ? getStageIterationItems(this.dvcYaml?.stages?.[stageName])
+      : [];
+    const expand = (p: string): string[] => expandIteratedPath(p, iterations);
+    const inputPaths = (
+      Array.isArray(calkitStage?.inputs)
+        ? (calkitStage.inputs as (string | { path: string })[])
+        : []
+    )
+      .map(outputEntryPath)
+      .flatMap(expand);
+    const sourcePaths = (
+      ["notebook_path", "script_path", "target_path"] as const
+    )
+      .map((key) => calkitStage?.[key])
+      .filter((p): p is string => typeof p === "string")
+      .flatMap(expand);
     // When the stage is stale, attribute its changes to the specific
     // script/notebook/source/environment/inputs/outputs so each affected row is
     // flagged, rather than only marking the stage itself.
@@ -1545,11 +1581,7 @@ export class CalkitSidebarProvider
               typeof calkitStage.target_path === "string"
                 ? calkitStage.target_path
                 : undefined,
-            configuredInputs: Array.isArray(calkitStage.inputs)
-              ? (calkitStage.inputs as (string | { path: string })[]).map(
-                  outputEntryPath,
-                )
-              : [],
+            configuredInputs: [...inputPaths, ...sourcePaths],
             envFilePaths:
               typeof calkitStage.environment === "string"
                 ? this.envFilePaths(calkitStage.environment)
@@ -1608,6 +1640,20 @@ export class CalkitSidebarProvider
       if (typeof calkitStage.kind === "string") {
         prop("Kind", calkitStage.kind, "symbol-enum");
       }
+      if (iterations.length > 0) {
+        const argNames = [
+          ...new Set(iterations.flatMap((it) => Object.keys(it.values))),
+        ];
+        const iterItem = new SidebarItem(
+          "Iterates over",
+          vscode.TreeItemCollapsibleState.Collapsed,
+          "stage-iterations",
+          stageName,
+        );
+        iterItem.description = argNames.join(", ");
+        iterItem.iconPath = new vscode.ThemeIcon("symbol-array");
+        items.push(iterItem);
+      }
       // The stage command itself changed (e.g. its args), independent of any
       // individual input/output file.
       if (cls?.commandModified) {
@@ -1624,42 +1670,47 @@ export class CalkitSidebarProvider
         cmdItem.tooltip = "The stage command changed; stage needs to be re-run";
         items.push(cmdItem);
       }
-      if (typeof calkitStage.notebook_path === "string") {
-        prop(
-          "Notebook",
-          calkitStage.notebook_path,
-          "notebook",
-          calkitStage.notebook_path,
-          cls?.notebookStale ? "modified" : undefined,
-        );
-      }
-      if (typeof calkitStage.script_path === "string") {
-        prop(
-          "Script",
-          calkitStage.script_path,
-          "file-code",
-          calkitStage.script_path,
-          cls?.scriptStale ? "modified" : undefined,
-        );
-      }
-      if (typeof calkitStage.target_path === "string") {
-        prop(
-          "Source",
-          calkitStage.target_path,
-          "file-code",
-          calkitStage.target_path,
-          cls?.sourceStale ? "modified" : undefined,
-        );
-      }
+      // A templated source is shown once per iteration, flagged when that
+      // iteration's copy changed
+      const sourceRows = (
+        label: string,
+        rawPath: unknown,
+        icon: string,
+        stale: boolean | undefined,
+      ): void => {
+        if (typeof rawPath !== "string") {
+          return;
+        }
+        const paths = expand(rawPath);
+        for (const p of paths) {
+          const isStale = p === rawPath ? stale : cls?.modifiedInputs.has(p);
+          prop(label, p, icon, p, isStale ? "modified" : undefined);
+        }
+      };
+      sourceRows(
+        "Notebook",
+        calkitStage.notebook_path,
+        "notebook",
+        cls?.notebookStale,
+      );
+      sourceRows(
+        "Script",
+        calkitStage.script_path,
+        "file-code",
+        cls?.scriptStale,
+      );
+      sourceRows(
+        "Source",
+        calkitStage.target_path,
+        "file-code",
+        cls?.sourceStale,
+      );
       if (typeof calkitStage.environment === "string") {
         items.push(
           this.makeEnvPropItem(calkitStage.environment, cls?.envStale),
         );
       }
-      for (const rawInput of Array.isArray(calkitStage.inputs)
-        ? (calkitStage.inputs as (string | { path: string })[])
-        : []) {
-        const input = outputEntryPath(rawInput);
+      for (const input of inputPaths) {
         prop(
           "Input",
           input,
@@ -1690,8 +1741,10 @@ export class CalkitSidebarProvider
       for (const output of explicitOutputs) {
         prop("Output", output, "arrow-right", output, outputStaleKind(output));
       }
-      // Implicit PDF output for latex stages
+      // Implicit PDF output for latex stages, which an iterated stage's
+      // compiled outputs already include
       if (
+        !calkitStage.iterate_over &&
         calkitStage.kind === "latex" &&
         typeof calkitStage.target_path === "string"
       ) {
@@ -1721,6 +1774,26 @@ export class CalkitSidebarProvider
 
     items.push(...this.latexDiffItems(stageName));
     return items;
+  }
+
+  // One row per iteration of a stage, showing the values it runs with
+  private getIterationItems(stageName: string): SidebarItem[] {
+    return getStageIterationItems(this.dvcYaml?.stages?.[stageName]).map(
+      (iteration) => {
+        const entries = Object.entries(iteration.values);
+        const item = new SidebarItem(
+          entries.length === 1
+            ? entries[0][1]
+            : entries.map(([k, v]) => `${k}=${v}`).join(", "),
+          vscode.TreeItemCollapsibleState.None,
+          "stage-iteration",
+          `${stageName}@${iteration.name}`,
+        );
+        item.iconPath = new vscode.ThemeIcon("symbol-variable");
+        item.tooltip = entries.map(([k, v]) => `${k}: ${v}`).join("\n");
+        return item;
+      },
+    );
   }
 
   // One row per diff a latex stage keeps, showing whether it's built and

@@ -74,11 +74,17 @@ def test_create_lock(tmp_dir, monkeypatch):
         "load_package_versions",
         lambda name: loaded.append(name) or INDEX[name],
     )
-    with open("octave.yaml", "w") as f:
-        f.write("dependencies:\n  - signal\n  - statistics\npaths:\n  - src\n")
+    env = {
+        "octave": "10.3.0",
+        "packages": ["signal", "statistics"],
+        "paths": ["src"],
+    }
     # Each package after what it depends on, at the highest version that
     # works with the Octave declared
-    lock = octave.create_lock({"octave": "10.3.0"}, "octave.yaml")
+    lock = octave.create_lock(env)
+    assert octave.lock_is_current(lock, env)
+    assert not octave.lock_is_current(lock, env | {"octave": "11"})
+    assert not octave.lock_is_current(lock, env | {"paths": []})
     assert lock["octave"] == "10.3.0"
     assert lock["paths"] == [{"path": "src"}]
     assert [(p["name"], p["version"]) for p in lock["packages"]] == [
@@ -101,32 +107,31 @@ def test_create_lock(tmp_dir, monkeypatch):
     ]
     assert sorted(loaded) == sorted(set(loaded))
     # With none declared, any; with only part of one, those like it
-    lock = octave.create_lock({}, "octave.yaml")
+    lock = octave.create_lock(env | {"octave": None})
     assert lock["octave"] is None
     assert ("statistics", "2.1.4") in [
         (p["name"], p["version"]) for p in lock["packages"]
     ]
-    lock = octave.create_lock({"octave": "11"}, "octave.yaml")
+    lock = octave.create_lock(env | {"octave": "11"})
     assert lock["octave"] == "11"
     # A version asked for
-    with open("octave.yaml", "w") as f:
-        f.write("dependencies:\n  - signal@1.4.8\n  - control@4.3.0\n")
-    lock = octave.create_lock({"octave": "10.3.0"}, "octave.yaml")
+    lock = octave.create_lock(
+        {"octave": "10.3.0", "packages": ["signal@1.4.8", "control@4.3.0"]}
+    )
     assert [(p["name"], p["version"]) for p in lock["packages"]] == [
         ("control", "4.3.0"),
         ("signal", "1.4.8"),
     ]
     # What can't be resolved is said
     cases = [
-        ("signal@9.9.9", "No version of Octave package 'signal' (== 9.9.9"),
-        ("old", "No version of Octave package 'old'"),
-        ("signal\n  - control@3.0.0", "but control 4.3.0 is also needed"),
+        (["signal@9.9.9"], "No version of Octave package 'signal' (== 9.9.9"),
+        (["old"], "No version of Octave package 'old'"),
+        (["signal", "control@3.0.0"], "but control 4.3.0 is also needed"),
+        ("signal", "'packages' isn't a list of names"),
     ]
-    for deps, message in cases:
-        with open("octave.yaml", "w") as f:
-            f.write(f"dependencies:\n  - {deps}\n")
+    for packages, message in cases:
         with pytest.raises(ValueError, match=re.escape(message)):
-            octave.create_lock({"octave": "10.3.0"}, "octave.yaml")
+            octave.create_lock({"octave": "10.3.0", "packages": packages})
     assert octave.parse_requirement("control (>= 2.4.0)") == (
         "control",
         ">=",
@@ -167,13 +172,13 @@ def test_check(tmp_dir, monkeypatch):
     assert octave.find_exe({"octave": "9"}) == exe_9
     with pytest.raises(ValueError, match="Octave 8.4 isn't installed"):
         octave.find_exe({"octave": "8.4"})
-    os.makedirs("o/src/sub")
-    with open("o/octave.yaml", "w") as f:
-        f.write(
-            "dependencies:\n  - signal\npaths:\n  - path: src\n"
-            "    recursive: true\n"
-        )
-    env = {"kind": "octave", "path": "o/octave.yaml", "octave": "10.3.0"}
+    os.makedirs("src/sub")
+    env = {
+        "kind": "octave",
+        "octave": "10.3.0",
+        "packages": ["signal"],
+        "paths": [{"path": "src", "recursive": True}],
+    }
     found = octave.check("oct", env)
     # The packages are installed together, after what they depend on, for
     # the Octave that runs them
@@ -189,7 +194,7 @@ def test_check(tmp_dir, monkeypatch):
     assert os.path.isfile(os.path.join(env_dir, octave.COMPLETE_MARKER))
     assert found["exe"] == exe_10
     assert found["prelude"].endswith("pkg('load', 'signal'); ")
-    src_dir = os.path.abspath("o/src")
+    src_dir = os.path.abspath("src")
     assert found["paths"] == [src_dir, os.path.join(src_dir, "sub")]
     with open(os.path.join(".calkit", "env-locks", "oct.json")) as f:
         assert json.load(f)["octave"] == "10.3.0"

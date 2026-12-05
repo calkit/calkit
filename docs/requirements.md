@@ -331,8 +331,16 @@ and if the release or a product is missing,
 offers to install it with MathWorks'
 [`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html).
 On GitHub Actions, Calkit's action sets them up.
-A [`mip` environment](environments.md#mip-matlab) takes the same
-`release` and `products`, and adds packages.
+
+A stage can have its own, e.g., one needing an older release,
+and otherwise has the project's.
+When a stage runs MATLAB itself, e.g., with `matlab -batch` in a
+`shell-command` stage, the release it requires is first on the PATH,
+so its command doesn't change.
+`calkit matlab` runs code or a script, or opens MATLAB,
+with the project's release.
+A [`matlab` environment](environments.md#matlab) takes the same
+`release` and `products`, and adds packages and the project's folders.
 
 ## Stage or environment specific requirements
 
@@ -542,7 +550,8 @@ don't collide:
     "OMP_NUM_THREADS": "8",
     "HF_TOKEN": {"sha256": "9f86d081884c7d65..."}
   },
-  "setup": ["logged in to the cluster"]
+  "setup": ["logged in to the cluster"],
+  "matlab": {"release": "R2024b", "products": ["Parallel_Computing_Toolbox"]}
 }
 ```
 
@@ -554,6 +563,7 @@ with what its requirement's `record` says to keep of its value:
 `null` for nothing, the default, since it may be a secret,
 the value, or its hash.
 `setup` lists the setup steps that passed.
+`matlab` has the MATLAB release found and the products required.
 Calkit's own version and the machine's, e.g., its memory,
 are recorded with every run, as `calkit_version` and `system`.
 These say why outputs differ between machines, or why a stage failed on
@@ -566,6 +576,7 @@ e.g., `pandoc>=3.8` was declared after a run with Pandoc 3.1,
 `calkit status` lists the stage as out of date, with
 `unmet requirements: pandoc 3.1 (needs >=3.8)`,
 and `calkit run` runs it again.
+A MATLAB release other than the one now required does the same.
 Any version inside the spec will do, so outputs made on one machine
 count on another with a different version in the range.
 If results depend on a tool's exact version instead,

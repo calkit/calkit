@@ -12,7 +12,6 @@ from unittest import mock
 import git
 import pytest
 import typer
-import yaml
 from typer.testing import CliRunner
 
 import calkit
@@ -627,28 +626,25 @@ def test_new_texlive_env(tmp_dir, texlive_user_home, monkeypatch):
     assert env == {"kind": "texlive", "release": 2024}
 
 
-def test_new_mip_env(tmp_dir):
+def test_new_matlab_env(tmp_dir):
     subprocess.check_call(["calkit", "init"])
-    # Packages go in mip.yaml, keeping what's there, and the release is
-    # written as MathWorks does
-    with open("mip.yaml", "w") as f:
-        f.write("dependencies:\n  - chebfun\n")
-    cmd = ["calkit", "new", "mip-env", "--no-check", "-r", "r2025B"]
+    # The release is written as MathWorks does
+    cmd = ["calkit", "new", "matlab-env", "--no-check", "-r", "r2025B"]
     subprocess.check_call(
-        cmd + ["chebfun", "cvx@2.2.2", "-p", "Optimization Toolbox"]
+        cmd
+        + ["chebfun", "cvx@2.2.2", "-p", "Optimization Toolbox"]
+        + ["--add-path", "src"]
     )
-    env = calkit.load_calkit_info()["environments"]["mip"]
+    env = calkit.load_calkit_info()["environments"]["matlab"]
     assert env == {
-        "kind": "mip",
-        "path": "mip.yaml",
+        "kind": "matlab",
         "release": "R2025b",
         "products": ["Optimization Toolbox"],
+        "paths": [{"path": "src", "recursive": True}],
+        "packages": ["chebfun", "cvx@2.2.2"],
     }
-    with open("mip.yaml") as f:
-        assert yaml.safe_load(f) == {"dependencies": ["chebfun", "cvx@2.2.2"]}
     repo = git.Repo()
-    assert repo.head.commit.message.strip() == "Add mip environment mip"
-    assert "mip.yaml" in repo.git.ls_files().split()
+    assert repo.head.commit.message.strip() == "Add MATLAB environment matlab"
     # A name already taken is refused unless overwriting it, and a release
     # that isn't one is said
     assert subprocess.run(cmd, capture_output=True).returncode != 0
@@ -660,17 +656,14 @@ def test_new_mip_env(tmp_dir):
 
 def test_new_octave_env(tmp_dir):
     subprocess.check_call(["calkit", "init"])
-    with open("octave.yaml", "w") as f:
-        f.write("dependencies:\n  - signal\npaths:\n  - path: src\n")
     cmd = ["calkit", "new", "octave-env", "--no-check", "--octave", "10.3.0"]
     subprocess.check_call(cmd + ["signal", "control@4.3.0"])
     env = calkit.load_calkit_info()["environments"]["octave"]
-    assert env == {"kind": "octave", "path": "octave.yaml", "octave": "10.3.0"}
-    with open("octave.yaml") as f:
-        assert yaml.safe_load(f) == {
-            "dependencies": ["signal", "control@4.3.0"],
-            "paths": [{"path": "src"}],
-        }
+    assert env == {
+        "kind": "octave",
+        "octave": "10.3.0",
+        "packages": ["signal", "control@4.3.0"],
+    }
     repo = git.Repo()
     assert repo.head.commit.message.strip() == "Add Octave environment octave"
     assert subprocess.run(cmd, capture_output=True).returncode != 0

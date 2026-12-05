@@ -6551,6 +6551,12 @@ def test_get_unmet_run_requirements():
                     "environment": "_system",
                     "requirements": ["calkit>=0.40"],
                 },
+                "sim-matlab": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch sim",
+                    "environment": "_system",
+                    "requirements": [{"kind": "matlab", "release": "r2025B"}],
+                },
             }
         },
     }
@@ -6593,6 +6599,8 @@ def test_get_unmet_run_requirements():
         "old": {"environment": "docs"},
         # Calkit is judged by the version every run records
         "tool": {"environment": "_system", "calkit_version": "0.39.2"},
+        # MATLAB by the release its run found
+        "sim-matlab": {"requirements": {"matlab": {"release": "R2024b"}}},
         # No longer in the pipeline
         "gone": {"requirements": {"apps": {"pandoc": "3.1"}}},
     }
@@ -6600,8 +6608,10 @@ def test_get_unmet_run_requirements():
         "export": ["pandoc 3.1 (needs >=3.8)"],
         "sim@1": ["julia 1.9.4 (needs >=1.10)"],
         "tool": ["calkit 0.39.2 (needs >=0.40)"],
+        "sim-matlab": ["MATLAB R2024b (needs R2025b)"],
     }
     stage_runs["tool"]["calkit_version"] = "0.40.1.dev3"
+    stage_runs["sim-matlab"]["requirements"]["matlab"]["release"] = "R2025b"
     # Any version in the range will do, and one that can't be read isn't
     # judged
     stage_runs["export"]["requirements"]["apps"]["pandoc"] = "3.14"
@@ -6609,6 +6619,15 @@ def test_get_unmet_run_requirements():
     assert (
         calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {}
     )
+    # The release each stage running MATLAB from the system needs, its own
+    # else the project's
+    assert calkit.pipeline.get_matlab_releases(ck_info) == {
+        "sim-matlab": "r2025B"
+    }
+    ck_info["requirements"] = [{"kind": "matlab", "release": "R2024b"}]
+    releases = calkit.pipeline.get_matlab_releases(ck_info)
+    assert releases["sim-matlab"] == "r2025B"
+    assert releases["export"] == "R2024b"
     # Status shows them as a reason, making the outputs stale
     stale = calkit.pipeline.StaleStage.from_status_data(
         [{"unmet requirements": ["pandoc 3.1 (needs >=3.8)"]}],

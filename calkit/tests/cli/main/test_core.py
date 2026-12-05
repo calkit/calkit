@@ -2019,6 +2019,62 @@ def test_status_with_edited_env_spec(tmp_dir):
     assert not get_pipeline_status()["is_stale"]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes MATLAB with a shell script"
+)
+def test_run_puts_required_matlab_first_on_path(tmp_dir, monkeypatch):
+    # A release only in Calkit's store, so none on this machine shadows it
+    home = os.path.join(os.getcwd(), "home")
+    root = os.path.join(home, ".calkit", "matlab", "releases", "R2019a")
+    os.makedirs(os.path.join(root, "bin"))
+    os.makedirs(os.path.join(root, "appdata", "products"))
+    with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+        f.write("<x><release>R2019a</release></x>\n")
+    exe_path = os.path.join(root, "bin", "matlab")
+    with open(exe_path, "w") as f:
+        f.write('#!/bin/sh\necho "fake R2019a $*"\n')
+    os.chmod(exe_path, 0o755)
+    monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, home)
+    os.makedirs("proj")
+    os.chdir("proj")
+    subprocess.check_call(["calkit", "init"])
+    ck_info = {
+        "requirements": [{"kind": "matlab", "release": "R2019a"}],
+        "pipeline": {
+            "stages": {
+                "sim": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch sim > out.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                },
+                "own": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch own > own.txt",
+                    "environment": "_system",
+                    "requirements": [{"kind": "matlab", "release": "r2019A"}],
+                    "outputs": [{"path": "own.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    # The release the project or stage requires runs as 'matlab', and a
+    # stage's own is recorded with its run
+    with open("out.txt") as f:
+        assert f.read() == "fake R2019a -batch sim\n"
+    with open("own.txt") as f:
+        assert f.read() == "fake R2019a -batch own\n"
+    with open(os.path.join(".calkit", "stage-runs.json")) as f:
+        records = json.load(f)
+    assert records["own"]["requirements"]["matlab"] == {
+        "release": "R2019a",
+        "products": [],
+    }
+
+
 def test_run_records_requirements(tmp_dir, monkeypatch):
     def get_pipeline_status(*targets: str, cwd: str = ".") -> dict:
         out = subprocess.check_output(

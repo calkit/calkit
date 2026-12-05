@@ -800,11 +800,11 @@ def check_environment(
         if env_path is None:
             raise_error("renv environments require a path to DESCRIPTION")
         check_renv(env_path=env_path, verbose=verbose, r_version=env.get("r"))
-    elif env["kind"] == "mip":
-        from calkit.environments import mip as env_mip
+    elif env["kind"] == "matlab":
+        from calkit.environments import matlab as env_matlab
 
         try:
-            env_mip.check(
+            env_matlab.check(
                 env_name,
                 env,
                 rebuild=rebuild,

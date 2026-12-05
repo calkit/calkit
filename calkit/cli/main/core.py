@@ -74,6 +74,7 @@ from calkit.cli.hub import hub_app
 from calkit.cli.import_ import import_app
 from calkit.cli.latex import latex_app
 from calkit.cli.list import list_app
+from calkit.cli.matlab import run_matlab
 from calkit.cli.myst import myst_app
 from calkit.cli.new import new_app
 from calkit.cli.notebooks import notebooks_app
@@ -121,6 +122,7 @@ app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
 app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
+app.command(name="matlab")(run_matlab)
 # What Quarto and MyST stages run, rather than something for people to use;
 # see docs/dev/cli.md
 app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
@@ -5363,10 +5365,29 @@ def run(
     # stderr into the run log as well as the terminal. DVC's repro is serial,
     # so stages can't interleave here.
     orig_run = dvc.stage.run._run
+    # A stage running MATLAB from the system gets the release its
+    # requirements need first on the PATH, which a missing one is gated by
+    matlab_bin_dirs = {}
+    for name, release in calkit.pipeline.get_matlab_releases(ck_info).items():
+        stage_cmd = ((dvc_stages or {}).get(name) or {}).get("cmd")
+        try:
+            matlab_root = calkit.matlab.find_root(release)
+        except ValueError:
+            continue
+        if isinstance(stage_cmd, str):
+            matlab_bin_dirs[stage_cmd] = os.path.dirname(
+                calkit.matlab.get_exe_path(matlab_root)
+            )
 
     def _patched_run(executable: str, cmd: str, **kwargs: Any) -> None:
         kwargs["stdout"] = subprocess.PIPE
         kwargs["stderr"] = subprocess.STDOUT
+        if cmd in matlab_bin_dirs:
+            env = dict(kwargs.get("env") or os.environ)
+            env["PATH"] = os.pathsep.join(
+                [matlab_bin_dirs[cmd], env.get("PATH", "")]
+            )
+            kwargs["env"] = env
         # Its output still reaches a terminal through this tee, which passes
         # on prompts as they come, so it can still ask someone there
         if calkit.core.is_terminal(sys.stdout):
@@ -6885,13 +6906,13 @@ def run_in_env(
                 "Failed to run in TeX Live environment: command exited "
                 f"with status {status}"
             )
-    elif env["kind"] == "mip":
-        from calkit.environments import mip as env_mip
+    elif env["kind"] == "matlab":
+        from calkit.environments import matlab as env_matlab
 
         # Checked even with --no-check, since that's what finds MATLAB and
         # the packages, and it only reads the lock when the env is ready
         try:
-            found = env_mip.check(
+            found = env_matlab.check(
                 env_name,
                 env,
                 verbose=verbose,
@@ -6903,10 +6924,12 @@ def run_in_env(
             raise_error(f"Environment '{env_name}': {e}")
         save_env_check_cache()
         # What's run is MATLAB code, as for a stage's command
-        status = env_mip.run(found, " ".join(cmd), wdir=wdir, verbose=verbose)
+        status = env_matlab.run(
+            found, " ".join(cmd), wdir=wdir, verbose=verbose
+        )
         if status:
             raise_error(
-                "Failed to run in mip environment: MATLAB exited with "
+                "Failed to run in MATLAB environment: MATLAB exited with "
                 f"status {status}"
             )
     elif env["kind"] == "octave":

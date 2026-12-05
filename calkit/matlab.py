@@ -458,7 +458,7 @@ def get_deps_from_matlab(
         # A MATLAB environment runs what it's given as MATLAB code
         envs = calkit.load_calkit_info().get("environments") or {}
         kind = (envs.get(environment) or {}).get("kind")
-        runs_code = kind in ("mip", "matlab-docker")
+        runs_code = kind in ("matlab", "matlab-docker")
     if not runs_code:
         cmd_list += ["matlab", "-batch"]
     # Quote the filepath for MATLAB and escape single quotes

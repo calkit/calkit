@@ -218,10 +218,10 @@ runs:
             done < <(git ls-files -z -- '*renv.lock')
           fi
         fi
-        # The release and products mip environments and matlab requirements
+        # The release and products MATLAB environments and requirements
         # need are what's set up, since Calkit checks they're here
         matlab_info=$( (calkit list environments --json \
-            | jq -c '[.[] | select(.kind == "mip")]'; \
+            | jq -c '[.[] | select(.kind == "matlab")]'; \
           calkit list requirements --json 2>/dev/null \
             | jq -c '[.[] | select(.kind == "matlab")]') | jq -s -c '
           add // []

@@ -240,10 +240,19 @@ Calkit has to make integration so painless that it happens by default:
   and what's cited, e.g., by an answer or an accepted change,
   is what's kept.
 - **Extra steps are counted.**
-  A feature should add no steps over working by hand,
-  after a one-time setup.
-  When something has to be asked,
-  it's asked once, when the answer pays off.
+A feature should add no steps over working by hand,
+after a one-time setup.
+When something has to be asked,
+it's asked once, when the answer pays off.
+<!-- TODO: needs human review -->
+- **Established tools show through; new ones stay underneath.**
+  When people already use a tool, e.g., uv, Conda, or renv,
+  its environment kind keeps its name and its own files,
+  so they can bring what they know and have into a project.
+  A tool few people use yet, e.g., mip for MATLAB packages,
+  is something Calkit uses to do a job,
+  so it's hidden under a kind named for what people do know,
+  e.g., `matlab`, and can be swapped out later.
 
 <!-- TODO: needs human review -->
 

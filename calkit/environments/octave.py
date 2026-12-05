@@ -1,8 +1,8 @@
 """Calkit's Octave environments: an Octave version and packages from
 Octave's package index at locked versions.
 
-Like MATLAB environments, the lock is Calkit's own and holds only what was
-resolved. Package archives are downloaded once into a store under
+Like MATLAB environments, packages and the project's own directories are
+listed in ``calkit.yaml``, and the lock holds only what was resolved. Package archives are downloaded once into a store under
 ``~/.calkit/octave``, and each lock's packages are installed together there
 for the Octave version that builds them, so running in an environment
 changes nothing in Octave's own package lists.
@@ -22,7 +22,7 @@ import sys
 import tempfile
 
 import calkit
-from calkit.environments import mip as env_mip
+from calkit.environments import matlab as env_matlab
 
 # Bumped when what a lock holds changes meaning, so old ones are relocked
 # rather than misread
@@ -121,26 +121,35 @@ def load_package_versions(name: str) -> list[dict]:
     return [v for v in info.get("versions") or [] if isinstance(v, dict)]
 
 
-def read_spec(spec_fpath: str) -> dict:
-    """Read an environment's spec, which lists packages as
-    ``dependencies``, e.g., ``signal`` or ``signal@1.4.9``, and project
-    directories as ``paths``, as a ``mip.yaml`` does.
+def get_spec(env: dict) -> dict:
+    """Read what an environment's lock is resolved from: its packages,
+    e.g., ``signal`` or ``signal@1.4.9``, its project directories, as a
+    MATLAB environment lists them, and its Octave version.
     """
-    import yaml
+    packages = env.get("packages") or []
+    if not isinstance(packages, list) or not all(
+        isinstance(p, str) for p in packages
+    ):
+        raise ValueError("'packages' isn't a list of names")
+    octave = env.get("octave")
+    return {
+        "packages": packages,
+        "paths": env_matlab.normalize_paths(
+            env.get("paths"), "the environment"
+        ),
+        "octave": str(octave) if octave else None,
+    }
 
-    with open(spec_fpath, encoding="utf-8") as f:
-        spec = yaml.safe_load(f) or {}
-    if not isinstance(spec, dict):
-        raise ValueError(f"{spec_fpath} isn't a mapping")
-    deps = spec.get("dependencies") or []
-    if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
-        raise ValueError(f"'dependencies' in {spec_fpath} isn't a list")
-    spec["dependencies"] = deps
-    spec["paths"] = env_mip.normalize_paths(spec.get("paths"), spec_fpath)
-    return spec
+
+def calc_spec_hash(env: dict) -> str:
+    """Hash what an environment's lock is resolved from."""
+    content = json.dumps(
+        get_spec(env) | {"lock_format": LOCK_FORMAT_VERSION}, sort_keys=True
+    )
+    return "sha256:" + hashlib.sha256(content.encode()).hexdigest()
 
 
-def create_lock(env: dict, spec_fpath: str) -> dict:
+def create_lock(env: dict) -> dict:
     """Resolve an environment's spec into a lock, fetching what Octave's
     package index says about each package.
 
@@ -211,19 +220,19 @@ def create_lock(env: dict, spec_fpath: str) -> dict:
             "dependencies": deps,
         }
 
-    spec = read_spec(spec_fpath)
-    octave = env.get("octave")
-    octave = str(octave) if octave else None
+    spec = get_spec(env)
+    octave = spec["octave"]
     indexes: dict[str, list[dict]] = {}
     entries: dict[str, dict] = {}
     stack: list[str] = []
     direct: set[str] = set()
-    for dep in spec["dependencies"]:
+    for dep in spec["packages"]:
         name, _, version = dep.strip().partition("@")
         direct.add(name.lower())
         resolve(name.lower(), [("==", version)] if version else [], "spec")
     return {
         "lock_format": LOCK_FORMAT_VERSION,
+        "spec_hash": calc_spec_hash(env),
         "octave": octave,
         "paths": spec["paths"],
         "packages": list(entries.values()),
@@ -244,36 +253,18 @@ def read_lock(lock_fpath: str) -> dict | None:
     return lock
 
 
-def lock_is_current(
-    lock: dict | None, env: dict, lock_fpath: str, wdir: str | None = None
-) -> bool:
+def lock_is_current(lock: dict | None, env: dict) -> bool:
     """Whether a lock was resolved from the environment as it is now."""
-    from calkit.environments import env_spec_hash, read_env_spec_hash
-
-    if lock is None:
-        return False
-    octave = env.get("octave")
-    if lock.get("octave") != (str(octave) if octave else None):
-        return False
-    recorded = read_env_spec_hash(lock_fpath, wdir=wdir)
-    if recorded is None:
-        return True
-    return recorded == env_spec_hash(env_mip.get_spec_fpath(env, wdir))
+    return lock is not None and lock.get("spec_hash") == calc_spec_hash(env)
 
 
 def relock(env_name: str, env: dict, wdir: str | None = None) -> dict:
     """Resolve an environment's lock again, write it, and return it."""
-    from calkit.environments import (
-        env_spec_hash,
-        get_env_lock_fpath,
-        write_env_spec_hash,
-    )
+    from calkit.environments import get_env_lock_fpath
 
-    spec_fpath = env_mip.get_spec_fpath(env, wdir)
-    lock = create_lock(env, spec_fpath)
+    lock = create_lock(env)
     lock_fpath = str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir))
-    env_mip.write_lock(lock, os.path.join(wdir or "", lock_fpath))
-    write_env_spec_hash(lock_fpath, env_spec_hash(spec_fpath), wdir=wdir)
+    env_matlab.write_lock(lock, os.path.join(wdir or "", lock_fpath))
     return lock
 
 
@@ -663,14 +654,12 @@ def check(
     """
     from calkit.environments import get_env_lock_fpath
 
-    if not env.get("path"):
-        raise ValueError("Octave environments need a 'path' to a spec")
     lock_fpath = os.path.join(
         wdir or "",
         str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir)),
     )
     lock = read_lock(lock_fpath)
-    if not lock_is_current(lock, env, lock_fpath, wdir=wdir):
+    if not lock_is_current(lock, env):
         print(f"Locking Octave environment '{env_name}'", file=sys.stderr)
         lock = relock(env_name, env, wdir=wdir)
     assert lock is not None
@@ -684,15 +673,14 @@ def check(
     env_dir = install_packages(
         lock, exe_fpath, rebuild=rebuild, verbose=verbose
     )
-    spec_dir = os.path.dirname(
-        os.path.abspath(env_mip.get_spec_fpath(env, wdir))
-    )
     return {
         "exe": exe_fpath,
         "prelude": get_prelude(
             env_dir, [p["name"] for p in lock["packages"] if p["direct"]]
         ),
-        "paths": env_mip.expand_paths(lock.get("paths") or [], spec_dir),
+        "paths": env_matlab.expand_paths(
+            lock.get("paths") or [], os.path.abspath(wdir or ".")
+        ),
     }
 
 

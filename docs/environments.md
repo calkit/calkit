@@ -1180,67 +1180,54 @@ Calkit dispatches to `cluster` first, then activates the `py` environment
 once there, so the workspace on that machine needs both Calkit and the
 project.
 
-### mip (MATLAB)
+### MATLAB
 
 <!-- TODO: needs human review -->
 
-A `mip` environment says which MATLAB release a project runs with,
+A `matlab` environment says which MATLAB release a project runs with,
 which products, e.g., toolboxes, it needs,
 as a [`matlab` requirement](requirements.md#matlab) does,
-and which packages it installs with [mip](https://mip.sh).
+and which packages and folders of the project go on MATLAB's path.
 Create one with:
 
 ```sh
-calkit new mip-env chebfun -p "Optimization Toolbox"
+calkit new matlab-env chebfun -r R2025b -p "Optimization Toolbox" \
+    --add-path src
 ```
 
-That lists the packages in `mip.yaml`,
-mip's own file for them, and adds the environment to `calkit.yaml`:
+which adds it to `calkit.yaml`:
 
 ```yaml
 # In calkit.yaml
 environments:
-  mip:
-    kind: mip
-    path: mip.yaml
+  matlab:
+    kind: matlab
     release: R2025b
     products:
       - Optimization Toolbox
       - Statistics and Machine Learning Toolbox
+    paths:
+      - path: src
+        recursive: true
+        exclude: [old]
+      - submodules/other-project
+    packages:
+      - chebfun
+      - cvx@2.2.2
+      - someone/their-toolbox
+      - mip-org/labs/openflash@a40fbb763cc15d4eab02fc63f61d02a4fbe869d3
+    channels:
+      - mip-org/labs
 
 pipeline:
   stages:
     my-matlab-script:
       kind: matlab-script
       script_path: scripts/run_sim.m
-      environment: mip
+      environment: matlab
       outputs:
         - results/sim-results.mat
 ```
-
-```yaml
-# In mip.yaml
-dependencies:
-  - chebfun
-  - cvx@2.2.2
-  - someone/their-toolbox
-  - mip-org/labs/openflash@a40fbb763cc15d4eab02fc63f61d02a4fbe869d3
-dev_dependencies:
-  - matlab2tikz
-channels:
-  - mip-org/labs
-paths:
-  - path: src
-    recursive: true
-    exclude: [old]
-  - path: submodules/other-project
-```
-
-Packages are found in mip's core channel first, then those in `channels`.
-One written as `owner/repo` comes from a GitHub repository
-that publishes its own mip package.
-One pinned to a commit, i.e., `@` and a full commit hash,
-is installed from its source at that commit.
 
 The project's own folders, e.g., its code or a Git submodule,
 go in `paths`,
@@ -1248,9 +1235,16 @@ so it needs no script adding them to the path.
 A `recursive` one includes its subfolders,
 as MATLAB's `genpath` does, except those in `exclude`.
 
+Packages come from [mip](https://mip.sh)'s core channel first,
+then those in `channels`.
+One written as `owner/repo` comes from a GitHub repository
+that publishes its own mip package.
+One pinned to a commit, i.e., `@` and a full commit hash,
+is installed from its source at that commit.
+
 Calkit locks the release, the products, the paths,
 and the exact version of every package into
-`.calkit/env-locks/mip.json`,
+`.calkit/env-locks/matlab.json`,
 so stages using the environment rerun when any of them change.
 Packages are downloaded once into `~/.calkit/mip`,
 shared by every project on this machine,
@@ -1271,6 +1265,15 @@ with MathWorks'
 [`setup-matlab`](https://github.com/matlab-actions/setup-matlab),
 and runs MATLAB with its batch licensing.
 
+To run code or a script in the environment, or open MATLAB with its
+release and path, outside the pipeline, use `calkit matlab`:
+
+```sh
+calkit matlab scripts/explore.m
+calkit matlab "disp(pi)"
+calkit matlab
+```
+
 ### Octave
 
 <!-- TODO: needs human review -->
@@ -1285,26 +1288,21 @@ Create one with:
 calkit new octave-env signal statistics --octave 10.3.0
 ```
 
-That lists the packages in `octave.yaml`,
-which can also list the project's folders as `paths`,
-as a `mip.yaml` does:
+which adds it to `calkit.yaml`,
+where it can also list the project's folders as `paths`,
+as a `matlab` environment does:
 
 ```yaml
 # In calkit.yaml
 environments:
   octave:
     kind: octave
-    path: octave.yaml
     octave: 10.3.0
-```
-
-```yaml
-# In octave.yaml
-dependencies:
-  - signal
-  - statistics@1.8.2
-paths:
-  - path: src
+    packages:
+      - signal
+      - statistics@1.8.2
+    paths:
+      - src
 ```
 
 Calkit locks the Octave version and the version and hash of every package,
@@ -1770,6 +1768,21 @@ Model class: `JuliaEnvironment`
 | julia       | str                      | yes      | Julia version to use.                                                                                                                                                                   |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
 
+#### `matlab`
+
+Model class: `MatlabEnvironment`
+
+| Parameter   | Type                     | Required | Description                                                                                                                                                                                                             |
+| ----------- | ------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind        | Literal['matlab']        | yes      | What kind of environment this is.                                                                                                                                                                                       |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.                                 |
+| release     | str                      | no       | MATLAB release to run with, e.g., 'R2025b'. Defaults to the one on the PATH, which isn't locked.                                                                                                                        |
+| products    | list[str]                | no       | MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.                                                                                                                        |
+| paths       | list[str \| MatlabPath]  | no       | The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule.                                                                                                                               |
+| packages    | list[str]                | no       | Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes. |
+| channels    | list[str]                | no       | mip channels to find packages in after mip-org/core, e.g., 'mip-org/labs'.                                                                                                                                              |
+| description | str                      | no       | A description of the environment.                                                                                                                                                                                       |
+
 #### `matlab-docker`
 
 Model class: `MatlabDockerEnvironment`
@@ -1780,19 +1793,6 @@ Model class: `MatlabDockerEnvironment`
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
 | version     | str                      | no       | MATLAB version to use.                                                                                                                                                                  |
 | products    | list[str]                | no       | MATLAB products (toolboxes) required.                                                                                                                                                   |
-| description | str                      | no       | A description of the environment.                                                                                                                                                       |
-
-#### `mip`
-
-Model class: `MipEnvironment`
-
-| Parameter   | Type                     | Required | Description                                                                                                                                                                             |
-| ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kind        | Literal['mip']           | yes      | What kind of environment this is.                                                                                                                                                       |
-| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
-| path        | str                      | yes      | Path to the mip.yaml listing the packages to install with mip. Calkit locks them, so stages rerun only when what's installed changes.                                                   |
-| release     | str                      | no       | MATLAB release to run with, e.g., 'R2025b'. Defaults to the one on the PATH, which isn't locked.                                                                                        |
-| products    | list[str]                | no       | MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.                                                                                        |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
 
 #### `nix`
@@ -1811,13 +1811,14 @@ Model class: `NixEnvironment`
 
 Model class: `OctaveEnvironment`
 
-| Parameter   | Type                     | Required | Description                                                                                                                                                                                                                                                 |
-| ----------- | ------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kind        | Literal['octave']        | yes      | What kind of environment this is.                                                                                                                                                                                                                           |
-| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.                                                                     |
-| path        | str                      | yes      | Path to a YAML file listing packages from Octave's package index as 'dependencies', e.g., 'signal' or 'signal@1.4.9', and project directories to put on the path as 'paths'. Calkit locks the packages, so stages rerun only when what's installed changes. |
-| octave      | str                      | no       | Octave version to run with, e.g., '10.3.0'. Defaults to the one on the PATH, which isn't locked.                                                                                                                                                            |
-| description | str                      | no       | A description of the environment.                                                                                                                                                                                                                           |
+| Parameter   | Type                     | Required | Description                                                                                                                                                                             |
+| ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind        | Literal['octave']        | yes      | What kind of environment this is.                                                                                                                                                       |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| octave      | str                      | no       | Octave version to run with, e.g., '10.3.0'. Defaults to the one on the PATH, which isn't locked.                                                                                        |
+| paths       | list[str \| MatlabPath]  | no       | The project's own directories to put on Octave's path.                                                                                                                                  |
+| packages    | list[str]                | no       | Packages from Octave's package index, e.g., 'signal' or 'signal@1.4.9'. Calkit locks them, so stages rerun only when what's installed changes.                                          |
+| description | str                      | no       | A description of the environment.                                                                                                                                                       |
 
 #### `pbs`
 

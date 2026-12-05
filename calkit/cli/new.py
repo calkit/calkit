@@ -3302,24 +3302,18 @@ def new_texlive_env(
         repo.git.commit(["-m", f"Add TeX Live environment {name}"])
 
 
-@new_app.command("mip-env")
-def new_mip_env(
+@new_app.command("matlab-env")
+def new_matlab_env(
     name: Annotated[
         str, typer.Option("--name", "-n", help="Environment name.")
-    ] = "mip",
+    ] = "matlab",
     packages: Annotated[
         list[str] | None,
         typer.Argument(
-            help="Packages to install with mip, e.g., 'chebfun' or "
-            "'chebfun@1.2.0'."
+            help="Packages to install, e.g., 'chebfun', 'cvx@2.2.2', or "
+            "'owner/repo' for a GitHub repository's."
         ),
     ] = None,
-    path: Annotated[
-        str,
-        typer.Option(
-            "--path", help="mip.yaml to list packages in, created if needed."
-        ),
-    ] = "mip.yaml",
     release: Annotated[
         str | None,
         typer.Option(
@@ -3338,6 +3332,14 @@ def new_mip_env(
             "be given more than once.",
         ),
     ] = None,
+    paths: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--add-path",
+            help="Project directory to put on MATLAB's path, with its "
+            "subdirectories. Can be given more than once.",
+        ),
+    ] = None,
     description: Annotated[
         str | None, typer.Option("--description", help="Description.")
     ] = None,
@@ -3355,13 +3357,10 @@ def new_mip_env(
         bool, typer.Option("--no-commit", help="Do not commit changes.")
     ] = False,
 ) -> None:
-    """Create a new mip environment, with a locked MATLAB release,
-    products, and packages from mip.
+    """Create a new MATLAB environment, with a locked MATLAB release,
+    products, project paths, and packages.
     """
-    import yaml
-
     from calkit.cli.check import check_environment
-    from calkit.environments import ENV_SPEC_HASHES_FPATH
 
     ck_info = calkit.load_calkit_info()
     envs = ck_info.get("environments", {})
@@ -3377,38 +3376,31 @@ def new_mip_env(
             release = calkit.matlab.normalize_release(release)
     except ValueError as e:
         raise_error(f"{e}; select a release with --release")
-    # Packages are listed in mip's own spec, so mip can use it too
-    spec: dict = {}
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8") as f:
-            spec = yaml.safe_load(f) or {}
-    deps = list(spec.get("dependencies") or [])
-    deps += [p for p in packages or [] if p not in deps]
-    spec["dependencies"] = deps
-    if os.path.dirname(path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(spec, f, sort_keys=False)
-    env: dict = {"kind": "mip", "path": pathlib.Path(path).as_posix()}
+    env: dict = {"kind": "matlab"}
     if release is not None:
         env["release"] = release
     if products:
         env["products"] = products
+    if paths:
+        env["paths"] = [
+            {"path": pathlib.Path(p).as_posix(), "recursive": True}
+            for p in paths
+        ]
+    if packages:
+        env["packages"] = packages
     if description is not None:
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     calkit.save_calkit_info(ck_info)
     repo = calkit.git.get_repo()
-    repo.git.add(["calkit.yaml", path])
+    repo.git.add("calkit.yaml")
     if not no_check:
         env_lock_fpath = check_environment(env_name=name)
         if env_lock_fpath is not None:
             repo.git.add(env_lock_fpath)
-        if os.path.isfile(ENV_SPEC_HASHES_FPATH):
-            repo.git.add(ENV_SPEC_HASHES_FPATH)
     if not no_commit and repo.git.diff("--staged"):
-        repo.git.commit(["-m", f"Add mip environment {name}"])
+        repo.git.commit(["-m", f"Add MATLAB environment {name}"])
 
 
 @new_app.command("octave-env")
@@ -3423,18 +3415,20 @@ def new_octave_env(
             "'signal@1.4.9'."
         ),
     ] = None,
-    path: Annotated[
-        str,
-        typer.Option(
-            "--path", help="YAML file to list packages in, created if needed."
-        ),
-    ] = "octave.yaml",
     octave: Annotated[
         str | None,
         typer.Option(
             "--octave",
             help="Octave version, e.g., '10.3.0'; defaults to the one on "
             "the PATH, written out so it only changes when you change it.",
+        ),
+    ] = None,
+    paths: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--add-path",
+            help="Project directory to put on Octave's path, with its "
+            "subdirectories. Can be given more than once.",
         ),
     ] = None,
     description: Annotated[
@@ -3454,13 +3448,10 @@ def new_octave_env(
         bool, typer.Option("--no-commit", help="Do not commit changes.")
     ] = False,
 ) -> None:
-    """Create a new Octave environment, with a locked Octave version and
-    packages from Octave's package index.
+    """Create a new Octave environment, with a locked Octave version,
+    project paths, and packages from Octave's package index.
     """
-    import yaml
-
     from calkit.cli.check import check_environment
-    from calkit.environments import ENV_SPEC_HASHES_FPATH
     from calkit.environments import octave as env_octave
 
     ck_info = calkit.load_calkit_info()
@@ -3475,33 +3466,27 @@ def new_octave_env(
             octave = env_octave.get_exe_version(env_octave.find_exe({}))
         except ValueError as e:
             raise_error(f"{e}; select a version with --octave")
-    spec: dict = {}
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8") as f:
-            spec = yaml.safe_load(f) or {}
-    deps = list(spec.get("dependencies") or [])
-    deps += [p for p in packages or [] if p not in deps]
-    spec["dependencies"] = deps
-    if os.path.dirname(path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(spec, f, sort_keys=False)
-    env: dict = {"kind": "octave", "path": pathlib.Path(path).as_posix()}
+    env: dict = {"kind": "octave"}
     if octave is not None:
         env["octave"] = octave
+    if paths:
+        env["paths"] = [
+            {"path": pathlib.Path(p).as_posix(), "recursive": True}
+            for p in paths
+        ]
+    if packages:
+        env["packages"] = packages
     if description is not None:
         env["description"] = description
     calkit.set_yaml_item(envs, name, env)
     ck_info["environments"] = envs
     calkit.save_calkit_info(ck_info)
     repo = calkit.git.get_repo()
-    repo.git.add(["calkit.yaml", path])
+    repo.git.add("calkit.yaml")
     if not no_check:
         env_lock_fpath = check_environment(env_name=name)
         if env_lock_fpath is not None:
             repo.git.add(env_lock_fpath)
-        if os.path.isfile(ENV_SPEC_HASHES_FPATH):
-            repo.git.add(ENV_SPEC_HASHES_FPATH)
     if not no_commit and repo.git.diff("--staged"):
         repo.git.commit(["-m", f"Add Octave environment {name}"])
 

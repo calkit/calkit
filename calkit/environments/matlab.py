@@ -1,14 +1,13 @@
 """Calkit's MATLAB environments: a MATLAB release with the products, e.g.,
-toolboxes, a project needs, and packages from mip channels at locked
-versions.
+toolboxes, a project needs, the project's own directories on the path, and
+packages at locked versions.
 
-The lock is Calkit's own and holds only what was resolved, so the stages
-using an environment don't rerun if mip comes to resolve it instead, e.g.,
-into a ``mip.lock`` (MEP 9): the same resolution gives the same lock.
-Packages are downloaded once, into a store under ``~/.calkit/matlab`` that
-every project shares, and put on MATLAB's path with ``MATLABPATH``, so
-running in an environment needs neither mip nor changes to MATLAB's saved
-path.
+Packages come from mip channels, but mip isn't something users need to know
+about: they're listed in ``calkit.yaml``, and the lock is Calkit's own,
+holding only what was resolved. Packages are downloaded once, into a store
+under ``~/.calkit/mip`` that every project shares, and put on MATLAB's path
+with ``MATLABPATH``, so running in an environment needs neither mip nor
+changes to MATLAB's saved path.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from typing import Any
 
 import calkit
 
@@ -139,9 +139,8 @@ def parse_dependency(dep: str) -> tuple[str | None, str, str | None]:
 
 
 def normalize_paths(paths: list | None, where: str) -> list[dict]:
-    """Normalize path entries as ``mip.yaml`` writes them, e.g.,
-    ``- path: src``, or as strings, keeping Calkit's ``recursive`` and
-    ``exclude``.
+    """Normalize path entries, e.g., ``src`` or ``{path: src, recursive:
+    true}``, as written in an environment or a package's ``mip.yaml``.
     """
     entries = []
     for item in paths or []:
@@ -158,23 +157,31 @@ def normalize_paths(paths: list | None, where: str) -> list[dict]:
     return entries
 
 
-def read_spec(spec_fpath: str) -> dict:
-    """Read a ``mip.yaml``, checking the parts a lock is resolved from."""
-    import yaml
-
-    with open(spec_fpath, encoding="utf-8") as f:
-        spec = yaml.safe_load(f) or {}
-    if not isinstance(spec, dict):
-        raise ValueError(f"{spec_fpath} isn't a mapping")
-    for key in ("dependencies", "dev_dependencies", "channels"):
-        value = spec.get(key) or []
+def get_spec(env: dict) -> dict:
+    """Read what an environment's lock is resolved from, checking it."""
+    spec: dict[str, Any] = {}
+    for key in ("packages", "channels"):
+        value = env.get(key) or []
         if not isinstance(value, list) or not all(
             isinstance(v, str) for v in value
         ):
-            raise ValueError(f"'{key}' in {spec_fpath} isn't a list of names")
+            raise ValueError(f"'{key}' isn't a list of names")
         spec[key] = value
-    spec["paths"] = normalize_paths(spec.get("paths"), spec_fpath)
+    spec["paths"] = normalize_paths(env.get("paths"), "the environment")
+    release = env.get("release")
+    spec["release"] = (
+        calkit.matlab.normalize_release(release) if release else None
+    )
+    spec["products"] = calkit.matlab.normalize_products(env.get("products"))
     return spec
+
+
+def calc_spec_hash(env: dict) -> str:
+    """Hash what an environment's lock is resolved from."""
+    content = json.dumps(
+        get_spec(env) | {"lock_format": LOCK_FORMAT_VERSION}, sort_keys=True
+    )
+    return "sha256:" + hashlib.sha256(content.encode()).hexdigest()
 
 
 def read_repo_spec(repo: str, commit: str) -> dict:
@@ -206,7 +213,7 @@ def select_version(versions: set[str]) -> str:
     return sorted(versions)[0]
 
 
-def create_lock(env: dict, spec_fpath: str) -> dict:
+def create_lock(env: dict) -> dict:
     """Resolve an environment's spec into a lock, fetching the channels'
     indexes.
 
@@ -261,7 +268,7 @@ def create_lock(env: dict, spec_fpath: str) -> dict:
             "dependencies": latest.get("dependencies") or [],
         }
 
-    def resolve(dep: str, dev: bool, direct: bool, stack: list[str]) -> str:
+    def resolve(dep: str, direct: bool, stack: list[str]) -> str:
         """Add a package and what it depends on, returning its FQN."""
         source, name, version = parse_dependency(dep)
         if is_commit(version):
@@ -324,37 +331,31 @@ def create_lock(env: dict, spec_fpath: str) -> dict:
                 (p.get("repository") for p in found if p.get("repository")),
                 None,
             )
-        dep_fqns = [resolve(d, dev, False, stack + [fqn]) for d in build_deps]
+        dep_fqns = [resolve(d, False, stack + [fqn]) for d in build_deps]
         entries[fqn] = {
             "fqn": fqn,
             "name": name,
             "version": version,
             "direct": direct,
-            "dev": dev,
             "dependencies": dep_fqns,
             "repository": repository,
             "builds": builds,
         }
         return fqn
 
-    spec = read_spec(spec_fpath)
+    spec = get_spec(env)
     channels = [DEFAULT_CHANNEL] + [
         c for c in spec["channels"] if c != DEFAULT_CHANNEL
     ]
     indexes: dict[str, list[dict]] = {}
     entries: dict[str, dict] = {}
-    # Runtime dependencies first, so one dev ones share isn't marked dev
-    for dep in spec["dependencies"]:
-        resolve(dep, dev=False, direct=True, stack=[])
-    for dep in spec["dev_dependencies"]:
-        resolve(dep, dev=True, direct=True, stack=[])
-    release = env.get("release")
+    for dep in spec["packages"]:
+        resolve(dep, direct=True, stack=[])
     return {
         "lock_format": LOCK_FORMAT_VERSION,
-        "release": calkit.matlab.normalize_release(release)
-        if release
-        else None,
-        "products": calkit.matlab.normalize_products(env.get("products")),
+        "spec_hash": calc_spec_hash(env),
+        "release": spec["release"],
+        "products": spec["products"],
         "paths": spec["paths"],
         "packages": list(entries.values()),
     }
@@ -386,51 +387,18 @@ def write_lock(lock: dict, lock_fpath: str) -> None:
     os.replace(tmp_fpath, lock_fpath)
 
 
-def get_spec_fpath(env: dict, wdir: str | None = None) -> str:
-    """Return the path of an environment's ``mip.yaml``."""
-    return os.path.join(wdir or "", os.path.expandvars(env["path"]))
-
-
-def lock_is_current(
-    lock: dict | None, env: dict, lock_fpath: str, wdir: str | None = None
-) -> bool:
-    """Whether a lock was resolved from the environment as it is now.
-
-    A lock with no spec hash recorded is taken as current, since relocking
-    it could pick up newer builds of packages and rerun every stage.
-    """
-    from calkit.environments import env_spec_hash, read_env_spec_hash
-
-    if lock is None:
-        return False
-    release = env.get("release")
-    if lock.get("release") != (
-        calkit.matlab.normalize_release(release) if release else None
-    ):
-        return False
-    if lock.get("products") != calkit.matlab.normalize_products(
-        env.get("products")
-    ):
-        return False
-    recorded = read_env_spec_hash(lock_fpath, wdir=wdir)
-    if recorded is None:
-        return True
-    return recorded == env_spec_hash(get_spec_fpath(env, wdir))
+def lock_is_current(lock: dict | None, env: dict) -> bool:
+    """Whether a lock was resolved from the environment as it is now."""
+    return lock is not None and lock.get("spec_hash") == calc_spec_hash(env)
 
 
 def relock(env_name: str, env: dict, wdir: str | None = None) -> dict:
     """Resolve an environment's lock again, write it, and return it."""
-    from calkit.environments import (
-        env_spec_hash,
-        get_env_lock_fpath,
-        write_env_spec_hash,
-    )
+    from calkit.environments import get_env_lock_fpath
 
-    spec_fpath = get_spec_fpath(env, wdir)
-    lock = create_lock(env, spec_fpath)
+    lock = create_lock(env)
     lock_fpath = str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir))
     write_lock(lock, os.path.join(wdir or "", lock_fpath))
-    write_env_spec_hash(lock_fpath, env_spec_hash(spec_fpath), wdir=wdir)
     return lock
 
 
@@ -556,15 +524,19 @@ def check(
     """
     from calkit.environments import get_env_lock_fpath
 
-    if not env.get("path"):
-        raise ValueError("mip environments need a 'path' to a mip.yaml")
+    # As MATLAB environments in Docker were before they had their own kind
+    if env.get("version") and not env.get("release"):
+        raise ValueError(
+            "MATLAB environments in Docker are now kind 'matlab-docker'; a "
+            "'matlab' one takes a 'release'"
+        )
     lock_fpath = os.path.join(
         wdir or "",
         str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir)),
     )
     lock = read_lock(lock_fpath)
-    if not lock_is_current(lock, env, lock_fpath, wdir=wdir):
-        print(f"Locking mip environment '{env_name}'", file=sys.stderr)
+    if not lock_is_current(lock, env):
+        print(f"Locking MATLAB environment '{env_name}'", file=sys.stderr)
         lock = relock(env_name, env, wdir=wdir)
     assert lock is not None
     root = calkit.matlab.check_install(
@@ -583,11 +555,12 @@ def check(
                 for p in build["paths"]
             ]
         )
-    spec_dir = os.path.dirname(os.path.abspath(get_spec_fpath(env, wdir)))
     # What depends on a package comes before it, as if loaded after it
     return {
         "root": root,
-        "paths": expand_paths(lock.get("paths") or [], spec_dir)
+        "paths": expand_paths(
+            lock.get("paths") or [], os.path.abspath(wdir or ".")
+        )
         + [p for pkg_paths in reversed(paths) for p in pkg_paths],
     }
 
@@ -623,6 +596,18 @@ def expand_paths(entries: list[dict], base_dir: str) -> list[str]:
     return dirs
 
 
+def get_run_env_vars(found: dict) -> dict[str, str]:
+    """Return the environment variables MATLAB runs with in a checked
+    environment, which put its paths first.
+    """
+    env_vars = os.environ.copy()
+    existing = env_vars.get("MATLABPATH")
+    env_vars["MATLABPATH"] = os.pathsep.join(
+        found["paths"] + ([existing] if existing else [])
+    )
+    return env_vars
+
+
 def run(
     found: dict,
     code: str,
@@ -630,12 +615,19 @@ def run(
     verbose: bool = False,
 ) -> int:
     """Run MATLAB code in a checked environment, returning its status."""
-    env_vars = os.environ.copy()
-    existing = env_vars.get("MATLABPATH")
-    env_vars["MATLABPATH"] = os.pathsep.join(
-        found["paths"] + ([existing] if existing else [])
-    )
     cmd = calkit.matlab.get_run_cmd(found["root"], code, wdir=wdir)
     if verbose:
         print(f"Running command: {cmd}", file=sys.stderr)
-    return subprocess.call(cmd, cwd=wdir, env=env_vars)
+    return subprocess.call(cmd, cwd=wdir, env=get_run_env_vars(found))
+
+
+def open_desktop(found: dict, wdir: str | None = None) -> None:
+    """Open MATLAB's desktop in a checked environment, leaving it open."""
+    cmd = [
+        calkit.matlab.get_exe_path(found["root"]),
+        "-sd",
+        os.path.abspath(wdir or "."),
+    ]
+    subprocess.Popen(
+        cmd, cwd=wdir, env=get_run_env_vars(found), start_new_session=True
+    )

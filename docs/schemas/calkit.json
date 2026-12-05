@@ -6855,6 +6855,174 @@
       "title": "MatlabDockerEnvironment",
       "type": "object"
     },
+    "MatlabEnvironment": {
+      "properties": {
+        "channels": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "mip channels to find packages in after mip-org/core, e.g., 'mip-org/labs'.",
+          "title": "Channels"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "matlab",
+          "default": "matlab",
+          "title": "Kind",
+          "type": "string"
+        },
+        "packages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes.",
+          "title": "Packages"
+        },
+        "paths": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/MatlabPath"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule.",
+          "title": "Paths"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.",
+          "title": "Products"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release to run with, e.g., 'R2025b'. Defaults to the one on the PATH, which isn't locked.",
+          "title": "Release"
+        }
+      },
+      "title": "MatlabEnvironment",
+      "type": "object"
+    },
+    "MatlabPath": {
+      "properties": {
+        "exclude": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Subdirectories of a recursive one to leave off.",
+          "title": "Exclude"
+        },
+        "path": {
+          "description": "Directory, relative to the project.",
+          "title": "Path",
+          "type": "string"
+        },
+        "recursive": {
+          "default": false,
+          "description": "Whether its subdirectories go on the path too, as MATLAB's genpath adds them.",
+          "title": "Recursive",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "MatlabPath",
+      "type": "object"
+    },
     "MatlabRequirement": {
       "description": "A ``matlab`` requirement, whose ``name`` may be omitted.",
       "properties": {
@@ -7313,91 +7481,6 @@
         "script_path"
       ],
       "title": "MatlabScriptStage",
-      "type": "object"
-    },
-    "MipEnvironment": {
-      "properties": {
-        "description": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "A description of the environment.",
-          "title": "Description"
-        },
-        "inputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/EnvVarInput"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
-          "title": "Inputs"
-        },
-        "kind": {
-          "const": "mip",
-          "default": "mip",
-          "title": "Kind",
-          "type": "string"
-        },
-        "path": {
-          "description": "Path to the mip.yaml listing the packages to install with mip. Calkit locks them, so stages rerun only when what's installed changes.",
-          "title": "Path",
-          "type": "string"
-        },
-        "products": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.",
-          "title": "Products"
-        },
-        "release": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "MATLAB release to run with, e.g., 'R2025b'. Defaults to the one on the PATH, which isn't locked.",
-          "title": "Release"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "title": "MipEnvironment",
       "type": "object"
     },
     "MiscArtifact": {
@@ -8091,15 +8174,46 @@
           "description": "Octave version to run with, e.g., '10.3.0'. Defaults to the one on the PATH, which isn't locked.",
           "title": "Octave"
         },
-        "path": {
-          "description": "Path to a YAML file listing packages from Octave's package index as 'dependencies', e.g., 'signal' or 'signal@1.4.9', and project directories to put on the path as 'paths'. Calkit locks the packages, so stages rerun only when what's installed changes.",
-          "title": "Path",
-          "type": "string"
+        "packages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Packages from Octave's package index, e.g., 'signal' or 'signal@1.4.9'. Calkit locks them, so stages rerun only when what's installed changes.",
+          "title": "Packages"
+        },
+        "paths": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/MatlabPath"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project's own directories to put on Octave's path.",
+          "title": "Paths"
         }
       },
-      "required": [
-        "path"
-      ],
       "title": "OctaveEnvironment",
       "type": "object"
     },
@@ -13939,8 +14053,8 @@
                   "conda": "#/$defs/CondaEnvironment",
                   "docker": "#/$defs/DockerEnvironment",
                   "julia": "#/$defs/JuliaEnvironment",
+                  "matlab": "#/$defs/MatlabEnvironment",
                   "matlab-docker": "#/$defs/MatlabDockerEnvironment",
-                  "mip": "#/$defs/MipEnvironment",
                   "nix": "#/$defs/NixEnvironment",
                   "octave": "#/$defs/OctaveEnvironment",
                   "pbs": "#/$defs/PBSEnvironment",
@@ -13966,7 +14080,7 @@
                   "$ref": "#/$defs/JuliaEnvironment"
                 },
                 {
-                  "$ref": "#/$defs/MipEnvironment"
+                  "$ref": "#/$defs/MatlabEnvironment"
                 },
                 {
                   "$ref": "#/$defs/MatlabDockerEnvironment"
@@ -15775,8 +15889,8 @@
             "conda": "#/$defs/CondaEnvironment",
             "docker": "#/$defs/DockerEnvironment",
             "julia": "#/$defs/JuliaEnvironment",
+            "matlab": "#/$defs/MatlabEnvironment",
             "matlab-docker": "#/$defs/MatlabDockerEnvironment",
-            "mip": "#/$defs/MipEnvironment",
             "nix": "#/$defs/NixEnvironment",
             "octave": "#/$defs/OctaveEnvironment",
             "pbs": "#/$defs/PBSEnvironment",
@@ -15803,7 +15917,7 @@
             "$ref": "#/$defs/JuliaEnvironment"
           },
           {
-            "$ref": "#/$defs/MipEnvironment"
+            "$ref": "#/$defs/MatlabEnvironment"
           },
           {
             "$ref": "#/$defs/MatlabDockerEnvironment"

@@ -2,7 +2,7 @@ export type EnvKind =
   | "conda"
   | "docker"
   | "julia"
-  | "mip"
+  | "matlab"
   | "matlab-docker"
   | "octave"
   | "pixi"
@@ -279,8 +279,8 @@ export function makeCalkitEnvKernelSourceCandidates(
     "conda",
     "docker",
     "julia",
+    "matlab",
     "matlab-docker",
-    "mip",
     "pixi",
     "renv",
     "uv",

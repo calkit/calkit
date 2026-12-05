@@ -1,4 +1,4 @@
-"""Tests for ``calkit.environments.mip``."""
+"""Tests for ``calkit.environments.matlab``."""
 
 import hashlib
 import io
@@ -11,7 +11,7 @@ import pytest
 
 import calkit
 import calkit.matlab
-from calkit.environments import mip
+from calkit.environments import matlab as env_matlab
 
 
 def make_zip(files: dict[str, str]) -> bytes:
@@ -63,27 +63,24 @@ INDEXES = {
 def test_create_lock(tmp_dir, monkeypatch):
     loaded = []
     monkeypatch.setattr(
-        mip,
+        env_matlab,
         "load_index",
         lambda channel: loaded.append(channel) or INDEXES[channel],
     )
-    with open("mip.yaml", "w") as f:
-        f.write(
-            "dependencies:\n  - a\n  - c\n"
-            "dev_dependencies:\n  - t\n  - e\n"
-            "channels:\n  - mip-org/labs\n"
-        )
     env = {
-        "kind": "mip",
-        "path": "mip.yaml",
+        "kind": "matlab",
         "release": "r2025B",
         "products": [
             "Optimization Toolbox",
             "MATLAB",
             "Curve_Fitting_Toolbox",
         ],
+        "packages": ["a", "c", "t", "e"],
+        "channels": ["mip-org/labs"],
     }
-    lock = mip.create_lock(env, "mip.yaml")
+    lock = env_matlab.create_lock(env)
+    assert lock["spec_hash"] == env_matlab.calc_spec_hash(env)
+    assert env_matlab.lock_is_current(lock, env)
     # The release and products as MathWorks writes them, sorted
     assert lock["release"] == "R2025b"
     assert lock["products"] == [
@@ -115,23 +112,32 @@ def test_create_lock(tmp_dir, monkeypatch):
         "commit_hash": "commit-a",
         "paths": ["."],
     }
-    # What's named is direct, and what only dev dependencies need is dev
+    # What's named is direct
     assert [p["fqn"] for p in lock["packages"] if p["direct"]] == [
         "mip-org/core/a",
         "mip-org/core/c",
         "mip-org/core/t",
         "mip-org/labs/e",
     ]
-    assert [p["fqn"] for p in lock["packages"] if p["dev"]] == [
-        "mip-org/core/t",
-        "mip-org/labs/e",
-    ]
     # Each channel's index is read once
     assert loaded == ["mip-org/core", "mip-org/labs"]
+    # Anything it's resolved from changing makes it out of date, but not
+    # how it's written
+    for changed in [
+        {"release": "R2024b"},
+        {"products": ["Simulink"]},
+        {"packages": ["a"]},
+        {"channels": []},
+        {"paths": ["src"]},
+    ]:
+        assert not env_matlab.lock_is_current(lock, env | changed)
+    assert env_matlab.lock_is_current(
+        lock,
+        env
+        | {"release": "R2025b", "products": list(reversed(env["products"]))},
+    )
     # A version asked for, and one qualified with its channel
-    with open("mip.yaml", "w") as f:
-        f.write("dependencies:\n  - a@1.2.0\n  - mip-org/labs/e\n")
-    lock = mip.create_lock({"path": "mip.yaml"}, "mip.yaml")
+    lock = env_matlab.create_lock({"packages": ["a@1.2.0", "mip-org/labs/e"]})
     assert lock["release"] is None and lock["products"] == []
     assert [(p["fqn"], p["version"]) for p in lock["packages"]] == [
         ("mip-org/core/b", "main"),
@@ -143,23 +149,28 @@ def test_create_lock(tmp_dir, monkeypatch):
     # channel's package pinned to a commit, with its latest build's paths
     sha = "0123456789abcdef0123456789abcdef01234567"
     monkeypatch.setattr(
-        mip,
+        env_matlab,
         "load_repo_index",
         lambda repo: [make_package("r", "1.0", dependencies=["b"])],
     )
     monkeypatch.setattr(
-        mip,
+        env_matlab,
         "read_repo_spec",
         lambda repo, commit: {"paths": [{"path": "src"}], "dependencies": []},
     )
-    with open("mip.yaml", "w") as f:
-        f.write(
-            "dependencies:\n  - someone/r\n"
-            f"  - github.com/someone/q@{sha}\n  - mip-org/labs/e@{sha}\n"
-            "paths:\n  - path: code\n    recursive: true\n"
-            "    exclude: [old]\n  - lib\n"
-        )
-    lock = mip.create_lock({"path": "mip.yaml"}, "mip.yaml")
+    lock = env_matlab.create_lock(
+        {
+            "packages": [
+                "someone/r",
+                f"github.com/someone/q@{sha}",
+                f"mip-org/labs/e@{sha}",
+            ],
+            "paths": [
+                {"path": "code", "recursive": True, "exclude": ["old"]},
+                "lib",
+            ],
+        }
+    )
     pkgs = {p["fqn"]: p for p in lock["packages"]}
     assert list(pkgs) == [
         "mip-org/core/b",
@@ -187,20 +198,16 @@ def test_create_lock(tmp_dir, monkeypatch):
     # What can't be locked is said, including one only in a channel that
     # isn't listed
     cases = [
-        ("nope", "Package 'nope' isn't in mip channel(s) mip-org/core"),
-        ("e", "Package 'e' isn't in mip channel(s) mip-org/core"),
-        ("a@9.9", "Version '9.9' of mip-org/core/a isn't available"),
-        ("a/b/c/d", "isn't a package from a mip channel"),
+        (["nope"], "Package 'nope' isn't in mip channel(s) mip-org/core"),
+        (["e"], "Package 'e' isn't in mip channel(s) mip-org/core"),
+        (["a@9.9"], "Version '9.9' of mip-org/core/a isn't available"),
+        (["a/b/c/d"], "isn't a package from a mip channel"),
+        (["b", "b@master"], "conflicts with mip-org/core/b@main"),
+        ("b", "'packages' isn't a list of names"),
     ]
-    for dep, message in cases:
-        with open("mip.yaml", "w") as f:
-            f.write(f"dependencies:\n  - {dep}\n")
+    for packages, message in cases:
         with pytest.raises(ValueError, match=re.escape(message)):
-            mip.create_lock({"path": "mip.yaml"}, "mip.yaml")
-    with open("mip.yaml", "w") as f:
-        f.write("dependencies:\n  - b\n  - b@master\n")
-    with pytest.raises(ValueError, match="conflicts with mip-org/core/b@main"):
-        mip.create_lock({"path": "mip.yaml"}, "mip.yaml")
+            env_matlab.create_lock({"packages": packages})
     with pytest.raises(ValueError, match="isn't a MATLAB release"):
         calkit.matlab.normalize_release("2025b")
 
@@ -246,17 +253,19 @@ def test_install_package(tmp_dir, monkeypatch):
             }
         },
     }
-    store = os.path.join(mip.get_store_dir(), "packages")
+    store = os.path.join(env_matlab.get_store_dir(), "packages")
     # Installed from its build, once
-    content_dir = mip.install_package(entry, "macos_arm64")
+    content_dir = env_matlab.install_package(entry, "macos_arm64")
     assert content_dir == os.path.join(store, sha256, "p")
     assert os.listdir(content_dir) == ["p.m"]
-    mip.install_package(entry, "macos_arm64")
+    env_matlab.install_package(entry, "macos_arm64")
     assert requested == ["https://example.com/p.mhl"]
     # A build rebuilt since is installed from its source at the commit, and
     # kept under the commit, since it isn't the build
     served["https://example.com/p.mhl"] = make_zip({"p/p.m": "new"})
-    content_dir = mip.install_package(entry, "linux_x86_64", rebuild=True)
+    content_dir = env_matlab.install_package(
+        entry, "linux_x86_64", rebuild=True
+    )
     assert content_dir == os.path.join(store, "commit-abc", "p")
     assert sorted(os.listdir(content_dir)) == ["p.m", "sub"]
     assert not os.path.exists(os.path.join(store, sha256))
@@ -266,18 +275,20 @@ def test_install_package(tmp_dir, monkeypatch):
         {"linux_x86_64": entry["builds"]["any"]},
     ]:
         with pytest.raises(ValueError, match="no longer published as locked"):
-            mip.install_package(
+            env_matlab.install_package(
                 entry | {"builds": builds}, "linux_x86_64", rebuild=True
             )
     with pytest.raises(ValueError, match="has no build for windows_x86_64"):
-        mip.install_package(
+        env_matlab.install_package(
             entry | {"builds": {"linux_x86_64": {}}}, "windows_x86_64"
         )
 
 
 def test_check(tmp_dir, monkeypatch):
     monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, os.getcwd())
-    monkeypatch.setattr(mip, "load_index", lambda channel: INDEXES[channel])
+    monkeypatch.setattr(
+        env_matlab, "load_index", lambda channel: INDEXES[channel]
+    )
     root = os.path.join(os.getcwd(), "MATLAB_R2025b")
     os.makedirs(os.path.join(root, "appdata", "products"))
     open(
@@ -295,17 +306,14 @@ def test_check(tmp_dir, monkeypatch):
         installed.append(entry["fqn"])
         return os.path.join("store", entry["name"])
 
-    monkeypatch.setattr(mip, "install_package", install_package)
-    os.makedirs("m")
-    with open("m/mip.yaml", "w") as f:
-        f.write("dependencies:\n  - a\n")
+    monkeypatch.setattr(env_matlab, "install_package", install_package)
     env = {
-        "kind": "mip",
-        "path": "m/mip.yaml",
+        "kind": "matlab",
         "release": "R2025b",
         "products": ["Optimization Toolbox"],
+        "packages": ["a"],
     }
-    found = mip.check("ml", env)
+    found = env_matlab.check("ml", env)
     # What depends on a package comes before it on the path
     assert found == {
         "root": root,
@@ -313,32 +321,17 @@ def test_check(tmp_dir, monkeypatch):
     }
     lock_fpath = os.path.join(".calkit", "env-locks", "ml.json")
     with open(lock_fpath) as f:
-        lock = json.load(f)
-    with open(os.path.join(".calkit", "env-spec-hashes.json")) as f:
-        assert list(json.load(f)) == [".calkit/env-locks/ml.json"]
-    # A spec only reformatted isn't relocked, but one changed is, as are
-    # the release and products
-    create_lock = mip.create_lock
+        assert env_matlab.lock_is_current(json.load(f), env)
+    # Not relocked while it's current
+    create_lock = env_matlab.create_lock
     monkeypatch.setattr(
-        mip, "create_lock", lambda *args: pytest.fail("relocked")
+        env_matlab, "create_lock", lambda *args: pytest.fail("relocked")
     )
-    with open("m/mip.yaml", "w") as f:
-        f.write("# Packages\ndependencies: [a]\n")
-    mip.check("ml", env)
-    assert mip.lock_is_current(lock, env, lock_fpath)
-    for changed in [
-        {"release": "R2024b"},
-        {"products": ["Simulink"]},
-        {"path": "m/other.yaml"},
-    ]:
-        if "path" in changed:
-            with open("m/other.yaml", "w") as f:
-                f.write("dependencies: [b]\n")
-        assert not mip.lock_is_current(lock, env | changed, lock_fpath)
+    env_matlab.check("ml", env)
+    monkeypatch.setattr(env_matlab, "create_lock", create_lock)
     # A product that isn't installed is said, with how to install it
-    monkeypatch.setattr(mip, "create_lock", create_lock)
     with pytest.raises(ValueError, match="doesn't have Simulink") as e:
-        mip.check("ml", env | {"products": ["Simulink"]})
+        env_matlab.check("ml", env | {"products": ["Simulink"]})
     assert f'--destination="{root}" --products Simulink' in str(e.value)
     # Offered when interactive, installed into the release with mpm, and
     # then found
@@ -356,10 +349,12 @@ def test_check(tmp_dir, monkeypatch):
     monkeypatch.setattr(calkit.matlab.subprocess, "call", call)
     monkeypatch.setattr("builtins.input", lambda prompt: "n")
     with pytest.raises(ValueError, match="doesn't have Simulink"):
-        mip.check("ml", env | {"products": ["Simulink"]}, interactive=True)
+        env_matlab.check(
+            "ml", env | {"products": ["Simulink"]}, interactive=True
+        )
     assert calls == []
     monkeypatch.setattr("builtins.input", lambda prompt: "")
-    mip.check("ml", env | {"products": ["Simulink"]}, interactive=True)
+    env_matlab.check("ml", env | {"products": ["Simulink"]}, interactive=True)
     assert calls == [
         [
             "mpm",
@@ -373,19 +368,21 @@ def test_check(tmp_dir, monkeypatch):
     # The project's own directories come first, a recursive one with its
     # subdirectories, except those MATLAB leaves off and those excluded
     for d in ["sub", "old", "private", "+pkg", "@cls", ".git", "sub/deeper"]:
-        os.makedirs(os.path.join("m", "code", d))
-    with open("m/mip.yaml", "w") as f:
-        f.write(
-            "dependencies: [a]\npaths:\n  - path: code\n    recursive: true\n"
-            "    exclude: [old]\n  - path: lib\n"
-        )
-    found = mip.check("ml", env)
-    m_dir = os.path.abspath("m")
+        os.makedirs(os.path.join("code", d))
+    env["paths"] = [
+        {"path": "code", "recursive": True, "exclude": ["old"]},
+        "lib",
+    ]
+    found = env_matlab.check("ml", env)
+    here = os.getcwd()
     assert found["paths"] == [
-        os.path.join(m_dir, "code"),
-        os.path.join(m_dir, "code", "sub"),
-        os.path.join(m_dir, "code", "sub", "deeper"),
-        os.path.join(m_dir, "lib"),
+        os.path.join(here, "code"),
+        os.path.join(here, "code", "sub"),
+        os.path.join(here, "code", "sub", "deeper"),
+        os.path.join(here, "lib"),
         os.path.join("store", "a"),
         os.path.join("store", "b"),
     ]
+    # One in Docker, as written before it had its own kind, is pointed there
+    with pytest.raises(ValueError, match="now kind 'matlab-docker'"):
+        env_matlab.check("ml", {"kind": "matlab", "version": "R2024b"})

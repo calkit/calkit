@@ -776,8 +776,8 @@ class Environment(Model):
         "conda",
         "docker",
         "julia",
+        "matlab",
         "matlab-docker",
-        "mip",
         "nix",
         "octave",
         "pbs",
@@ -1247,13 +1247,21 @@ class JuliaEnvironment(ComposableEnvironment):
     julia: str = Field(description="Julia version to use.")
 
 
-class MipEnvironment(Environment):
-    kind: Literal["mip"] = "mip"
-    path: str = Field(
-        description="Path to the mip.yaml listing the packages to install "
-        "with mip. Calkit locks them, so stages rerun only when what's "
-        "installed changes."
+class MatlabPath(Model):
+    path: str = Field(description="Directory, relative to the project.")
+    recursive: bool = Field(
+        default=False,
+        description="Whether its subdirectories go on the path too, as "
+        "MATLAB's genpath adds them.",
     )
+    exclude: list[str] | None = Field(
+        default=None,
+        description="Subdirectories of a recursive one to leave off.",
+    )
+
+
+class MatlabEnvironment(Environment):
+    kind: Literal["matlab"] = "matlab"
     release: str | None = Field(
         default=None,
         description="MATLAB release to run with, e.g., 'R2025b'. Defaults "
@@ -1264,21 +1272,41 @@ class MipEnvironment(Environment):
         description="MATLAB products, e.g., toolboxes, needed, as MathWorks "
         "names them, e.g., 'Optimization Toolbox'.",
     )
+    paths: list[str | MatlabPath] | None = Field(
+        default=None,
+        description="The project's own directories to put on MATLAB's "
+        "path, e.g., its code or a Git submodule.",
+    )
+    packages: list[str] | None = Field(
+        default=None,
+        description="Packages to install, e.g., 'chebfun', 'cvx@2.2.2', "
+        "'owner/repo' for a GitHub repository's, or one pinned to a commit "
+        "with '@' and its full hash. Calkit locks them, so stages rerun "
+        "only when what's installed changes.",
+    )
+    channels: list[str] | None = Field(
+        default=None,
+        description="mip channels to find packages in after mip-org/core, "
+        "e.g., 'mip-org/labs'.",
+    )
 
 
 class OctaveEnvironment(Environment):
     kind: Literal["octave"] = "octave"
-    path: str = Field(
-        description="Path to a YAML file listing packages from Octave's "
-        "package index as 'dependencies', e.g., 'signal' or 'signal@1.4.9', "
-        "and project directories to put on the path as 'paths'. Calkit "
-        "locks the packages, so stages rerun only when what's installed "
-        "changes."
-    )
     octave: str | None = Field(
         default=None,
         description="Octave version to run with, e.g., '10.3.0'. Defaults "
         "to the one on the PATH, which isn't locked.",
+    )
+    paths: list[str | MatlabPath] | None = Field(
+        default=None,
+        description="The project's own directories to put on Octave's path.",
+    )
+    packages: list[str] | None = Field(
+        default=None,
+        description="Packages from Octave's package index, e.g., 'signal' "
+        "or 'signal@1.4.9'. Calkit locks them, so stages rerun only when "
+        "what's installed changes.",
     )
 
 
@@ -1603,7 +1631,7 @@ InlineEnvironment = Annotated[
     CondaEnvironment
     | DockerEnvironment
     | JuliaEnvironment
-    | MipEnvironment
+    | MatlabEnvironment
     | MatlabDockerEnvironment
     | OctaveEnvironment
     | PixiEnvironment
@@ -2572,7 +2600,7 @@ class ProjectInfo(Model):
             CondaEnvironment
             | DockerEnvironment
             | JuliaEnvironment
-            | MipEnvironment
+            | MatlabEnvironment
             | MatlabDockerEnvironment
             | OctaveEnvironment
             | PixiEnvironment

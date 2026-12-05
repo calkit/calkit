@@ -317,18 +317,61 @@ def relock(env_name: str, env: dict, wdir: str | None = None) -> dict:
     return lock
 
 
-def get_release(root: str) -> str | None:
-    """Read which release a MATLAB installation is, without starting it."""
+def read_version_info(root: str) -> dict[str, str]:
+    """Read a MATLAB installation's version info, without starting it."""
     try:
         with open(
             os.path.join(root, "VersionInfo.xml"), encoding="utf-8"
         ) as f:
-            found = re.search(
-                r"<release>\s*(R\d{4}[ab])\s*</release>", f.read()
-            )
+            text = f.read()
     except OSError:
+        return {}
+    return {
+        key: found[1].strip()
+        for key in ("version", "release", "description")
+        if (found := re.search(rf"<{key}>([^<]*)</{key}>", text))
+    }
+
+
+def get_release(root: str) -> str | None:
+    """Read which release a MATLAB installation is, without starting it."""
+    release = read_version_info(root).get("release") or ""
+    return release if re.fullmatch(r"R\d{4}[ab]", release) else None
+
+
+def get_version(root: str) -> str | None:
+    """Read a MATLAB installation's version as its ``version`` function
+    gives it, e.g., ``25.2.0.3177638 (R2025b) Update 5``, without starting
+    it.
+    """
+    info = read_version_info(root)
+    if not info.get("version"):
         return None
-    return found[1] if found else None
+    version = info["version"]
+    if info.get("release"):
+        version += f" ({info['release']})"
+    if info.get("description"):
+        version += f" {info['description']}"
+    return version
+
+
+def get_exe_path(root: str) -> str:
+    """Return the path of a MATLAB installation's executable."""
+    name = "matlab.exe" if sys.platform == "win32" else "matlab"
+    return os.path.join(root, "bin", name)
+
+
+def find_exe() -> str | None:
+    """Find the MATLAB executable, which can be off the PATH: the one on
+    the PATH, else the newest installed.
+
+    One on the PATH that isn't in an installation, e.g., a wrapper script,
+    is still MATLAB.
+    """
+    installs = find_installs()
+    if not installs:
+        return shutil.which("matlab")
+    return get_exe_path(next(iter(installs.values())))
 
 
 def find_installs() -> dict[str, str]:
@@ -589,11 +632,8 @@ def get_run_cmd(root: str, code: str, wdir: str | None = None) -> list[str]:
         == os.path.realpath(bin_dir)
     ):
         return [launcher, code]
-    exe = os.path.join(
-        bin_dir, "matlab.exe" if sys.platform == "win32" else "matlab"
-    )
     return [
-        exe,
+        get_exe_path(root),
         "-sd",
         os.path.abspath(wdir or "."),
         "-noFigureWindows",

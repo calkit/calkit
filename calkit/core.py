@@ -1590,6 +1590,11 @@ def find_app_path(name: str) -> str | None:
         from calkit.docx import find_soffice
 
         return find_soffice()
+    # MATLAB is often installed off the PATH, e.g., on macOS
+    if name == "matlab":
+        from calkit.environments.matlab import find_exe
+
+        return find_exe()
     # Apps Calkit exports with can be installed off the PATH, e.g., as a
     # macOS app bundle
     from calkit.export import exporters
@@ -2768,9 +2773,18 @@ def get_dep_version(dep_name: str) -> str | None:
     known = {e.name: e for e in exporters()}
     if dep_name.lower() in known:
         return known[dep_name.lower()].version()
-    # MATLAB has no '--version', and starts in full if passed one
+    # MATLAB has no '--version', and starts in full if passed one, so its
+    # version is read from where it's installed, and only asked for, which
+    # is slow, if it's somewhere else
     if dep_name == "matlab":
-        cmd = [dep_name, "-batch", "disp(version)"]
+        import calkit.environments.matlab as env_matlab
+
+        exe = env_matlab.find_exe()
+        root = os.path.dirname(os.path.dirname(os.path.realpath(exe or "")))
+        version = env_matlab.get_version(root) if exe else None
+        if version is not None:
+            return version
+        cmd = [exe or dep_name, "-batch", "disp(version)"]
     else:
         cmd = [dep_name, "--version"]
     try:

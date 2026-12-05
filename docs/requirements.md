@@ -438,8 +438,9 @@ pipeline:
         - "{engine}"
 ```
 
-Calkit finds Microsoft Word and LibreOffice where they install,
-so `word` and `libreoffice` work as app requirements.
+Calkit finds Microsoft Word, LibreOffice, and MATLAB where they install,
+even off the PATH,
+so `word`, `libreoffice`, and `matlab` work as app requirements.
 
 <!-- TODO: needs human review -->
 

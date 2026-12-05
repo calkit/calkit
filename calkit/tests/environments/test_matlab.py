@@ -187,6 +187,9 @@ def test_find_installs(tmp_dir, monkeypatch):
     monkeypatch.setattr(matlab.shutil, "which", lambda name: None)
     installs = matlab.find_installs()
     # The newest first, when none is on the PATH
+    assert matlab.find_exe() == os.path.join(
+        releases_dir, "R2025b", "bin", "matlab"
+    )
     assert installs == {
         "R2025b": os.path.join(releases_dir, "R2025b"),
         "R2024b": os.path.join(releases_dir, "R2024b"),
@@ -212,6 +215,8 @@ def test_find_installs(tmp_dir, monkeypatch):
         lambda name: os.path.join(bin_dir, name) if name == "matlab" else None,
     )
     assert matlab.find_root({}) == installs["R2024b"]
+    assert matlab.find_exe() == os.path.join(bin_dir, "matlab")
+    assert matlab.get_version(installs["R2024b"]) is None
     # Run with batch licensing's launcher only where it's beside MATLAB
     cmd = matlab.get_run_cmd(installs["R2024b"], "disp(1)", wdir="sub")
     assert cmd == [

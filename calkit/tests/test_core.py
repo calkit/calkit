@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from unittest import mock
@@ -1058,7 +1059,11 @@ def test_check_app_version():
             cmd, 0, stdout="25.1.0.2943329 (R2025a)\n"
         )
 
-    with mock.patch("calkit.core.subprocess.run", fake_run):
+    find_exe = "calkit.environments.matlab.find_exe"
+    with (
+        mock.patch("calkit.core.subprocess.run", fake_run),
+        mock.patch(find_exe, lambda: None),
+    ):
         assert calkit.get_dep_version("matlab") == "25.1.0.2943329 (R2025a)"
         assert calkit.get_dep_version("hangs") is None
         # Some tools print their version to stderr
@@ -1068,6 +1073,18 @@ def test_check_app_version():
     assert calls[1][0] == ["hangs", "--version"]
     assert all(kw["stdin"] is subprocess.DEVNULL for _, kw in calls)
     assert all(kw["timeout"] for _, kw in calls)
+    # MATLAB installed is read where it's installed, without starting it
+    with tempfile.TemporaryDirectory() as root:
+        with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+            f.write(
+                "<x><version>25.2.0.3177638</version><release>R2025b"
+                "</release><description>Update 5</description></x>"
+            )
+        exe = os.path.join(root, "bin", "matlab")
+        with mock.patch(find_exe, lambda: exe):
+            assert calkit.get_dep_version("matlab") == (
+                "25.2.0.3177638 (R2025b) Update 5"
+            )
 
 
 def test_check_dep_exists_conda_off_path(monkeypatch, tmp_path):

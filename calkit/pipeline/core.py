@@ -1550,16 +1550,24 @@ def get_gated_stages(
                     f"; giving environment '{local_machines[0]}' a 'host' "
                     "would let its stages run there from here over SSH"
                 )
-        # The apps its environments are built with, e.g., Conda, are offered
-        # like declared requirements, but lacking one is something wrong
-        # rather than the project saying the stage can't run here, so it's
-        # the reason only if nothing else, e.g., a lock, is
+        # The apps its environments are built with, e.g., Conda, and the one
+        # its kind runs, e.g., Word, are offered like declared requirements,
+        # but lacking one is something wrong rather than the project saying
+        # the stage can't run here, so it's the reason only if nothing else,
+        # e.g., a lock, is
         implied_reason = None
         if reason is None or unmet is not None:
             implied = envs_mod.get_implied_requirements(
                 stage, resolved, project_requirements
             )
-            implied_apps = list(dict.fromkeys(implied.values()))
+            stage_app = envs_mod.get_implied_stage_app(
+                stage, resolved, project_requirements
+            )
+            implied_apps = list(
+                dict.fromkeys(
+                    list(implied.values()) + ([stage_app] if stage_app else [])
+                )
+            )
             if implied_apps and (
                 check(
                     ["requirements", None, implied_apps],
@@ -1569,14 +1577,21 @@ def get_gated_stages(
             ):
                 unmet = (unmet or []) + implied_apps
                 implied_envs = dict(resolved)
-                implied_reason = "; ".join(
+                missing = [
                     envs_mod.describe_missing_app(
                         env_name, app, implied_envs.get(env_name) or {}
                     )
                     for env_name, app in implied.items()
                     if checked.get(calkit.get_requirement_key(app))
-                )
-                implied_reason += f"; {REQUIREMENTS_FIX_HINT}"
+                ]
+                if stage_app and checked.get(
+                    calkit.get_requirement_key(stage_app)
+                ):
+                    missing.append(
+                        f"{stage.get('kind')} stages need {stage_app}, "
+                        "which isn't installed"
+                    )
+                implied_reason = "; ".join(missing + [REQUIREMENTS_FIX_HINT])
         # Locks are checked for a stage that only lacks requirements too,
         # since meeting them wouldn't let it run if a lock rules it out
         wants_unmet = unmet is not None and requirements_by_stage is not None

@@ -2003,12 +2003,11 @@ def check_project_requirements(
     """Check that this machine meets the project's requirements.
 
     That's the project's own, and those of every stage and environment,
-    including the app each environment is built with, e.g., Conda, so this
-    says whether the whole project can run here. Subprojects' are
-    checked too. On a terminal, what's missing is offered, as by
-    'calkit run'. Those of an environment on another machine are checked
-    there, by 'calkit run'. Docker isn't checked for Docker and MATLAB
-    environments, since 'calkit run' offers to install or start it.
+    including the app each environment is built with, e.g., Conda, and the
+    one a stage's kind runs, e.g., Word, so this says whether the whole
+    project can run here. Subprojects' are checked too. On a terminal,
+    what's missing is offered, as by 'calkit run'. Those of an environment
+    on another machine are checked there, by 'calkit run'.
     """
     import contextlib
     import io
@@ -2111,6 +2110,8 @@ def check_project_requirements(
             # 'calkit run' finds it, and those a stage uses at all
             implied: dict[str, str] = {}
             used_by_stages: set[str] = set()
+            # The app each stage's kind runs from the system, e.g., Word
+            stage_apps: dict[str, str] = {}
             try:
                 project_requirements = calkit.get_requirements(info)
             except ValueError:
@@ -2153,11 +2154,17 @@ def check_project_requirements(
                     remote_env_names[0] if remote_env_names else None
                 )
                 used_by_stages.update(used)
+                used_envs = [
+                    (n, envs_mod.get_env(n, envs) or {}) for n in used
+                ]
                 implied |= envs_mod.get_implied_requirements(
-                    stage,
-                    [(n, envs_mod.get_env(n, envs) or {}) for n in used],
-                    project_requirements,
+                    stage, used_envs, project_requirements
                 )
+                stage_app = envs_mod.get_implied_stage_app(
+                    stage, used_envs, project_requirements
+                )
+                if stage_app is not None:
+                    stage_apps[name] = stage_app
             # Without --stale, those no stage uses too, except a switch's
             # options it doesn't pick here, which nothing needs
             if stale is None:
@@ -2212,7 +2219,9 @@ def check_project_requirements(
                     continue
                 check(where, requirements=requirements)
             for name, elsewhere in remote_env_by_stage.items():
-                stage_reqs = stages[name].get("requirements")
+                stage_reqs = list(stages[name].get("requirements") or [])
+                if name in stage_apps:
+                    stage_reqs.append(stage_apps[name])
                 if not stage_reqs:
                     continue
                 where = f"stage '{calkit.qualify_with_project(wdir, name)}'"

@@ -457,6 +457,18 @@ where it runs, so that app is a requirement without being declared:
 | `julia`                                                          | `julia`   |
 | `renv`                                                           | `Rscript` |
 | `nix`                                                            | `nix`     |
+| `docker`, `matlab`                                               | `docker`  |
+
+<!-- TODO: needs human review -->
+
+Stages of a kind that runs an app installed on the machine
+need that app too, whatever environment they're in:
+
+| Stage kind        | App        |
+| ----------------- | ---------- |
+| `word-to-pdf`     | `word`     |
+| `inkscape-export` | `inkscape` |
+| `gimp-export`     | `gimp`     |
 
 If one of these is declared where the stage runs, i.e., in the
 project's requirements, or, unless the stage runs on another machine,
@@ -469,9 +481,6 @@ and declaring `juliaup` covers `julia`.
 check and build a Conda environment.
 `calkit run` and `calkit check reqs` count declarations the same way,
 so one on another stage doesn't count.
-Docker isn't on the list, since `calkit run` offers to install or start
-it when an environment needs it, so `calkit check reqs` doesn't check it
-for Docker or MATLAB environments.
 Lacking one of these isn't the project saying a stage can't run here, so
 on a terminal `calkit run` offers to
 [install](#auto-installing-apps) it.

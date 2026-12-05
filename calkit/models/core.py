@@ -33,6 +33,7 @@ from calkit.models.requirements import (  # noqa: F401
     AwsCredentialsRequirement,
     Dependency,
     DependencyAttrs,
+    MatlabRequirement,
     Requirement,
     RequirementAttrs,
     RequirementType,
@@ -775,9 +776,10 @@ class Environment(Model):
         "conda",
         "docker",
         "julia",
-        "matlab",
         "matlab-docker",
+        "mip",
         "nix",
+        "octave",
         "pbs",
         "slurm",
         "system",
@@ -1245,14 +1247,14 @@ class JuliaEnvironment(ComposableEnvironment):
     julia: str = Field(description="Julia version to use.")
 
 
-class MatlabEnvironment(Environment):
-    kind: Literal["matlab"] = "matlab"
+class MipEnvironment(Environment):
+    kind: Literal["mip"] = "mip"
     path: str = Field(
         description="Path to the mip.yaml listing the packages to install "
         "with mip. Calkit locks them, so stages rerun only when what's "
         "installed changes."
     )
-    matlab: str | None = Field(
+    release: str | None = Field(
         default=None,
         description="MATLAB release to run with, e.g., 'R2025b'. Defaults "
         "to the one on the PATH, which isn't locked.",
@@ -1261,6 +1263,22 @@ class MatlabEnvironment(Environment):
         default=None,
         description="MATLAB products, e.g., toolboxes, needed, as MathWorks "
         "names them, e.g., 'Optimization Toolbox'.",
+    )
+
+
+class OctaveEnvironment(Environment):
+    kind: Literal["octave"] = "octave"
+    path: str = Field(
+        description="Path to a YAML file listing packages from Octave's "
+        "package index as 'dependencies', e.g., 'signal' or 'signal@1.4.9', "
+        "and project directories to put on the path as 'paths'. Calkit "
+        "locks the packages, so stages rerun only when what's installed "
+        "changes."
+    )
+    octave: str | None = Field(
+        default=None,
+        description="Octave version to run with, e.g., '10.3.0'. Defaults "
+        "to the one on the PATH, which isn't locked.",
     )
 
 
@@ -1585,8 +1603,9 @@ InlineEnvironment = Annotated[
     CondaEnvironment
     | DockerEnvironment
     | JuliaEnvironment
-    | MatlabEnvironment
+    | MipEnvironment
     | MatlabDockerEnvironment
+    | OctaveEnvironment
     | PixiEnvironment
     | REnvironment
     | SlurmEnvironment
@@ -2553,8 +2572,9 @@ class ProjectInfo(Model):
             CondaEnvironment
             | DockerEnvironment
             | JuliaEnvironment
-            | MatlabEnvironment
+            | MipEnvironment
             | MatlabDockerEnvironment
+            | OctaveEnvironment
             | PixiEnvironment
             | REnvironment
             | SlurmEnvironment

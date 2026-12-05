@@ -5,6 +5,8 @@ import shutil
 
 import pytest
 
+import calkit
+import calkit.matlab
 from calkit.matlab import (
     _detect_matlab_io_static,
     detect_matlab_command_io,
@@ -217,3 +219,83 @@ def test_detect_matlab_script_io_static_fallback(tmp_dir):
     assert "script.m" not in result["inputs"]
     assert "input.mat" in result["inputs"]
     assert "output.mat" in result["outputs"]
+
+
+def test_find_installs(tmp_dir, monkeypatch):
+    monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, os.getcwd())
+    real_glob = calkit.matlab.glob.glob
+    releases_dir = os.path.join(calkit.matlab.get_store_dir(), "releases")
+    for release in ["R2024b", "R2025b"]:
+        root = os.path.join(releases_dir, release)
+        os.makedirs(os.path.join(root, "appdata", "products"))
+        with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+            f.write(f"<x>\n  <release>{release}</release>\n</x>\n")
+    for fname in [
+        "MATLAB 25.2 common.xml",
+        "Optimization Toolbox 25.2 common.xml",
+        "Optimization Toolbox 25.2 maca64.xml",
+        "Statistics and Machine Learning Toolbox 25.2 common.xml",
+        "notes.txt",
+    ]:
+        open(
+            os.path.join(releases_dir, "R2025b", "appdata", "products", fname),
+            "w",
+        ).close()
+    monkeypatch.setattr(
+        calkit.matlab.glob,
+        "glob",
+        lambda p: real_glob(p) if p.startswith(releases_dir) else [],
+    )
+    monkeypatch.setattr(calkit.matlab.shutil, "which", lambda name: None)
+    installs = calkit.matlab.find_installs()
+    # The newest first, when none is on the PATH
+    assert calkit.matlab.find_exe() == os.path.join(
+        releases_dir, "R2025b", "bin", "matlab"
+    )
+    assert installs == {
+        "R2025b": os.path.join(releases_dir, "R2025b"),
+        "R2024b": os.path.join(releases_dir, "R2024b"),
+    }
+    assert calkit.matlab.find_root() == installs["R2025b"]
+    assert calkit.matlab.find_root("R2024b") == installs["R2024b"]
+    assert calkit.matlab.get_installed_products(installs["R2025b"]) == {
+        "MATLAB",
+        "Optimization_Toolbox",
+        "Statistics_and_Machine_Learning_Toolbox",
+    }
+    with pytest.raises(ValueError, match="MATLAB R2023a isn't installed") as e:
+        calkit.matlab.find_root("R2023a", ["Simulink"])
+    assert "mpm install --release=R2023a --products MATLAB Simulink" in str(
+        e.value
+    )
+    # One on the PATH comes first
+    bin_dir = os.path.join(installs["R2024b"], "bin")
+    os.makedirs(bin_dir)
+    monkeypatch.setattr(
+        calkit.matlab.shutil,
+        "which",
+        lambda name: os.path.join(bin_dir, name) if name == "matlab" else None,
+    )
+    assert calkit.matlab.find_root() == installs["R2024b"]
+    assert calkit.matlab.find_exe() == os.path.join(bin_dir, "matlab")
+    assert calkit.matlab.get_version(installs["R2024b"]) is None
+    # Run with batch licensing's launcher only where it's beside MATLAB
+    cmd = calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)", wdir="sub")
+    assert cmd == [
+        os.path.join(bin_dir, "matlab"),
+        "-sd",
+        os.path.abspath("sub"),
+        "-noFigureWindows",
+        "-batch",
+        "disp(1)",
+    ]
+    monkeypatch.setattr(
+        calkit.matlab.shutil, "which", lambda name: os.path.join(bin_dir, name)
+    )
+    assert calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)") == [
+        os.path.join(bin_dir, "matlab-batch"),
+        "disp(1)",
+    ]
+    assert calkit.matlab.get_run_cmd(installs["R2025b"], "disp(1)")[0] == (
+        os.path.join(installs["R2025b"], "bin", "matlab")
+    )

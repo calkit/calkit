@@ -3217,8 +3217,9 @@ def test_get_implied_requirements() -> None:
         "nix": {"kind": "nix", "path": "flake.nix"},
         "docker": {"kind": "docker", "image": "ubuntu"},
         "matlab": {"kind": "matlab-docker", "version": "R2024a"},
-        # Its check finds the MATLAB release it needs
-        "mip": {"kind": "matlab", "path": "mip.yaml", "matlab": "R2025b"},
+        # Their checks find the MATLAB release and Octave they need
+        "mip": {"kind": "mip", "path": "mip.yaml", "release": "R2025b"},
+        "octave": {"kind": "octave", "path": "octave.yaml"},
         "here": {"kind": "system"},
         "slurm": {"kind": "slurm"},
         "venv": {"kind": "venv", "path": "requirements.txt"},

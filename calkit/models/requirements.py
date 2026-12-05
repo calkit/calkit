@@ -23,6 +23,7 @@ class RequirementAttrs(Model):
         "setup",
         "aws-credentials",
         "calkit-config",
+        "matlab",
     ] = "app"
     check_command: str | None = None
     setup_command: str | None = None
@@ -34,13 +35,15 @@ class RequirementAttrs(Model):
     profile: str | None = None
     search_paths: str | list[str] | None = None
     record: bool | Literal["hash"] = False
+    release: str | None = None
+    products: list[str] | None = None
     notes: str | None = None
 
 
 class Requirement(Model):
     """Something that must be true of a machine before the project runs.
 
-    Six kinds are supported:
+    Seven kinds are supported:
 
     - ``app``: an executable that must be on ``PATH``, optionally
       satisfying a ``version_spec``. ``setup_command`` says how to install
@@ -65,6 +68,9 @@ class Requirement(Model):
       ``aws sts get-caller-identity``.
     - ``calkit-config``: a value that must be set in the user's Calkit
       configuration.
+    - ``matlab``: MATLAB, optionally of a ``release`` and with
+      ``products``, e.g., toolboxes, which are offered with ``mpm`` when
+      missing.
 
     These name a thing that must be present, so each has a ``name``. The
     properties of a machine that can't be installed, e.g., how many CPUs
@@ -79,6 +85,7 @@ class Requirement(Model):
         "setup",
         "aws-credentials",
         "calkit-config",
+        "matlab",
     ] = "app"
     name: str
     # ``setup``-kind field; ignored for other kinds.
@@ -131,6 +138,17 @@ class Requirement(Model):
         "recovered from. Declare a value that changes outputs as an input "
         "instead.",
     )
+    release: str | None = Field(
+        default=None,
+        description="MATLAB release a 'matlab' requirement needs, e.g., "
+        "'R2024b'.",
+    )
+    products: list[str] | None = Field(
+        default=None,
+        description="MATLAB products, e.g., toolboxes, a 'matlab' "
+        "requirement needs, as MathWorks names them, e.g., 'Parallel "
+        "Computing Toolbox'.",
+    )
     notes: str | None = None
 
     @model_validator(mode="after")
@@ -139,6 +157,11 @@ class Requirement(Model):
             raise ValueError(
                 f"A '{self.kind}' requirement can't have 'search_paths', "
                 "since only an 'env-var-path' names a path to look for"
+            )
+        if (self.release or self.products) and self.kind != "matlab":
+            raise ValueError(
+                f"A '{self.kind}' requirement can't have 'release' or "
+                "'products', since only a 'matlab' one is for MATLAB"
             )
         if self.record and self.kind not in ("env-var", "env-var-path"):
             raise ValueError(
@@ -156,6 +179,13 @@ class SetupRequirement(Requirement):
     """
 
     kind: Literal["setup"] = "setup"  # pyright: ignore[reportIncompatibleVariableOverride]
+    name: str | None = None  # type: ignore[assignment]
+
+
+class MatlabRequirement(Requirement):
+    """A ``matlab`` requirement, whose ``name`` may be omitted."""
+
+    kind: Literal["matlab"] = "matlab"  # pyright: ignore[reportIncompatibleVariableOverride]
     name: str | None = None  # type: ignore[assignment]
 
 
@@ -307,6 +337,7 @@ RequirementType = (
     | SystemValueRequirement
     | SetupRequirement
     | AwsCredentialsRequirement
+    | MatlabRequirement
     | Requirement
     | dict[str, RequirementAttrs | None]
 )

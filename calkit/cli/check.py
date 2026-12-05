@@ -800,11 +800,30 @@ def check_environment(
         if env_path is None:
             raise_error("renv environments require a path to DESCRIPTION")
         check_renv(env_path=env_path, verbose=verbose, r_version=env.get("r"))
-    elif env["kind"] == "matlab":
-        from calkit.environments import matlab as env_matlab
+    elif env["kind"] == "mip":
+        from calkit.environments import mip as env_mip
 
         try:
-            env_matlab.check(env_name, env, rebuild=rebuild, verbose=verbose)
+            env_mip.check(
+                env_name,
+                env,
+                rebuild=rebuild,
+                verbose=verbose,
+                interactive=calkit.core.is_tty(),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+    elif env["kind"] == "octave":
+        from calkit.environments import octave as env_octave
+
+        try:
+            env_octave.check(
+                env_name,
+                env,
+                rebuild=rebuild,
+                verbose=verbose,
+                interactive=calkit.core.is_tty(),
+            )
         except (ValueError, RuntimeError, OSError) as e:
             raise_error(f"Environment '{env_name}': {e}")
     elif env["kind"] == "matlab-docker":

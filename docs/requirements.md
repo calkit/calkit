@@ -308,6 +308,32 @@ Checking these means reading the machine, which is what
 A property the machine doesn't report is an error rather than a silent
 pass---an unanswerable question isn't a satisfied one.
 
+## MATLAB
+
+<!-- TODO: needs human review -->
+
+A project that runs MATLAB with no packages beyond its own code
+can require a MATLAB release and the products it uses, e.g., toolboxes,
+without an environment:
+
+```yaml
+requirements:
+  - kind: matlab
+    release: R2024b
+    products:
+      - Parallel Computing Toolbox
+```
+
+The release and products are written as MathWorks writes them.
+Calkit finds MATLAB where it's usually installed,
+even if it's not on the PATH,
+and if the release or a product is missing,
+offers to install it with MathWorks'
+[`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html).
+On GitHub Actions, Calkit's action sets them up.
+A [`mip` environment](environments.md#mip-matlab) takes the same
+`release` and `products`, and adds packages.
+
 ## Stage or environment specific requirements
 
 <!-- TODO: needs human review: the clause on implied apps -->

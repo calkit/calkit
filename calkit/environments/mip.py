@@ -13,7 +13,6 @@ path.
 
 from __future__ import annotations
 
-import glob
 import hashlib
 import json
 import os
@@ -40,13 +39,12 @@ ARCHITECTURES = (
     "windows_x86_64",
 )
 COMPLETE_MARKER = ".calkit-complete"
-MPM_DOCS_URL = "https://www.mathworks.com/help/install/ug/mpminstall.html"
 
 
 def get_store_dir() -> str:
-    """Return the directory holding every project's MATLAB packages."""
+    """Return the directory holding every project's mip packages."""
     home = os.path.abspath(calkit.get_user_home())
-    return os.path.join(home, ".calkit", "matlab")
+    return os.path.join(home, ".calkit", "mip")
 
 
 def get_architecture() -> str:
@@ -86,20 +84,78 @@ def load_index(channel: str) -> list[dict]:
     return [p for p in packages if isinstance(p, dict)]
 
 
-def parse_dependency(dep: str) -> tuple[str | None, str, str | None]:
-    """Split a dependency as mip writes it, e.g., ``chebfun@1.2.0`` or
-    ``mip-org/core/chebfun``, into its channel, name, and version.
+def load_repo_index(repo: str) -> list[dict]:
+    """Download the index a GitHub repository publishes its own mip package
+    in (MEP 10), with ``repo`` as ``owner/name``.
     """
-    spec, _, version = str(dep).strip().partition("@")
+    import requests
+
+    url = f"https://github.com/{repo}/releases/download/mip-index/index.json"
+    try:
+        resp = requests.get(url, timeout=60)
+        if resp.status_code == 404:
+            raise ValueError("it publishes no mip package")
+        resp.raise_for_status()
+        packages = resp.json()["packages"]
+    except Exception as e:
+        raise ValueError(f"Failed to read mip package of {repo}: {e}")
+    return [p for p in packages if isinstance(p, dict)]
+
+
+def is_commit(version: str | None) -> bool:
+    """Whether a version is a Git commit's full hash."""
+    return bool(version and re.fullmatch(r"[0-9a-f]{40}", version))
+
+
+def parse_dependency(dep: str) -> tuple[str | None, str, str | None]:
+    """Split a dependency, e.g., ``chebfun@1.2.0``, ``mip-org/core/chebfun``,
+    or ``owner/repo@<commit>``, into where it's from, its name, and its
+    version.
+
+    Where it's from is a channel, a GitHub repository as ``gh/owner/repo``,
+    or None for the first channel having it.
+    """
+    dep = str(dep).strip()
+    spec, sep, version = dep.rpartition("@")
+    if not sep:
+        spec, version = dep, ""
+    spec = re.sub(r"^(https?://)?github\.com/", "gh/", spec).rstrip("/")
     parts = spec.split("/")
-    if len(parts) == 1 and parts[0]:
+    if not all(parts):
+        parts = []
+    if len(parts) == 1:
         return None, parts[0], version or None
-    if len(parts) == 3 and all(parts):
+    if len(parts) == 2:
+        return f"gh/{spec}", parts[1], version or None
+    if len(parts) == 3 and parts[0] == "gh":
+        return spec, parts[2], version or None
+    if len(parts) == 3:
         return f"{parts[0]}/{parts[1]}", parts[2], version or None
     raise ValueError(
-        f"Can't lock dependency '{dep}': only packages from mip channels, "
-        "e.g., 'chebfun' or 'mip-org/core/chebfun', can be locked"
+        f"Can't lock dependency '{dep}': it isn't a package from a mip "
+        "channel, e.g., 'chebfun' or 'mip-org/core/chebfun', or a GitHub "
+        "repository, e.g., 'owner/repo'"
     )
+
+
+def normalize_paths(paths: list | None, where: str) -> list[dict]:
+    """Normalize path entries as ``mip.yaml`` writes them, e.g.,
+    ``- path: src``, or as strings, keeping Calkit's ``recursive`` and
+    ``exclude``.
+    """
+    entries = []
+    for item in paths or []:
+        if isinstance(item, str):
+            item = {"path": item}
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise ValueError(f"'paths' in {where} has an entry with no path")
+        entry: dict = {"path": item["path"]}
+        if item.get("recursive"):
+            entry["recursive"] = True
+        if item.get("exclude"):
+            entry["exclude"] = [str(e) for e in item["exclude"]]
+        entries.append(entry)
+    return entries
 
 
 def read_spec(spec_fpath: str) -> dict:
@@ -117,7 +173,24 @@ def read_spec(spec_fpath: str) -> dict:
         ):
             raise ValueError(f"'{key}' in {spec_fpath} isn't a list of names")
         spec[key] = value
+    spec["paths"] = normalize_paths(spec.get("paths"), spec_fpath)
     return spec
+
+
+def read_repo_spec(repo: str, commit: str) -> dict:
+    """Read the ``mip.yaml`` a GitHub repository has at a commit, or an
+    empty one if it has none.
+    """
+    import requests
+    import yaml
+
+    url = f"https://raw.githubusercontent.com/{repo}/{commit}/mip.yaml"
+    resp = requests.get(url, timeout=60)
+    if resp.status_code == 404:
+        return {}
+    resp.raise_for_status()
+    spec = yaml.safe_load(resp.text) or {}
+    return spec if isinstance(spec, dict) else {}
 
 
 def select_version(versions: set[str]) -> str:
@@ -133,24 +206,6 @@ def select_version(versions: set[str]) -> str:
     return sorted(versions)[0]
 
 
-def normalize_release(release: str) -> str:
-    """Write a MATLAB release as MathWorks does, e.g., ``R2025b``."""
-    release = str(release).strip()
-    if not re.fullmatch(r"[Rr]\d{4}[ABab]", release):
-        raise ValueError(
-            f"'{release}' isn't a MATLAB release, which looks like 'R2025b'"
-        )
-    return "R" + release[1:5] + release[5].lower()
-
-
-def normalize_products(products: list[str] | None) -> list[str]:
-    """Write MATLAB products as ``mpm`` takes them, e.g.,
-    ``Optimization_Toolbox``, sorted and without MATLAB itself.
-    """
-    names = {re.sub(r"[\s_]+", "_", str(p).strip()) for p in products or []}
-    return sorted(n for n in names if n and n.lower() != "matlab")
-
-
 def create_lock(env: dict, spec_fpath: str) -> dict:
     """Resolve an environment's spec into a lock, fetching the channels'
     indexes.
@@ -161,7 +216,13 @@ def create_lock(env: dict, spec_fpath: str) -> dict:
     """
 
     def find_packages(channel: str | None, name: str) -> tuple[str, list]:
-        """Find a package's index entries, in the first channel having it."""
+        """Find a package's index entries, in the first channel having it,
+        or in the repository publishing it.
+        """
+        if channel is not None and channel.startswith("gh/"):
+            if channel not in indexes:
+                indexes[channel] = load_repo_index(channel[3:])
+            return channel, indexes[channel]
         for c in [channel] if channel else channels:
             if c not in indexes:
                 indexes[c] = load_index(c)
@@ -171,11 +232,56 @@ def create_lock(env: dict, spec_fpath: str) -> dict:
         where = channel or ", ".join(channels)
         raise ValueError(f"Package '{name}' isn't in mip channel(s) {where}")
 
+    def get_commit_package(source: str | None, name: str, commit: str) -> dict:
+        """Describe a package at a commit of its repository, which is
+        installed from its source.
+        """
+        if source is not None and source.startswith("gh/"):
+            repo = source[3:]
+            repo_spec = read_repo_spec(repo, commit)
+            return {
+                "fqn": source,
+                "repository": f"https://github.com/{repo}",
+                "paths": [
+                    p["path"]
+                    for p in normalize_paths(repo_spec.get("paths"), repo)
+                ]
+                or ["."],
+                "dependencies": repo_spec.get("dependencies") or [],
+            }
+        # A channel's package, as its latest build describes it
+        channel, found = find_packages(source, name)
+        latest = next(
+            (p for p in found if p.get("architecture") == "any"), found[0]
+        )
+        return {
+            "fqn": f"{channel}/{name}",
+            "repository": latest.get("repository"),
+            "paths": latest.get("paths") or ["."],
+            "dependencies": latest.get("dependencies") or [],
+        }
+
     def resolve(dep: str, dev: bool, direct: bool, stack: list[str]) -> str:
         """Add a package and what it depends on, returning its FQN."""
-        channel, name, version = parse_dependency(dep)
-        channel, found = find_packages(channel, name)
-        fqn = f"{channel}/{name}"
+        source, name, version = parse_dependency(dep)
+        if is_commit(version):
+            assert version is not None
+            pkg = get_commit_package(source, name, version)
+            fqn = str(pkg["fqn"])
+            builds = {
+                "any": {
+                    "mhl_url": None,
+                    "mhl_sha256": None,
+                    "source_hash": None,
+                    "commit_hash": version,
+                    "paths": pkg["paths"],
+                }
+            }
+            build_deps = pkg["dependencies"]
+            repository = pkg["repository"]
+        else:
+            channel, found = find_packages(source, name)
+            fqn = channel if channel.startswith("gh/") else f"{channel}/{name}"
         if fqn in entries:
             entry = entries[fqn]
             if version is not None and version != entry["version"]:
@@ -187,34 +293,38 @@ def create_lock(env: dict, spec_fpath: str) -> dict:
             return fqn
         if fqn in stack:
             return fqn
-        if version is None:
-            version = select_version({str(p.get("version")) for p in found})
-        builds = {
-            str(p["architecture"]): {
-                "mhl_url": p.get("mhl_url"),
-                "mhl_sha256": p.get("mhl_sha256"),
-                "source_hash": p.get("source_hash"),
-                "commit_hash": p.get("commit_hash"),
-                "paths": p.get("paths") or ["."],
+        if not is_commit(version):
+            if version is None:
+                version = select_version(
+                    {str(p.get("version")) for p in found}
+                )
+            builds = {
+                str(p["architecture"]): {
+                    "mhl_url": p.get("mhl_url"),
+                    "mhl_sha256": p.get("mhl_sha256"),
+                    "source_hash": p.get("source_hash"),
+                    "commit_hash": p.get("commit_hash"),
+                    "paths": p.get("paths") or ["."],
+                }
+                for p in found
+                if str(p.get("version")) == version and p.get("architecture")
             }
-            for p in found
-            if str(p.get("version")) == version and p.get("architecture")
-        }
-        if not builds:
-            available = sorted({str(p.get("version")) for p in found})
-            raise ValueError(
-                f"Version '{version}' of {fqn} isn't available; "
-                f"{channel} has {', '.join(available)}"
+            if not builds:
+                available = sorted({str(p.get("version")) for p in found})
+                raise ValueError(
+                    f"Version '{version}' of {fqn} isn't available; "
+                    f"{', '.join(available)} are"
+                )
+            build_deps = next(
+                p.get("dependencies") or []
+                for p in found
+                if str(p.get("version")) == version
             )
-        build_deps = next(
-            p.get("dependencies") or []
-            for p in found
-            if str(p.get("version")) == version
-        )
+            repository = next(
+                (p.get("repository") for p in found if p.get("repository")),
+                None,
+            )
         dep_fqns = [resolve(d, dev, False, stack + [fqn]) for d in build_deps]
-        repository = next(
-            (p.get("repository") for p in found if p.get("repository")), None
-        )
         entries[fqn] = {
             "fqn": fqn,
             "name": name,
@@ -238,11 +348,14 @@ def create_lock(env: dict, spec_fpath: str) -> dict:
         resolve(dep, dev=False, direct=True, stack=[])
     for dep in spec["dev_dependencies"]:
         resolve(dep, dev=True, direct=True, stack=[])
-    matlab = env.get("matlab")
+    release = env.get("release")
     return {
         "lock_format": LOCK_FORMAT_VERSION,
-        "matlab": normalize_release(matlab) if matlab else None,
-        "products": normalize_products(env.get("products")),
+        "release": calkit.matlab.normalize_release(release)
+        if release
+        else None,
+        "products": calkit.matlab.normalize_products(env.get("products")),
+        "paths": spec["paths"],
         "packages": list(entries.values()),
     }
 
@@ -290,10 +403,14 @@ def lock_is_current(
 
     if lock is None:
         return False
-    matlab = env.get("matlab")
-    if lock.get("matlab") != (normalize_release(matlab) if matlab else None):
+    release = env.get("release")
+    if lock.get("release") != (
+        calkit.matlab.normalize_release(release) if release else None
+    ):
         return False
-    if lock.get("products") != normalize_products(env.get("products")):
+    if lock.get("products") != calkit.matlab.normalize_products(
+        env.get("products")
+    ):
         return False
     recorded = read_env_spec_hash(lock_fpath, wdir=wdir)
     if recorded is None:
@@ -315,146 +432,6 @@ def relock(env_name: str, env: dict, wdir: str | None = None) -> dict:
     write_lock(lock, os.path.join(wdir or "", lock_fpath))
     write_env_spec_hash(lock_fpath, env_spec_hash(spec_fpath), wdir=wdir)
     return lock
-
-
-def read_version_info(root: str) -> dict[str, str]:
-    """Read a MATLAB installation's version info, without starting it."""
-    try:
-        with open(
-            os.path.join(root, "VersionInfo.xml"), encoding="utf-8"
-        ) as f:
-            text = f.read()
-    except OSError:
-        return {}
-    return {
-        key: found[1].strip()
-        for key in ("version", "release", "description")
-        if (found := re.search(rf"<{key}>([^<]*)</{key}>", text))
-    }
-
-
-def get_release(root: str) -> str | None:
-    """Read which release a MATLAB installation is, without starting it."""
-    release = read_version_info(root).get("release") or ""
-    return release if re.fullmatch(r"R\d{4}[ab]", release) else None
-
-
-def get_version(root: str) -> str | None:
-    """Read a MATLAB installation's version as its ``version`` function
-    gives it, e.g., ``25.2.0.3177638 (R2025b) Update 5``, without starting
-    it.
-    """
-    info = read_version_info(root)
-    if not info.get("version"):
-        return None
-    version = info["version"]
-    if info.get("release"):
-        version += f" ({info['release']})"
-    if info.get("description"):
-        version += f" {info['description']}"
-    return version
-
-
-def get_exe_path(root: str) -> str:
-    """Return the path of a MATLAB installation's executable."""
-    name = "matlab.exe" if sys.platform == "win32" else "matlab"
-    return os.path.join(root, "bin", name)
-
-
-def find_exe() -> str | None:
-    """Find the MATLAB executable, which can be off the PATH: the one on
-    the PATH, else the newest installed.
-
-    One on the PATH that isn't in an installation, e.g., a wrapper script,
-    is still MATLAB.
-    """
-    installs = find_installs()
-    if not installs:
-        return shutil.which("matlab")
-    return get_exe_path(next(iter(installs.values())))
-
-
-def find_installs() -> dict[str, str]:
-    """Find MATLAB installations, by release.
-
-    The one on the PATH comes first, then those in the standard places, and
-    those Calkit installed.
-    """
-    roots = []
-    on_path = shutil.which("matlab")
-    if on_path is not None:
-        roots.append(
-            os.path.dirname(os.path.dirname(os.path.realpath(on_path)))
-        )
-    home = os.path.expanduser("~")
-    if sys.platform == "darwin":
-        patterns = [
-            "/Applications/MATLAB_R*.app",
-            os.path.join(home, "Applications", "MATLAB_R*.app"),
-        ]
-    elif sys.platform == "win32":
-        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
-        patterns = [os.path.join(program_files, "MATLAB", "R*")]
-    else:
-        patterns = [
-            "/usr/local/MATLAB/R*",
-            "/opt/MATLAB/R*",
-            os.path.join(home, "MATLAB", "R*"),
-        ]
-    patterns.append(os.path.join(get_store_dir(), "releases", "R*"))
-    for pattern in patterns:
-        roots += sorted(glob.glob(pattern), reverse=True)
-    installs: dict[str, str] = {}
-    for root in roots:
-        release = get_release(root)
-        if release is not None and release not in installs:
-            installs[release] = root
-    return installs
-
-
-def get_installed_products(root: str) -> set[str]:
-    """Read which products a MATLAB installation has, as ``mpm`` names
-    them, without starting it.
-    """
-    products_dir = os.path.join(root, "appdata", "products")
-    try:
-        fnames = os.listdir(products_dir)
-    except OSError:
-        return set()
-    names = set()
-    for fname in fnames:
-        found = re.match(r"^(.+?) \d+(\.\d+)* \S+\.xml$", fname)
-        if found:
-            names.add(re.sub(r"\s+", "_", found[1]))
-    return names
-
-
-def get_mpm_cmd(release: str, products: list[str], root: str | None) -> str:
-    """Return the ``mpm`` command that installs a release or products."""
-    products = products if root else ["MATLAB"] + products
-    cmd = f"mpm install --release={release}"
-    if root:
-        cmd += f' --destination="{root}"'
-    return cmd + " --products " + " ".join(products)
-
-
-def find_root(env: dict) -> str:
-    """Find the MATLAB installation an environment runs with."""
-    installs = find_installs()
-    products = normalize_products(env.get("products"))
-    if env.get("matlab"):
-        release = normalize_release(env["matlab"])
-        if release not in installs:
-            raise ValueError(
-                f"MATLAB {release} isn't installed; install it with "
-                f"'{get_mpm_cmd(release, products, None)}' "
-                f"(see {MPM_DOCS_URL})"
-            )
-        return installs[release]
-    if not installs:
-        raise ValueError("MATLAB isn't installed")
-    # The one on the PATH, else the newest
-    return next(iter(installs.values()))
 
 
 def install_package(
@@ -518,7 +495,11 @@ def install_package(
     os.makedirs(get_pkg_dir(""), exist_ok=True)
     tmp_dir = tempfile.mkdtemp(dir=get_pkg_dir(""))
     try:
-        downloaded = download(build["mhl_url"], tmp_dir)
+        downloaded = (
+            download(build["mhl_url"], tmp_dir)
+            if build.get("mhl_url")
+            else None
+        )
         if downloaded is not None and downloaded[1] == sha256:
             key = sha256
             out_dir = extract(downloaded[0], tmp_dir)
@@ -561,40 +542,34 @@ def check(
     rebuild: bool = False,
     verbose: bool = False,
     wdir: str | None = None,
+    interactive: bool = False,
 ) -> dict:
     """Make sure an environment is locked and its packages and MATLAB are
     here.
 
     The lock is only resolved again when the spec changed, so checking an
     environment that's ready is reading its lock and seeing that some
-    directories exist. ``rebuild`` installs the packages again. Returns
-    the MATLAB installation's directory and the path entries to run with.
+    directories exist. ``rebuild`` installs the packages again. A release
+    or products missing are offered with ``mpm`` if ``interactive``.
+    Returns the MATLAB installation's directory and the path entries to
+    run with: the project's own, then its packages'.
     """
     from calkit.environments import get_env_lock_fpath
 
     if not env.get("path"):
-        raise ValueError("MATLAB environments need a 'path' to a mip.yaml")
+        raise ValueError("mip environments need a 'path' to a mip.yaml")
     lock_fpath = os.path.join(
         wdir or "",
         str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir)),
     )
     lock = read_lock(lock_fpath)
     if not lock_is_current(lock, env, lock_fpath, wdir=wdir):
-        print(f"Locking MATLAB environment '{env_name}'", file=sys.stderr)
+        print(f"Locking mip environment '{env_name}'", file=sys.stderr)
         lock = relock(env_name, env, wdir=wdir)
     assert lock is not None
-    root = find_root(env)
-    missing = [
-        p for p in lock["products"] if p not in get_installed_products(root)
-    ]
-    if missing:
-        release = get_release(root) or "?"
-        raise ValueError(
-            f"MATLAB {release} at {root} doesn't have "
-            f"{', '.join(p.replace('_', ' ') for p in missing)}; install "
-            f"with '{get_mpm_cmd(release, missing, root)}' "
-            f"(see {MPM_DOCS_URL})"
-        )
+    root = calkit.matlab.check_install(
+        lock["release"], lock["products"], interactive=interactive
+    )
     arch = get_architecture()
     paths = []
     for entry in lock["packages"]:
@@ -608,38 +583,44 @@ def check(
                 for p in build["paths"]
             ]
         )
+    spec_dir = os.path.dirname(os.path.abspath(get_spec_fpath(env, wdir)))
     # What depends on a package comes before it, as if loaded after it
     return {
         "root": root,
-        "paths": [p for pkg_paths in reversed(paths) for p in pkg_paths],
+        "paths": expand_paths(lock.get("paths") or [], spec_dir)
+        + [p for pkg_paths in reversed(paths) for p in pkg_paths],
     }
 
 
-def get_run_cmd(root: str, code: str, wdir: str | None = None) -> list[str]:
-    """Return the command that runs MATLAB code with an installation.
+def expand_paths(entries: list[dict], base_dir: str) -> list[str]:
+    """Expand path entries into the directories they put on the path.
 
-    Batch licensing's launcher, e.g., from MathWorks' GitHub Actions, is
-    used where it's beside MATLAB, since MATLAB itself needs a license
-    there.
+    A ``recursive`` one includes its subdirectories, as MATLAB's
+    ``genpath`` does, i.e., not private, class, package, or resources
+    ones, nor hidden ones, nor those it excludes.
     """
-    bin_dir = os.path.join(root, "bin")
-    launcher = shutil.which("matlab-batch")
-    on_path = shutil.which("matlab")
-    if (
-        launcher is not None
-        and on_path is not None
-        and os.path.realpath(os.path.dirname(on_path))
-        == os.path.realpath(bin_dir)
-    ):
-        return [launcher, code]
-    return [
-        get_exe_path(root),
-        "-sd",
-        os.path.abspath(wdir or "."),
-        "-noFigureWindows",
-        "-batch",
-        code,
-    ]
+    dirs = []
+    for entry in entries:
+        top = os.path.normpath(os.path.join(base_dir, entry["path"]))
+        if not entry.get("recursive"):
+            dirs.append(top)
+            continue
+        excluded = {
+            os.path.normpath(os.path.join(top, e))
+            for e in entry.get("exclude") or []
+        }
+        for dirpath, dirnames, _ in os.walk(top):
+            if dirpath in excluded:
+                dirnames.clear()
+                continue
+            dirs.append(dirpath)
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if d not in ("private", "resources")
+                and not d.startswith(("@", "+", "."))
+            )
+    return dirs
 
 
 def run(
@@ -654,7 +635,7 @@ def run(
     env_vars["MATLABPATH"] = os.pathsep.join(
         found["paths"] + ([existing] if existing else [])
     )
-    cmd = get_run_cmd(found["root"], code, wdir=wdir)
+    cmd = calkit.matlab.get_run_cmd(found["root"], code, wdir=wdir)
     if verbose:
         print(f"Running command: {cmd}", file=sys.stderr)
     return subprocess.call(cmd, cwd=wdir, env=env_vars)

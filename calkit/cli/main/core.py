@@ -6885,23 +6885,51 @@ def run_in_env(
                 "Failed to run in TeX Live environment: command exited "
                 f"with status {status}"
             )
-    elif env["kind"] == "matlab":
-        from calkit.environments import matlab as env_matlab
+    elif env["kind"] == "mip":
+        from calkit.environments import mip as env_mip
 
         # Checked even with --no-check, since that's what finds MATLAB and
         # the packages, and it only reads the lock when the env is ready
         try:
-            found = env_matlab.check(env_name, env, verbose=verbose)
+            found = env_mip.check(
+                env_name,
+                env,
+                verbose=verbose,
+                # Not offered in the middle of a pipeline
+                interactive=calkit.core.is_tty()
+                and not os.getenv("DVC_STAGE"),
+            )
         except (ValueError, RuntimeError, OSError) as e:
             raise_error(f"Environment '{env_name}': {e}")
         save_env_check_cache()
         # What's run is MATLAB code, as for a stage's command
-        status = env_matlab.run(
+        status = env_mip.run(found, " ".join(cmd), wdir=wdir, verbose=verbose)
+        if status:
+            raise_error(
+                "Failed to run in mip environment: MATLAB exited with "
+                f"status {status}"
+            )
+    elif env["kind"] == "octave":
+        from calkit.environments import octave as env_octave
+
+        try:
+            found = env_octave.check(
+                env_name,
+                env,
+                verbose=verbose,
+                interactive=calkit.core.is_tty()
+                and not os.getenv("DVC_STAGE"),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+        save_env_check_cache()
+        # What's run is MATLAB code, which Octave runs too
+        status = env_octave.run(
             found, " ".join(cmd), wdir=wdir, verbose=verbose
         )
         if status:
             raise_error(
-                "Failed to run in MATLAB environment: MATLAB exited with "
+                "Failed to run in Octave environment: Octave exited with "
                 f"status {status}"
             )
     elif env["kind"] == "matlab-docker":

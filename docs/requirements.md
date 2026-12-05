@@ -457,7 +457,7 @@ where it runs, so that app is a requirement without being declared:
 | `julia`                                                          | `julia`   |
 | `renv`                                                           | `Rscript` |
 | `nix`                                                            | `nix`     |
-| `docker`, `matlab`                                               | `docker`  |
+| `docker`, `matlab-docker`                                        | `docker`  |
 
 <!-- TODO: needs human review -->
 

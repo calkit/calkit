@@ -2465,13 +2465,14 @@ def runs_elsewhere(env: dict) -> bool:
 
 
 # The app each kind of environment is built and run with, which a stage
-# using one needs whether or not the project says so. MATLAB runs in Docker.
-# renv isn't here, since its app depends on the R version.
+# using one needs whether or not the project says so. renv isn't here, since
+# its app depends on the R version, nor is MATLAB, whose check finds and
+# describes the release it needs.
 KIND_APPS = {
     "conda": "conda",
     "docker": "docker",
     "julia": "julia",
-    "matlab": "docker",
+    "matlab-docker": "docker",
     "nix": "nix",
     "pixi": "pixi",
     "uv": "uv",

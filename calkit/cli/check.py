@@ -2159,8 +2159,13 @@ def check_project_requirements(
                     for n in used
                     if envs_mod.runs_elsewhere(envs_mod.get_env(n, envs) or {})
                 ]
+                # A kind that runs an app here does so whatever machine it
+                # names
                 remote_env_by_stage[name] = (
-                    remote_env_names[0] if remote_env_names else None
+                    remote_env_names[0]
+                    if remote_env_names
+                    and stage.get("kind") not in envs_mod.STAGE_KIND_APPS
+                    else None
                 )
                 used_by_stages.update(used)
                 used_envs = [

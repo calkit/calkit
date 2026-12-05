@@ -3280,7 +3280,8 @@ def test_get_implied_requirements() -> None:
     assert get(notebook, remote, []) == {"conda": "conda"}
     assert get(notebook, remote, ["conda"]) == {}
     # A stage's kind can run an app from the system, whatever environment
-    # it's in, unless that's declared or the stage runs elsewhere
+    # it's in, even another machine, since it runs here anyway, unless
+    # that's declared here
     get_app = calkit.environments.get_implied_stage_app
     word = {"kind": "word-to-pdf", "word_doc_path": "a.docx"}
     here = [("_system", {"kind": "system"})]
@@ -3289,5 +3290,9 @@ def test_get_implied_requirements() -> None:
     assert get_app({"kind": "inkscape-export"}, [], []) == "inkscape"
     assert get_app(word, here, ["word"]) is None
     assert get_app(word | {"requirements": ["word>=16"]}, here, []) is None
-    assert get_app(word, [("far", envs["far"])], []) is None
+    far = envs["far"] | {"requirements": ["word"]}
+    assert get_app(word, [("far", far)], []) == "word"
+    assert (
+        get_app(word | {"requirements": ["word"]}, [("far", far)], []) is None
+    )
     assert get_app(stage, here, []) is None

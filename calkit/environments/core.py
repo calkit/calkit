@@ -2575,12 +2575,16 @@ def get_implied_stage_app(
     stage: dict, used: list[tuple[str, dict]], project_requirements: list
 ) -> str | None:
     """Get the app a stage's kind runs here from the system, e.g., Word,
-    unless it's declared where the stage runs.
+    unless it's declared here.
+
+    Such a stage runs here whatever environment it names, so what's
+    declared for another machine doesn't count.
     """
     app = STAGE_KIND_APPS.get(str(stage.get("kind")))
-    if app is None or any(runs_elsewhere(env) for _, env in used):
+    if app is None:
         return None
-    if app in get_declared_app_names(stage, used, project_requirements):
+    here = [(n, env) for n, env in used if not runs_elsewhere(env)]
+    if app in get_declared_app_names(stage, here, project_requirements):
         return None
     return app
 

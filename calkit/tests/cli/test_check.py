@@ -547,6 +547,34 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code != 0
     assert "environment 'py': app 'uv' not found" in result.output
     assert "environment 'script.py': app 'uv' not found" in result.output
+    # The app a stage's kind runs is checked here, even if it names another
+    # machine, since it runs here anyway
+    del ck_info["pipeline"]["stages"]["script"]
+    ck_info["pipeline"]["stages"]["doc"] = {
+        "kind": "word-to-pdf",
+        "word_doc_path": "doc.docx",
+        "environment": "far",
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    monkeypatch.setattr(
+        calkit.core,
+        "check_dep_exists",
+        lambda name, *args, **kwargs: (
+            name not in ("uv", "word")
+            and check_dep_exists(name, *args, **kwargs)
+        ),
+    )
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "stage 'doc': app 'word' not found" in result.output
+    assert "Not checking stage 'doc' here" not in result.output
+    del ck_info["pipeline"]["stages"]["doc"]
+    ck_info["pipeline"]["stages"]["script"] = {
+        "kind": "python-script",
+        "script_path": "script.py",
+        "outputs": [{"path": "out.txt", "storage": "git"}],
+    }
     # What's missing is said once with --stale too, though finding what's
     # out of date checks it
     monkeypatch.setattr(

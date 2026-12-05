@@ -1433,9 +1433,11 @@ def get_gated_stages(
         if not manual and stage.get("kind") == "manual-step":
             gated[name] = f"needs a manual step: {stage.get('message')}"
             continue
-        # An environment other than the system's says what it needs itself
+        # An environment other than the system's says what it needs itself,
+        # and a kind that implies its app is offered it below
         if (
             stage.get("kind") in apps
+            and stage.get("kind") not in envs_mod.STAGE_KIND_APPS
             and str(stage.get("environment") or "_system") == "_system"
         ):
             candidates = apps[stage["kind"]]
@@ -1488,6 +1490,13 @@ def get_gated_stages(
                         (envs_mod.get_env(picked, envs) or {}),
                     )
                 )
+        # A kind that runs an app here does so whatever machine it names
+        if stage.get("kind") in envs_mod.STAGE_KIND_APPS:
+            resolved = [
+                (n, env)
+                for n, env in resolved
+                if not envs_mod.runs_elsewhere(env)
+            ]
         # Checked on the machine the stage runs on, which a remote outer
         # env names
         machine_name = None

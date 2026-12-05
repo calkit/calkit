@@ -5445,17 +5445,31 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     monkeypatch.setattr(GIMP, "executables", ["calkit-no-gimp"])
     monkeypatch.setattr(LIBREOFFICE, "executables", ["calkit-no-soffice"])
     monkeypatch.setattr(POWERPOINT, "locate", None)
+    by_requirements: dict[str, list] = {}
     gated, errors = calkit.pipeline.get_gated_stages(
-        ck_info, stage_names=["drawn", "photo", "slide"], interactive=False
+        ck_info,
+        stage_names=["drawn", "photo", "slide"],
+        interactive=False,
+        system_info={},
+        requirements_by_stage=by_requirements,
     )
+    # Its kind implying the app, it's offered, while one that could use
+    # either of two apps is skipped
     assert gated == {
-        "drawn": "needs Inkscape installed to export made/drawn.svg",
-        "photo": "needs GIMP installed to export made/photo.xcf",
         "slide": (
             "needs LibreOffice or PowerPoint installed to export "
             "made/setup.pptx"
         ),
     }
+    hint = calkit.pipeline.REQUIREMENTS_FIX_HINT
+    assert errors == {
+        "drawn": (
+            "inkscape-export stages need inkscape, which isn't installed; "
+            f"{hint}"
+        ),
+        "photo": f"gimp-export stages need gimp, which isn't installed; {hint}",
+    }
+    assert by_requirements == {"drawn": ["inkscape"], "photo": ["gimp"]}
     monkeypatch.setattr(INKSCAPE, "executables", [sys.executable])
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info, stage_names=["drawn"], interactive=False
@@ -5547,7 +5561,7 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
     check_dep_exists = calkit.core.check_dep_exists
 
     def fake_check_dep_exists(name: str, *args: Any, **kwargs: Any) -> bool:
-        if name in ("pixi", "julia", "juliaup", "uv", "word"):
+        if name in ("pixi", "julia", "juliaup", "uv", "word", "inkscape"):
             return name not in hidden
         return check_dep_exists(name, *args, **kwargs)
 
@@ -5690,24 +5704,35 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
             f"installed; {hint}"
         )
     }
-    # So can a stage's kind, whatever environment it's in
+    # So can a stage's kind, whatever environment it's in, even another
+    # machine, since it runs here anyway, including one Calkit exports with
     ck_info["pipeline"]["stages"]["doc"] = {
         "kind": "word-to-pdf",
         "word_doc_path": "a.docx",
+        "environment": "far",
     }
-    hidden.add("word")
+    ck_info["pipeline"]["stages"]["fig"] = {
+        "kind": "inkscape-export",
+        "source_path": "fig.svg",
+        "output_path": "fig.pdf",
+    }
+    hidden.update(["word", "inkscape"])
     by_requirements = {}
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info,
-        stage_names=["doc"],
+        stage_names=["doc", "fig"],
         interactive=False,
         system_info={},
         requirements_by_stage=by_requirements,
     )
     assert gated == {} and errors == {
-        "doc": f"word-to-pdf stages need word, which isn't installed; {hint}"
+        "doc": f"word-to-pdf stages need word, which isn't installed; {hint}",
+        "fig": (
+            "inkscape-export stages need inkscape, which isn't installed; "
+            f"{hint}"
+        ),
     }
-    assert by_requirements == {"doc": ["word"]}
+    assert by_requirements == {"doc": ["word"], "fig": ["inkscape"]}
     # Once they're here, nothing's skipped for them
     hidden.clear()
     monkeypatch.setattr(calkit.conda, "find_conda_exe", lambda: sys.executable)

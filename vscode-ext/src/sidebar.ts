@@ -18,6 +18,8 @@ import { getNotebookHtmlPath, getStageNotebookPath } from "./notebooks";
 import { pipelineLatexDiffs, getUnlistedLatexDocuments } from "./latex/core";
 import {
   classifyStaleStage,
+  cleanedNotebookPath,
+  countStageIterations,
   dvcStageOutputPaths,
   expandIteratedPath,
   getStageIterationItems,
@@ -1451,9 +1453,7 @@ export class CalkitSidebarProvider
       "stage",
       stageName,
     );
-    const nIterations = getStageIterationItems(
-      this.dvcYaml?.stages?.[stageName],
-    ).length;
+    const nIterations = countStageIterations(this.dvcYaml?.stages?.[stageName]);
     item.description =
       [
         isRunning ? "running" : isStale ? "stale" : undefined,
@@ -1555,6 +1555,8 @@ export class CalkitSidebarProvider
         : []
     )
       .map(outputEntryPath)
+      // e.g., inputs from another stage's outputs have no path
+      .filter((p): p is string => typeof p === "string")
       .flatMap(expand);
     const sourcePaths = (
       ["notebook_path", "script_path", "target_path"] as const
@@ -1683,7 +1685,14 @@ export class CalkitSidebarProvider
         }
         const paths = expand(rawPath);
         for (const p of paths) {
-          const isStale = p === rawPath ? stale : cls?.modifiedInputs.has(p);
+          const isStale =
+            p === rawPath
+              ? stale
+              : cls?.modifiedInputs.has(p) ||
+                (label === "Notebook" &&
+                  cls?.modifiedInputs.has(
+                    cleanedNotebookPath(p, calkitStage.subproject_wdir),
+                  ));
           prop(label, p, icon, p, isStale ? "modified" : undefined);
         }
       };

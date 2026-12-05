@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   classifyStaleStage,
+  countStageIterations,
   dvcStageOutputPaths,
   expandDvcMatrix,
   expandIteratedPath,
   getStageIterationItems,
   outputEntryPath,
+  toDvcStr,
 } from "../pipeline/core";
 
 test("expandDvcMatrix produces the cartesian product, flattening nested values", () => {
@@ -110,6 +112,19 @@ test("getStageIterationItems names iterations like DVC and expands paths", () =>
   // Not iterated, or no stage at all.
   assert.deepEqual(getStageIterationItems({ cmd: "echo" }), []);
   assert.deepEqual(getStageIterationItems(undefined), []);
+  // Values are formatted as DVC formats them.
+  assert.deepEqual(
+    getStageIterationItems({ matrix: { tol: [1e-6], on: [true] } }),
+    [{ name: "1e-06-true", values: { tol: "1e-06", on: "true" } }],
+  );
+  // Counted without listing them.
+  assert.equal(
+    countStageIterations({ matrix: { a: [1, 2, 3], b: [1, 2] } }),
+    6,
+  );
+  assert.equal(countStageIterations({ foreach: { x: {}, y: {} }, do: {} }), 2);
+  assert.equal(countStageIterations({ cmd: "echo" }), 0);
+  assert.equal(countStageIterations(undefined), 0);
   // A templated path is filled in once per iteration; others stay as written,
   // as do braces that aren't an argument.
   assert.deepEqual(expandIteratedPath("figs/{name}.tex", single), [
@@ -134,6 +149,25 @@ test("getStageIterationItems names iterations like DVC and expands paths", () =>
     ),
     ["run.py"],
   );
+});
+
+test("toDvcStr formats values like Python's str", () => {
+  const cases: [unknown, string][] = [
+    [1e-6, "1e-06"],
+    [1.5e-7, "1.5e-07"],
+    [1e-100, "1e-100"],
+    [0.0001, "0.0001"],
+    [2.5, "2.5"],
+    [10 ** 21, "1000000000000000000000"],
+    [-3, "-3"],
+    [true, "true"],
+    [false, "false"],
+    [null, "None"],
+    ["a/b", "a/b"],
+  ];
+  for (const [value, expected] of cases) {
+    assert.equal(toDvcStr(value), expected);
+  }
 });
 
 test("classifyStaleStage attributes a script edit to the script row", () => {

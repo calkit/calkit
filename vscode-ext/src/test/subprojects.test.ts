@@ -232,6 +232,10 @@ test("mergeSubprojectDvcYaml qualifies stages and rebases deps and outs", () => 
             outs: ["figures/a.png", { "results/b.json": { cache: false } }],
           },
           sub: { wdir: "paper", outs: ["paper.pdf"] },
+          table: {
+            foreach: { "3-mm": { size: 3, unit: "mm" } },
+            do: { wdir: "runs", outs: ["${item.size}${item.unit}.json"] },
+          },
         },
       },
     },
@@ -248,6 +252,13 @@ test("mergeSubprojectDvcYaml qualifies stages and rebases deps and outs", () => 
       ],
     },
     "analyses:sub": { deps: undefined, outs: ["analyses/paper/paper.pdf"] },
+    "analyses:table": {
+      foreach: { "3-mm": { size: 3, unit: "mm" } },
+      do: {
+        deps: undefined,
+        outs: ["analyses/runs/${item.size}${item.unit}.json"],
+      },
+    },
   });
 });
 

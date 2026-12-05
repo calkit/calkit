@@ -40,14 +40,42 @@ export function expandDvcMatrix(
         for (const [subKey, subVal] of Object.entries(
           value as Record<string, unknown>,
         )) {
-          flat[`${key}.${subKey}`] = String(subVal);
+          flat[`${key}.${subKey}`] = toDvcStr(subVal);
         }
       } else {
-        flat[key] = String(value);
+        flat[key] = toDvcStr(value);
       }
     }
     return flat;
   });
+}
+
+// A value as DVC writes it into a templated string, e.g., `1e-06` rather than
+// JavaScript's `0.000001`. Mirrors `to_str` in dvc/parsing/interpolate.py,
+// which uses Python's `str`. A float with no fractional part, e.g., `1.0`,
+// reads back from YAML as an integer, so it formats as `1`.
+export function toDvcStr(value: unknown): string {
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+  if (value === null) {
+    return "None";
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (Number.isInteger(value)) {
+      return BigInt(value).toString();
+    }
+    // Python switches to exponents below 1e-4 and pads them to two digits
+    if (Math.abs(value) < 1e-4) {
+      return value
+        .toExponential()
+        .replace(
+          /e([+-])(\d+)$/,
+          (_, sign: string, exp: string) => `e${sign}${exp.padStart(2, "0")}`,
+        );
+    }
+  }
+  return String(value);
 }
 
 // Substitute one matrix combination's `${item.*}` placeholders into a template.
@@ -104,7 +132,7 @@ function stringifyValues(
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(values ?? {})) {
-    result[key] = String(value);
+    result[key] = toDvcStr(value);
   }
   return result;
 }
@@ -148,14 +176,14 @@ export function getStageIterationItems(
     for (const item of items) {
       matrix[key].forEach((value, i) => {
         const isRow = value !== null && typeof value === "object";
-        const fragment = isRow ? `${key}${i}` : String(value);
+        const fragment = isRow ? `${key}${i}` : toDvcStr(value);
         next.push({
           name: item.name ? `${item.name}-${fragment}` : fragment,
           values: {
             ...item.values,
             ...(isRow
               ? stringifyValues(value as Record<string, unknown>)
-              : { [key]: String(value) }),
+              : { [key]: toDvcStr(value) }),
           },
         });
       });
@@ -163,6 +191,18 @@ export function getStageIterationItems(
     items = next;
   }
   return items;
+}
+
+// How many iterations a stage has, without listing them.
+export function countStageIterations(stage: DvcStage | undefined): number {
+  const foreach = stage ? getForeachItems(stage) : undefined;
+  if (foreach) {
+    return Object.keys(foreach).length;
+  }
+  const lengths = Object.values(stage?.matrix ?? {})
+    .filter(Array.isArray)
+    .map((values) => values.length);
+  return lengths.length ? lengths.reduce((a, b) => a * b, 1) : 0;
 }
 
 // Fill an iteration's values into a calkit.yaml path, e.g., "{name}.tex".
@@ -227,7 +267,10 @@ export interface StaleClassification {
 // calkit tracks a notebook stage's *cleaned* copy under `.calkit/` as the DVC
 // dep, so a source-notebook edit surfaces as a change to this path rather than
 // the notebook's own path.
-function cleanedNotebookPath(notebookPath: string, projectDir = "."): string {
+export function cleanedNotebookPath(
+  notebookPath: string,
+  projectDir = ".",
+): string {
   if (projectDir === ".") {
     return `.calkit/notebooks/cleaned/${notebookPath}`;
   }

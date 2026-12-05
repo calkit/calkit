@@ -50,7 +50,9 @@ as well as when its inputs or command changed.
 ## How evidence is judged
 
 An environment spec is judged by equality:
-any edit to it makes its stages out of date.
+any edit to it makes its stages out of date,
+for the kinds that record what their lock was made from;
+see [what an environment records](#what-an-environment-records).
 Whether a lock still satisfies an edited spec would take a solve,
 e.g., by conda, which is too slow to do on every status,
 so a changed spec is taken as an unmet one.
@@ -104,6 +106,16 @@ structural.
 
 <!-- TODO: needs human review -->
 
+<!-- prettier-ignore -->
+!!! note
+    This section is the plan, not how the commands behave yet.
+    Today `calkit status` checks environments unless run with
+    `--no-env-check`, which can build one, need the network,
+    and print an installer's command,
+    and it doesn't say when an up-to-date stage's environment can't be
+    built on this machine.
+    `calkit run` passes on a tool's error when it can't build offline.
+
 Each command does only what its moment in the workflow needs,
 so the cheap, frequent ones stay cheap and never surprise anyone.
 
@@ -141,6 +153,13 @@ including building, and say how each is met.
 ## What an environment records
 
 <!-- TODO: needs human review -->
+
+<!-- prettier-ignore -->
+!!! note
+    This section is the plan too.
+    Today only conda and venv environments record what their lock was made
+    from, in `.calkit/env-spec-hashes.json`,
+    so only their specs are judged without checking the environment.
 
 Status can only judge an environment without checking it if every kind
 records, when it's locked, what the lock was made from,

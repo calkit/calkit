@@ -93,7 +93,7 @@ stages:
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: f2d2a4f69c6e5366490831fc656ff0bb
+      md5: e3f3db187d0daf78c3cbf4301e56dd0b
       size: 11
     - path: data/calkit-projects/papers.csv
       hash: md5
@@ -114,14 +114,14 @@ stages:
     outs:
     - path: results/traction.json
       hash: md5
-      md5: cb80d921ab853d4c700f619a4f98fd82
-      size: 539
+      md5: 0dd36bd5cf8d695f9a591180a0dd67b2
+      size: 551
   find-calkit-projects:
     cmd: uv run --locked --script scripts/find-calkit-projects.py
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: f2d2a4f69c6e5366490831fc656ff0bb
+      md5: e3f3db187d0daf78c3cbf4301e56dd0b
       size: 11
     - path: scripts/.python-version
       hash: md5
@@ -138,18 +138,18 @@ stages:
     outs:
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: 57c3f6931ab9557f2709233f26454c42
+      md5: e1c6f54da081b73483c9c522ee4b1ec4
       size: 12043
   find-calkit-papers:
     cmd: uv run --locked --script scripts/find-calkit-papers.py
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: f2d2a4f69c6e5366490831fc656ff0bb
+      md5: e3f3db187d0daf78c3cbf4301e56dd0b
       size: 11
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: 57c3f6931ab9557f2709233f26454c42
+      md5: e1c6f54da081b73483c9c522ee4b1ec4
       size: 12043
     - path: scripts/.python-version
       hash: md5
@@ -201,7 +201,7 @@ stages:
       size: 50359
     - path: docs/one-pager/main.md
       hash: md5
-      md5: 0c9ab047a7f91feaf3608a3fc27c51eb
+      md5: 3e6a7119a229702076d64bafe37776b5
       size: 4743
     - path: docs/one-pager/one-pager.lua
       hash: md5
@@ -217,13 +217,13 @@ stages:
       size: 2007
     - path: results/traction.json
       hash: md5
-      md5: cb80d921ab853d4c700f619a4f98fd82
-      size: 539
+      md5: 0dd36bd5cf8d695f9a591180a0dd67b2
+      size: 551
     outs:
     - path: docs/one-pager/main.pdf
       hash: md5
-      md5: 11ca5dbc25771f22df858f4092664900
-      size: 176393
+      md5: 325853fbdaa6d80332922d6039568580
+      size: 176295
   research-flow:
     cmd: uv run --locked --script scripts/research-flow.py
     deps:

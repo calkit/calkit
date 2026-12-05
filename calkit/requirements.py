@@ -34,7 +34,7 @@ import re
 import shlex
 import subprocess
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 # Path constants are duplicated from ``calkit/dvc/zip.py`` rather than
 # imported to avoid pulling the DVC stack in for a simple dep check.
@@ -79,6 +79,69 @@ def _suggest_version_from_spec(spec: str) -> str | None:
     return m.group(0) if m else None
 
 
+def get_found_values(
+    requirements: list[dict],
+    app_versions: dict,
+    environ: Mapping[str, str] | None = None,
+) -> dict:
+    """What a run found for these normalized requirements, to record with it,
+    by kind, so names of different kinds can't collide.
+
+    ``apps`` has each app's version, from ``app_versions``, keyed like a
+    system description's, e.g., ``pandoc_version``, or ``found`` when it
+    can't be read. Calkit's own is the run's ``calkit_version``.
+    ``env_vars`` has each environment variable that was set, with what its
+    requirement's ``record`` says to keep of its value, from ``environ``:
+    None for nothing, which is the default, since they're meant to let a
+    stage work rather than change what it makes, and may hold secrets, the
+    value itself, or ``{"sha256": ...}``. A variable declared more than
+    once keeps the most, but a hash over the value, since a hash is asked
+    for to keep it secret. ``setup`` lists the setup steps that passed.
+    Machine properties are the run's ``system``.
+    """
+    from calkit.core import extract_version, system_property_requirement_kinds
+    from calkit.install import NAME_ALIASES
+
+    if environ is None:
+        environ = os.environ
+    apps: dict[str, str] = {}
+    env_var_modes: dict[str, bool | str] = {}
+    setup: list[str] = []
+    for req in requirements:
+        name = req["name"]
+        kind = req["kind"]
+        if kind == "app":
+            binary = NAME_ALIASES.get(name, name)
+            if binary == "calkit":
+                continue
+            raw = app_versions.get(f"{binary.lower()}_version")
+            apps[name] = (extract_version(raw) if raw else None) or "found"
+        elif kind in ("env-var", "env-var-path"):
+            mode = req.get("record") or False
+            if env_var_modes.get(name) != "hash":
+                env_var_modes[name] = mode or env_var_modes.get(name, False)
+        elif kind not in system_property_requirement_kinds():
+            setup.append(name)
+    env_vars: dict[str, Any] = {}
+    for name, mode in sorted(env_var_modes.items()):
+        value = environ.get(name)
+        if not mode or value is None:
+            env_vars[name] = None
+        elif mode == "hash":
+            sha = hashlib.sha256(value.encode("utf-8")).hexdigest()
+            env_vars[name] = {"sha256": sha}
+        else:
+            env_vars[name] = value
+    found: dict[str, Any] = {}
+    if apps:
+        found["apps"] = apps
+    if env_vars:
+        found["env_vars"] = env_vars
+    if setup:
+        found["setup"] = sorted(set(setup))
+    return found
+
+
 def check_calkit_version(spec: str) -> None:
     """Verify the running calkit satisfies ``spec`` (e.g. ``>=0.38``).
 
@@ -88,9 +151,6 @@ def check_calkit_version(spec: str) -> None:
     ``0.38`` is interpreted as ``==0.38`` so users can write
     ``- calkit==0.38`` or simply ``- calkit>=0.38`` in ``calkit.yaml``.
     """
-    from packaging.specifiers import SpecifierSet
-    from packaging.version import InvalidVersion, Version
-
     import calkit
 
     raw = (spec or "").strip()
@@ -98,27 +158,12 @@ def check_calkit_version(spec: str) -> None:
         return
     spec_str = raw if raw[0] in "<>=!~" else f"=={raw}"
     try:
-        spec_set = SpecifierSet(spec_str)
-    except Exception as e:
+        meets = calkit.version_meets(calkit.__version__, raw)
+    except ValueError as e:
         raise ValueError(f"Invalid calkit version spec '{spec}': {e}")
-    try:
-        current = Version(calkit.__version__)
-    except InvalidVersion:
-        # A dev/editable install with an unparseable version: don't block.
+    # A dev/editable install with an unparseable version doesn't block
+    if meets is not False:
         return
-    if current in spec_set:
-        return
-    # A development build of X sorts *before* X under PEP 440, so someone
-    # running a dev build of the very version a project asks for would be
-    # told to upgrade to what they are already running -- which is exactly
-    # the position anyone working on Calkit itself is in. Judge it by the
-    # release it is a development of.
-    if current.is_devrelease or current.is_prerelease:
-        try:
-            if Version(current.base_version) in spec_set:
-                return
-        except InvalidVersion:
-            pass
     suggested = _suggest_version_from_spec(spec_str)
     msg = (
         f"calkit{spec_str} required, but installed version is "
@@ -225,6 +270,16 @@ def cache_clear(*, wdir: str | None = None) -> None:
         cache.clear()
 
 
+def describe_cache_hit(name: str, entry: dict) -> str:
+    """Say a requirement passed as of a cache entry, and how long ago."""
+    age_s = max(int(time.time() - entry.get("passed_at", 0)), 0)
+    # In its largest whole unit, e.g., 2h rather than 2h13m
+    unit = next(
+        (u for u, n in reversed(_TTL_UNITS.items()) if age_s >= n), "s"
+    )
+    return f"{name}: passed {age_s // _TTL_UNITS[unit]}{unit} ago (cached)"
+
+
 def _run_shell(
     cmd: str, *, capture: bool = True
 ) -> subprocess.CompletedProcess:
@@ -252,6 +307,7 @@ def check_setup_dep(
     interactive: bool | None = None,
     use_cache: bool = True,
     wdir: str | None = None,
+    report: Callable[[str], None] | None = None,
 ) -> bool:
     """Check a ``kind: setup`` dependency.
 
@@ -260,6 +316,7 @@ def check_setup_dep(
     ``cache_ttl`` (defaulting to one day) under ``.calkit/local`` so
     repeated runs skip re-probing. The caller can pass ``use_cache=False``
     to bypass and force re-probing, which the CLI exposes as ``--no-cache``.
+    ``report`` is told how a satisfied one was met, e.g., from the cache.
     """
     name = req.get("name")
     if not name:
@@ -279,6 +336,8 @@ def check_setup_dep(
     if use_cache and ttl_seconds > 0:
         hit = cache_lookup(name, check_command, wdir=wdir)
         if hit is not None:
+            if report is not None:
+                report(describe_cache_hit(name, hit))
             return True
 
     def probe() -> str | None:
@@ -295,6 +354,7 @@ def check_setup_dep(
         interactive=interactive,
         ttl_seconds=ttl_seconds,
         wdir=wdir,
+        report=report,
     )
 
 
@@ -304,6 +364,7 @@ def check_aws_credentials_req(
     interactive: bool | None = None,
     use_cache: bool = True,
     wdir: str | None = None,
+    report: Callable[[str], None] | None = None,
 ) -> bool:
     """Check a ``kind: aws-credentials`` dependency.
 
@@ -347,7 +408,10 @@ def check_aws_credentials_req(
     ]
     cache_key = " ".join(cmd + aws_env) + f" == {account_id}"
     if use_cache and ttl_seconds > 0:
-        if cache_lookup(name, cache_key, wdir=wdir) is not None:
+        hit = cache_lookup(name, cache_key, wdir=wdir)
+        if hit is not None:
+            if report is not None:
+                report(describe_cache_hit(name, hit))
             return True
 
     def probe() -> str | None:
@@ -387,6 +451,7 @@ def check_aws_credentials_req(
         interactive=interactive,
         ttl_seconds=ttl_seconds,
         wdir=wdir,
+        report=report,
     )
 
 
@@ -648,8 +713,9 @@ def prompt_for_env_var_path_req(
     return value
 
 
-def check_env_var_path_req(req: dict[str, Any], interactive: bool) -> None:
-    """Check an ``env-var-path`` requirement, asking for it on a terminal.
+def check_env_var_path_req(req: dict[str, Any], interactive: bool) -> str:
+    """Check an ``env-var-path`` requirement, asking for it on a terminal,
+    and return the path it's set to.
 
     Raises
     ------
@@ -658,10 +724,11 @@ def check_env_var_path_req(req: dict[str, Any], interactive: bool) -> None:
         so the fix can be copied.
     """
     name = req["name"]
-    if resolve_env_var_path(name) is not None:
-        return
-    if interactive and prompt_for_env_var_path_req(req) is not None:
-        return
+    path = resolve_env_var_path(name)
+    if path is None and interactive:
+        path = prompt_for_env_var_path_req(req)
+    if path is not None:
+        return path
     current = os.environ.get(name)
     msg = (
         f"env-var-path '{name}' {_describe_missing_path(current)}"
@@ -743,6 +810,7 @@ def _probe_or_set_up(
     interactive: bool,
     ttl_seconds: int,
     wdir: str | None,
+    report: Callable[[str], None] | None = None,
 ) -> bool:
     """Probe a req, then prompt-and-run setup on TTY, else print and abort.
 
@@ -757,6 +825,8 @@ def _probe_or_set_up(
     if failure_reason is None:
         if ttl_seconds > 0:
             cache_record(name, cache_key, ttl_seconds, wdir=wdir)
+        if report is not None:
+            report(f"{name}: passed")
         return True
     print(f"Setup requirement '{name}' is not satisfied.")
     if failure_reason:
@@ -797,4 +867,6 @@ def _probe_or_set_up(
         return False
     if ttl_seconds > 0:
         cache_record(name, cache_key, ttl_seconds, wdir=wdir)
+    if report is not None:
+        report(f"{name}: passed after setup")
     return True

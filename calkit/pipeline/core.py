@@ -5,7 +5,7 @@ import os
 import posixpath
 import re
 import warnings
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -237,6 +237,7 @@ class PipelineStatus(BaseModel):
             for name, stage in self.stale_stages.items()
             if not stage.always_run
             or stage.modified_command
+            or stage.unmet_requirements
             or stage.modified_inputs
             or stage.modified_outputs
             or stage.stale_outputs
@@ -256,6 +257,7 @@ class PipelineStatus(BaseModel):
             if stage.always_run
             and not stage.is_subproject
             and not stage.modified_command
+            and not stage.unmet_requirements
             and not stage.modified_inputs
             and not stage.modified_outputs
             and not stage.stale_outputs
@@ -283,6 +285,7 @@ class PipelineStatus(BaseModel):
                 return True
             if (
                 stage.modified_command
+                or stage.unmet_requirements
                 or stage.modified_inputs
                 or stage.modified_outputs
                 or stage.stale_outputs
@@ -311,6 +314,9 @@ class StaleStage(BaseModel):
     # mechanism, so they should not be advertised as always-run stages of the
     # parent project.
     is_subproject: bool = False
+    # App versions its last run had that its requirements no longer allow,
+    # e.g., "pandoc 3.1 (needs >=3.8)"
+    unmet_requirements: list[str] = Field(default_factory=list)
     # Why the stage can't run on this machine, if it can't; it stays stale
     # here, since running elsewhere is what brings it up to date
     cannot_run_here: str | None = None
@@ -404,6 +410,7 @@ class StaleStage(BaseModel):
         modified_outputs = []
         status_blocks = []
         modified_command = False
+        unmet_requirements: list[str] = []
         marker_always_changed = False
         if isinstance(status_data, dict):
             status_blocks = [status_data]
@@ -445,6 +452,7 @@ class StaleStage(BaseModel):
                     block.get("changed deps", block.get("deps", {}))
                 )
             )
+            unmet_requirements.extend(block.get("unmet requirements", []))
             out_paths, changed_out_paths = cls._collect_output_paths(
                 block.get("changed outs", block.get("outs", {}))
             )
@@ -469,7 +477,7 @@ class StaleStage(BaseModel):
             modified_outputs = [_prefix(p) for p in modified_outputs]
         configured_outputs = [str(path) for path in (configured_outputs or [])]
         stale_outputs = []
-        if modified_inputs or modified_command:
+        if modified_inputs or modified_command or unmet_requirements:
             stale_outputs.extend(configured_outputs)
         stale_outputs.extend(
             [path for path in output_paths if path not in modified_outputs]
@@ -492,6 +500,7 @@ class StaleStage(BaseModel):
             modified_inputs=modified_inputs,
             modified_outputs=modified_outputs,
             modified_command=modified_command,
+            unmet_requirements=unmet_requirements,
             always_run=always_run,
             is_subproject=is_subproject,
         )
@@ -1046,10 +1055,109 @@ def _status_target_matches(
     return any(_paths_overlap(norm_target, p) for p in candidate_paths)
 
 
+def get_stage_requirements(
+    stage: dict, envs: dict, picks: Mapping[str, str | None] | None = None
+) -> list[dict]:
+    """The requirements a stage declares, normalized, with those of its
+    environments, and of the option ``picks`` says each switch picked.
+    """
+    import calkit.environments as envs_mod
+    from calkit.core import _normalize_requirement
+
+    raw = list(stage.get("requirements") or [])
+    env_names = str(stage.get("environment") or "_system").split(
+        envs_mod.COMPOSITE_ENV_SEP
+    )
+    for env_name in env_names:
+        raw += (envs.get(env_name) or {}).get("requirements") or []
+        picked = (picks or {}).get(env_name)
+        if picked:
+            picked_env = envs_mod.get_env(picked, envs) or {}
+            raw += picked_env.get("requirements") or []
+    reqs: dict[str, dict] = {}
+    for item in raw:
+        req = _normalize_requirement(item)
+        reqs.setdefault(calkit.get_requirement_key(req), req)
+    return list(reqs.values())
+
+
+def get_unmet_run_requirements(
+    ck_info: dict, stage_runs: dict | None = None
+) -> dict[str, list[str]]:
+    """Stages whose last run had an app version their requirements no
+    longer allow, with what it had and what's needed, e.g.,
+    ``pandoc 3.1 (needs >=3.8)``, keyed by the names their runs are
+    recorded under.
+
+    An app is judged only if its run recorded its version, and Calkit by
+    the version every run records. It's only by what the project's files
+    say, so this answers the same on any machine.
+    """
+    if stage_runs is None:
+        try:
+            stage_runs = calkit.read_stage_runs()
+        except ValueError:
+            return {}
+    envs = ck_info.get("environments") or {}
+    stages = ck_info.get("pipeline", {}).get("stages", {})
+    items: dict[str, dict[str, dict]] = {}
+    unmet: dict[str, list[str]] = {}
+    for run_name, run in stage_runs.items():
+        base_name = run_name.split("@")[0]
+        stage = stages.get(base_name)
+        if not isinstance(stage, dict) or stage.get("frozen"):
+            continue
+        if not isinstance(run, dict):
+            continue
+        found = run.get("requirements")
+        if not isinstance(found, dict):
+            found = {}
+        if base_name not in items:
+            items[base_name] = get_stage_items(
+                base_name, stage, params=ck_info.get("parameters")
+            )
+        item = items[base_name].get(run_name) or items[base_name].get(
+            base_name, stage
+        )
+        # The options its switches picked, as its record names them
+        recorded_env = run.get("environment")
+        picks: dict[str, str] = {}
+        if isinstance(recorded_env, dict):
+            switch = recorded_env.get("switch")
+            if isinstance(switch, dict):
+                picks = switch
+            elif isinstance(switch, str):
+                picks = {str(recorded_env.get("name")): switch}
+        problems = []
+        apps = found.get("apps") or {}
+        for req in get_stage_requirements(item, envs, picks):
+            spec = req.get("version_spec")
+            # Calkit's own is what every run records
+            version = (
+                run.get("calkit_version")
+                if req["name"] == "calkit"
+                else apps.get(req["name"])
+            )
+            if (
+                req["kind"] != "app"
+                or not spec
+                or not isinstance(version, str)
+            ):
+                continue
+            try:
+                meets = calkit.version_meets(version, spec)
+            except ValueError:
+                # An invalid spec is reported when requirements are checked
+                continue
+            if meets is False:
+                problems.append(f"{req['name']} {version} (needs {spec})")
+        if problems:
+            unmet[run_name] = problems
+    return unmet
+
+
 # Where to go for requirements a stage needs that this machine doesn't meet
-REQUIREMENTS_FIX_HINT = (
-    "'calkit check reqs --stale' offers to install or set up what's missing"
-)
+REQUIREMENTS_FIX_HINT = "see 'calkit check reqs'"
 
 
 def get_gated_stages(
@@ -1676,11 +1784,12 @@ def get_status(
             if failed_env_checks:
                 return PipelineStatus.model_validate(result)
         else:
+            # For every environment, since a target may be an output or a
+            # 'dvc.yaml:stage' name, which only the status filter below
+            # resolves to stages
             try:
                 result["environment_states"] = (
-                    calkit.environments.get_cached_env_states(
-                        ck_info=ck_info, targets=targets
-                    )
+                    calkit.environments.get_cached_env_states(ck_info=ck_info)
                 )
             except Exception as e:
                 result["errors"].append(
@@ -1721,6 +1830,25 @@ def get_status(
         from dvc.exceptions import NotDvcRepoError
         from dvc.lock import LockError
 
+        # Without checking an env, a spec edited since it was locked leaves
+        # the lock as it was, so DVC can't see it, but the stages using the
+        # env are stale all the same; a check relocks it, which DVC sees
+        changed_specs: dict[str, str] = {}
+        for env_name, state in result.get("environment_states", {}).items():
+            env = environments.get(env_name)
+            if state.get("spec_changed") and env is not None:
+                lock_path = calkit.environments.get_env_lock_fpath(
+                    env=env, env_name=env_name, for_dvc=True
+                )
+                changed_specs[Path(str(lock_path)).as_posix()] = Path(
+                    os.path.expandvars(env["path"])
+                ).as_posix()
+        unmet_run_requirements = get_unmet_run_requirements(
+            calkit.markdown.expand_ck_info(ck_info).ck_info
+        )
+        # The outputs of each stage DVC has, by name, which for an item of an
+        # iterated stage calkit.yaml doesn't give
+        dvc_stage_outs: dict[str, list[str]] = {}
         dvc_repo = None
         try:
             dvc_repo = calkit.dvc.get_dvc_repo()
@@ -1744,6 +1872,30 @@ def get_status(
                     Path(os.path.relpath(out.fs_path)).as_posix()
                     for out in dvc_repo.index.outs
                 ]
+                for stage in dvc_repo.index.stages if changed_specs else []:
+                    for dep in [] if stage.frozen else stage.deps:
+                        if not dep.is_in_repo:
+                            continue
+                        spec_path = changed_specs.get(
+                            Path(os.path.relpath(dep.fs_path)).as_posix()
+                        )
+                        if spec_path is not None:
+                            raw_status.setdefault(stage.addressing, []).append(
+                                {"changed deps": {spec_path: "modified"}}
+                            )
+                # A run with an app version its requirements no longer allow
+                # is stale too, which DVC can't see, since versions aren't
+                # inputs
+                for stage in dvc_repo.index.stages:
+                    dvc_stage_outs[stage.addressing] = [
+                        Path(os.path.relpath(out.fs_path)).as_posix()
+                        for out in stage.outs
+                    ]
+                for run_name, unmet in unmet_run_requirements.items():
+                    if run_name in dvc_stage_outs:
+                        raw_status.setdefault(run_name, []).append(
+                            {"unmet requirements": unmet}
+                        )
                 if with_storage_problems:
                     step("Checking where files are stored")
                     try:
@@ -1950,6 +2102,8 @@ def get_status(
                 continue
             if subproject is None:
                 stage_cfg = root_stages_config.get(bare_name, {})
+                if not stage_cfg and bare_name in dvc_stage_outs:
+                    stage_cfg = {"outputs": dvc_stage_outs[bare_name]}
             else:
                 stage_cfg = sp_stages_config.get(subproject, {}).get(
                     bare_name, {}

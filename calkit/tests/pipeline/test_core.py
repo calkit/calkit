@@ -2487,6 +2487,57 @@ def test_get_status(tmp_dir):
     assert not status.failed_environment_checks
 
 
+def test_get_status_with_edited_env_spec(tmp_dir, monkeypatch):
+    import calkit.environments as envs
+
+    def get_spec_paths(**kwargs) -> dict[str, list[str]]:
+        status = calkit.pipeline.get_status(
+            ck_info=ck_info, check_environments=False, **kwargs
+        )
+        return {
+            name: [p for p in stage.modified_inputs if p.endswith(".yml")]
+            for name, stage in status.stale_stages.items()
+        }
+
+    subprocess.check_call(["calkit", "init"])
+    # A spec path is reported as the check reads it
+    monkeypatch.setenv("SPECS", "specs")
+    os.makedirs("specs")
+    ck_info: dict = {"environments": {}, "pipeline": {"stages": {}}}
+    for env_name in ["a", "b"]:
+        env = {"kind": "conda", "path": f"$SPECS/{env_name}.yml"}
+        ck_info["environments"][env_name] = env
+        with open(os.path.join("specs", f"{env_name}.yml"), "w") as f:
+            f.write("dependencies:\n  - python\n")
+        lock_fpath = str(get_env_lock_fpath(env=env, env_name=env_name))
+        os.makedirs(os.path.dirname(lock_fpath), exist_ok=True)
+        with open(lock_fpath, "w") as f:
+            f.write("locked\n")
+        envs.write_env_spec_hash(
+            lock_fpath, envs.env_spec_hash(f"specs/{env_name}.yml")
+        )
+    for stage_name, env_name, frozen in [
+        ("uses-a", "a", False),
+        ("uses-b", "b", False),
+        ("frozen-on-a", "a", True),
+    ]:
+        ck_info["pipeline"]["stages"][stage_name] = {
+            "kind": "command",
+            "command": f"echo {stage_name}",
+            "environment": env_name,
+            "frozen": frozen,
+        }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    assert get_spec_paths() == {"uses-a": [], "uses-b": []}
+    # Only the stages using an edited env are stale for it, and not one
+    # that's frozen, or not asked about
+    with open(os.path.join("specs", "a.yml"), "a") as f:
+        f.write("  - scipy\n")
+    assert get_spec_paths() == {"uses-a": ["specs/a.yml"], "uses-b": []}
+    assert get_spec_paths(targets=["uses-b"]) == {"uses-b": []}
+
+
 def test_get_status_excludes_frozen_stage(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     ck_info = {
@@ -5289,8 +5340,8 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     assert by_requirements["in-lab"] == [
         {"kind": "env-var", "name": "CK_TEST_TOKEN"}
     ]
-    assert "'calkit check reqs --stale'" in gated["needs-token"]
-    assert "'calkit check reqs --stale'" in gated["no-app"]
+    assert "see 'calkit check reqs'" in gated["needs-token"]
+    assert "see 'calkit check reqs'" in gated["no-app"]
     assert "calkit check reqs" not in gated["on-cluster"]
     # As are those skipped for what they're waiting on
     assert blocked_by == {
@@ -5424,8 +5475,8 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     )
     assert gated == {
         "engines@calkit-no-such-app": (
-            "app 'calkit-no-such-app' not found on this machine; 'calkit "
-            "check reqs --stale' offers to install or set up what's missing"
+            "app 'calkit-no-such-app' not found on this machine; see "
+            "'calkit check reqs'"
         )
     }
     assert errors == {}
@@ -6413,3 +6464,117 @@ def test_find_document_stages(
     monkeypatch.chdir(tmp_path)
     os.remove("calkit.yaml")
     assert find_document_stages("paper/main.tex") == (None, {}, [])
+
+
+def test_get_unmet_run_requirements():
+    ck_info = {
+        "environments": {
+            "docs": {"kind": "system", "requirements": ["pandoc>=3.8"]},
+            "fast": {"kind": "system", "requirements": ["julia>=1.10"]},
+            "slow": {"kind": "system"},
+            "pick": {
+                "kind": "switch",
+                "switch": [{"use": "fast"}, {"use": "slow"}],
+            },
+        },
+        "pipeline": {
+            "stages": {
+                "export": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "docs",
+                    "requirements": ["libreoffice", "pandoc"],
+                },
+                "sim": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "pick",
+                    "iterate_over": [{"arg_name": "n", "values": [1, 2]}],
+                },
+                "frozen": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "docs",
+                    "frozen": True,
+                },
+                "old": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "docs",
+                },
+                "tool": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "_system",
+                    "requirements": ["calkit>=0.40"],
+                },
+            }
+        },
+    }
+    envs = ck_info["environments"]
+    stages = ck_info["pipeline"]["stages"]
+    # A stage's own requirements and its environments', each once, with
+    # those of the option a switch picked
+    assert calkit.pipeline.get_stage_requirements(stages["export"], envs) == [
+        {"name": "libreoffice", "kind": "app"},
+        {"name": "pandoc", "kind": "app"},
+        {"name": "pandoc", "kind": "app", "version_spec": ">=3.8"},
+    ]
+    assert calkit.pipeline.get_stage_requirements(
+        stages["sim"], envs, picks={"pick": "fast"}
+    ) == [{"name": "julia", "kind": "app", "version_spec": ">=1.10"}]
+    assert (
+        calkit.pipeline.get_stage_requirements(
+            stages["sim"], envs, picks={"pick": "slow"}
+        )
+        == []
+    )
+    stage_runs = {
+        "export": {
+            "environment": "docs",
+            "requirements": {
+                "apps": {"libreoffice": "25.8.1.1", "pandoc": "3.1"}
+            },
+        },
+        # Judged by the option its run picked
+        "sim@1": {
+            "environment": {"name": "pick", "switch": "fast"},
+            "requirements": {"apps": {"julia": "1.9.4"}},
+        },
+        "sim@2": {
+            "environment": {"name": "pick", "switch": "slow"},
+            "requirements": {},
+        },
+        "frozen": {"requirements": {"apps": {"pandoc": "3.1"}}},
+        # From before runs recorded what they found
+        "old": {"environment": "docs"},
+        # Calkit is judged by the version every run records
+        "tool": {"environment": "_system", "calkit_version": "0.39.2"},
+        # No longer in the pipeline
+        "gone": {"requirements": {"apps": {"pandoc": "3.1"}}},
+    }
+    assert calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {
+        "export": ["pandoc 3.1 (needs >=3.8)"],
+        "sim@1": ["julia 1.9.4 (needs >=1.10)"],
+        "tool": ["calkit 0.39.2 (needs >=0.40)"],
+    }
+    stage_runs["tool"]["calkit_version"] = "0.40.1.dev3"
+    # Any version in the range will do, and one that can't be read isn't
+    # judged
+    stage_runs["export"]["requirements"]["apps"]["pandoc"] = "3.14"
+    stage_runs["sim@1"]["requirements"]["apps"]["julia"] = "found"
+    assert (
+        calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {}
+    )
+    # Status shows them as a reason, making the outputs stale
+    stale = calkit.pipeline.StaleStage.from_status_data(
+        [{"unmet requirements": ["pandoc 3.1 (needs >=3.8)"]}],
+        configured_outputs=["out.docx"],
+    )
+    assert stale.unmet_requirements == ["pandoc 3.1 (needs >=3.8)"]
+    assert stale.stale_outputs == ["out.docx"]
+    status = calkit.pipeline.PipelineStatus(
+        has_pipeline=True, stale_stages={"export": stale}
+    )
+    assert status.is_stale
+    assert status.stale_stage_names == ["export"]

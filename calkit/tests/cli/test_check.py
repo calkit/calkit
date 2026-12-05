@@ -253,6 +253,7 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
                 "host": "calkit-test.invalid",
                 "requirements": [env_var("CK_FAR")],
             },
+            "attic": {"kind": "system", "requirements": [env_var("CK_ATTIC")]},
         },
         "pipeline": {
             "stages": {
@@ -276,6 +277,14 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
                     "environment": "far",
                     "requirements": [env_var("CK_REMOTE")],
                     "outputs": [{"path": "r.txt", "storage": "git"}],
+                },
+                # Never runs, so nor do its environment's requirements
+                "old": {
+                    "kind": "shell-command",
+                    "command": "echo o > o.txt",
+                    "environment": "attic",
+                    "requirements": [env_var("CK_OLD")],
+                    "outputs": [{"path": "o.txt", "storage": "git"}],
                     "frozen": True,
                 },
             }
@@ -303,10 +312,30 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert res.returncode == 0, res.stderr
     assert "Not checking environment 'far' here" in res.stdout
     assert "Not checking stage 'remote' here" in res.stdout
+    assert "Not checking stage 'old', since it's frozen" in res.stdout
+    assert "CK_OLD" not in res.stdout + res.stderr
+    assert "CK_ATTIC" not in res.stdout + res.stderr
     assert "CK_FAR" not in res.stdout + res.stderr
-    # Everything unmet is reported at once, by where it's declared
+    # Each is listed under where it's declared, as with --verbose, which is
+    # still accepted
+    for args in [(), ("--verbose",)]:
+        assert check(*args, env=every).stdout == res.stdout
+    for heading, line in [
+        ("the project", "CK_PROJECT: set"),
+        ("environment 'lab'", "CK_LAB: set"),
+        ("stage 'a'", "CK_A: set"),
+        ("stage 'b'", "CK_B: set"),
+    ]:
+        assert f"Checking requirements of {heading}\n  {line}\n" in res.stdout
+    assert "\n  git: " in res.stdout
+    # Everything unmet is reported at once, by where it's declared, and
+    # listed there too
     res = check()
     assert res.returncode != 0
+    assert (
+        "Checking requirements of stage 'a'\n  env-var 'CK_A' not found"
+        in res.stdout
+    )
     for problem in [
         "environment 'lab': env-var 'CK_LAB' not found",
         "stage 'a': env-var 'CK_A' not found",
@@ -316,7 +345,12 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     res = check(env={k: v for k, v in every.items() if k != "CK_PROJECT"})
     assert res.returncode != 0
     assert "the project: env-var 'CK_PROJECT' not found" in res.stderr
-    # With --stale, only out-of-date stages' are, and their environments'
+    # With --stale, only out-of-date stages' are, and their environments',
+    # which status finds without reaching the other machine once its stage
+    # is frozen
+    ck_info["pipeline"]["stages"]["remote"]["frozen"] = True
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
     subprocess.check_call(["calkit", "run", "a", "b"], env=every)
     res = check("--stale")
     assert res.returncode == 0, res.stderr

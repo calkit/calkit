@@ -1114,10 +1114,10 @@ class Stage(Model):
             delete_before_run=False,
         )
 
-    def run_properties(self) -> dict[str, Any]:
-        """What a run of it records about the machine, beyond what every
-        run does, e.g., the version of an app it runs that no environment
-        pins.
+    def get_app_versions(self) -> dict[str, str | None]:
+        """The versions of apps it runs that it doesn't declare as
+        requirements, by name, e.g., the one exporting a figure, to record
+        with a run, or None for one that can't be read.
         """
         return {}
 
@@ -3659,15 +3659,13 @@ class AppExportStage(Stage):
             deps = [self.source_path] + deps
         return deps
 
-    def run_properties(self) -> dict[str, Any]:
+    def get_app_versions(self) -> dict[str, str | None]:
         # The app runs from the system, so nothing else says which version
         # made the output
         from calkit.export import exporters
 
         return {
-            f"{e.name}_version": e.version()
-            for e in exporters()
-            if e.kind == self.kind
+            e.name: e.version() for e in exporters() if e.kind == self.kind
         }
 
 
@@ -3817,7 +3815,7 @@ class PptxExportStage(AppExportStage):
             cmd += f" --env {shlex.quote(self.environment)}"
         return cmd
 
-    def run_properties(self) -> dict[str, Any]:
+    def get_app_versions(self) -> dict[str, str | None]:
         # Which app exported it, and its version, from the environment
         import calkit
         from calkit.export import (
@@ -3832,9 +3830,7 @@ class PptxExportStage(AppExportStage):
             else calkit.load_calkit_info(),
         )
         return {
-            f"{exporter.name}_version": get_slide_exporter_version(
-                exporter, docker_env
-            )
+            exporter.name: get_slide_exporter_version(exporter, docker_env)
         }
 
 

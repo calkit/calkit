@@ -135,6 +135,20 @@
           "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
           "title": "Profile"
         },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
+        },
         "search_paths": {
           "anyOf": [
             {
@@ -11189,6 +11203,20 @@
           "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
           "title": "Profile"
         },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
+        },
         "search_paths": {
           "anyOf": [
             {
@@ -11343,6 +11371,19 @@
           ],
           "default": null,
           "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Record"
         },
         "search_paths": {
           "anyOf": [
@@ -11979,6 +12020,20 @@
           "default": null,
           "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
           "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
         },
         "search_paths": {
           "anyOf": [

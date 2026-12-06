@@ -3760,6 +3760,13 @@ def _stage_run_info_from_log_content(
                 add_stage_info(current_stage_name, "status", "completed")
             current_stage_name = message.removeprefix("Stage '").split("'")[0]
             current_stage_status = "gated" if gated else "skipped"
+            # A run can pass over the pipeline again, e.g., with stages
+            # another generated, which doesn't undo what it did before
+            if res.get(current_stage_name, {}).get("status") in (
+                "completed",
+                "failed",
+            ):
+                continue
             add_stage_info(current_stage_name, "start_time", timestamp)
             add_stage_info(current_stage_name, "end_time", timestamp)
             add_stage_info(current_stage_name, "status", current_stage_status)
@@ -3791,6 +3798,11 @@ def _stage_run_info_from_log_content(
                 add_stage_info(stage_name, "status", "failed")
                 break
     return res
+
+
+# How many times a run compiles and runs the pipeline again when its stages
+# change it, e.g., by generating stages
+MAX_RUN_PASSES = 3
 
 
 def _run_dvc_repro(argv: list[str]) -> int | None:
@@ -5495,6 +5507,85 @@ def run(
             calkit.dvc.force_stages(set(unmet_run_requirements)),
         ):
             res = _run_dvc_repro(["repro"] + args)
+            # A stage generating stages or detecting inputs changes the
+            # pipeline, so it's compiled and run again until it doesn't
+            suffix = calkit.pipeline.DETECT_INPUTS_SUFFIX
+            generators = {
+                name
+                for name, stage in calkit.markdown.expand_ck_info(ck_info)
+                .ck_info.get("pipeline", {})
+                .get("stages", {})
+                .items()
+                if isinstance(stage, dict) and stage.get("generates_stages")
+            }
+            n_passes = 1
+            pass_start = 0
+            while not dry and res in (0, None) and dvc_stages:
+                with open(log_fpath, encoding="utf-8", errors="replace") as f:
+                    log_text = f.read()
+                completed = {
+                    n
+                    for n, info in _stage_run_info_from_log_content(
+                        log_text, run_finished=True
+                    ).items()
+                    if info.get("status") == "completed"
+                }
+                # Only what ran in this pass can have changed the pipeline
+                ran_now = set(
+                    _stage_run_info_from_log_content(
+                        log_text[pass_start:], run_finished=True
+                    )
+                )
+                pass_start = len(log_text)
+                if not any(
+                    n in completed and (n.endswith(suffix) or n in generators)
+                    for n in ran_now
+                ):
+                    break
+                try:
+                    recompiled = calkit.pipeline.to_dvc(
+                        ck_info=ck_info,
+                        write=True,
+                        for_run=True,
+                        preprocess_stages=True,
+                    )
+                except Exception as e:
+                    typer.echo(f"Pipeline compilation failed: {e}", err=True)
+                    failed = True
+                    break
+                if recompiled == dvc_stages:
+                    break
+                if n_passes >= MAX_RUN_PASSES:
+                    warn(
+                        f"The pipeline still changed after {n_passes} passes; "
+                        "run it again"
+                    )
+                    break
+                # A stage runs after the one detecting its inputs, so it ran
+                # with what was detected, which is recorded rather than run
+                to_commit = []
+                for name in sorted(completed):
+                    if not name.endswith(suffix):
+                        continue
+                    for n in (name, name.removesuffix(suffix)):
+                        old, new = dvc_stages.get(n), recompiled.get(n)
+                        if (
+                            n in completed
+                            and old
+                            and new
+                            and {k: v for k, v in old.items() if k != "deps"}
+                            == {k: v for k, v in new.items() if k != "deps"}
+                            and all(d in new["deps"] for d in old["deps"])
+                        ):
+                            to_commit.append(n)
+                if to_commit and calkit.dvc.run_dvc_command(
+                    ["commit", "--force", "--quiet"] + to_commit
+                ):
+                    warn("Failed to record detected inputs in dvc.lock")
+                dvc_stages = recompiled
+                n_passes += 1
+                step("Running updated pipeline", "🔁")
+                res = _run_dvc_repro(["repro"] + args)
     finally:
         os.environ.pop("CALKIT_FORCE", None)
         os.environ.pop(RUN_INFO_ENV_VAR, None)
@@ -6189,6 +6280,58 @@ def _env_prefix_exists(env: dict, envs: dict, env_name: str) -> bool:
         envs, env["path"], env_name
     )
     return os.path.isdir(prefix)
+
+
+@app.command(name="detect-inputs", hidden=True)
+def detect_inputs(
+    stage_name: Annotated[str, typer.Argument(help="Stage to detect.")],
+    key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            help="What the stage runs, by content, which reruns detection "
+            "when it changes.",
+        ),
+    ] = None,
+) -> None:
+    """Detect the files a stage reads and write them where compiling the
+    pipeline reads them.
+    """
+    import json
+
+    import calkit.detect
+    import calkit.markdown
+
+    ck_info = calkit.load_calkit_info()
+    stages = (
+        calkit.markdown.expand_ck_info(ck_info)
+        .ck_info.get("pipeline", {})
+        .get("stages", {})
+    )
+    stage = stages.get(stage_name)
+    if not isinstance(stage, dict) or not stage.get("detect_inputs"):
+        raise_error(f"No stage named '{stage_name}' detects its inputs")
+    json_path = calkit.pipeline.get_detected_inputs_path(stage_name)
+    # What it runs and makes are already accounted for
+    skip = {json_path}
+    for field in ("script_path", "notebook_path"):
+        if stage.get(field):
+            skip.add(Path(stage[field]).as_posix())
+    for out in stage.get("outputs") or []:
+        skip.add(Path(out if isinstance(out, str) else out["path"]).as_posix())
+    found = calkit.detect.detect_io(stage)["inputs"]
+    inputs = set()
+    for path in found:
+        rel = Path(os.path.relpath(path) if os.path.isabs(path) else path)
+        posix = rel.as_posix()
+        if posix.startswith("../") or posix in skip or not rel.exists():
+            continue
+        inputs.add(posix)
+    os.makedirs(os.path.dirname(json_path), exist_ok=True)
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump({"inputs": sorted(inputs)}, f, indent=2)
+        f.write("\n")
+    typer.echo(f"Detected {len(inputs)} input(s) of stage '{stage_name}'")
 
 
 @app.command(

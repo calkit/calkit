@@ -156,6 +156,41 @@ inputs:
 The full set of properties for each of these objects is listed under
 [nested parameter types](#nested-parameter-types).
 
+### Detecting inputs
+
+<!-- TODO: needs human review -->
+
+Instead of listing everything a script reads,
+a stage can have Calkit detect it:
+
+```yaml
+pipeline:
+  stages:
+    collect-data:
+      kind: matlab-script
+      script_path: scripts/collect_data.m
+      environment: matlab
+      detect_inputs: true
+```
+
+Before the stage runs, a stage named `collect-data/detect-inputs`
+finds the files it reads, e.g., the functions a MATLAB script calls,
+with MATLAB's `requiredFilesAndProducts`,
+or the modules a Python script imports and the files it opens.
+They're written to `.calkit/detected-inputs/collect-data.json`,
+which is committed,
+and the stage depends on them as if they were listed under `inputs`.
+Detection runs again only when the script, the stage's environment,
+or one of the files it found changes,
+so starting MATLAB to look is left to `calkit run`,
+and `calkit status` stays fast.
+Calling a new function means editing a file that's already an input,
+so the next `calkit run` finds it, and runs the stage only once.
+
+Anything detection misses, e.g., a file whose name is built at run time,
+can still be listed under `inputs`.
+Iterated stages can't detect their inputs yet.
+
 ## Stage types and unique attributes
 
 All stage declarations require a `kind` and an `environment`,
@@ -411,6 +446,32 @@ Each item is rerun when its own environment changes,
 as long as the environment's lock files are named after it,
 as they usually are; otherwise, it's rerun when any of them do.
 
+## Generating stages
+
+<!-- TODO: needs human review -->
+
+A stage can write stages for the pipeline,
+e.g., one for each analysis a project defines,
+into a YAML file keyed by stage name, as under `pipeline.stages`:
+
+```yaml
+pipeline:
+  stages:
+    make-stages:
+      kind: matlab-command
+      command: write_analysis_stages
+      environment: matlab
+      generates_stages: analysis-stages.yaml
+```
+
+The file is committed, and its stages are part of the pipeline everywhere,
+e.g., in `calkit status`, as if they were in `calkit.yaml`.
+When a run changes it,
+`calkit run` runs the pipeline again with the new stages,
+so one run leaves nothing out of date.
+A generated stage can't have the name of another stage,
+or generate stages itself.
+
 ## Automatic stage and environment detection
 
 The `calkit xr` command, which stands for "execute and record,"
@@ -506,6 +567,8 @@ Common stage parameters:
 | `wdir`              | str \| None                                                                                                                                                                                | no       | null      | Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.                                                                                                                                                                                         |
 | `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| PathInput \| InputsFromStageOutputs]                                                                                                           | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.                  |
 | `outputs`           | list[str \| PathOutput]                                                                                                                                                                    | no       |           | Paths this stage produces.                                                                                                                                                                                                                                                                                            |
+| `detect_inputs`     | bool                                                                                                                                                                                       | no       | False     | Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Detection reruns when the stage or what it last detected changes.                                                                                         |
+| `generates_stages`  | str \| None                                                                                                                                                                                | no       | null      | Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.                                                                                                                             |
 | `always_run`        | bool                                                                                                                                                                                       | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                           |
 | `iterate_over`      | list[StageIteration] \| None                                                                                                                                                               | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                |
 | `description`       | str \| None                                                                                                                                                                                | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                |

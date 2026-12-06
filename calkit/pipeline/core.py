@@ -3482,6 +3482,15 @@ DETECTABLE_KINDS = (
     "shell-command",
     "shell-script",
 )
+# The kind a file named by 'detect_inputs' is detected as, by its extension
+DETECT_FROM_KINDS = {
+    ".ipynb": "jupyter-notebook",
+    ".jl": "julia-script",
+    ".m": "matlab-script",
+    ".py": "python-script",
+    ".r": "r-script",
+    ".sh": "shell-script",
+}
 
 
 def get_detected_inputs_path(stage_name: str) -> str:
@@ -3565,7 +3574,16 @@ def expand_generated_stages(ck_info: dict, wdir: str | None = None) -> dict:
         if not isinstance(stage, dict) or not stage.get("detect_inputs"):
             expanded[name] = stage
             continue
-        if stage.get("kind") not in DETECTABLE_KINDS:
+        detect_from = stage["detect_inputs"]
+        if isinstance(detect_from, str):
+            ext = posixpath.splitext(detect_from)[1].lower()
+            if ext not in DETECT_FROM_KINDS:
+                raise ValueError(
+                    f"Stage '{name}' can't detect its inputs from "
+                    f"'{detect_from}', since its extension isn't one of "
+                    f"{', '.join(DETECT_FROM_KINDS)}"
+                )
+        elif stage.get("kind") not in DETECTABLE_KINDS:
             raise ValueError(
                 f"Stage '{name}' can't detect its inputs, since its kind "
                 f"isn't one of {', '.join(DETECTABLE_KINDS)}"
@@ -3602,12 +3620,15 @@ def expand_generated_stages(ck_info: dict, wdir: str | None = None) -> dict:
             "command",
             "environment",
             "wdir",
+            "detect_inputs",
         )
         key = hashlib.sha256(
             json.dumps({k: stage.get(k) for k in key_fields}).encode()
         ).hexdigest()[:12]
         detect_inputs = []
-        if stage.get("script_path") or stage.get("notebook_path"):
+        if isinstance(detect_from, str):
+            detect_inputs.append(detect_from)
+        elif stage.get("script_path") or stage.get("notebook_path"):
             detect_inputs.append(
                 stage.get("script_path") or stage.get("notebook_path")
             )

@@ -2173,6 +2173,18 @@ def test_run_detects_inputs_and_generates_stages(tmp_dir):
     with open("count.txt") as f:
         assert f.read() == "xxx"
     assert get_stale() == []
+    # Detected from a file named, which is an input too, in place of what
+    # the stage runs
+    with open("post.py", "w") as f:
+        f.write("import helper\n")
+    ck_info["pipeline"]["stages"]["use"]["detect_inputs"] = "post.py"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    calkit_run()
+    with open(".calkit/detected-inputs/use.json") as f:
+        assert json.load(f) == {"inputs": ["helper.py", "post.py"]}
+    assert "other.py" not in get_deps("use")
+    assert get_stale() == []
 
 
 def test_run_records_requirements(tmp_dir, monkeypatch):

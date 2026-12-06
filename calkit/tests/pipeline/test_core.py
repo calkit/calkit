@@ -6735,6 +6735,23 @@ def test_expand_generated_stages(tmp_dir):
         changed["pipeline"]["stages"]["sim/detect-inputs"]["command"]
         != stages["sim/detect-inputs"]["command"]
     )
+    # Or from a file named, which detection depends on, and reruns for
+    from_file = expand(
+        {
+            "pipeline": {
+                "stages": {
+                    "post": {
+                        "kind": "shell-command",
+                        "command": "./mymatlab post",
+                        "detect_inputs": "src/post.m",
+                    }
+                }
+            }
+        }
+    )
+    post_detect = from_file["pipeline"]["stages"]["post/detect-inputs"]
+    assert post_detect["inputs"] == ["src/post.m"]
+    assert post_detect["command"] != stages["sim/detect-inputs"]["command"]
     # What can't be is said
     cases = [
         ("made:\n  kind: shell-command\n", "already exists"),
@@ -6764,6 +6781,10 @@ def test_expand_generated_stages(tmp_dir):
     for stage, message in [
         ({"kind": "latex", "target_path": "p.tex"}, "kind isn't one of"),
         (
+            {"kind": "latex", "detect_inputs": "p.tex"},
+            "since its extension isn't one of",
+        ),
+        (
             {
                 "kind": "python-script",
                 "script_path": "a.py",
@@ -6776,7 +6797,7 @@ def test_expand_generated_stages(tmp_dir):
             expand(
                 {
                     "pipeline": {
-                        "stages": {"s": stage | {"detect_inputs": True}}
+                        "stages": {"s": {"detect_inputs": True} | stage}
                     }
                 }
             )

@@ -52,8 +52,21 @@ def detect_stage_inputs(
             skip.add(Path(stage[field]).as_posix())
     for out in stage.get("outputs") or []:
         skip.add(Path(out if isinstance(out, str) else out["path"]).as_posix())
-    found = calkit.detect.detect_io(stage)["inputs"]
+    # A file named is detected from in place of what the stage runs, and is
+    # an input itself
     inputs = set()
+    detect_from = stage["detect_inputs"]
+    if isinstance(detect_from, str):
+        ext = os.path.splitext(detect_from)[1].lower()
+        kind = calkit.pipeline.DETECT_FROM_KINDS.get(ext)
+        if kind is None or not os.path.isfile(detect_from):
+            raise_error(
+                f"Stage '{stage_name}' detects its inputs from "
+                f"'{detect_from}', which isn't a script Calkit can read"
+            )
+        stage = stage | {"kind": kind, "script_path": detect_from}
+        inputs.add(Path(detect_from).as_posix())
+    found = calkit.detect.detect_io(stage)["inputs"]
     for path in found:
         rel = Path(os.path.relpath(path) if os.path.isabs(path) else path)
         posix = rel.as_posix()

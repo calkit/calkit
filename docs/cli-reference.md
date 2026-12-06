@@ -52,6 +52,7 @@
 | [`check`](#command-group-check)                  | Check things.                                                                                                |
 | [`fix`](#command-group-fix)                      | Fix things.                                                                                                  |
 | [`latex\|tex`](#command-group-latex-tex)         | Work with LaTeX.                                                                                             |
+| [`detect`](#command-group-detect)                | Detect what stages use.                                                                                      |
 | [`overleaf\|ol`](#command-group-overleaf-ol)     | Interact with Overleaf.                                                                                      |
 | [`hub\|cloud`](#command-group-hub-cloud)         | Interact with a Calkit hub.                                                                                  |
 | [`scheduler\|sch`](#command-group-scheduler-sch) | Work with a job scheduler (SLURM or PBS).                                                                    |
@@ -5307,6 +5308,42 @@ Options:
 | --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------- |
 | `--no-comments` | boolean | no       | False   | Don't write comments to the .tex.                                                                             |
 | `--log`, `-l`   | boolean | no       | False   | Also keep the merge record in the project, under .calkit/latex/docx-merges, rather than only on this machine. |
+
+<a id="command-group-detect"></a>
+
+### `calkit detect`
+
+Detect what stages use.
+
+| Command                                           | Description                     |
+| ------------------------------------------------- | ------------------------------- |
+| [`stage-inputs`](#subcommand-detect-stage-inputs) | Detect the files a stage reads. |
+
+<a id="subcommand-detect-stage-inputs"></a>
+
+#### `calkit detect stage-inputs`
+
+Detect the files a stage reads.
+
+They're written where compiling the pipeline reads them, for a stage with 'detect_inputs'.
+
+Usage:
+
+```text
+calkit detect stage-inputs [OPTIONS] STAGE-NAME
+```
+
+Arguments:
+
+| Argument     | Type | Required | Default | Description      |
+| ------------ | ---- | -------- | ------- | ---------------- |
+| `stage_name` | str  | yes      |         | Stage to detect. |
+
+Options:
+
+| Option  | Type | Required | Default | Description                                                              |
+| ------- | ---- | -------- | ------- | ------------------------------------------------------------------------ |
+| `--key` | str  | no       |         | What the stage runs, by content, which reruns detection when it changes. |
 
 <a id="command-group-overleaf-ol"></a>
 

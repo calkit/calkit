@@ -61,6 +61,7 @@ from calkit.cli.check import (
 from calkit.cli.config import config_app
 from calkit.cli.delete import delete_app
 from calkit.cli.describe import describe_app
+from calkit.cli.detect import detect_app
 from calkit.cli.dev import dev_app
 from calkit.cli.export import export_app
 from calkit.cli.fix import (
@@ -122,6 +123,7 @@ app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
 app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
+app.add_typer(detect_app, name="detect", help="Detect what stages use.")
 app.command(name="matlab")(run_matlab)
 # What Quarto and MyST stages run, rather than something for people to use;
 # see docs/dev/cli.md
@@ -6280,58 +6282,6 @@ def _env_prefix_exists(env: dict, envs: dict, env_name: str) -> bool:
         envs, env["path"], env_name
     )
     return os.path.isdir(prefix)
-
-
-@app.command(name="detect-inputs", hidden=True)
-def detect_inputs(
-    stage_name: Annotated[str, typer.Argument(help="Stage to detect.")],
-    key: Annotated[
-        str | None,
-        typer.Option(
-            "--key",
-            help="What the stage runs, by content, which reruns detection "
-            "when it changes.",
-        ),
-    ] = None,
-) -> None:
-    """Detect the files a stage reads and write them where compiling the
-    pipeline reads them.
-    """
-    import json
-
-    import calkit.detect
-    import calkit.markdown
-
-    ck_info = calkit.load_calkit_info()
-    stages = (
-        calkit.markdown.expand_ck_info(ck_info)
-        .ck_info.get("pipeline", {})
-        .get("stages", {})
-    )
-    stage = stages.get(stage_name)
-    if not isinstance(stage, dict) or not stage.get("detect_inputs"):
-        raise_error(f"No stage named '{stage_name}' detects its inputs")
-    json_path = calkit.pipeline.get_detected_inputs_path(stage_name)
-    # What it runs and makes are already accounted for
-    skip = {json_path}
-    for field in ("script_path", "notebook_path"):
-        if stage.get(field):
-            skip.add(Path(stage[field]).as_posix())
-    for out in stage.get("outputs") or []:
-        skip.add(Path(out if isinstance(out, str) else out["path"]).as_posix())
-    found = calkit.detect.detect_io(stage)["inputs"]
-    inputs = set()
-    for path in found:
-        rel = Path(os.path.relpath(path) if os.path.isabs(path) else path)
-        posix = rel.as_posix()
-        if posix.startswith("../") or posix in skip or not rel.exists():
-            continue
-        inputs.add(posix)
-    os.makedirs(os.path.dirname(json_path), exist_ok=True)
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump({"inputs": sorted(inputs)}, f, indent=2)
-        f.write("\n")
-    typer.echo(f"Detected {len(inputs)} input(s) of stage '{stage_name}'")
 
 
 @app.command(

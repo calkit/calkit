@@ -6673,7 +6673,9 @@ def test_expand_generated_stages(tmp_dir):
     ]
     detect = stages["sim/detect-inputs"]
     assert detect["kind"] == "command"
-    assert detect["command"].startswith("calkit detect-inputs sim --key ")
+    assert detect["command"].startswith(
+        "calkit detect stage-inputs sim --key "
+    )
     assert detect["inputs"] == [".calkit/env-locks/ml.json"]
     assert detect["outputs"] == [
         {"path": ".calkit/detected-inputs/sim.json", "storage": "git"}

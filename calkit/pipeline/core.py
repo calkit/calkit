@@ -3572,7 +3572,7 @@ def expand_generated_stages(ck_info: dict, wdir: str | None = None) -> dict:
         if detect_name in out_stages and not (
             out_stages[detect_name].get("kind") == "command"
             and str(out_stages[detect_name].get("command")).startswith(
-                "calkit detect-inputs "
+                "calkit detect stage-inputs "
             )
         ):
             raise ValueError(
@@ -3614,7 +3614,7 @@ def expand_generated_stages(ck_info: dict, wdir: str | None = None) -> dict:
         expanded[detect_name] = {
             "kind": "command",
             "command": (
-                f"calkit detect-inputs {shlex.quote(name)} --key {key}"
+                f"calkit detect stage-inputs {shlex.quote(name)} --key {key}"
             ),
             "environment": "_system",
             "inputs": detect_inputs + detected,

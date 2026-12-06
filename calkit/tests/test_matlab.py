@@ -318,6 +318,33 @@ def test_find_installs(tmp_dir, monkeypatch):
     assert calkit.matlab.get_run_cmd(installs["R2025b"], "disp(1)")[0] == (
         calkit.matlab.get_exe_path(installs["R2025b"])
     )
+    # Newest first across places, not within each, after the one on the PATH
+    other_root = os.path.join(os.getcwd(), "elsewhere", "R2026a")
+    os.makedirs(other_root)
+    with open(os.path.join(other_root, "VersionInfo.xml"), "w") as f:
+        f.write("<x>\n  <release>R2026a</release>\n</x>\n")
+    calls = []
+    monkeypatch.setattr(
+        calkit.matlab.glob,
+        "glob",
+        lambda p: (
+            real_glob(p)
+            if p.startswith(releases_dir)
+            else ([other_root] if not calls and not calls.append(p) else [])
+        ),
+    )
+    assert list(calkit.matlab.find_installs()) == [
+        "R2024b",
+        "R2026a",
+        "R2025b",
+    ]
+    monkeypatch.setattr(calkit.matlab.shutil, "which", lambda name: None)
+    calls.clear()
+    assert list(calkit.matlab.find_installs()) == [
+        "R2026a",
+        "R2025b",
+        "R2024b",
+    ]
 
 
 def test_release_specs(tmp_dir, monkeypatch):

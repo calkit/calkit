@@ -794,11 +794,16 @@ VALUES_FNAME = "values.tex"
 STYLE_FNAME = "calkit.sty"
 # What Calkit writes in _calkit itself, which no component can replace
 _CALKIT_OWN_FILES = (".gitignore", "README.md", VALUES_FNAME)
+# Balanced braces, nested as deep as anyone writes them, for an option, e.g.,
+# headers={Case, {$\bar{x}$ [m]}}, which Python's re can't match at any depth
+_BRACED = r"\{[^{}]*\}"
+for _ in range(5):
+    _BRACED = r"\{(?:[^{}]|" + _BRACED + r")*\}"
 # calkit.sty's commands, each with an optional [...] and its {...} args, of
 # which only \ckvalue has two, so a brace group after another is left alone
 _CK_COMMAND_RE = re.compile(
     r"\\ck(?P<kind>(?P<value>v)alue|figure|table|include)"
-    r"\s*(?:\[(?P<option>(?:[^\]{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\])?"
+    rf"\s*(?:\[(?P<option>(?:[^\]{{}}]|{_BRACED})*)\])?"
     r"\s*\{(?P<first>[^}]*)\}"
     r"(?(value)\s*\{(?P<second>[^}]*)\})"
 )
@@ -1256,6 +1261,8 @@ def _split_table(
         except ValueError:
             return False
 
+    # A quoted cell can break across lines, which TeX would end a row at
+    rows = [[" ".join(c.split()) for c in r] for r in rows]
     header, *body = rows or [[]]
     width = max([len(header)] + [len(r) for r in body])
     body = [r + [""] * (width - len(r)) for r in body]

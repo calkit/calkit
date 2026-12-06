@@ -221,7 +221,7 @@ runs:
         # The release and products MATLAB environments and requirements
         # need are what's set up, since Calkit checks they're here: the
         # newest release they all allow, an environment allowing only the
-        # one its lock has
+        # one its lock has while its spec does
         matlab_envs=$(calkit list environments --json | jq -c '
           [to_entries[] | select(.value.kind == "matlab")]' || echo '[]')
         matlab_locked='{}'
@@ -234,8 +234,7 @@ runs:
           fi
         done
         matlab_info=$( (echo "$matlab_envs" | jq -c --argjson locked \
-            "$matlab_locked" 'map(.value + (if $locked[.key]
-              then {release: $locked[.key]} else {} end))'; \
+            "$matlab_locked" 'map(.value + {locked: $locked[.key]})'; \
           calkit list requirements --json 2>/dev/null \
             | jq -c '[.[] | select(.kind == "matlab")]') | jq -s -c '
           def norm: (.[0:1] | ascii_upcase) + .[1:5]
@@ -254,6 +253,11 @@ runs:
               | select([$y, $m] <= [$t[0], $t[1] + 1])
               | "R\($y)\($h)" | select(. >= "R2017b")] as $known
           | add // []
+          # A lock pins the release while the spec still allows it, since Calkit
+          # relocks otherwise
+          | map(if .locked and ((.release // null) == null
+                or (.locked as $l | .release | allows($l)))
+              then .release = .locked else . end)
           | (map(.release // empty)) as $specs
           | (map(.release // empty | select(type == "string") | conds
               | select(length == 1 and .[0].op == "==") | .[0].r)) as $exact

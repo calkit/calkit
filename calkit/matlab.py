@@ -458,6 +458,7 @@ def get_deps_from_matlab(
     # Build command as a list to avoid shell injection
     cmd_list = []
     runs_code = False
+    kind = None
     if environment != "_system":
         cmd_list.extend(
             ["calkit", "xenv", "-n", environment, "--no-check", "--"]
@@ -474,7 +475,7 @@ def get_deps_from_matlab(
     quoted = os.path.relpath(filepath).replace("'", "''")
     # A MATLAB environment's own paths are what the stage runs with, but
     # otherwise any of the project's might be added by the code itself
-    matlab_code = "" if runs_code else "addpath(genpath(pwd)); "
+    matlab_code = "" if kind == "matlab" else "addpath(genpath(pwd)); "
     matlab_code += (
         "f = matlab.codetools.requiredFilesAndProducts("
         f"fullfile(pwd, '{quoted}')); "
@@ -915,8 +916,9 @@ def find_exe() -> str | None:
 def find_installs() -> dict[str, str]:
     """Find MATLAB installations, by release.
 
-    The one on the PATH comes first, then those in the standard places, and
-    those Calkit installed.
+    The one on the PATH comes first, then the rest, newest first, from the
+    standard places and those Calkit installed, a release in both being the
+    one in a standard place.
     """
     roots = []
     on_path = shutil.which("matlab")
@@ -941,13 +943,19 @@ def find_installs() -> dict[str, str]:
         ]
     patterns.append(os.path.join(get_store_dir(), "releases", "R*"))
     for pattern in patterns:
-        roots += sorted(glob.glob(pattern), reverse=True)
-    installs: dict[str, str] = {}
+        roots += sorted(glob.glob(pattern))
+    found: dict[str, str] = {}
     for root in roots:
         release = get_release(root)
-        if release is not None and release not in installs:
-            installs[release] = root
-    return installs
+        if release is not None and release not in found:
+            found[release] = root
+    # Newest first, wherever each is, after the one on the PATH
+    releases = sorted(found, reverse=True)
+    on_path_release = get_release(roots[0]) if on_path else None
+    if on_path_release in found:
+        releases.remove(on_path_release)
+        releases.insert(0, on_path_release)
+    return {release: found[release] for release in releases}
 
 
 def find_root(
@@ -1067,6 +1075,7 @@ def get_mpm_path() -> str:
     urls = {
         ("Linux", "x86_64"): "https://www.mathworks.com/mpm/glnxa64/mpm",
         ("Darwin", "arm64"): "https://www.mathworks.com/mpm/maca64/mpm",
+        ("Darwin", "x86_64"): "https://www.mathworks.com/mpm/maci64/mpm",
         ("Windows", "AMD64"): "https://www.mathworks.com/mpm/win64/mpm",
     }
     url = urls.get((platform.system(), platform.machine()))

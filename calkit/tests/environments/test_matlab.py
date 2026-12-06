@@ -165,12 +165,15 @@ def test_create_lock(tmp_dir, monkeypatch):
     monkeypatch.setattr(
         env_matlab,
         "read_repo_spec",
-        lambda repo, commit: {"paths": [{"path": "src"}], "dependencies": []},
+        lambda repo, commit: {
+            "paths": [{"path": "src", "recursive": True}],
+            "dependencies": [],
+        },
     )
     lock = env_matlab.create_lock(
         {
             "packages": [
-                "someone/r",
+                "someone/r-toolbox",
                 f"github.com/someone/q@{sha}",
                 f"mip-org/labs/e@{sha}",
             ],
@@ -183,11 +186,13 @@ def test_create_lock(tmp_dir, monkeypatch):
     pkgs = {p["fqn"]: p for p in lock["packages"]}
     assert list(pkgs) == [
         "mip-org/core/b",
-        "gh/someone/r",
+        "gh/someone/r-toolbox",
         "gh/someone/q",
         "mip-org/labs/e",
     ]
-    assert pkgs["gh/someone/r"]["version"] == "1.0"
+    assert pkgs["gh/someone/r-toolbox"]["version"] == "1.0"
+    # Named as its index names it, which is the folder its builds extract to
+    assert pkgs["gh/someone/r-toolbox"]["name"] == "r"
     assert pkgs["gh/someone/q"]["repository"] == "https://github.com/someone/q"
     assert pkgs["gh/someone/q"]["builds"] == {
         "any": {
@@ -195,7 +200,8 @@ def test_create_lock(tmp_dir, monkeypatch):
             "mhl_sha256": None,
             "source_hash": None,
             "commit_hash": sha,
-            "paths": ["src"],
+            # With what's recursive, since it's built here
+            "paths": [{"path": "src", "recursive": True}],
         }
     }
     assert pkgs["mip-org/labs/e"]["version"] == sha
@@ -303,6 +309,13 @@ def test_install_package(tmp_dir, monkeypatch):
     assert content_dir == os.path.join(store, "commit-abc", "p")
     assert sorted(os.listdir(content_dir)) == ["p.m", "sub"]
     assert not os.path.exists(os.path.join(store, sha256))
+    # A compiled build at that commit isn't taken for its source, which has
+    # no compiled parts
+    with pytest.raises(ValueError, match="no longer published as locked"):
+        env_matlab.install_package(
+            entry | {"builds": {"linux_x86_64": entry["builds"]["any"]}},
+            "linux_x86_64",
+        )
     # Or said to need relocking, without a commit, or for a compiled build
     for builds in [
         {"any": entry["builds"]["any"] | {"commit_hash": None}},

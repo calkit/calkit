@@ -36,6 +36,22 @@ end
     # Should include only the child (not the script itself)
     assert "matlab_parent.m" not in deps
     assert "matlab_child.m" in deps
+    # One in a subfolder, calling a function in another
+    os.makedirs("scripts")
+    os.makedirs("src")
+    os.rename("matlab_child.m", os.path.join("src", "matlab_child.m"))
+    os.rename("matlab_parent.m", os.path.join("scripts", "matlab_parent.m"))
+    assert get_deps_from_matlab("scripts/matlab_parent.m") == [
+        "src/matlab_child.m"
+    ]
+    # In a MATLAB environment, with only its paths, not the whole project
+    with open("calkit.yaml", "w") as f:
+        f.write("environments:\n  ml:\n    kind: matlab\n    paths: [src]\n")
+    os.makedirs("old")
+    shutil.copy(os.path.join("src", "matlab_child.m"), "old")
+    assert get_deps_from_matlab("scripts/matlab_parent.m", "ml") == [
+        "src/matlab_child.m"
+    ]
 
 
 @pytest.mark.skipif(

@@ -466,15 +466,17 @@ def get_deps_from_matlab(
         runs_code = kind in ("matlab", "matlab-docker")
     if not runs_code:
         cmd_list += ["matlab", "-batch"]
-    # Quote the filepath for MATLAB and escape single quotes
-    quoted = filepath.replace("'", "''")
-    # MATLAB code that adds the current folder to path and
-    # prints required files for the given file. Use disp to ensure
-    # newline-separated output.
-    matlab_code = (
-        "addpath(genpath(pwd)); "
-        f"f = matlab.codetools.requiredFilesAndProducts('{quoted}'); "
-        "for i=1:numel(f); disp(f{i}); end"
+    # It's only found by a relative path if its folder is on MATLAB's path,
+    # so it's made absolute from MATLAB's folder, which in Docker isn't
+    # this one, and what it needs is said relative to it
+    quoted = os.path.relpath(filepath).replace("'", "''")
+    # A MATLAB environment's own paths are what the stage runs with, but
+    # otherwise any of the project's might be added by the code itself
+    matlab_code = "" if runs_code else "addpath(genpath(pwd)); "
+    matlab_code += (
+        "f = matlab.codetools.requiredFilesAndProducts("
+        f"fullfile(pwd, '{quoted}')); "
+        "for i=1:numel(f); disp(strrep(f{i}, [pwd filesep], '')); end"
     )
     cmd_list.append(matlab_code)
     try:

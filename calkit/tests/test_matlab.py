@@ -3,6 +3,7 @@
 import datetime
 import os
 import shutil
+from unittest import mock
 
 import pytest
 
@@ -115,6 +116,13 @@ def test_get_deps_from_matlab_fallback(tmp_dir):
     deps = get_deps_from_matlab("script.m", environment="nonexistent-env")
     # Should fall back to static analysis (no dependencies)
     assert deps == []
+    # Octave, which can't, isn't asked
+    with open("calkit.yaml", "w") as f:
+        f.write("environments:\n  oct:\n    kind: octave\n")
+    with mock.patch.object(
+        calkit.matlab.subprocess, "run", side_effect=AssertionError
+    ):
+        assert get_deps_from_matlab("script.m", environment="oct") == []
 
 
 def test_detect_matlab_script_io_fallback(tmp_dir):
@@ -265,10 +273,6 @@ def test_find_installs(tmp_dir, monkeypatch):
     )
     monkeypatch.setattr(calkit.matlab.shutil, "which", lambda name: None)
     installs = calkit.matlab.find_installs()
-    # The newest first, when none is on the PATH
-    assert calkit.matlab.find_exe() == calkit.matlab.get_exe_path(
-        os.path.join(releases_dir, "R2025b")
-    )
     assert installs == {
         "R2025b": os.path.join(releases_dir, "R2025b"),
         "R2024b": os.path.join(releases_dir, "R2024b"),
@@ -294,9 +298,7 @@ def test_find_installs(tmp_dir, monkeypatch):
         lambda name: os.path.join(bin_dir, name) if name == "matlab" else None,
     )
     assert calkit.matlab.find_root() == installs["R2024b"]
-    assert calkit.matlab.find_exe() == calkit.matlab.get_exe_path(
-        installs["R2024b"]
-    )
+    assert calkit.matlab.get_path_root() == installs["R2024b"]
     assert calkit.matlab.get_version(installs["R2024b"]) is None
     # Run with batch licensing's launcher only where it's beside MATLAB
     cmd = calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)", wdir="sub")

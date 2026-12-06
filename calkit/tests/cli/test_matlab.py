@@ -22,6 +22,8 @@ def test_run_matlab(tmp_dir, monkeypatch):
         root = os.path.join(os.getcwd(), "MATLAB", release)
         os.makedirs(os.path.join(root, "bin"))
         os.makedirs(os.path.join(root, "appdata", "products"))
+        with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+            f.write(f"<x><release>{release}</release></x>\n")
         exe_path = os.path.join(root, "bin", "matlab")
         with open(exe_path, "w") as f:
             f.write(f'#!/bin/sh\necho "{release} $MATLABPATH $*"\n')
@@ -40,7 +42,12 @@ def test_run_matlab(tmp_dir, monkeypatch):
         assert result.exit_code == 0, result.output
         return result.output
 
-    # Without an environment, the release the project's requirement needs
+    # Without an environment, the one on the PATH, if the project's
+    # requirement allows it
+    monkeypatch.setenv(
+        "PATH",
+        os.path.join(roots["R2019a"], "bin") + os.pathsep + os.environ["PATH"],
+    )
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(
             {"requirements": [{"kind": "matlab", "release": "R2019a"}]}, f

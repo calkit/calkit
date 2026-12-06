@@ -2022,7 +2022,7 @@ def test_status_with_edited_env_spec(tmp_dir):
 @pytest.mark.skipif(
     sys.platform == "win32", reason="Fakes MATLAB with a shell script"
 )
-def test_run_puts_required_matlab_first_on_path(tmp_dir, monkeypatch):
+def test_run_requires_matlab_on_path(tmp_dir, monkeypatch):
     # A release only in Calkit's store, so none on this machine shadows it
     home = os.path.join(os.getcwd(), "home")
     root = os.path.join(home, ".calkit", "matlab", "releases", "R2019a")
@@ -2055,18 +2055,49 @@ def test_run_puts_required_matlab_first_on_path(tmp_dir, monkeypatch):
                     "requirements": [{"kind": "matlab", "release": "r2019A"}],
                     "outputs": [{"path": "own.txt", "storage": "git"}],
                 },
+                "newer": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch newer > newer.txt",
+                    "environment": "_system",
+                    "requirements": [{"kind": "matlab", "release": "R2019b"}],
+                    "outputs": [{"path": "newer.txt", "storage": "git"}],
+                },
             }
         },
     }
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
-    subprocess.check_call(["calkit", "run"])
-    # The release the project or stage requires runs as 'matlab', and a
-    # stage's own is recorded with its run
+    # A stage running 'matlab' itself gets the one on the PATH, so one
+    # installed elsewhere doesn't count
+    path = os.environ["PATH"]
+    monkeypatch.setenv(
+        "PATH",
+        os.pathsep.join(
+            d
+            for d in path.split(os.pathsep)
+            if not os.path.isfile(os.path.join(d, "matlab"))
+        ),
+    )
+    result = subprocess.run(
+        ["calkit", "check", "reqs"], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "MATLAB isn't on the PATH; add " + os.path.join(root, "bin") in (
+        result.stdout + result.stderr
+    )
+    # On it, it runs, with its release recorded, and a stage needing
+    # another release says so
+    monkeypatch.setenv(
+        "PATH", os.path.join(root, "bin") + os.pathsep + os.environ["PATH"]
+    )
+    result = subprocess.run(["calkit", "run"], capture_output=True, text=True)
+    out = result.stdout + result.stderr
+    assert "MATLAB on the PATH is R2019a, not R2019b" in out
     with open("out.txt") as f:
         assert f.read() == "fake R2019a -batch sim\n"
     with open("own.txt") as f:
         assert f.read() == "fake R2019a -batch own\n"
+    assert not os.path.exists("newer.txt")
     with open(os.path.join(".calkit", "stage-runs.json")) as f:
         records = json.load(f)
     assert records["own"]["requirements"]["matlab"] == {

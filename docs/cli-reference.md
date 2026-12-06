@@ -66,7 +66,7 @@
 
 Run a MATLAB script or command, or open MATLAB, with the project's release, products, and path.
 
-Without a MATLAB environment, the release and products are those the project's 'matlab' requirements need.
+Without a MATLAB environment, it's the one on the PATH, as for stages, checked against the project's 'matlab' requirements.
 
 Usage:
 

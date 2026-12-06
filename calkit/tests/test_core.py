@@ -768,6 +768,10 @@ def test_check_requirements_reports_how_each_is_met(
     monkeypatch.setattr(
         calkit.matlab, "find_installs", lambda: {"R2025b": str(matlab_root)}
     )
+    # The one on the PATH, which is what a stage running 'matlab' gets
+    monkeypatch.setattr(
+        calkit.matlab, "get_path_root", lambda: str(matlab_root)
+    )
     monkeypatch.setattr(
         calkit.matlab,
         "get_product_names",
@@ -857,10 +861,13 @@ def test_check_requirements_reports_how_each_is_met(
     # MATLAB without a release or product needed is said, as are a release
     # and products on another kind
     for req, message in [
-        ({"kind": "matlab", "release": "R2019a"}, "MATLAB R2019a isn't"),
+        (
+            {"kind": "matlab", "release": "R2019a"},
+            "MATLAB on the PATH is R2025b, not R2019a",
+        ),
         (
             {"kind": "matlab", "products": ["Simulink"]},
-            "MATLAB R2025b at",
+            "MATLAB R2025b on the PATH doesn't have Simulink",
         ),
         ({"name": "git", "release": "R2025b"}, "only a 'matlab' one"),
     ]:
@@ -868,6 +875,40 @@ def test_check_requirements_reports_how_each_is_met(
             calkit.check_requirements(
                 requirements=[req], system_info=system_info, interactive=False
             )
+    # Products named in any case are found when they can't be checked,
+    # e.g., offline
+    monkeypatch.setattr(calkit.matlab, "get_product_names", lambda r: None)
+    calkit.check_requirements(
+        requirements=[
+            {"kind": "matlab", "products": ["optimization toolbox"]}
+        ],
+        system_info=system_info,
+        interactive=False,
+    )
+    # A wrapper script is asked its release, and its products trusted
+    wrapper_root = tmp_dir / "wrapper"
+    monkeypatch.setattr(
+        calkit.matlab, "get_path_root", lambda: str(wrapper_root)
+    )
+    monkeypatch.setattr(calkit.matlab, "ask_release", lambda exe: "R2024b")
+    calkit.check_requirements(
+        requirements=[
+            {"kind": "matlab", "release": "R2024b", "products": ["Simulink"]}
+        ],
+        system_info=system_info,
+        interactive=False,
+    )
+    # One installed elsewhere doesn't count, though where it is is said
+    monkeypatch.setattr(calkit.matlab, "get_path_root", lambda: None)
+    with pytest.raises(ValueError) as e:
+        calkit.check_requirements(
+            requirements=[{"kind": "matlab"}],
+            system_info={},
+            interactive=False,
+        )
+    assert "MATLAB isn't on the PATH; add " + str(matlab_root / "bin") in str(
+        e.value
+    )
     # Git, which a project always needs, isn't checked twice when declared,
     # however it's written
     for git_req in [
@@ -1101,10 +1142,10 @@ def test_check_app_version():
             cmd, 0, stdout="25.1.0.2943329 (R2025a)\n"
         )
 
-    find_exe = "calkit.matlab.find_exe"
+    path_root = "calkit.matlab.get_path_root"
     with (
         mock.patch("calkit.core.subprocess.run", fake_run),
-        mock.patch(find_exe, lambda: None),
+        mock.patch(path_root, lambda: None),
     ):
         assert calkit.get_dep_version("matlab") == "25.1.0.2943329 (R2025a)"
         assert calkit.get_dep_version("hangs") is None
@@ -1122,8 +1163,7 @@ def test_check_app_version():
                 "<x><version>25.2.0.3177638</version><release>R2025b"
                 "</release><description>Update 5</description></x>"
             )
-        exe = os.path.join(root, "bin", "matlab")
-        with mock.patch(find_exe, lambda: exe):
+        with mock.patch(path_root, lambda: root):
             assert calkit.get_dep_version("matlab") == (
                 "25.2.0.3177638 (R2025b) Update 5"
             )

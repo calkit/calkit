@@ -430,11 +430,23 @@ def test_check(tmp_dir, monkeypatch):
         ]
     ]
     # The project's own directories come first, a recursive one with its
-    # subdirectories, except those MATLAB leaves off and those excluded
-    for d in ["sub", "old", "private", "+pkg", "@cls", ".git", "sub/deeper"]:
+    # subdirectories, except those MATLAB leaves off and those excluded, by
+    # name at any depth, or by path
+    for d in [
+        "sub",
+        "old",
+        "private",
+        "+pkg",
+        "@cls",
+        ".git",
+        "sub/deeper",
+        "sub/old",
+        "sub/tests",
+        "tests",
+    ]:
         os.makedirs(os.path.join("code", d))
     env["paths"] = [
-        {"path": "code", "recursive": True, "exclude": ["old"]},
+        {"path": "code", "recursive": True, "exclude": ["old", "sub/tests"]},
         "lib",
     ]
     found = env_matlab.check("ml", env)
@@ -443,6 +455,7 @@ def test_check(tmp_dir, monkeypatch):
         os.path.join(here, "code"),
         os.path.join(here, "code", "sub"),
         os.path.join(here, "code", "sub", "deeper"),
+        os.path.join(here, "code", "tests"),
         os.path.join(here, "lib"),
         os.path.join("store", "a"),
         os.path.join("store", "b"),

@@ -274,21 +274,9 @@ def parse_evidence_text(text: str, path: str) -> Any:
         import tomllib
 
         return tomllib.loads(text)
-    # A table's rows, header first
-    if ext in (".csv", ".tsv"):
-        import csv
-        import io
-
-        from calkit.tables import DELIMITERS
-
-        return list(
-            csv.reader(
-                io.StringIO(text.lstrip("\ufeff")), delimiter=DELIMITERS[ext]
-            )
-        )
     raise ValueError(
-        f"Cannot read a value from {path}: only JSON, YAML, TOML, CSV, and "
-        "TSV results files are supported"
+        f"Cannot read a value from {path}: only JSON, YAML, and TOML "
+        "results files are supported"
     )
 
 

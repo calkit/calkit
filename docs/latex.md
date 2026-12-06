@@ -245,6 +245,7 @@ The options are:
 - `format`: how to format every number, e.g., `.2f`.
 - `formats`: how to format each column's numbers, in order,
   e.g., `{, d, .1f}`, an empty one using `format`.
+  One with a comma, e.g., `,.0f`, goes in braces, e.g., `{{,.0f}, .2f}`.
 - `headers`: headings to show instead of the file's, in order,
   as LaTeX, e.g., `{Case, $\bar{x}$ (m)}`,
   an empty one keeping the file's.

@@ -117,6 +117,8 @@ def test_ck_components(tmp_dir):
     os.makedirs("tables")
     with open("tables/summary.tex", "w") as f:
         f.write("\\begin{tabular}{l}\\end{tabular}\n")
+    with open("tables/cases.csv", "w") as f:
+        f.write('case,n,rate\nrun_a,3,0.5\nb,4,"1,2"\nc\n')
     with open("results/sentence.tex", "w") as f:
         f.write("We ran 42 trials.\n")
     os.makedirs("paper/sections")
@@ -130,6 +132,8 @@ def test_ck_components(tmp_dir):
             "\\input{sections/results}\n"
             "\\ckfigure[width=0.5\\textwidth]{figures/plot.png}\n"
             "\\cktable{tables/summary.tex}\n"
+            "\\cktable[headers={Case, {$n$ [-]}}, formats={,d}]"
+            "{tables/cases.csv}\n"
             "\\ckinclude{results/sentence}\n"
             "Slope: \\ckvalue{results/metrics.json}{fit.slope},\n"
             "runs: \\ckvalue{results/metrics.json}{n_runs}.\n"
@@ -138,13 +142,15 @@ def test_ck_components(tmp_dir):
             "\\ckfigure{figures/not-yet.png}\n"
             "\\end{document}\n"
         )
-    # Inputs count, comments don't, and nothing repeats
+    # Inputs count, comments don't, and nothing repeats, with options in
+    # nested braces
     loads, components = calkit.latex.read_ck_usage("paper/main.tex")
     assert loads
     assert [(c.kind, c.path, c.key, c.format) for c in components] == [
         ("value", "results/metrics.json", "rmse", ".2f"),
         ("figure", "figures/plot.png", None, ""),
         ("table", "tables/summary.tex", None, ""),
+        ("table", "tables/cases.csv", None, ""),
         ("include", "results/sentence", None, ""),
         ("value", "results/metrics.json", "fit.slope", ""),
         ("value", "results/metrics.json", "n_runs", ""),
@@ -175,6 +181,16 @@ def test_ck_components(tmp_dir):
     # extension
     assert values.count("cksetfile") == 1
     assert "\\cksetfile{results/sentence}{results/sentence.tex}" in values
+    # A CSV table's cells are written for calkit.sty to lay out, with what
+    # the document says, rather than the file being copied: numbers as
+    # written, text escaped, numbers' columns to the right, and short rows
+    # filled out
+    assert not os.path.exists("paper/_calkit/tables/cases.csv")
+    assert (
+        "\\cksettable{tables/cases.csv}{lrl}{{case}{n}{rate}}"
+        "{run\\_a&\\ck@cell{2}{3}&\\ck@cell{3}{0.5}\\\\"
+        "b&\\ck@cell{2}{4}&1,2\\\\c&&\\\\}\n"
+    ) in values
     # Text is escaped, and only numbers are formatted
     assert calkit.latex.tex_value("run_a") == ("t", "run\\_a")
     assert calkit.latex.tex_value(True) == ("t", "True")
@@ -314,6 +330,26 @@ def test_ck_components(tmp_dir):
     assert "\\cksetfile{figures/plot}{figures/plot.png}" in plan.values
     assert "\\cksetvalue{results/m.json}{x}{n}{2}" in plan.values
     assert plan.problems == ["README.md has a name Calkit uses in _calkit"]
+    # A CSV table stored with DVC and not pulled keeps its cells from the
+    # values given, and one named without its extension is found
+    kept = "\\cksettable{tables/t}{l}{{a}}{x\\\\}\n"
+    plan = calkit.latex.plan_ck_components(
+        [
+            calkit.latex.CkComponent("table", "tables/t"),
+            calkit.latex.CkComponent("table", "tables/u.tsv"),
+            calkit.latex.CkComponent("table", "tables/v.csv"),
+        ],
+        is_file=lambda rel: rel == "tables/v.csv",
+        read_data=lambda rel: 1 / 0,
+        is_tracked=lambda rel: rel in {"tables/t.csv", "tables/u.tsv"},
+        previous_values="%% x\n" + kept,
+    )
+    assert plan.files == {}
+    assert kept in plan.values
+    assert plan.problems == [
+        "tables/u.tsv is stored with DVC and not pulled",
+        "tables/v.csv: division by zero",
+    ]
     # Nothing is read through a link out of the project, e.g., one committed
     # to Git, though one within it is fine, as is one into DVC's cache,
     # wherever that's kept, and a name Calkit uses in _calkit can't be
@@ -574,6 +610,8 @@ def test_expand_ck_components(tmp_dir):
         f.write("\\begin{tabular}{l}B\\end{tabular}")
     with open("data/tables/n.tex", "w") as f:
         f.write("We ran 42 trials.")
+    with open("data/tables/c.tsv", "w") as f:
+        f.write("name\tx\tnote\na_1\t0.25\t50%\n")
     os.makedirs("data/figures")
     with open("data/figures/plot.png", "wb") as fb:
         fb.write(b"png")
@@ -589,6 +627,8 @@ def test_expand_ck_components(tmp_dir):
             "\\ckfigure{figures/plot} {\\small (a) left}\n"
             "\\cktable{tables/t}\n"
             "\\ckinclude{tables/n.tex}\n"
+            "\\cktable[format=.1f, headers={Name, {$x$ [m]}}, columns=lcl]"
+            "{tables/c.tsv}\n"
             "Split: \\ckvalue{results/m.json}\n  {rmse}.\n"
             "Missing: \\ckvalue{results/m.json}{nope}.\n"
             "% \\ckvalue{results/m.json}{rmse}\n"
@@ -611,6 +651,16 @@ def test_expand_ck_components(tmp_dir):
     )
     assert "\\begin{tabular}{l}B\\end{tabular}" in text
     assert "We ran 42 trials." in text
+    # A CSV or TSV table is laid out as calkit.sty would
+    assert (
+        "\\begin{tabular}{lcl}\n"
+        "\\ifdefined\\toprule\\toprule\\else\\hline\\fi\n"
+        "Name & $x$ [m] & note \\\\\n"
+        "\\ifdefined\\midrule\\midrule\\else\\hline\\fi\n"
+        "a\\_1 & \\cknum[.1f]{0.25} & 50\\% \\\\\n"
+        "\\ifdefined\\bottomrule\\bottomrule\\else\\hline\\fi\n"
+        "\\end{tabular}"
+    ) in text
     # What can't be found is left to print as ??, and comments alone
     assert "\\ckvalue{results/m.json}{nope}" in text
     assert "% \\ckvalue{results/m.json}{rmse}" in text

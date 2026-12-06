@@ -1182,9 +1182,163 @@ project.
 
 ### MATLAB
 
-Adding a MATLAB environment to a project will cause Calkit to automatically
-generate a Docker image based on its `version` and `products`
-attributes.
+<!-- TODO: needs human review -->
+
+A `matlab` environment says which MATLAB release a project runs with,
+which products, e.g., toolboxes, it needs,
+as a [`matlab` requirement](requirements.md#matlab) does,
+and which packages and folders of the project go on MATLAB's path.
+Create one with:
+
+```sh
+calkit new matlab-env chebfun -r R2025b -p "Optimization Toolbox" \
+    --add-path src
+```
+
+which adds it to `calkit.yaml`:
+
+```yaml
+# In calkit.yaml
+environments:
+  matlab:
+    kind: matlab
+    release: R2025b
+    products:
+      - Optimization Toolbox
+      - Statistics and Machine Learning Toolbox
+    paths:
+      - path: src
+        recursive: true
+        exclude: [old]
+      - submodules/other-project
+    packages:
+      - chebfun
+      - cvx@2.2.2
+      - someone/their-toolbox
+      - mip-org/labs/openflash@a40fbb763cc15d4eab02fc63f61d02a4fbe869d3
+    channels:
+      - mip-org/labs
+
+pipeline:
+  stages:
+    my-matlab-script:
+      kind: matlab-script
+      script_path: scripts/run_sim.m
+      environment: matlab
+      outputs:
+        - results/sim-results.mat
+```
+
+The project's own folders, e.g., its code or a Git submodule,
+go in `paths`,
+so it needs no script adding them to the path.
+A `recursive` one includes its subfolders,
+as MATLAB's `genpath` does, except those in `exclude`.
+
+Packages come from [mip](https://mip.sh)'s core channel first,
+then those in `channels`.
+One written as `owner/repo` comes from a GitHub repository
+that publishes its own mip package.
+One pinned to a commit, i.e., `@` and a full commit hash,
+is installed from its source at that commit.
+
+Calkit locks the release, the products, the paths,
+and the exact version of every package into
+`.calkit/env-locks/matlab.json`,
+so stages using the environment rerun when any of them change.
+Packages are downloaded once into `~/.calkit/mip`,
+shared by every project on this machine,
+and put on MATLAB's path when a stage runs,
+so MATLAB's own saved path is left alone.
+
+Calkit finds MATLAB where it's usually installed,
+even if it's not on the PATH.
+If the release or a product isn't installed,
+`calkit check env` offers to install it with MathWorks'
+[`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html),
+and otherwise says the command that does.
+A new release still needs activating with your license.
+Without `release`, the environment runs with the MATLAB on the PATH,
+whose release isn't locked.
+On GitHub Actions, Calkit's action sets up the release and products
+with MathWorks'
+[`setup-matlab`](https://github.com/matlab-actions/setup-matlab),
+and runs MATLAB with its batch licensing.
+
+<!-- TODO: needs human review -->
+
+`release` can allow more than one release instead,
+with comparisons joined by commas, e.g., `">=R2024b,<R2026a"`,
+or a list of releases or ranges, any of which will do.
+The lock still pins one:
+the newest allowed that's installed, else the newest allowed,
+which other machines then run with.
+Relocking, e.g., after adding a package, keeps that release
+while `release` allows it.
+To move to another, e.g., the one installed on your machine
+when picking up someone else's project,
+run `calkit update env -n matlab --lock`,
+which locks the newest one allowed that's installed.
+
+To run code or a script in the environment, or open MATLAB with its
+release and path, outside the pipeline, use `calkit matlab`:
+
+```sh
+calkit matlab scripts/explore.m
+calkit matlab -c "disp(pi)"
+calkit matlab
+```
+
+### Octave
+
+<!-- TODO: needs human review -->
+
+An `octave` environment runs MATLAB code with
+[GNU Octave](https://octave.org),
+at a locked version, with packages from
+[Octave's package index](https://gnu-octave.github.io/packages/).
+Create one with:
+
+```sh
+calkit new octave-env signal statistics --octave 10.3.0
+```
+
+which adds it to `calkit.yaml`,
+where it can also list the project's folders as `paths`,
+as a `matlab` environment does:
+
+```yaml
+# In calkit.yaml
+environments:
+  octave:
+    kind: octave
+    octave: 10.3.0
+    packages:
+      - signal
+      - statistics@1.8.2
+    paths:
+      - src
+```
+
+Calkit locks the Octave version and the version and hash of every package,
+picking the newest that works with that Octave,
+into `.calkit/env-locks/octave.json`.
+Packages are downloaded once into `~/.calkit/octave`,
+built for the Octave version that runs them,
+and loaded when a stage runs.
+The same `matlab-script` and `matlab-command` stages run in it.
+
+If the Octave version isn't installed,
+`calkit check env` offers to install it from conda-forge with pixi,
+along with the compilers packages with compiled parts need,
+into `~/.calkit/octave`.
+On Windows, where conda-forge doesn't build Octave,
+install it from the Octave website.
+
+### MATLAB in Docker
+
+A `matlab-docker` environment builds a Docker image from MathWorks' MATLAB
+image, based on its `version` and `products`.
 A `MATLAB_LICENSE_SERVER` environmental variable must be set so the
 container can properly contact a license server.
 This can be done with:
@@ -1197,29 +1351,16 @@ Note that environmental variables set this way will be ignored by Git,
 and so will need to be set on each new machine on which the project is to
 be run.
 
-A MATLAB environment (and a pipeline stage that uses it) looks like:
-
 ```yaml
 # In calkit.yaml
 environments:
   my-matlab-2024b:
-    kind: matlab
+    kind: matlab-docker
     version: R2024b
     products:
       - Simulink
       - Global_Optimization_Toolbox
       - Parallel_Computing_Toolbox
-
-pipeline:
-  stages:
-    my-matlab-script:
-      kind: matlab-script
-      script_path: scripts/run_sim.m
-      environment: my-matlab-2024b
-      inputs:
-        - config/my-sim-config.json
-      outputs:
-        - results/sim-results.h5
 ```
 
 ### Pixi
@@ -1646,9 +1787,24 @@ Model class: `JuliaEnvironment`
 
 Model class: `MatlabEnvironment`
 
+| Parameter   | Type                     | Required | Description                                                                                                                                                                                                                                                                    |
+| ----------- | ------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| kind        | Literal['matlab']        | yes      | What kind of environment this is.                                                                                                                                                                                                                                              |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.                                                                                        |
+| release     | str \| list[str]         | no       | MATLAB release to run with, e.g., 'R2025b', or those allowed, e.g., '>=R2024b,<R2026a' or a list of either, which is locked to one: the one locked before while it's allowed, else the newest installed, else the newest. Defaults to the one on the PATH, which isn't locked. |
+| products    | list[str]                | no       | MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.                                                                                                                                                                               |
+| paths       | list[str \| MatlabPath]  | no       | The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule.                                                                                                                                                                                      |
+| packages    | list[str]                | no       | Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes.                                                        |
+| channels    | list[str]                | no       | mip channels to find packages in after mip-org/core, e.g., 'mip-org/labs'.                                                                                                                                                                                                     |
+| description | str                      | no       | A description of the environment.                                                                                                                                                                                                                                              |
+
+#### `matlab-docker`
+
+Model class: `MatlabDockerEnvironment`
+
 | Parameter   | Type                     | Required | Description                                                                                                                                                                             |
 | ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kind        | Literal['matlab']        | yes      | What kind of environment this is.                                                                                                                                                       |
+| kind        | Literal['matlab-docker'] | yes      | What kind of environment this is.                                                                                                                                                       |
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
 | version     | str                      | no       | MATLAB version to use.                                                                                                                                                                  |
 | products    | list[str]                | no       | MATLAB products (toolboxes) required.                                                                                                                                                   |
@@ -1666,20 +1822,33 @@ Model class: `NixEnvironment`
 | shell       | str                      | no       | Name of the dev shell to enter, passed as #<shell> to 'nix develop'. Defaults to the flake's default dev shell.                                                                         |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
 
+#### `octave`
+
+Model class: `OctaveEnvironment`
+
+| Parameter   | Type                     | Required | Description                                                                                                                                                                             |
+| ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind        | Literal['octave']        | yes      | What kind of environment this is.                                                                                                                                                       |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| octave      | str                      | no       | Octave version to run with, e.g., '10.3.0'. Defaults to the one on the PATH, which isn't locked.                                                                                        |
+| paths       | list[str \| MatlabPath]  | no       | The project's own directories to put on Octave's path.                                                                                                                                  |
+| packages    | list[str]                | no       | Packages from Octave's package index, e.g., 'signal' or 'signal@1.4.9'. Calkit locks them, so stages rerun only when what's installed changes.                                          |
+| description | str                      | no       | A description of the environment.                                                                                                                                                       |
+
 #### `pbs`
 
 Model class: `PBSEnvironment`
 
-| Parameter           | Type                                                                                                                                                          | Required | Description                                                                                                                                                                                                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| kind                | Literal['pbs']                                                                                                                                                | yes      | What kind of environment this is.                                                                                                                                                                                                                            |
-| inputs              | list[str \| EnvVarInput]                                                                                                                                      | no       | Files in the project that 'default_setup' reads, e.g., a setup script it sources. Added as an input to every stage using this environment, so editing one reruns them. Must be inside the project: a stage can't depend on something the repo doesn't carry. |
-| host                | str                                                                                                                                                           | no       | Host on which to submit jobs, over SSH if not localhost.                                                                                                                                                                                                     |
-| default_options     | list[str]                                                                                                                                                     | no       | Options passed to qsub by default.                                                                                                                                                                                                                           |
-| default_setup       | list[str]                                                                                                                                                     | no       | Commands run at the start of every job script.                                                                                                                                                                                                               |
-| max_concurrent_jobs | int                                                                                                                                                           | no       | How many of this project's jobs may sit in the queue (running or pending) at once. Null means no limit.                                                                                                                                                      |
-| requirements        | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| Requirement \| dict[str, RequirementAttrs]] | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.               |
-| description         | str                                                                                                                                                           | no       | A description of the environment.                                                                                                                                                                                                                            |
+| Parameter           | Type                                                                                                                                                                               | Required | Description                                                                                                                                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| kind                | Literal['pbs']                                                                                                                                                                     | yes      | What kind of environment this is.                                                                                                                                                                                                                            |
+| inputs              | list[str \| EnvVarInput]                                                                                                                                                           | no       | Files in the project that 'default_setup' reads, e.g., a setup script it sources. Added as an input to every stage using this environment, so editing one reruns them. Must be inside the project: a stage can't depend on something the repo doesn't carry. |
+| host                | str                                                                                                                                                                                | no       | Host on which to submit jobs, over SSH if not localhost.                                                                                                                                                                                                     |
+| default_options     | list[str]                                                                                                                                                                          | no       | Options passed to qsub by default.                                                                                                                                                                                                                           |
+| default_setup       | list[str]                                                                                                                                                                          | no       | Commands run at the start of every job script.                                                                                                                                                                                                               |
+| max_concurrent_jobs | int                                                                                                                                                                                | no       | How many of this project's jobs may sit in the queue (running or pending) at once. Null means no limit.                                                                                                                                                      |
+| requirements        | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs]] | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.               |
+| description         | str                                                                                                                                                                                | no       | A description of the environment.                                                                                                                                                                                                                            |
 
 #### `pixi`
 
@@ -1712,16 +1881,16 @@ Model class: `REnvironment`
 
 Model class: `SlurmEnvironment`
 
-| Parameter           | Type                                                                                                                                                          | Required | Description                                                                                                                                                                                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kind                | Literal['slurm']                                                                                                                                              | yes      | What kind of environment this is.                                                                                                                                                                                                                               |
-| inputs              | list[str \| EnvVarInput]                                                                                                                                      | no       | Files in the project that 'default_setup' reads, e.g., a setup script it sources. Added as an input to every stage using this environment, so editing one reruns them. Must be inside the project: a stage can't depend on something the repo doesn't carry.    |
-| host                | str                                                                                                                                                           | no       | Host on which to submit jobs, over SSH if not localhost.                                                                                                                                                                                                        |
-| default_options     | list[str]                                                                                                                                                     | no       | Options passed to sbatch by default.                                                                                                                                                                                                                            |
-| default_setup       | list[str]                                                                                                                                                     | no       | Commands run at the start of every job script.                                                                                                                                                                                                                  |
-| max_concurrent_jobs | int                                                                                                                                                           | no       | How many of this project's jobs may sit in the queue (running or pending) at once. Submissions beyond the limit wait for a slot, so an iterated stage does not flood a shared cluster's queue with every one of its jobs at the same time. Null means no limit. |
-| requirements        | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| Requirement \| dict[str, RequirementAttrs]] | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.                  |
-| description         | str                                                                                                                                                           | no       | A description of the environment.                                                                                                                                                                                                                               |
+| Parameter           | Type                                                                                                                                                                               | Required | Description                                                                                                                                                                                                                                                     |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind                | Literal['slurm']                                                                                                                                                                   | yes      | What kind of environment this is.                                                                                                                                                                                                                               |
+| inputs              | list[str \| EnvVarInput]                                                                                                                                                           | no       | Files in the project that 'default_setup' reads, e.g., a setup script it sources. Added as an input to every stage using this environment, so editing one reruns them. Must be inside the project: a stage can't depend on something the repo doesn't carry.    |
+| host                | str                                                                                                                                                                                | no       | Host on which to submit jobs, over SSH if not localhost.                                                                                                                                                                                                        |
+| default_options     | list[str]                                                                                                                                                                          | no       | Options passed to sbatch by default.                                                                                                                                                                                                                            |
+| default_setup       | list[str]                                                                                                                                                                          | no       | Commands run at the start of every job script.                                                                                                                                                                                                                  |
+| max_concurrent_jobs | int                                                                                                                                                                                | no       | How many of this project's jobs may sit in the queue (running or pending) at once. Submissions beyond the limit wait for a slot, so an iterated stage does not flood a shared cluster's queue with every one of its jobs at the same time. Null means no limit. |
+| requirements        | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs]] | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.                  |
+| description         | str                                                                                                                                                                                | no       | A description of the environment.                                                                                                                                                                                                                               |
 
 #### `switch`
 
@@ -1905,7 +2074,7 @@ stale inputs; the paths are taken from the stage instead.
 | shell         | Literal['sh'\|'bash'\|'zsh']                                                                                                                                                                                                                                                                                                                                                 | no       | Shell in which setup commands run, both 'default_setup' and a stage's own 'setup', together with the stage's command. Defaults to bash, since 'source' is a bashism and sourcing a setup script is the usual reason to have setup commands. Ignored when neither this environment nor any stage using it has setup commands. Setting it to anything but 'bash' is recorded in the environment's lock file, since unlike the commands themselves the shell isn't in the compiled command, so stages that run setup commands rerun when it changes. |
 | lock          | list[Literal['os'\|'os-version'\|'platform'\|'machine'\|'processor'\|'hostname'\|'machine-id'\|'cpu-count'\|'memory-gb'\|'python-version'\|'calkit-python-version'\|'python-implementation'\|'git-version'\|'docker-version'\|'conda-version'\|'mamba-version'\|'uv-version'\|'pixi-version'\|'julia-version'\|'juliaup-version'\|'rscript-version'\|'brew-version'] \| str] | no       | Properties of the machine this environment's results depend on, recorded the first time it is checked. Besides those listed, any app's version can be locked as '<app>-version', and any version is locked up to its patch part, or to another precision with '-major', '-minor', or '-full', e.g., 'python-version-minor'. 'relock' says what happens on a machine where they differ. Empty means nothing about the machine is pinned.                                                                                                           |
 | relock        | Literal['manual'\|'auto']                                                                                                                                                                                                                                                                                                                                                    | no       | What happens on a machine whose locked properties differ from the lock. 'manual' keeps the lock, and a stage that needs to run there is skipped by 'calkit run', and refused by 'calkit xenv', until 'calkit update env --lock' is run. 'auto' rewrites the lock, rerunning the stages that depend on it, for results that should follow the machine, e.g., ones that depend on the version of a tool Calkit doesn't manage.                                                                                                                      |
-| requirements  | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| Requirement \| dict[str, RequirementAttrs]]                                                                                                                                                                                                                | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.                                                                                                                                                                                                                                                                                                    |
+| requirements  | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs]]                                                                                                                                                                                           | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.                                                                                                                                                                                                                                                                                                    |
 | description   | str                                                                                                                                                                                                                                                                                                                                                                          | no       | A description of the environment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 #### `texlive`

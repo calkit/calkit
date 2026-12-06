@@ -3302,6 +3302,196 @@ def new_texlive_env(
         repo.git.commit(["-m", f"Add TeX Live environment {name}"])
 
 
+@new_app.command("matlab-env")
+def new_matlab_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ] = "matlab",
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages to install, e.g., 'chebfun', 'cvx@2.2.2', or "
+            "'owner/repo' for a GitHub repository's."
+        ),
+    ] = None,
+    release: Annotated[
+        str | None,
+        typer.Option(
+            "--release",
+            "-r",
+            help="MATLAB release, e.g., 'R2025b', or releases allowed, e.g., "
+            "'>=R2024b', locked to one; defaults to the one on the PATH, "
+            "written out so it only changes when you change it.",
+        ),
+    ] = None,
+    products: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--product",
+            "-p",
+            help="MATLAB product needed, e.g., 'Optimization Toolbox'. Can "
+            "be given more than once.",
+        ),
+    ] = None,
+    paths: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--add-path",
+            help="Project directory to put on MATLAB's path, with its "
+            "subdirectories. Can be given more than once.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite", "-f", help="Overwrite an existing environment."
+        ),
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option("--no-check", help="Don't lock and install it now."),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new MATLAB environment, with a locked MATLAB release,
+    products, project paths, and packages.
+    """
+    from calkit.cli.check import check_environment
+
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    try:
+        if release is None:
+            release = calkit.matlab.get_release(calkit.matlab.find_root())
+        else:
+            release = calkit.matlab.normalize_release_spec(release)
+    except ValueError as e:
+        raise_error(f"{e}; select a release with --release")
+    env: dict = {"kind": "matlab"}
+    if release is not None:
+        env["release"] = release
+    if products:
+        env["products"] = products
+    if paths:
+        env["paths"] = [
+            {"path": pathlib.Path(p).as_posix(), "recursive": True}
+            for p in paths
+        ]
+    if packages:
+        env["packages"] = packages
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    calkit.save_calkit_info(ck_info)
+    repo = calkit.git.get_repo()
+    repo.git.add("calkit.yaml")
+    if not no_check:
+        env_lock_fpath = check_environment(env_name=name)
+        if env_lock_fpath is not None:
+            repo.git.add(env_lock_fpath)
+    if not no_commit and repo.git.diff("--staged"):
+        repo.git.commit(["-m", f"Add MATLAB environment {name}"])
+
+
+@new_app.command("octave-env")
+def new_octave_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ] = "octave",
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages from Octave's package index, e.g., 'signal' or "
+            "'signal@1.4.9'."
+        ),
+    ] = None,
+    octave: Annotated[
+        str | None,
+        typer.Option(
+            "--octave",
+            help="Octave version, e.g., '10.3.0'; defaults to the one on "
+            "the PATH, written out so it only changes when you change it.",
+        ),
+    ] = None,
+    paths: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--add-path",
+            help="Project directory to put on Octave's path, with its "
+            "subdirectories. Can be given more than once.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite", "-f", help="Overwrite an existing environment."
+        ),
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option("--no-check", help="Don't lock and install it now."),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new Octave environment, with a locked Octave version,
+    project paths, and packages from Octave's package index.
+    """
+    from calkit.cli.check import check_environment
+    from calkit.environments import octave as env_octave
+
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    if octave is None:
+        try:
+            octave = env_octave.get_exe_version(env_octave.find_exe({}))
+        except ValueError as e:
+            raise_error(f"{e}; select a version with --octave")
+    env: dict = {"kind": "octave"}
+    if octave is not None:
+        env["octave"] = octave
+    if paths:
+        env["paths"] = [
+            {"path": pathlib.Path(p).as_posix(), "recursive": True}
+            for p in paths
+        ]
+    if packages:
+        env["packages"] = packages
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    calkit.save_calkit_info(ck_info)
+    repo = calkit.git.get_repo()
+    repo.git.add("calkit.yaml")
+    if not no_check:
+        env_lock_fpath = check_environment(env_name=name)
+        if env_lock_fpath is not None:
+            repo.git.add(env_lock_fpath)
+    if not no_commit and repo.git.diff("--staged"):
+        repo.git.commit(["-m", f"Add Octave environment {name}"])
+
+
 @new_app.command("nix-env")
 def new_nix_env(
     packages: Annotated[

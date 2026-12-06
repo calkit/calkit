@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from unittest import mock
@@ -726,6 +727,7 @@ def test_check_requirements_reports_how_each_is_met(
     import shutil
 
     import calkit.conda
+    import calkit.matlab
 
     # Conda off the PATH, where Calkit finds it anyway
     home = tmp_dir / "home"
@@ -751,6 +753,26 @@ def test_check_requirements_reports_how_each_is_met(
     path_root.mkdir()
     monkeypatch.setenv("CK_SECRET", "hunter2")
     monkeypatch.setenv("CK_APP_ROOT", str(path_root))
+    # A MATLAB release with a product, installed where Calkit finds it
+    matlab_root = tmp_dir / "MATLAB_R2025b"
+    (matlab_root / "appdata" / "products").mkdir(parents=True)
+    (matlab_root / "VersionInfo.xml").write_text(
+        "<x>\n  <release>R2025b</release>\n</x>\n"
+    )
+    (
+        matlab_root
+        / "appdata"
+        / "products"
+        / "Optimization Toolbox 25.2 common.xml"
+    ).touch()
+    monkeypatch.setattr(
+        calkit.matlab, "find_installs", lambda: {"R2025b": str(matlab_root)}
+    )
+    monkeypatch.setattr(
+        calkit.matlab,
+        "get_product_names",
+        lambda release: {"Optimization_Toolbox", "Simulink"},
+    )
     system_info = {
         "cpu_count": 8,
         "memory_gb": 15.5,
@@ -770,6 +792,11 @@ def test_check_requirements_reports_how_each_is_met(
         {"kind": "os", "equals": ["linux", "darwin"]},
         {"kind": "machine-id", "equals": "abc123"},
         {"kind": "setup", "name": "ok", "check_command": "true"},
+        {
+            "kind": "matlab",
+            "release": "r2025B",
+            "products": ["Optimization Toolbox"],
+        },
     ]
 
     def check(checked: dict | None = None) -> list[str]:
@@ -797,6 +824,7 @@ def test_check_requirements_reports_how_each_is_met(
         + " (not on PATH)",
         f"libreoffice: {soffice}",
         f"git: {shutil.which('git')} (2.39.5)",
+        "matlab: R2025b with Optimization Toolbox",
         "ok: passed",
     ]
     # A secret's value is never shown, nor a machine's raw ID
@@ -822,9 +850,24 @@ def test_check_requirements_reports_how_each_is_met(
             "conda",
             "libreoffice",
             "git",
+            "matlab",
             "ok",
         ]
     ]
+    # MATLAB without a release or product needed is said, as are a release
+    # and products on another kind
+    for req, message in [
+        ({"kind": "matlab", "release": "R2019a"}, "MATLAB R2019a isn't"),
+        (
+            {"kind": "matlab", "products": ["Simulink"]},
+            "MATLAB R2025b at",
+        ),
+        ({"name": "git", "release": "R2025b"}, "only a 'matlab' one"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            calkit.check_requirements(
+                requirements=[req], system_info=system_info, interactive=False
+            )
     # Git, which a project always needs, isn't checked twice when declared,
     # however it's written
     for git_req in [
@@ -1058,7 +1101,11 @@ def test_check_app_version():
             cmd, 0, stdout="25.1.0.2943329 (R2025a)\n"
         )
 
-    with mock.patch("calkit.core.subprocess.run", fake_run):
+    find_exe = "calkit.matlab.find_exe"
+    with (
+        mock.patch("calkit.core.subprocess.run", fake_run),
+        mock.patch(find_exe, lambda: None),
+    ):
         assert calkit.get_dep_version("matlab") == "25.1.0.2943329 (R2025a)"
         assert calkit.get_dep_version("hangs") is None
         # Some tools print their version to stderr
@@ -1068,6 +1115,18 @@ def test_check_app_version():
     assert calls[1][0] == ["hangs", "--version"]
     assert all(kw["stdin"] is subprocess.DEVNULL for _, kw in calls)
     assert all(kw["timeout"] for _, kw in calls)
+    # MATLAB installed is read where it's installed, without starting it
+    with tempfile.TemporaryDirectory() as root:
+        with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+            f.write(
+                "<x><version>25.2.0.3177638</version><release>R2025b"
+                "</release><description>Update 5</description></x>"
+            )
+        exe = os.path.join(root, "bin", "matlab")
+        with mock.patch(find_exe, lambda: exe):
+            assert calkit.get_dep_version("matlab") == (
+                "25.2.0.3177638 (R2025b) Update 5"
+            )
 
 
 def test_check_dep_exists_conda_off_path(monkeypatch, tmp_path):

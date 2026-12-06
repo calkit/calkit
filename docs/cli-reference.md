@@ -9,6 +9,7 @@
 
 | Command                                          | Description                                                                                                  |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| [`matlab`](#top-command-matlab)                  | Run a MATLAB script or command, or open MATLAB, with the project's release, products, and path.              |
 | [`init`](#top-command-init)                      | Initialize the current working directory.                                                                    |
 | [`clone`](#top-command-clone)                    | Clone or download a copy of a project.                                                                       |
 | [`status\|st`](#top-command-status-st)           | View status (project, version control, and/or pipeline).                                                     |
@@ -57,6 +58,34 @@
 | [`sync`](#command-group-sync)                    | Sync with external systems.                                                                                  |
 
 ## Top-level command details
+
+<a id="top-command-matlab"></a>
+
+### `calkit matlab`
+
+Run a MATLAB script or command, or open MATLAB, with the project's release, products, and path.
+
+Without a MATLAB environment, the release and products are those the project's 'matlab' requirements need.
+
+Usage:
+
+```text
+calkit matlab [OPTIONS] [SCRIPT-PATH]
+```
+
+Arguments:
+
+| Argument      | Type | Required | Default | Description                                                                                  |
+| ------------- | ---- | -------- | ------- | -------------------------------------------------------------------------------------------- |
+| `script_path` | str  | no       |         | Script to run, e.g., 'scripts/run_sim.m'. Opens MATLAB if neither it nor a command is given. |
+
+Options:
+
+| Option            | Type    | Required | Default | Description                                             |
+| ----------------- | ------- | -------- | ------- | ------------------------------------------------------- |
+| `--command`, `-c` | str     | no       |         | MATLAB code to run, e.g., 'disp(1)'.                    |
+| `--env`, `-e`     | str     | no       |         | MATLAB environment; defaults to the project's only one. |
+| `--verbose`, `-v` | boolean | no       | False   | Print verbose output.                                   |
 
 <a id="top-command-init"></a>
 
@@ -891,42 +920,44 @@ calkit config github-codespace
 
 Create a new Calkit object.
 
-| Command                                                                   | Description                                                                                       |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [`project`](#subcommand-new-create-project)                               | Create a new project.                                                                             |
-| [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                              |
-| [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                             |
-| [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                       |
-| [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.      |
-| [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                               |
-| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                  |
-| [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                        |
-| [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX or Markdown document, printing its ID. |
-| [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                               |
-| [`docker-env`](#subcommand-new-create-docker-env)                         | Create a new Docker environment.                                                                  |
-| [`foreach-stage`](#subcommand-new-create-foreach-stage)                   | Create a new DVC 'foreach' stage.                                                                 |
-| [`dataset`](#subcommand-new-create-dataset)                               | Create a new dataset.                                                                             |
-| [`publication\|pub`](#subcommand-new-create-publication-pub)              | Create a new publication.                                                                         |
-| [`conda-env`](#subcommand-new-create-conda-env)                           | Create a new Conda environment.                                                                   |
-| [`uv-env`](#subcommand-new-create-uv-env)                                 | Create a new uv project environment.                                                              |
-| [`slurm-env`](#subcommand-new-create-slurm-env)                           | Create a new SLURM environment.                                                                   |
-| [`pbs-env`](#subcommand-new-create-pbs-env)                               | Create a new PBS environment.                                                                     |
-| [`uv-venv`](#subcommand-new-create-uv-venv)                               | Create a new uv virtual environment.                                                              |
-| [`venv`](#subcommand-new-create-venv)                                     | Create a new Python virtual environment with venv.                                                |
-| [`pixi-env`](#subcommand-new-create-pixi-env)                             | Create a new pixi virtual environment.                                                            |
-| [`julia-env`](#subcommand-new-create-julia-env)                           | Create a new Julia environment or add an existing one to calkit.yaml.                             |
-| [`renv`](#subcommand-new-create-renv)                                     | Create a new R environment with renv.                                                             |
-| [`texlive-env`](#subcommand-new-create-texlive-env)                       | Create a new TeX Live environment, which builds LaTeX documents without Docker or a system TeX.   |
-| [`nix-env`](#subcommand-new-create-nix-env)                               | Create a new Nix flake-based environment.                                                         |
-| [`status`](#subcommand-new-create-status)                                 | Add a new project status to the log.                                                              |
-| [`python-script-stage`](#subcommand-new-create-python-script-stage)       | Add a stage to the pipeline that runs a Python script.                                            |
-| [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                             |
-| [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                            |
-| [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                       |
-| [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                         |
-| [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                             |
-| [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one. |
-| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                         |
+| Command                                                                   | Description                                                                                                             |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| [`project`](#subcommand-new-create-project)                               | Create a new project.                                                                                                   |
+| [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                                                    |
+| [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                                                   |
+| [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                                             |
+| [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                            |
+| [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                     |
+| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                        |
+| [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                                              |
+| [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX or Markdown document, printing its ID.                       |
+| [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                                                     |
+| [`docker-env`](#subcommand-new-create-docker-env)                         | Create a new Docker environment.                                                                                        |
+| [`foreach-stage`](#subcommand-new-create-foreach-stage)                   | Create a new DVC 'foreach' stage.                                                                                       |
+| [`dataset`](#subcommand-new-create-dataset)                               | Create a new dataset.                                                                                                   |
+| [`publication\|pub`](#subcommand-new-create-publication-pub)              | Create a new publication.                                                                                               |
+| [`conda-env`](#subcommand-new-create-conda-env)                           | Create a new Conda environment.                                                                                         |
+| [`uv-env`](#subcommand-new-create-uv-env)                                 | Create a new uv project environment.                                                                                    |
+| [`slurm-env`](#subcommand-new-create-slurm-env)                           | Create a new SLURM environment.                                                                                         |
+| [`pbs-env`](#subcommand-new-create-pbs-env)                               | Create a new PBS environment.                                                                                           |
+| [`uv-venv`](#subcommand-new-create-uv-venv)                               | Create a new uv virtual environment.                                                                                    |
+| [`venv`](#subcommand-new-create-venv)                                     | Create a new Python virtual environment with venv.                                                                      |
+| [`pixi-env`](#subcommand-new-create-pixi-env)                             | Create a new pixi virtual environment.                                                                                  |
+| [`julia-env`](#subcommand-new-create-julia-env)                           | Create a new Julia environment or add an existing one to calkit.yaml.                                                   |
+| [`renv`](#subcommand-new-create-renv)                                     | Create a new R environment with renv.                                                                                   |
+| [`texlive-env`](#subcommand-new-create-texlive-env)                       | Create a new TeX Live environment, which builds LaTeX documents without Docker or a system TeX.                         |
+| [`matlab-env`](#subcommand-new-create-matlab-env)                         | Create a new MATLAB environment, with a locked MATLAB release, products, project paths, and packages.                   |
+| [`octave-env`](#subcommand-new-create-octave-env)                         | Create a new Octave environment, with a locked Octave version, project paths, and packages from Octave's package index. |
+| [`nix-env`](#subcommand-new-create-nix-env)                               | Create a new Nix flake-based environment.                                                                               |
+| [`status`](#subcommand-new-create-status)                                 | Add a new project status to the log.                                                                                    |
+| [`python-script-stage`](#subcommand-new-create-python-script-stage)       | Add a stage to the pipeline that runs a Python script.                                                                  |
+| [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                                                   |
+| [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                                                  |
+| [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                                             |
+| [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                                               |
+| [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                                                   |
+| [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one.                       |
+| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                                               |
 
 <a id="subcommand-new-create-project"></a>
 
@@ -1654,6 +1685,67 @@ Options:
 | `--overwrite`, `-f` | boolean | no       | False   | Overwrite an existing environment.                                                                      |
 | `--no-check`        | boolean | no       | False   | Don't lock and install it now.                                                                          |
 | `--no-commit`       | boolean | no       | False   | Do not commit changes.                                                                                  |
+
+<a id="subcommand-new-create-matlab-env"></a>
+
+#### `calkit new|create matlab-env`
+
+Create a new MATLAB environment, with a locked MATLAB release, products, project paths, and packages.
+
+Usage:
+
+```text
+calkit new|create matlab-env [OPTIONS] [PACKAGES...]
+```
+
+Arguments:
+
+| Argument   | Type      | Required | Default | Description                                                                                   |
+| ---------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------- |
+| `packages` | list[str] | no       |         | Packages to install, e.g., 'chebfun', 'cvx@2.2.2', or 'owner/repo' for a GitHub repository's. |
+
+Options:
+
+| Option              | Type      | Required | Default | Description                                                                                                                                                               |
+| ------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`      | str       | no       | matlab  | Environment name.                                                                                                                                                         |
+| `--release`, `-r`   | str       | no       |         | MATLAB release, e.g., 'R2025b', or releases allowed, e.g., '>=R2024b', locked to one; defaults to the one on the PATH, written out so it only changes when you change it. |
+| `--product`, `-p`   | list[str] | no       |         | MATLAB product needed, e.g., 'Optimization Toolbox'. Can be given more than once.                                                                                         |
+| `--add-path`        | list[str] | no       |         | Project directory to put on MATLAB's path, with its subdirectories. Can be given more than once.                                                                          |
+| `--description`     | str       | no       |         | Description.                                                                                                                                                              |
+| `--overwrite`, `-f` | boolean   | no       | False   | Overwrite an existing environment.                                                                                                                                        |
+| `--no-check`        | boolean   | no       | False   | Don't lock and install it now.                                                                                                                                            |
+| `--no-commit`       | boolean   | no       | False   | Do not commit changes.                                                                                                                                                    |
+
+<a id="subcommand-new-create-octave-env"></a>
+
+#### `calkit new|create octave-env`
+
+Create a new Octave environment, with a locked Octave version, project paths, and packages from Octave's package index.
+
+Usage:
+
+```text
+calkit new|create octave-env [OPTIONS] [PACKAGES...]
+```
+
+Arguments:
+
+| Argument   | Type      | Required | Default | Description                                                             |
+| ---------- | --------- | -------- | ------- | ----------------------------------------------------------------------- |
+| `packages` | list[str] | no       |         | Packages from Octave's package index, e.g., 'signal' or 'signal@1.4.9'. |
+
+Options:
+
+| Option              | Type      | Required | Default | Description                                                                                                         |
+| ------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`      | str       | no       | octave  | Environment name.                                                                                                   |
+| `--octave`          | str       | no       |         | Octave version, e.g., '10.3.0'; defaults to the one on the PATH, written out so it only changes when you change it. |
+| `--add-path`        | list[str] | no       |         | Project directory to put on Octave's path, with its subdirectories. Can be given more than once.                    |
+| `--description`     | str       | no       |         | Description.                                                                                                        |
+| `--overwrite`, `-f` | boolean   | no       | False   | Overwrite an existing environment.                                                                                  |
+| `--no-check`        | boolean   | no       | False   | Don't lock and install it now.                                                                                      |
+| `--no-commit`       | boolean   | no       | False   | Do not commit changes.                                                                                              |
 
 <a id="subcommand-new-create-nix-env"></a>
 
@@ -4400,7 +4492,7 @@ Check things.
 | [`docker-env`](#subcommand-check-docker-env)                | Check that Docker environment is up-to-date.                                                                 |
 | [`conda-env`](#subcommand-check-conda-env)                  | Check a conda environment and rebuild if necessary.                                                          |
 | [`venv`](#subcommand-check-venv)                            | Check a Python virtual environment (uv or virtualenv).                                                       |
-| [`matlab-env`](#subcommand-check-matlab-env)                | Check a MATLAB environment matches its spec and export a JSON lock file.                                     |
+| [`matlab-docker-env`](#subcommand-check-matlab-docker-env)  | Check a MATLAB Docker environment matches its spec and export a JSON lock file.                              |
 | [`reqs\|requirements`](#subcommand-check-reqs-requirements) | Check that this machine meets the project's requirements.                                                    |
 | [`stage-runs`](#subcommand-check-stage-runs)                | Check each stage in dvc.lock matches the recorded run that made it.                                          |
 | [`env-vars`](#subcommand-check-env-vars)                    | Check that the project's required environmental variables exist.                                             |
@@ -4644,16 +4736,16 @@ Options:
 | `--quiet`        | boolean   | no       | False   | Do not print any output                                                                                                                                       |
 | `--verbose`      | boolean   | no       | False   | Print verbose output.                                                                                                                                         |
 
-<a id="subcommand-check-matlab-env"></a>
+<a id="subcommand-check-matlab-docker-env"></a>
 
-#### `calkit check matlab-env`
+#### `calkit check matlab-docker-env`
 
-Check a MATLAB environment matches its spec and export a JSON lock file.
+Check a MATLAB Docker environment matches its spec and export a JSON lock file.
 
 Usage:
 
 ```text
-calkit check matlab-env [OPTIONS]
+calkit check matlab-docker-env [OPTIONS]
 ```
 
 Options:

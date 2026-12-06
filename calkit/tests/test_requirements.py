@@ -748,7 +748,21 @@ def test_check_aws_credentials_req(tmp_dir, monkeypatch):
         reqs.check_aws_credentials_req(req, interactive=False)
 
 
-def test_get_found_values():
+def test_get_found_values(tmp_path, monkeypatch):
+    import calkit.matlab
+
+    root = tmp_path / "MATLAB_R2025b"
+    root.mkdir()
+    (root / "VersionInfo.xml").write_text("<x><release>R2025b</release></x>")
+    # A newer one, which a requirement naming no release would find
+    newer = tmp_path / "MATLAB_R2026a"
+    newer.mkdir()
+    (newer / "VersionInfo.xml").write_text("<x><release>R2026a</release></x>")
+    monkeypatch.setattr(
+        calkit.matlab,
+        "find_installs",
+        lambda: {"R2026a": str(newer), "R2025b": str(root)},
+    )
     found = reqs.get_found_values(
         [
             {"kind": "app", "name": "pandoc", "version_spec": ">=3.8"},
@@ -770,6 +784,10 @@ def test_get_found_values():
             {"kind": "setup", "name": "logged in", "check_command": "true"},
             # The machine's properties are the run's system
             {"kind": "memory-gb", "name": "memory-gb", "min": 8},
+            # MATLAB's release found for the one naming it, which is what
+            # the stage runs with, with the products needed by any
+            {"kind": "matlab", "name": "matlab", "release": "R2025b"},
+            {"kind": "matlab", "name": "matlab", "products": ["Simulink"]},
         ],
         app_versions={
             "pandoc_version": "pandoc 3.14\nFeatures: +server",
@@ -795,6 +813,7 @@ def test_get_found_values():
             "pandoc": None,
         },
         "setup": ["logged in"],
+        "matlab": {"release": "R2025b", "products": ["Simulink"]},
     }
     assert reqs.get_found_values([], app_versions={}) == {}
     # Only an env var's value can be recorded, as true, false, or a hash

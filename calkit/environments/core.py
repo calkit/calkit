@@ -424,7 +424,7 @@ def language_from_env(env: dict) -> str | None:
         return "julia"
     if kind == "renv":
         return "r"
-    if kind == "matlab":
+    if kind in ("matlab", "matlab-docker", "octave"):
         return "matlab"
     if kind in ["conda", "pixi", "uv", "uv-venv", "venv"]:
         return "python"
@@ -709,7 +709,7 @@ def get_env_lock_fpath(
             )
             if for_dvc:
                 lock_fpath = os.path.dirname(lock_fpath)
-    elif env_kind in ("matlab", "texlive"):
+    elif env_kind in ("matlab", "matlab-docker", "octave", "texlive"):
         # A TeX Live lock covers every platform it was locked for, so
         # there's one
         lock_fpath += ".json"
@@ -2462,13 +2462,14 @@ def runs_elsewhere(env: dict) -> bool:
 
 
 # The app each kind of environment is built and run with, which a stage
-# using one needs whether or not the project says so. MATLAB runs in Docker.
-# renv isn't here, since its app depends on the R version.
+# using one needs whether or not the project says so. renv isn't here, since
+# its app depends on the R version, nor are MATLAB and Octave, whose checks
+# find and describe the version they need.
 KIND_APPS = {
     "conda": "conda",
     "docker": "docker",
     "julia": "julia",
-    "matlab": "docker",
+    "matlab-docker": "docker",
     "nix": "nix",
     "pixi": "pixi",
     "uv": "uv",
@@ -4078,7 +4079,7 @@ def detect_env_for_stage(
         "python": ["uv", "uv-venv", "venv", "conda", "pixi"],
         "r": ["renv", "conda", "pixi"],
         "julia": ["julia"],
-        "matlab": ["matlab"],
+        "matlab": ["matlab", "matlab-docker", "octave"],
         "latex": ["docker", "texlive"],
         "shell": ["system"],
     }

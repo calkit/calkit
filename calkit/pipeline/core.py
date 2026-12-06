@@ -1081,11 +1081,48 @@ def get_stage_requirements(
     return list(reqs.values())
 
 
+def get_matlab_releases(ck_info: dict) -> dict[str, str | list[str]]:
+    """The MATLAB release spec each stage needs, by name, from its 'matlab'
+    requirements, else the project's.
+
+    A stage running MATLAB from the system, e.g., a script calling
+    ``matlab -batch``, gets the one on the PATH, so this says which to put
+    there first.
+    """
+    from calkit.core import _normalize_requirement
+
+    def get_release(reqs: list[dict]) -> str | list[str] | None:
+        return next(
+            (
+                r["release"]
+                for r in reqs
+                if r["kind"] == "matlab" and r.get("release")
+            ),
+            None,
+        )
+
+    envs = ck_info.get("environments") or {}
+    project_release = get_release(
+        [_normalize_requirement(r) for r in calkit.get_requirements(ck_info)]
+    )
+    releases = {}
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for name, stage in stages.items():
+        if not isinstance(stage, dict):
+            continue
+        release = (
+            get_release(get_stage_requirements(stage, envs)) or project_release
+        )
+        if release:
+            releases[name] = release
+    return releases
+
+
 def get_unmet_run_requirements(
     ck_info: dict, stage_runs: dict | None = None
 ) -> dict[str, list[str]]:
-    """Stages whose last run had an app version their requirements no
-    longer allow, with what it had and what's needed, e.g.,
+    """Stages whose last run had an app version or MATLAB release their
+    requirements no longer allow, with what it had and what's needed, e.g.,
     ``pandoc 3.1 (needs >=3.8)``, keyed by the names their runs are
     recorded under.
 
@@ -1130,7 +1167,23 @@ def get_unmet_run_requirements(
                 picks = {str(recorded_env.get("name")): switch}
         problems = []
         apps = found.get("apps") or {}
+        ran_release = (found.get("matlab") or {}).get("release")
         for req in get_stage_requirements(item, envs, picks):
+            if req["kind"] == "matlab" and req.get("release") and ran_release:
+                # An invalid one is reported when requirements are checked
+                try:
+                    if not calkit.matlab.release_matches(
+                        ran_release, req["release"]
+                    ):
+                        needed = calkit.matlab.format_release_spec(
+                            req["release"]
+                        )
+                        problems.append(
+                            f"MATLAB {ran_release} (needs {needed})"
+                        )
+                except ValueError:
+                    pass
+                continue
             spec = req.get("version_spec")
             # Calkit's own is what every run records
             version = (

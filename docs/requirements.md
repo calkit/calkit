@@ -308,6 +308,53 @@ Checking these means reading the machine, which is what
 A property the machine doesn't report is an error rather than a silent
 pass---an unanswerable question isn't a satisfied one.
 
+## MATLAB
+
+<!-- TODO: needs human review -->
+
+Stages that run MATLAB code, i.e., `matlab-script` and `matlab-command`
+ones, are best run in a [`matlab` environment](environments.md#matlab),
+which locks the release, products, packages, and the project's folders
+on the path.
+A `matlab` requirement is for stages that run MATLAB themselves,
+e.g., with `matlab -batch` in a `shell-command` stage,
+which can't use an environment without changing their commands.
+It says which release and products, e.g., toolboxes, they need:
+
+```yaml
+requirements:
+  - kind: matlab
+    release: R2024b
+    products:
+      - Parallel Computing Toolbox
+```
+
+The release and products are written as MathWorks writes them,
+with spaces or underscores, e.g., `Parallel_Computing_Toolbox`,
+and a product the release doesn't have is an error.
+Calkit finds MATLAB where it's usually installed,
+even if it's not on the PATH,
+and if the release or a product is missing,
+offers to install it with MathWorks'
+[`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html).
+On GitHub Actions, Calkit's action sets them up.
+
+<!-- TODO: needs human review -->
+
+`release` can allow more than one release,
+with comparisons joined by commas, e.g., `">=R2024b,<R2026a"`,
+or a list of releases or ranges, any of which will do.
+The newest installed one allowed is used,
+and if none is, the newest allowed is offered.
+
+A stage can have its own, e.g., one needing an older release,
+and otherwise has the project's.
+When a stage runs, the release it requires is first on the PATH,
+so its command doesn't change.
+`calkit matlab` runs a script or command, or opens MATLAB,
+with the project's release.
+A `matlab` environment takes the same `release` and `products`.
+
 ## Stage or environment specific requirements
 
 <!-- TODO: needs human review: the clause on implied apps -->
@@ -438,8 +485,9 @@ pipeline:
         - "{engine}"
 ```
 
-Calkit finds Microsoft Word and LibreOffice where they install,
-so `word` and `libreoffice` work as app requirements.
+Calkit finds Microsoft Word, LibreOffice, and MATLAB where they install,
+even off the PATH,
+so `word`, `libreoffice`, and `matlab` work as app requirements.
 
 <!-- TODO: needs human review -->
 
@@ -457,7 +505,7 @@ where it runs, so that app is a requirement without being declared:
 | `julia`                                                          | `julia`   |
 | `renv`                                                           | `Rscript` |
 | `nix`                                                            | `nix`     |
-| `docker`, `matlab`                                               | `docker`  |
+| `docker`, `matlab-docker`                                        | `docker`  |
 
 <!-- TODO: needs human review -->
 
@@ -515,7 +563,8 @@ don't collide:
     "OMP_NUM_THREADS": "8",
     "HF_TOKEN": {"sha256": "9f86d081884c7d65..."}
   },
-  "setup": ["logged in to the cluster"]
+  "setup": ["logged in to the cluster"],
+  "matlab": {"release": "R2024b", "products": ["Parallel_Computing_Toolbox"]}
 }
 ```
 
@@ -527,6 +576,7 @@ with what its requirement's `record` says to keep of its value:
 `null` for nothing, the default, since it may be a secret,
 the value, or its hash.
 `setup` lists the setup steps that passed.
+`matlab` has the MATLAB release found and the products required.
 Calkit's own version and the machine's, e.g., its memory,
 are recorded with every run, as `calkit_version` and `system`.
 These say why outputs differ between machines, or why a stage failed on
@@ -539,6 +589,7 @@ e.g., `pandoc>=3.8` was declared after a run with Pandoc 3.1,
 `calkit status` lists the stage as out of date, with
 `unmet requirements: pandoc 3.1 (needs >=3.8)`,
 and `calkit run` runs it again.
+A MATLAB release the requirement no longer allows does the same.
 Any version inside the spec will do, so outputs made on one machine
 count on another with a different version in the range.
 If results depend on a tool's exact version instead,

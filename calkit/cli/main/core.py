@@ -55,7 +55,7 @@ from calkit.cli.check import (
     check_app,
     check_conda_env,
     check_environment,
-    check_matlab_env,
+    check_matlab_docker_env,
     check_venv,
 )
 from calkit.cli.config import config_app
@@ -74,6 +74,7 @@ from calkit.cli.hub import hub_app
 from calkit.cli.import_ import import_app
 from calkit.cli.latex import latex_app
 from calkit.cli.list import list_app
+from calkit.cli.matlab import run_matlab
 from calkit.cli.myst import myst_app
 from calkit.cli.new import new_app
 from calkit.cli.notebooks import notebooks_app
@@ -121,6 +122,7 @@ app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
 app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
+app.command(name="matlab")(run_matlab)
 # What Quarto and MyST stages run, rather than something for people to use;
 # see docs/dev/cli.md
 app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
@@ -5363,6 +5365,28 @@ def run(
     # stderr into the run log as well as the terminal. DVC's repro is serial,
     # so stages can't interleave here.
     orig_run = dvc.stage.run._run
+    # A stage running MATLAB from the system gets the release its
+    # requirements need first on the PATH, which a missing one is gated by,
+    # by stage, so each of an iterated one's gets it
+    matlab_bin_dirs = {}
+    for name, release in calkit.pipeline.get_matlab_releases(ck_info).items():
+        try:
+            matlab_root = calkit.matlab.find_root(release)
+        except ValueError:
+            continue
+        matlab_bin_dirs[name] = os.path.dirname(
+            calkit.matlab.get_exe_path(matlab_root)
+        )
+    orig_prepare_kwargs = dvc.stage.run.prepare_kwargs
+
+    def _patched_prepare_kwargs(stage: Any, run_env: Any = None) -> dict:
+        kwargs = orig_prepare_kwargs(stage, run_env=run_env)
+        bin_dir = matlab_bin_dirs.get(str(stage.name).split("@")[0])
+        if bin_dir is not None:
+            kwargs["env"]["PATH"] = os.pathsep.join(
+                [bin_dir, kwargs["env"].get("PATH", "")]
+            )
+        return kwargs
 
     def _patched_run(executable: str, cmd: str, **kwargs: Any) -> None:
         kwargs["stdout"] = subprocess.PIPE
@@ -5427,6 +5451,7 @@ def run(
                 f"'{found['stage']}' stores it with DVC"
             )
     dvc.stage.run._run = _patched_run
+    dvc.stage.run.prepare_kwargs = _patched_prepare_kwargs
     # DVC never runs a frozen stage, so one named outright with --force is
     # thawed for this run. When those are all that's named, only they're
     # forced, so what they depend on reruns only if it's out of date, e.g.,
@@ -5478,6 +5503,7 @@ def run(
         os.environ.pop("CALKIT_FORCE", None)
         os.environ.pop(RUN_INFO_ENV_VAR, None)
         dvc.stage.run._run = orig_run
+        dvc.stage.run.prepare_kwargs = orig_prepare_kwargs
     # Parse log to get timing and which stages ran
     with open(log_fpath, encoding="utf-8", errors="replace") as f:
         log_content = f.read()
@@ -6886,9 +6912,58 @@ def run_in_env(
                 f"with status {status}"
             )
     elif env["kind"] == "matlab":
+        from calkit.environments import matlab as env_matlab
+
+        # Checked even with --no-check, since that's what finds MATLAB and
+        # the packages, and it only reads the lock when the env is ready
+        try:
+            found = env_matlab.check(
+                env_name,
+                env,
+                verbose=verbose,
+                # Not offered in the middle of a pipeline
+                interactive=calkit.core.is_tty()
+                and not os.getenv("DVC_STAGE"),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+        save_env_check_cache()
+        # What's run is MATLAB code, as for a stage's command
+        status = env_matlab.run(
+            found, " ".join(cmd), wdir=wdir, verbose=verbose
+        )
+        if status:
+            raise_error(
+                "Failed to run in MATLAB environment: MATLAB exited with "
+                f"status {status}"
+            )
+    elif env["kind"] == "octave":
+        from calkit.environments import octave as env_octave
+
+        try:
+            found = env_octave.check(
+                env_name,
+                env,
+                verbose=verbose,
+                interactive=calkit.core.is_tty()
+                and not os.getenv("DVC_STAGE"),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+        save_env_check_cache()
+        # What's run is MATLAB code, which Octave runs too
+        status = env_octave.run(
+            found, " ".join(cmd), wdir=wdir, verbose=verbose
+        )
+        if status:
+            raise_error(
+                "Failed to run in Octave environment: Octave exited with "
+                f"status {status}"
+            )
+    elif env["kind"] == "matlab-docker":
         if not no_check:
             with checking():
-                check_matlab_env(
+                check_matlab_docker_env(
                     env_name=env_name,
                     output_fpath=get_env_lock_fpath(
                         env=env, env_name=env_name, as_posix=False

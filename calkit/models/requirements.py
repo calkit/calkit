@@ -35,7 +35,7 @@ class RequirementAttrs(Model):
     profile: str | None = None
     search_paths: str | list[str] | None = None
     record: bool | Literal["hash"] = False
-    release: str | None = None
+    release: str | list[str] | None = None
     products: list[str] | None = None
     notes: str | None = None
 
@@ -138,10 +138,11 @@ class Requirement(Model):
         "recovered from. Declare a value that changes outputs as an input "
         "instead.",
     )
-    release: str | None = Field(
+    release: str | list[str] | None = Field(
         default=None,
         description="MATLAB release a 'matlab' requirement needs, e.g., "
-        "'R2024b'.",
+        "'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list "
+        "of either, the newest installed of which is used.",
     )
     products: list[str] | None = Field(
         default=None,

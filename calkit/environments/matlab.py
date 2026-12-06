@@ -170,7 +170,7 @@ def get_spec(env: dict) -> dict:
     spec["paths"] = normalize_paths(env.get("paths"), "the environment")
     release = env.get("release")
     spec["release"] = (
-        calkit.matlab.normalize_release(release) if release else None
+        calkit.matlab.normalize_release_spec(release) if release else None
     )
     spec["products"] = calkit.matlab.normalize_products(env.get("products"))
     return spec
@@ -213,13 +213,14 @@ def select_version(versions: set[str]) -> str:
     return sorted(versions)[0]
 
 
-def create_lock(env: dict) -> dict:
+def create_lock(env: dict, previous: dict | None = None) -> dict:
     """Resolve an environment's spec into a lock, fetching the channels'
     indexes.
 
     Packages are in the order they're loaded, i.e., each after what it
     depends on, and each has a build for every architecture its channel
-    has one for.
+    has one for. A release spec allowing more than one is locked to one,
+    keeping the one in ``previous`` while the spec allows it.
     """
 
     def find_packages(channel: str | None, name: str) -> tuple[str, list]:
@@ -351,13 +352,35 @@ def create_lock(env: dict) -> dict:
     entries: dict[str, dict] = {}
     for dep in spec["packages"]:
         resolve(dep, direct=True, stack=[])
+    # One release: the one the spec names, else the one locked before if
+    # it's still allowed, else the newest allowed here, else anywhere
+    release = spec["release"]
+    if release:
+        kept = (previous or {}).get("release")
+        release = (
+            calkit.matlab.get_exact_release(release)
+            or (
+                kept
+                if kept and calkit.matlab.release_matches(kept, release)
+                else None
+            )
+            or calkit.matlab.select_release(
+                release, calkit.matlab.find_installs()
+            )
+            or calkit.matlab.select_release(
+                release, calkit.matlab.get_known_releases()
+            )
+        )
+        if release is None:
+            raise ValueError(
+                "No MATLAB release is "
+                + calkit.matlab.format_release_spec(spec["release"])
+            )
     return {
         "lock_format": LOCK_FORMAT_VERSION,
         "spec_hash": calc_spec_hash(env),
-        "release": spec["release"],
-        "products": calkit.matlab.check_products(
-            spec["products"], spec["release"]
-        ),
+        "release": release,
+        "products": calkit.matlab.check_products(spec["products"], release),
         "paths": spec["paths"],
         "packages": list(entries.values()),
     }
@@ -398,9 +421,12 @@ def relock(env_name: str, env: dict, wdir: str | None = None) -> dict:
     """Resolve an environment's lock again, write it, and return it."""
     from calkit.environments import get_env_lock_fpath
 
-    lock = create_lock(env)
-    lock_fpath = str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir))
-    write_lock(lock, os.path.join(wdir or "", lock_fpath))
+    lock_fpath = os.path.join(
+        wdir or "",
+        str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir)),
+    )
+    lock = create_lock(env, previous=read_lock(lock_fpath))
+    write_lock(lock, lock_fpath)
     return lock
 
 

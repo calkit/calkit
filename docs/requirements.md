@@ -334,6 +334,14 @@ offers to install it with MathWorks'
 [`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html).
 On GitHub Actions, Calkit's action sets them up.
 
+<!-- TODO: needs human review -->
+
+`release` can allow more than one release,
+with comparisons joined by commas, e.g., `">=R2024b,<R2026a"`,
+or a list of releases or ranges, any of which will do.
+The newest installed one allowed is used,
+and if none is, the newest allowed is offered.
+
 A stage can have its own, e.g., one needing an older release,
 and otherwise has the project's.
 When a stage runs MATLAB itself, e.g., with `matlab -batch` in a
@@ -578,7 +586,7 @@ e.g., `pandoc>=3.8` was declared after a run with Pandoc 3.1,
 `calkit status` lists the stage as out of date, with
 `unmet requirements: pandoc 3.1 (needs >=3.8)`,
 and `calkit run` runs it again.
-A MATLAB release other than the one now required does the same.
+A MATLAB release the requirement no longer allows does the same.
 Any version inside the spec will do, so outputs made on one machine
 count on another with a different version in the range.
 If results depend on a tool's exact version instead,

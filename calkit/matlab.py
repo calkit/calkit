@@ -1,5 +1,6 @@
 """Functionality for working with MATLAB."""
 
+import datetime
 import glob
 import hashlib
 import os
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
@@ -692,6 +694,106 @@ def normalize_release(release: str) -> str:
     return "R" + release[1:5] + release[5].lower()
 
 
+def parse_release_spec(spec: str | list[str]) -> list[list[tuple[str, str]]]:
+    """Read which MATLAB releases a spec allows, as alternatives, each a
+    list of conditions that all hold, e.g., ``[[(">=", "R2023b"), ("<",
+    "R2026a")]]``.
+
+    A spec is a release, conditions joined by commas, e.g.,
+    ``>=R2023b,<R2026a``, or a list of these, any of which will do.
+    """
+    items = spec if isinstance(spec, list) else [spec]
+    if not items:
+        raise ValueError("A MATLAB release spec can't be an empty list")
+    alternatives = []
+    for item in items:
+        conditions = []
+        for part in str(item).split(","):
+            found = re.fullmatch(r"\s*(>=|<=|==|!=|>|<)?\s*(\S+)\s*", part)
+            try:
+                if found is None:
+                    raise ValueError()
+                release = normalize_release(found[2])
+            except ValueError:
+                raise ValueError(
+                    f"'{item}' isn't a MATLAB release spec, e.g., 'R2025b' "
+                    "or '>=R2023b,<R2026a'"
+                ) from None
+            conditions.append((found[1] or "==", release))
+        alternatives.append(conditions)
+    return alternatives
+
+
+def normalize_release_spec(spec: str | list[str]) -> str | list[str]:
+    """Write a MATLAB release spec with releases as MathWorks writes them,
+    checking it, e.g., ``>=R2023b,<R2026a``.
+    """
+    written = [
+        ",".join(("" if op == "==" else op) + r for op, r in conditions)
+        for conditions in parse_release_spec(spec)
+    ]
+    return written if isinstance(spec, list) else written[0]
+
+
+def format_release_spec(spec: str | list[str]) -> str:
+    """Write a MATLAB release spec for a message, e.g., ``R2024b or
+    >=R2025b``.
+    """
+    written = normalize_release_spec(spec)
+    return " or ".join(written) if isinstance(written, list) else written
+
+
+def release_matches(release: str, spec: str | list[str]) -> bool:
+    """Whether a MATLAB release is one a spec allows."""
+    import operator
+
+    ops = {
+        ">=": operator.ge,
+        "<=": operator.le,
+        "==": operator.eq,
+        "!=": operator.ne,
+        ">": operator.gt,
+        "<": operator.lt,
+    }
+    # Written as MathWorks does, releases sort as text
+    release = normalize_release(release)
+    return any(
+        all(ops[op](release, other) for op, other in conditions)
+        for conditions in parse_release_spec(spec)
+    )
+
+
+def get_exact_release(spec: str | list[str]) -> str | None:
+    """Return the release a spec allows if it allows only one."""
+    alternatives = parse_release_spec(spec)
+    if len(alternatives) == 1 and len(alternatives[0]) == 1:
+        op, release = alternatives[0][0]
+        if op == "==":
+            return release
+    return None
+
+
+def select_release(
+    spec: str | list[str], releases: Iterable[str]
+) -> str | None:
+    """Return the newest of some MATLAB releases a spec allows, if any."""
+    allowed = [r for r in releases if release_matches(r, spec)]
+    return max(allowed, key=normalize_release) if allowed else None
+
+
+def get_known_releases(today: datetime.date | None = None) -> list[str]:
+    """Return the MATLAB releases ``mpm`` can install, newest first,
+    taking an 'a' release to be out by April and a 'b' by October.
+    """
+    today = today or datetime.date.today()
+    releases = []
+    for year in range(today.year, 2016, -1):
+        for half, month in (("b", 10), ("a", 4)):
+            if (year, month) <= (today.year, today.month):
+                releases.append(f"R{year}{half}")
+    return [r for r in releases if r >= "R2017b"]
+
+
 def normalize_products(products: list[str] | None) -> list[str]:
     """Write MATLAB products as ``mpm`` takes them, e.g.,
     ``Optimization_Toolbox``, sorted and without MATLAB itself.
@@ -849,41 +951,55 @@ def find_installs() -> dict[str, str]:
 
 
 def find_root(
-    release: str | None = None, products: list[str] | None = None
+    release: str | list[str] | None = None,
+    products: list[str] | None = None,
 ) -> str:
-    """Find a MATLAB installation: of a release, else the one on the PATH,
-    else the newest.
+    """Find a MATLAB installation: the newest a release spec allows, else
+    the one on the PATH, else the newest.
     """
     installs = find_installs()
     if release:
-        release = normalize_release(release)
-        if release not in installs:
-            cmd = get_mpm_cmd(release, normalize_products(products), None)
+        selected = select_release(release, installs)
+        if selected is not None:
+            return installs[selected]
+        exact = get_exact_release(release)
+        to_install = exact or select_release(release, get_known_releases())
+        if to_install is None:
             raise ValueError(
-                f"MATLAB {release} isn't installed; install it with "
-                f"'{cmd}' (see {MPM_DOCS_URL})"
+                f"No MATLAB release is {format_release_spec(release)}"
             )
-        return installs[release]
+        cmd = get_mpm_cmd(to_install, normalize_products(products), None)
+        if exact:
+            message = f"MATLAB {exact} isn't installed; install it"
+        else:
+            message = (
+                f"No MATLAB {format_release_spec(release)} is installed; "
+                "install one"
+            )
+        raise ValueError(f"{message} with '{cmd}' (see {MPM_DOCS_URL})")
     if not installs:
         raise ValueError("MATLAB isn't installed")
     return next(iter(installs.values()))
 
 
 def check_install(
-    release: str | None,
+    release: str | list[str] | None,
     products: list[str] | None,
     interactive: bool = False,
 ) -> str:
-    """Make sure MATLAB, of a release if given, with products, is here,
-    offering to install what's missing with ``mpm`` if ``interactive``, and
-    return its directory.
+    """Make sure MATLAB, of a release a spec allows if given, with
+    products, is here, offering to install what's missing with ``mpm`` if
+    ``interactive``, and return its directory.
+
+    Where none the spec allows is here, the newest it allows is offered.
     """
     products = normalize_products(products)
-    if release:
-        products = check_products(products, normalize_release(release))
+    exact = get_exact_release(release) if release else None
+    if exact:
+        products = check_products(products, exact)
     try:
         root: str | None = find_root(release, products)
-        if not release:
+        if not exact:
             products = check_products(products, get_release(str(root)))
         missing = [
             p for p in products if p not in get_installed_products(str(root))
@@ -894,20 +1010,26 @@ def check_install(
         root, missing = None, products
     if root is not None and not missing:
         return root
-    if release:
-        release = normalize_release(release)
+    # The release installed, or to install
+    if root is not None:
+        to_install = exact or get_release(str(root)) or "?"
     else:
-        release = get_release(str(root)) or "?"
-    if not (interactive and install_with_mpm(release, missing, root)):
+        assert release
+        to_install = exact or select_release(release, get_known_releases())
+        if to_install is None:
+            return find_root(release, products)
+        if not exact:
+            products = missing = check_products(products, to_install)
+    if not (interactive and install_with_mpm(to_install, missing, root)):
         if root is None:
             root = find_root(release, products)
         raise ValueError(
-            f"MATLAB {release} at {root} doesn't have "
+            f"MATLAB {to_install} at {root} doesn't have "
             f"{', '.join(p.replace('_', ' ') for p in missing)}; install "
-            f"with '{get_mpm_cmd(release, missing, root)}' "
+            f"with '{get_mpm_cmd(to_install, missing, root)}' "
             f"(see {MPM_DOCS_URL})"
         )
-    return find_root(release, products)
+    return root if root is not None else find_root(to_install, products)
 
 
 def get_installed_products(root: str) -> set[str]:

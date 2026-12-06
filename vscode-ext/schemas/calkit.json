@@ -171,11 +171,17 @@
               "type": "string"
             },
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b'.",
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
           "title": "Release"
         },
         "search_paths": {
@@ -7318,11 +7324,17 @@
               "type": "string"
             },
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "MATLAB release to run with, e.g., 'R2025b'. Defaults to the one on the PATH, which isn't locked.",
+          "description": "MATLAB release to run with, e.g., 'R2025b', or those allowed, e.g., '>=R2024b,<R2026a' or a list of either, which is locked to one: the one locked before while it's allowed, else the newest installed, else the newest. Defaults to the one on the PATH, which isn't locked.",
           "title": "Release"
         }
       },
@@ -7511,11 +7523,17 @@
               "type": "string"
             },
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b'.",
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
           "title": "Release"
         },
         "search_paths": {
@@ -12336,11 +12354,17 @@
               "type": "string"
             },
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b'.",
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
           "title": "Release"
         },
         "search_paths": {
@@ -12531,6 +12555,12 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             {
               "type": "null"
@@ -13233,11 +13263,17 @@
               "type": "string"
             },
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b'.",
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
           "title": "Release"
         },
         "search_paths": {

@@ -6619,6 +6619,17 @@ def test_get_unmet_run_requirements():
     assert (
         calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {}
     )
+    # As is any MATLAB release allowed
+    matlab_req = ck_info["pipeline"]["stages"]["sim-matlab"]["requirements"][0]
+    matlab_req["release"] = ">=R2025a,<R2026a"
+    assert (
+        calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {}
+    )
+    matlab_req["release"] = ["R2024a", ">=R2026a"]
+    assert calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {
+        "sim-matlab": ["MATLAB R2025b (needs R2024a or >=R2026a)"]
+    }
+    matlab_req["release"] = "r2025B"
     # The release each stage running MATLAB from the system needs, its own
     # else the project's
     assert calkit.pipeline.get_matlab_releases(ck_info) == {

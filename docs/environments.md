@@ -1265,6 +1265,18 @@ with MathWorks'
 [`setup-matlab`](https://github.com/matlab-actions/setup-matlab),
 and runs MATLAB with its batch licensing.
 
+<!-- TODO: needs human review -->
+
+`release` can allow more than one release instead,
+with comparisons joined by commas, e.g., `">=R2024b,<R2026a"`,
+or a list of releases or ranges, any of which will do.
+The lock still pins one:
+the newest allowed that's installed, else the newest allowed,
+which other machines then run with.
+Relocking, e.g., after adding a package, keeps that release
+while `release` allows it,
+so moving to a newer one means deleting the lock.
+
 To run code or a script in the environment, or open MATLAB with its
 release and path, outside the pipeline, use `calkit matlab`:
 
@@ -1772,16 +1784,16 @@ Model class: `JuliaEnvironment`
 
 Model class: `MatlabEnvironment`
 
-| Parameter   | Type                     | Required | Description                                                                                                                                                                                                             |
-| ----------- | ------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kind        | Literal['matlab']        | yes      | What kind of environment this is.                                                                                                                                                                                       |
-| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.                                 |
-| release     | str                      | no       | MATLAB release to run with, e.g., 'R2025b'. Defaults to the one on the PATH, which isn't locked.                                                                                                                        |
-| products    | list[str]                | no       | MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.                                                                                                                        |
-| paths       | list[str \| MatlabPath]  | no       | The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule.                                                                                                                               |
-| packages    | list[str]                | no       | Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes. |
-| channels    | list[str]                | no       | mip channels to find packages in after mip-org/core, e.g., 'mip-org/labs'.                                                                                                                                              |
-| description | str                      | no       | A description of the environment.                                                                                                                                                                                       |
+| Parameter   | Type                     | Required | Description                                                                                                                                                                                                                                                                    |
+| ----------- | ------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| kind        | Literal['matlab']        | yes      | What kind of environment this is.                                                                                                                                                                                                                                              |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.                                                                                        |
+| release     | str \| list[str]         | no       | MATLAB release to run with, e.g., 'R2025b', or those allowed, e.g., '>=R2024b,<R2026a' or a list of either, which is locked to one: the one locked before while it's allowed, else the newest installed, else the newest. Defaults to the one on the PATH, which isn't locked. |
+| products    | list[str]                | no       | MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.                                                                                                                                                                               |
+| paths       | list[str \| MatlabPath]  | no       | The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule.                                                                                                                                                                                      |
+| packages    | list[str]                | no       | Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes.                                                        |
+| channels    | list[str]                | no       | mip channels to find packages in after mip-org/core, e.g., 'mip-org/labs'.                                                                                                                                                                                                     |
+| description | str                      | no       | A description of the environment.                                                                                                                                                                                                                                              |
 
 #### `matlab-docker`
 

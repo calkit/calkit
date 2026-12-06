@@ -1,5 +1,6 @@
 """Tests for the ``calkit.matlab`` module."""
 
+import datetime
 import os
 import shutil
 
@@ -317,6 +318,90 @@ def test_find_installs(tmp_dir, monkeypatch):
     assert calkit.matlab.get_run_cmd(installs["R2025b"], "disp(1)")[0] == (
         calkit.matlab.get_exe_path(installs["R2025b"])
     )
+
+
+def test_release_specs(tmp_dir, monkeypatch):
+    m = calkit.matlab
+    # Written as MathWorks writes releases
+    assert m.normalize_release_spec("r2025B") == "R2025b"
+    assert m.normalize_release_spec(" >= r2023b , <R2026A") == (
+        ">=R2023b,<R2026a"
+    )
+    assert m.normalize_release_spec(["==R2024b", ">R2025a"]) == [
+        "R2024b",
+        ">R2025a",
+    ]
+    assert m.format_release_spec(["R2024b", ">=R2025b"]) == (
+        "R2024b or >=R2025b"
+    )
+    for bad in ["2025", ">=R2025c", "R2025b;", "=>R2025b", []]:
+        with pytest.raises(ValueError):
+            m.normalize_release_spec(bad)
+    # Which releases are allowed
+    cases = [
+        ("R2025b", "R2025b", True),
+        ("R2025a", "R2025b", False),
+        ("R2025b", ">=R2023b,<R2026a", True),
+        ("R2026a", ">=R2023b,<R2026a", False),
+        ("R2023a", ">=R2023b,<R2026a", False),
+        ("R2024b", "!=R2024b", False),
+        ("R2019a", ["R2019a", ">R2025a"], True),
+        ("R2025a", ["R2019a", ">R2025a"], False),
+        ("r2025B", "<=R2025b", True),
+    ]
+    for release, spec, allowed in cases:
+        assert m.release_matches(release, spec) is allowed, (release, spec)
+    assert m.get_exact_release("==r2024b") == "R2024b"
+    assert m.get_exact_release(["R2024b"]) == "R2024b"
+    assert m.get_exact_release(">=R2024b") is None
+    assert m.get_exact_release(["R2024b", "R2025a"]) is None
+    releases = ["R2023b", "R2025a", "R2024b"]
+    assert m.select_release(">=R2024a", releases) == "R2025a"
+    assert m.select_release("<R2025a", releases) == "R2024b"
+    assert m.select_release(">R2025a", releases) is None
+    # Those mpm can install, each out once its month comes
+    known = m.get_known_releases(datetime.date(2026, 9, 30))
+    assert known[:3] == ["R2026a", "R2025b", "R2025a"]
+    assert known[-1] == "R2017b"
+    assert m.get_known_releases(datetime.date(2026, 10, 1))[0] == "R2026b"
+    assert m.get_known_releases(datetime.date(2026, 3, 1))[0] == "R2025b"
+    # The newest installed is found, and one is offered where none is
+    monkeypatch.setattr(
+        m, "get_known_releases", lambda: ["R2026a", "R2025b", "R2025a"]
+    )
+    roots = {}
+    for release in ["R2024b", "R2023b"]:
+        roots[release] = os.path.join(os.getcwd(), release)
+        os.makedirs(os.path.join(roots[release], "appdata", "products"))
+        open(
+            os.path.join(
+                roots[release], "appdata", "products", "MATLAB 1 common.xml"
+            ),
+            "w",
+        ).close()
+    monkeypatch.setattr(m, "find_installs", lambda: dict(roots))
+    monkeypatch.setattr(m, "get_release", lambda root: os.path.basename(root))
+    monkeypatch.setattr(m, "get_product_names", lambda release: None)
+    assert m.find_root(">=R2023b") == roots["R2024b"]
+    assert m.find_root(["R2023b", ">R2025a"]) == roots["R2023b"]
+    with pytest.raises(ValueError) as e:
+        m.find_root(">=R2025a,<R2026a", ["Simulink"])
+    assert str(e.value).startswith(
+        "No MATLAB >=R2025a,<R2026a is installed; install one with "
+        "'mpm install --release=R2025b --products MATLAB Simulink'"
+    )
+    with pytest.raises(ValueError, match="No MATLAB release is >R2030a"):
+        m.find_root(">R2030a")
+    assert m.check_install("<R2025a", []) == roots["R2024b"]
+    offered = []
+    monkeypatch.setattr(
+        m,
+        "install_with_mpm",
+        lambda release, products, root: bool(offered.append(release)),
+    )
+    with pytest.raises(ValueError, match="No MATLAB >=R2025a is installed"):
+        m.check_install(">=R2025a", [], interactive=True)
+    assert offered == ["R2026a"]
 
 
 def test_check_products(tmp_dir, monkeypatch):

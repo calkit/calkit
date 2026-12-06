@@ -222,6 +222,28 @@ def test_create_lock(tmp_dir, monkeypatch):
     # A product the release doesn't have
     with pytest.raises(ValueError, match="'Simulnk' isn't a MATLAB R2025b"):
         env_matlab.create_lock(env | {"products": ["Simulnk"]})
+    # Releases allowed are locked to one: the one locked before while it's
+    # allowed, else the newest here, else the newest
+    monkeypatch.setattr(
+        calkit.matlab, "find_installs", lambda: {"R2024b": "a", "R2023b": "b"}
+    )
+    monkeypatch.setattr(
+        calkit.matlab, "get_known_releases", lambda: ["R2026a", "R2025b"]
+    )
+    ranged = env | {"release": ">=R2024a"}
+    for previous, locked in [
+        (None, "R2024b"),
+        ({"release": "R2025b"}, "R2025b"),
+        ({"release": "R2023b"}, "R2024b"),
+    ]:
+        lock = env_matlab.create_lock(ranged, previous=previous)
+        assert lock["release"] == locked
+    assert env_matlab.lock_is_current(lock, ranged)
+    assert not env_matlab.lock_is_current(lock, env | {"release": "R2024b"})
+    lock = env_matlab.create_lock(env | {"release": [">=R2025a", "R2019a"]})
+    assert lock["release"] == "R2026a"
+    with pytest.raises(ValueError, match="No MATLAB release is >R2030a"):
+        env_matlab.create_lock(env | {"release": ">R2030a"})
 
 
 def test_install_package(tmp_dir, monkeypatch):
@@ -346,6 +368,18 @@ def test_check(tmp_dir, monkeypatch):
     )
     env_matlab.check("ml", env)
     monkeypatch.setattr(env_matlab, "create_lock", create_lock)
+    # Relocking with releases allowed keeps the one locked while allowed
+    newer = os.path.join(os.getcwd(), "MATLAB_R2026a")
+    monkeypatch.setattr(
+        calkit.matlab,
+        "find_installs",
+        lambda: {"R2026a": newer, "R2025b": root},
+    )
+    assert env_matlab.check("ml", env | {"release": ">=R2024b"})["root"] == (
+        root
+    )
+    with open(lock_fpath) as f:
+        assert json.load(f)["release"] == "R2025b"
     # A product that isn't installed is said, with how to install it
     with pytest.raises(ValueError, match="doesn't have Simulink") as e:
         env_matlab.check("ml", env | {"products": ["Simulink"]})

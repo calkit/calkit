@@ -1705,16 +1705,16 @@ Arguments:
 
 Options:
 
-| Option              | Type      | Required | Default | Description                                                                                                         |
-| ------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
-| `--name`, `-n`      | str       | no       | matlab  | Environment name.                                                                                                   |
-| `--release`, `-r`   | str       | no       |         | MATLAB release, e.g., 'R2025b'; defaults to the one on the PATH, written out so it only changes when you change it. |
-| `--product`, `-p`   | list[str] | no       |         | MATLAB product needed, e.g., 'Optimization Toolbox'. Can be given more than once.                                   |
-| `--add-path`        | list[str] | no       |         | Project directory to put on MATLAB's path, with its subdirectories. Can be given more than once.                    |
-| `--description`     | str       | no       |         | Description.                                                                                                        |
-| `--overwrite`, `-f` | boolean   | no       | False   | Overwrite an existing environment.                                                                                  |
-| `--no-check`        | boolean   | no       | False   | Don't lock and install it now.                                                                                      |
-| `--no-commit`       | boolean   | no       | False   | Do not commit changes.                                                                                              |
+| Option              | Type      | Required | Default | Description                                                                                                                                                               |
+| ------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`      | str       | no       | matlab  | Environment name.                                                                                                                                                         |
+| `--release`, `-r`   | str       | no       |         | MATLAB release, e.g., 'R2025b', or releases allowed, e.g., '>=R2024b', locked to one; defaults to the one on the PATH, written out so it only changes when you change it. |
+| `--product`, `-p`   | list[str] | no       |         | MATLAB product needed, e.g., 'Optimization Toolbox'. Can be given more than once.                                                                                         |
+| `--add-path`        | list[str] | no       |         | Project directory to put on MATLAB's path, with its subdirectories. Can be given more than once.                                                                          |
+| `--description`     | str       | no       |         | Description.                                                                                                                                                              |
+| `--overwrite`, `-f` | boolean   | no       | False   | Overwrite an existing environment.                                                                                                                                        |
+| `--no-check`        | boolean   | no       | False   | Don't lock and install it now.                                                                                                                                            |
+| `--no-commit`       | boolean   | no       | False   | Do not commit changes.                                                                                                                                                    |
 
 <a id="subcommand-new-create-octave-env"></a>
 

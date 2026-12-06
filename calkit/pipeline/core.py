@@ -1081,8 +1081,8 @@ def get_stage_requirements(
     return list(reqs.values())
 
 
-def get_matlab_releases(ck_info: dict) -> dict[str, str]:
-    """The MATLAB release each stage needs, by name, from its 'matlab'
+def get_matlab_releases(ck_info: dict) -> dict[str, str | list[str]]:
+    """The MATLAB release spec each stage needs, by name, from its 'matlab'
     requirements, else the project's.
 
     A stage running MATLAB from the system, e.g., a script calling
@@ -1091,7 +1091,7 @@ def get_matlab_releases(ck_info: dict) -> dict[str, str]:
     """
     from calkit.core import _normalize_requirement
 
-    def get_release(reqs: list[dict]) -> str | None:
+    def get_release(reqs: list[dict]) -> str | list[str] | None:
         return next(
             (
                 r["release"]
@@ -1172,11 +1172,17 @@ def get_unmet_run_requirements(
             if req["kind"] == "matlab" and req.get("release") and ran_release:
                 # An invalid one is reported when requirements are checked
                 try:
-                    needed = calkit.matlab.normalize_release(req["release"])
+                    if not calkit.matlab.release_matches(
+                        ran_release, req["release"]
+                    ):
+                        needed = calkit.matlab.format_release_spec(
+                            req["release"]
+                        )
+                        problems.append(
+                            f"MATLAB {ran_release} (needs {needed})"
+                        )
                 except ValueError:
-                    continue
-                if ran_release != needed:
-                    problems.append(f"MATLAB {ran_release} (needs {needed})")
+                    pass
                 continue
             spec = req.get("version_spec")
             # Calkit's own is what every run records

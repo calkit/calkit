@@ -1262,10 +1262,13 @@ class MatlabPath(Model):
 
 class MatlabEnvironment(Environment):
     kind: Literal["matlab"] = "matlab"
-    release: str | None = Field(
+    release: str | list[str] | None = Field(
         default=None,
-        description="MATLAB release to run with, e.g., 'R2025b'. Defaults "
-        "to the one on the PATH, which isn't locked.",
+        description="MATLAB release to run with, e.g., 'R2025b', or those "
+        "allowed, e.g., '>=R2024b,<R2026a' or a list of either, which is "
+        "locked to one: the one locked before while it's allowed, else the "
+        "newest installed, else the newest. Defaults to the one on the "
+        "PATH, which isn't locked.",
     )
     products: list[str] | None = Field(
         default=None,

@@ -3319,8 +3319,9 @@ def new_matlab_env(
         typer.Option(
             "--release",
             "-r",
-            help="MATLAB release, e.g., 'R2025b'; defaults to the one on "
-            "the PATH, written out so it only changes when you change it.",
+            help="MATLAB release, e.g., 'R2025b', or releases allowed, e.g., "
+            "'>=R2024b', locked to one; defaults to the one on the PATH, "
+            "written out so it only changes when you change it.",
         ),
     ] = None,
     products: Annotated[
@@ -3373,7 +3374,7 @@ def new_matlab_env(
         if release is None:
             release = calkit.matlab.get_release(calkit.matlab.find_root())
         else:
-            release = calkit.matlab.normalize_release(release)
+            release = calkit.matlab.normalize_release_spec(release)
     except ValueError as e:
         raise_error(f"{e}; select a release with --release")
     env: dict = {"kind": "matlab"}

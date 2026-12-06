@@ -219,26 +219,61 @@ runs:
           fi
         fi
         # The release and products MATLAB environments and requirements
-        # need are what's set up, since Calkit checks they're here
-        matlab_info=$( (calkit list environments --json \
-            | jq -c '[.[] | select(.kind == "matlab")]'; \
+        # need are what's set up, since Calkit checks they're here: the
+        # newest release they all allow, an environment allowing only the
+        # one its lock has
+        matlab_envs=$(calkit list environments --json | jq -c '
+          [to_entries[] | select(.value.kind == "matlab")]' || echo '[]')
+        matlab_locked='{}'
+        for name in $(echo "$matlab_envs" | jq -r '.[].key'); do
+          lock=".calkit/env-locks/${name}.json"
+          if [ -f "$lock" ]; then
+            matlab_locked=$(echo "$matlab_locked" | jq -c \
+              --arg n "$name" --arg r "$(jq -r '.release // empty' "$lock")" \
+              'if $r == "" then . else . + {($n): $r} end')
+          fi
+        done
+        matlab_info=$( (echo "$matlab_envs" | jq -c --argjson locked \
+            "$matlab_locked" 'map(.value + (if $locked[.key]
+              then {release: $locked[.key]} else {} end))'; \
           calkit list requirements --json 2>/dev/null \
             | jq -c '[.[] | select(.kind == "matlab")]') | jq -s -c '
-          add // []
+          def norm: (.[0:1] | ascii_upcase) + .[1:5]
+            + (.[5:6] | ascii_downcase);
+          def conds: split(",") | map(capture(
+              "^\\s*(?<op>>=|<=|==|!=|>|<)?\\s*(?<r>[Rr][0-9]{4}[ABab])\\s*$")
+            | {op: (.op // "=="), r: (.r | norm)});
+          def allows($r): (if type == "array" then . else [.] end)
+            | any(.[]; conds | all(.[]; .r as $o
+              | if .op == ">=" then $r >= $o elif .op == "<=" then $r <= $o
+                elif .op == ">" then $r > $o elif .op == "<" then $r < $o
+                elif .op == "!=" then $r != $o else $r == $o end));
+          (now | gmtime) as $t
+          | [range($t[0]; 2016; -1) as $y
+              | ([10, "b"], [4, "a"]) as [$m, $h]
+              | select([$y, $m] <= [$t[0], $t[1] + 1])
+              | "R\($y)\($h)" | select(. >= "R2017b")] as $known
+          | add // []
+          | (map(.release // empty)) as $specs
+          | (map(.release // empty | select(type == "string") | conds
+              | select(length == 1 and .[0].op == "==") | .[0].r)) as $exact
           | {
               found: (length > 0),
-              releases: (map(.release // empty
-                | (.[0:1] | ascii_upcase) + .[1:5] + (.[5:6] | ascii_downcase))
-                | unique),
+              specs: ($specs | map(if type == "array" then join(" or ")
+                else . end) | unique | join(", ")),
+              release: (if ($specs | length) == 0 then ""
+                else (([($known + $exact | unique | reverse)[]
+                    | select(. as $r | all($specs[]; allows($r)))]
+                  | first) // "none") end),
               products: (map(.products // [] | .[] | gsub("\\s+"; "_"))
                 | unique | join(" "))
             }' || echo '{}')
         matlab_products=$(echo "$matlab_info" | jq -r '.products // ""')
-        releases=$(echo "$matlab_info" | jq -r '.releases // [] | join(" ")')
-        matlab_release="${releases%% *}"
-        if [ "$matlab_release" != "$releases" ]; then
-          echo "::warning::Project needs different MATLAB releases" \
-            "($releases); setting up $matlab_release"
+        matlab_release=$(echo "$matlab_info" | jq -r '.release // ""')
+        if [ "$matlab_release" = none ]; then
+          echo "::warning::No MATLAB release is allowed by all of" \
+            "$(echo "$matlab_info" | jq -r '.specs'); setting up the latest"
+          matlab_release=""
         fi
         if [ "$(echo "$matlab_info" | jq -r '.found // false')" = true ]; then
           if [ "$matlab_missing" = true ] || [ -n "$matlab_release" ] \

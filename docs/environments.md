@@ -1233,7 +1233,9 @@ The project's own folders, e.g., its code or a Git submodule,
 go in `paths`,
 so it needs no script adding them to the path.
 A `recursive` one includes its subfolders,
-as MATLAB's `genpath` does, except those in `exclude`.
+as MATLAB's `genpath` does, except those in `exclude`,
+which are folder names at any depth, as in mip,
+or paths under it if they have a slash, e.g., `tests` or `src/old`.
 
 Packages come from [mip](https://mip.sh)'s core channel first,
 then those in `channels`.

@@ -614,7 +614,8 @@ def expand_paths(entries: list[dict], base_dir: str) -> list[str]:
 
     A ``recursive`` one includes its subdirectories, as MATLAB's
     ``genpath`` does, i.e., not private, class, package, or resources
-    ones, nor hidden ones, nor those it excludes.
+    ones, nor hidden ones, nor those it excludes: by name at any depth, as
+    mip does, or by path under it if one has a slash.
     """
     dirs = []
     for entry in entries:
@@ -622,9 +623,12 @@ def expand_paths(entries: list[dict], base_dir: str) -> list[str]:
         if not entry.get("recursive"):
             dirs.append(top)
             continue
+        excludes = [str(e).strip("/") for e in entry.get("exclude") or []]
+        names = {e for e in excludes if "/" not in e}
         excluded = {
             os.path.normpath(os.path.join(top, e))
-            for e in entry.get("exclude") or []
+            for e in excludes
+            if "/" in e
         }
         for dirpath, dirnames, _ in os.walk(top):
             if dirpath in excluded:
@@ -635,6 +639,7 @@ def expand_paths(entries: list[dict], base_dir: str) -> list[str]:
                 d
                 for d in dirnames
                 if d not in ("private", "resources")
+                and d not in names
                 and not d.startswith(("@", "+", "."))
             )
     return dirs

@@ -127,18 +127,12 @@ def get_found_values(
                 env_var_modes[name] = mode or env_var_modes.get(name, False)
         elif kind not in system_property_requirement_kinds():
             setup.append(name)
-    # The release found for the first that names one, as a stage runs with,
-    # and every one's products
+    # The release on the PATH, which a stage runs with, and every one's
+    # products
     if matlab_reqs:
         import calkit.matlab
 
-        release = next(
-            (r["release"] for r in matlab_reqs if r.get("release")), None
-        )
-        try:
-            root = calkit.matlab.find_root(release)
-        except ValueError:
-            root = None
+        root = calkit.matlab.get_path_root()
         if root is not None:
             matlab["release"] = calkit.matlab.get_release(root)
             matlab["products"] = sorted(

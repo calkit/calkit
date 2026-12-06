@@ -324,7 +324,7 @@ def test_ck_components(tmp_dir):
         is_file=lambda rel: (
             rel in {"figures/plot.png", "results/m.json", "README.md"}
         ),
-        read_data=lambda rel: {"x": 2},
+        read_text=lambda rel: '{"x": 2}',
     )
     assert plan.files == {"figures/plot.png": True}
     assert "\\cksetfile{figures/plot}{figures/plot.png}" in plan.values
@@ -338,17 +338,22 @@ def test_ck_components(tmp_dir):
             calkit.latex.CkComponent("table", "tables/t"),
             calkit.latex.CkComponent("table", "tables/u.tsv"),
             calkit.latex.CkComponent("table", "tables/v.csv"),
+            # A table's cells aren't values
+            calkit.latex.CkComponent("value", "tables/v.csv", "1.1"),
         ],
         is_file=lambda rel: rel == "tables/v.csv",
-        read_data=lambda rel: 1 / 0,
+        read_text=lambda rel: "a,b\n1,2\n",
         is_tracked=lambda rel: rel in {"tables/t.csv", "tables/u.tsv"},
         previous_values="%% x\n" + kept,
     )
     assert plan.files == {}
     assert kept in plan.values
+    assert "\\cksettable{tables/v.csv}" in plan.values
     assert plan.problems == [
         "tables/u.tsv is stored with DVC and not pulled",
-        "tables/v.csv: division by zero",
+        "1.1 from tables/v.csv: Cannot read a value from tables/v.csv: "
+        "only JSON, "
+        "YAML, and TOML results files are supported",
     ]
     # Nothing is read through a link out of the project, e.g., one committed
     # to Git, though one within it is fine, as is one into DVC's cache,

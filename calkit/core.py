@@ -1590,11 +1590,6 @@ def find_app_path(name: str) -> str | None:
         from calkit.docx import find_soffice
 
         return find_soffice()
-    # MATLAB is often installed off the PATH, e.g., on macOS
-    if name == "matlab":
-        from calkit.matlab import find_exe
-
-        return find_exe()
     # Apps Calkit exports with can be installed off the PATH, e.g., as a
     # macOS app bundle
     from calkit.export import exporters
@@ -2467,7 +2462,8 @@ def check_requirements(
     for req in buckets["matlab"]:
         import calkit.matlab
 
-        root = calkit.matlab.check_install(
+        # Stages without a 'matlab' environment run the one on the PATH
+        root = calkit.matlab.check_path_install(
             req.get("release"),
             req.get("products"),
             interactive=bool(interactive),
@@ -2803,16 +2799,15 @@ def get_dep_version(dep_name: str) -> str | None:
         return known[dep_name.lower()].version()
     # MATLAB has no '--version', and starts in full if passed one, so its
     # version is read from where it's installed, and only asked for, which
-    # is slow, if it's somewhere else
+    # is slow, if that can't be read, e.g., for a wrapper script
     if dep_name == "matlab":
         import calkit.matlab
 
-        exe = calkit.matlab.find_exe()
-        root = os.path.dirname(os.path.dirname(os.path.realpath(exe or "")))
-        version = calkit.matlab.get_version(root) if exe else None
+        root = calkit.matlab.get_path_root()
+        version = calkit.matlab.get_version(root) if root else None
         if version is not None:
             return version
-        cmd = [exe or dep_name, "-batch", "disp(version)"]
+        cmd = [dep_name, "-batch", "disp(version)"]
     else:
         cmd = [dep_name, "--version"]
     try:

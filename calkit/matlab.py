@@ -467,8 +467,13 @@ def get_deps_from_matlab(
         envs = calkit.load_calkit_info().get("environments") or {}
         kind = (envs.get(environment) or {}).get("kind")
         runs_code = kind in ("matlab", "matlab-docker")
+    # Octave has no requiredFilesAndProducts
+    if kind == "octave":
+        return _get_deps_from_matlab_static(filepath)
+    # Started here, since a startup file or MATLAB's default folder could
+    # otherwise put it elsewhere
     if not runs_code:
-        cmd_list += ["matlab", "-batch"]
+        cmd_list += ["matlab", "-sd", os.getcwd(), "-batch"]
     # It's only found by a relative path if its folder is on MATLAB's path,
     # so it's made absolute from MATLAB's folder, which in Docker isn't
     # this one, and what it needs is said relative to it
@@ -784,12 +789,13 @@ def select_release(
 
 def get_known_releases(today: datetime.date | None = None) -> list[str]:
     """Return the MATLAB releases ``mpm`` can install, newest first,
-    taking an 'a' release to be out by April and a 'b' by October.
+    taking an 'a' release to be out by June and a 'b' by October, since
+    they've shipped as late as May and September.
     """
     today = today or datetime.date.today()
     releases = []
     for year in range(today.year, 2016, -1):
-        for half, month in (("b", 10), ("a", 4)):
+        for half, month in (("b", 10), ("a", 6)):
             if (year, month) <= (today.year, today.month):
                 releases.append(f"R{year}{half}")
     return [r for r in releases if r >= "R2017b"]
@@ -900,19 +906,6 @@ def get_exe_path(root: str) -> str:
     return os.path.join(root, "bin", name)
 
 
-def find_exe() -> str | None:
-    """Find the MATLAB executable, which can be off the PATH: the one on
-    the PATH, else the newest installed.
-
-    One on the PATH that isn't in an installation, e.g., a wrapper script,
-    is still MATLAB.
-    """
-    installs = find_installs()
-    if not installs:
-        return shutil.which("matlab")
-    return get_exe_path(next(iter(installs.values())))
-
-
 def find_installs() -> dict[str, str]:
     """Find MATLAB installations, by release.
 
@@ -1009,9 +1002,7 @@ def check_install(
         root: str | None = find_root(release, products)
         if not exact:
             products = check_products(products, get_release(str(root)))
-        missing = [
-            p for p in products if p not in get_installed_products(str(root))
-        ]
+        missing = get_missing_products(str(root), products)
     except ValueError:
         if not (interactive and release):
             raise
@@ -1038,6 +1029,99 @@ def check_install(
             f"(see {MPM_DOCS_URL})"
         )
     return root if root is not None else find_root(to_install, products)
+
+
+def get_missing_products(root: str, products: list[str]) -> list[str]:
+    """Return the products an installation doesn't have, in any case,
+    since they're only named as it names them when its release's list
+    could be had.
+    """
+    installed = {p.lower() for p in get_installed_products(root)}
+    return [p for p in products if p.lower() not in installed]
+
+
+def get_path_root() -> str | None:
+    """Return the directory of the MATLAB the PATH runs, if any, which for
+    a wrapper script is the folder above the one it's in.
+    """
+    exe = shutil.which("matlab")
+    if exe is None:
+        return None
+    return os.path.dirname(os.path.dirname(os.path.realpath(exe)))
+
+
+def ask_release(exe: str) -> str | None:
+    """Ask a MATLAB its release, which is slow, for one whose installation
+    can't be read, e.g., one run by a wrapper script.
+    """
+    try:
+        out = subprocess.run(
+            [exe, "-batch", "disp(version('-release'))"],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(r"\b(\d{4}[ab])\b", out)
+    return f"R{found[1]}" if found else None
+
+
+def check_path_install(
+    release: str | list[str] | None,
+    products: list[str] | None,
+    interactive: bool = False,
+) -> str:
+    """Make sure the MATLAB on the PATH, which is what a stage running
+    ``matlab`` itself gets, is of a release a spec allows if given, with
+    products, offering to install missing products into it with ``mpm`` if
+    ``interactive``, and return its directory.
+
+    Unlike a 'matlab' environment, nothing is found off the PATH, nor is
+    the PATH changed.
+    """
+    products = normalize_products(products)
+    root = get_path_root()
+    if root is None:
+        installs = find_installs()
+        selected = (
+            select_release(release, installs)
+            if release
+            else next(iter(installs), None)
+        )
+        where = (
+            f"add {os.path.dirname(get_exe_path(installs[selected]))} to it"
+            if selected
+            else "install it"
+        )
+        raise ValueError(
+            f"MATLAB isn't on the PATH; {where}, or use a 'matlab' "
+            "environment, which finds it anywhere"
+        )
+    found = get_release(root)
+    if found is None and release:
+        found = ask_release(get_exe_path(root))
+    if release and (found is None or not release_matches(found, release)):
+        raise ValueError(
+            f"MATLAB on the PATH is {found or 'of an unknown release'}, not "
+            f"{format_release_spec(release)}; put one that is first on the "
+            "PATH, or use a 'matlab' environment, which finds it anywhere"
+        )
+    products = check_products(products, found)
+    # One whose products can't be read, e.g., run by a wrapper, is trusted
+    if not os.path.isdir(os.path.join(root, "appdata", "products")):
+        return root
+    missing = get_missing_products(root, products)
+    if missing and not (
+        interactive and found and install_with_mpm(found, missing, root)
+    ):
+        cmd = get_mpm_cmd(found or "<release>", missing, root)
+        raise ValueError(
+            f"MATLAB {found or ''} on the PATH doesn't have "
+            f"{', '.join(p.replace('_', ' ') for p in missing)}; install "
+            f"with '{cmd}' (see {MPM_DOCS_URL})".replace("  ", " ")
+        )
+    return root
 
 
 def get_installed_products(root: str) -> set[str]:

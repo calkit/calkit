@@ -1428,7 +1428,7 @@ class CkMapping:
 def plan_ck_components(
     components: list[CkComponent],
     is_file: Callable[[str], bool],
-    read_data: Callable[[str], Any],
+    read_text: Callable[[str], str],
     is_tracked: Callable[[str], bool] | None = None,
     is_outside: Callable[[str], bool] | None = None,
     previous_values: str = "",
@@ -1438,13 +1438,14 @@ def plan_ck_components(
     project only through the functions given, so it works wherever its
     files are, e.g., in the hub's copy of a repo.
 
-    ``is_file`` says whether a project path is there, ``read_data`` reads a
-    results file's data, and ``is_outside`` whether a path is reached
+    ``is_file`` says whether a project path is there, ``read_text`` reads a
+    results file or table's text, and ``is_outside`` whether a path is reached
     through a link out of the project. ``is_tracked`` and
     ``previous_values`` are as for ``map_ck_components``. ``link_base`` is
     the project's URL on its hub, which components link to in the PDF.
     """
-    from calkit.questions import resolve_key
+    import calkit.tables
+    from calkit.questions import parse_evidence_text, resolve_key
 
     def find(c: CkComponent) -> tuple[str | None, str | None, bool]:
         """Where a component is, what's wrong with it, and whether it's
@@ -1496,7 +1497,8 @@ def plan_ck_components(
                     lines.append(kept_line)
                 continue
             try:
-                lines.append(tex_table(c.path, read_data(rel)))
+                rows = calkit.tables.read_rows(read_text(rel), rel)
+                lines.append(tex_table(c.path, rows))
             except Exception as e:
                 problems.append(f"{rel}: {e}")
             continue
@@ -1542,7 +1544,7 @@ def plan_ck_components(
             continue
         try:
             if rel not in loaded:
-                loaded[rel] = read_data(rel)
+                loaded[rel] = parse_evidence_text(read_text(rel), rel)
             kind, text = tex_value(resolve_key(loaded[rel], c.key or ""))
         except KeyError:
             problems.append(
@@ -1655,7 +1657,10 @@ def map_ck_components(
     # GitPython alone is a noticeable part of a build's startup
     import calkit.git
     import calkit.resources
-    from calkit.questions import read_evidence_file
+
+    def read_text(rel: str) -> str:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            return f.read()
 
     # Component paths are relative to the project, wherever the document is
     root = os.path.abspath(folder or ".")
@@ -1694,7 +1699,7 @@ def map_ck_components(
     plan = plan_ck_components(
         components,
         is_file=lambda rel: os.path.isfile(os.path.join(root, rel)),
-        read_data=lambda rel: read_evidence_file(os.path.join(root, rel)),
+        read_text=read_text,
         is_tracked=is_tracked,
         is_outside=lambda rel: (
             not _within_project(os.path.join(root, rel), root)
@@ -1783,6 +1788,7 @@ def expand_ck_components(
     component can't be found is left alone, to print as ``??``.
     """
     import calkit.google
+    import calkit.tables
     from calkit.questions import read_evidence_file, resolve_key
 
     doc_dir = os.path.dirname(document)
@@ -1820,7 +1826,8 @@ def expand_ck_components(
             ".tsv",
         ):
             try:
-                rows = read_evidence_file(os.path.join(data_root, rel))
+                with open(os.path.join(data_root, rel), encoding="utf-8") as f:
+                    rows = calkit.tables.read_rows(f.read(), rel)
             except Exception:
                 return match.group(0)
             return render_table(rows, option or "")

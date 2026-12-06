@@ -332,11 +332,12 @@ requirements:
 The release and products are written as MathWorks writes them,
 with spaces or underscores, e.g., `Parallel_Computing_Toolbox`,
 and a product the release doesn't have is an error.
-Calkit finds MATLAB where it's usually installed,
-even if it's not on the PATH,
-and if the release or a product is missing,
-offers to install it with MathWorks'
-[`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html).
+Since those stages run `matlab` by name,
+it's the MATLAB on the PATH that has to meet the requirement,
+and Calkit says where one installed elsewhere is, to add to the PATH.
+A missing product can be installed into it with MathWorks'
+[`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html),
+which Calkit offers to run.
 On GitHub Actions, Calkit's action sets them up.
 
 <!-- TODO: needs human review -->
@@ -344,16 +345,12 @@ On GitHub Actions, Calkit's action sets them up.
 `release` can allow more than one release,
 with comparisons joined by commas, e.g., `">=R2024b,<R2026a"`,
 or a list of releases or ranges, any of which will do.
-The newest installed one allowed is used,
-and if none is, the newest allowed is offered.
-
-A stage can have its own, e.g., one needing an older release,
-and otherwise has the project's.
-When a stage runs, the release it requires is first on the PATH,
-so its command doesn't change.
+A stage can have its own requirement, which the MATLAB on the PATH
+has to meet when it runs.
 `calkit matlab` runs a script or command, or opens MATLAB,
-with the project's release.
-A `matlab` environment takes the same `release` and `products`.
+with the one on the PATH, if the project's requirements allow it.
+A `matlab` environment takes the same `release` and `products`,
+and finds MATLAB wherever it's installed.
 
 ## Stage or environment specific requirements
 

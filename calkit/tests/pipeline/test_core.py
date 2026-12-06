@@ -6629,16 +6629,6 @@ def test_get_unmet_run_requirements():
     assert calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {
         "sim-matlab": ["MATLAB R2025b (needs R2024a or >=R2026a)"]
     }
-    matlab_req["release"] = "r2025B"
-    # The release each stage running MATLAB from the system needs, its own
-    # else the project's
-    assert calkit.pipeline.get_matlab_releases(ck_info) == {
-        "sim-matlab": "r2025B"
-    }
-    ck_info["requirements"] = [{"kind": "matlab", "release": "R2024b"}]
-    releases = calkit.pipeline.get_matlab_releases(ck_info)
-    assert releases["sim-matlab"] == "r2025B"
-    assert releases["export"] == "R2024b"
     # Status shows them as a reason, making the outputs stale
     stale = calkit.pipeline.StaleStage.from_status_data(
         [{"unmet requirements": ["pandoc 3.1 (needs >=3.8)"]}],

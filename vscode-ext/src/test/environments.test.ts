@@ -235,11 +235,13 @@ test("makeEnvironmentCandidates returns standalone notebook envs and nested slur
     juliaEnv: { kind: "julia", path: "Project.toml", julia: "1.11" },
     pyEnv: { kind: "uv", path: "pyproject.toml" },
     systemEnv: { kind: "system", host: "example.org" },
+    matlabEnv: { kind: "matlab", release: "R2025b" },
   });
 
   assert.ok(candidates.some((c) => c.label === "juliaEnv"));
   assert.ok(candidates.some((c) => c.label === "pyEnv"));
   assert.ok(!candidates.some((c) => c.label === "systemEnv"));
+  assert.ok(!candidates.some((c) => c.label === "matlabEnv"));
 
   const nestedLabels = candidates
     .filter((c) => c.outerSlurmEnvironment === "slurmOuter")
@@ -248,6 +250,7 @@ test("makeEnvironmentCandidates returns standalone notebook envs and nested slur
 
   assert.deepEqual(nestedLabels, [
     "slurmOuter:juliaEnv",
+    "slurmOuter:matlabEnv",
     "slurmOuter:pyEnv",
     "slurmOuter:systemEnv",
   ]);

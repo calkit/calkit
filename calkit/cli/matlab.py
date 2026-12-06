@@ -40,8 +40,8 @@ def run_matlab(
     """Run a MATLAB script or command, or open MATLAB, with the project's
     release, products, and path.
 
-    Without a MATLAB environment, the release and products are those the
-    project's 'matlab' requirements need.
+    Without a MATLAB environment, it's the one on the PATH, as for stages,
+    checked against the project's 'matlab' requirements.
     """
     from calkit.core import _normalize_requirement
     from calkit.environments import matlab as env_matlab
@@ -82,7 +82,7 @@ def run_matlab(
             products = sorted(
                 {p for r in reqs for p in r.get("products") or []}
             )
-            root = calkit.matlab.check_install(
+            root = calkit.matlab.check_path_install(
                 release, products, interactive=interactive
             )
             found = {"root": root, "paths": []}

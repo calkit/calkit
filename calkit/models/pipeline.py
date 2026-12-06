@@ -535,6 +535,20 @@ class Stage(Model):
         description="Paths this stage produces.",
         json_schema_extra=_allow_null,
     )
+    detect_inputs: bool | str = Field(
+        default=False,
+        description="Detect the files this stage reads, e.g., the functions "
+        "a MATLAB script calls, in a stage of its own that runs first, so "
+        "they needn't be listed in 'inputs'. A path detects from that file "
+        "in place of what the stage runs. Detection reruns when the stage "
+        "or what it last detected changes.",
+    )
+    generates_stages: str | None = Field(
+        default=None,
+        description="Path to a YAML file of stages this stage writes, keyed "
+        "by name as in 'pipeline.stages', which are added to the pipeline. "
+        "When it changes, 'calkit run' runs the pipeline again with them.",
+    )
     always_run: bool = Field(
         default=False,
         description="Run this stage every time the pipeline is run, even if "

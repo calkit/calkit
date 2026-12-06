@@ -61,6 +61,7 @@ from calkit.cli.check import (
 from calkit.cli.config import config_app
 from calkit.cli.delete import delete_app
 from calkit.cli.describe import describe_app
+from calkit.cli.detect import detect_app
 from calkit.cli.dev import dev_app
 from calkit.cli.export import export_app
 from calkit.cli.fix import (
@@ -122,6 +123,7 @@ app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
 app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
+app.add_typer(detect_app, name="detect", help="Detect what stages use.")
 app.command(name="matlab")(run_matlab)
 # What Quarto and MyST stages run, rather than something for people to use;
 # see docs/dev/cli.md
@@ -3760,6 +3762,13 @@ def _stage_run_info_from_log_content(
                 add_stage_info(current_stage_name, "status", "completed")
             current_stage_name = message.removeprefix("Stage '").split("'")[0]
             current_stage_status = "gated" if gated else "skipped"
+            # A run can pass over the pipeline again, e.g., with stages
+            # another generated, which doesn't undo what it did before
+            if res.get(current_stage_name, {}).get("status") in (
+                "completed",
+                "failed",
+            ):
+                continue
             add_stage_info(current_stage_name, "start_time", timestamp)
             add_stage_info(current_stage_name, "end_time", timestamp)
             add_stage_info(current_stage_name, "status", current_stage_status)
@@ -3791,6 +3800,11 @@ def _stage_run_info_from_log_content(
                 add_stage_info(stage_name, "status", "failed")
                 break
     return res
+
+
+# How many times a run compiles and runs the pipeline again when its stages
+# change it, e.g., by generating stages
+MAX_RUN_PASSES = 3
 
 
 def _run_dvc_repro(argv: list[str]) -> int | None:
@@ -5499,6 +5513,85 @@ def run(
             calkit.dvc.force_stages(set(unmet_run_requirements)),
         ):
             res = _run_dvc_repro(["repro"] + args)
+            # A stage generating stages or detecting inputs changes the
+            # pipeline, so it's compiled and run again until it doesn't
+            suffix = calkit.pipeline.DETECT_INPUTS_SUFFIX
+            generators = {
+                name
+                for name, stage in calkit.markdown.expand_ck_info(ck_info)
+                .ck_info.get("pipeline", {})
+                .get("stages", {})
+                .items()
+                if isinstance(stage, dict) and stage.get("generates_stages")
+            }
+            n_passes = 1
+            pass_start = 0
+            while not dry and res in (0, None) and dvc_stages:
+                with open(log_fpath, encoding="utf-8", errors="replace") as f:
+                    log_text = f.read()
+                completed = {
+                    n
+                    for n, info in _stage_run_info_from_log_content(
+                        log_text, run_finished=True
+                    ).items()
+                    if info.get("status") == "completed"
+                }
+                # Only what ran in this pass can have changed the pipeline
+                ran_now = set(
+                    _stage_run_info_from_log_content(
+                        log_text[pass_start:], run_finished=True
+                    )
+                )
+                pass_start = len(log_text)
+                if not any(
+                    n in completed and (n.endswith(suffix) or n in generators)
+                    for n in ran_now
+                ):
+                    break
+                try:
+                    recompiled = calkit.pipeline.to_dvc(
+                        ck_info=ck_info,
+                        write=True,
+                        for_run=True,
+                        preprocess_stages=True,
+                    )
+                except Exception as e:
+                    typer.echo(f"Pipeline compilation failed: {e}", err=True)
+                    failed = True
+                    break
+                if recompiled == dvc_stages:
+                    break
+                if n_passes >= MAX_RUN_PASSES:
+                    warn(
+                        f"The pipeline still changed after {n_passes} passes; "
+                        "run it again"
+                    )
+                    break
+                # A stage runs after the one detecting its inputs, so it ran
+                # with what was detected, which is recorded rather than run
+                to_commit = []
+                for name in sorted(completed):
+                    if not name.endswith(suffix):
+                        continue
+                    for n in (name, name.removesuffix(suffix)):
+                        old, new = dvc_stages.get(n), recompiled.get(n)
+                        if (
+                            n in completed
+                            and old
+                            and new
+                            and {k: v for k, v in old.items() if k != "deps"}
+                            == {k: v for k, v in new.items() if k != "deps"}
+                            and all(d in new["deps"] for d in old["deps"])
+                        ):
+                            to_commit.append(n)
+                if to_commit and calkit.dvc.run_dvc_command(
+                    ["commit", "--force", "--quiet"] + to_commit
+                ):
+                    warn("Failed to record detected inputs in dvc.lock")
+                dvc_stages = recompiled
+                n_passes += 1
+                step("Running updated pipeline", "🔁")
+                res = _run_dvc_repro(["repro"] + args)
     finally:
         os.environ.pop("CALKIT_FORCE", None)
         os.environ.pop(RUN_INFO_ENV_VAR, None)

@@ -260,6 +260,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -281,6 +294,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -912,6 +938,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -933,6 +972,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -1895,6 +1947,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -1916,6 +1981,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -2140,6 +2218,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -2161,6 +2252,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -2378,6 +2482,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -2399,6 +2516,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -2616,6 +2746,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -2637,6 +2780,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -2923,6 +3079,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -2944,6 +3113,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -3271,6 +3453,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "dpi": {
           "anyOf": [
             {
@@ -3305,6 +3500,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -3620,6 +3828,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -3657,6 +3878,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -3886,6 +4120,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -3907,6 +4154,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -4206,6 +4466,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -4227,6 +4500,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -4478,6 +4764,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -4516,6 +4815,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "html_storage": {
           "anyOf": [
@@ -4795,6 +5107,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "diff_filter": {
           "anyOf": [
             {
@@ -4870,6 +5195,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -5429,6 +5767,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -5450,6 +5801,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -5685,6 +6049,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -5706,6 +6083,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -5955,6 +6345,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -5976,6 +6379,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "include_paths": {
           "default": [],
@@ -6338,6 +6754,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -6360,6 +6789,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -6566,6 +7008,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -6587,6 +7042,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -7265,6 +7733,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -7286,6 +7767,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -7648,6 +8142,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -7669,6 +8176,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -8845,6 +9365,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "dpi": {
           "anyOf": [
             {
@@ -8879,6 +9412,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -9300,6 +9846,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -9321,6 +9880,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -9887,6 +10459,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -9915,6 +10500,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -10148,6 +10746,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -10169,6 +10780,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -10566,6 +11190,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -10587,6 +11224,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -10895,6 +11545,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -10916,6 +11579,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -11316,6 +11992,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -11338,6 +12027,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -12294,6 +12996,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -12315,6 +13030,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -12820,6 +13548,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -12841,6 +13582,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -13080,6 +13834,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -13101,6 +13868,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -15197,6 +15977,19 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -15218,6 +16011,19 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
+        },
+        "generates_stages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
+          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [

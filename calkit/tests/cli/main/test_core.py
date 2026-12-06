@@ -2075,6 +2075,118 @@ def test_run_puts_required_matlab_first_on_path(tmp_dir, monkeypatch):
     }
 
 
+def test_run_detects_inputs_and_generates_stages(tmp_dir):
+    def calkit_run() -> str:
+        out = subprocess.run(
+            ["calkit", "run"], capture_output=True, text=True, check=True
+        )
+        return out.stdout
+
+    def get_stale() -> list[str]:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json"]
+        )
+        return json.loads(out)["pipeline"]["stale_stage_names"]
+
+    def get_deps(stage_name: str) -> list[str]:
+        with open("dvc.yaml") as f:
+            return calkit.ryaml.load(f)["stages"][stage_name]["deps"]
+
+    subprocess.check_call(["calkit", "init"])
+    with open(".gitignore", "a") as f:
+        f.write("count.txt\n")
+    with open("helper.py", "w") as f:
+        f.write("VALUE = 1\n")
+    with open("other.py", "w") as f:
+        f.write("OTHER = 2\n")
+    # It counts its runs
+    with open("run.py", "w") as f:
+        f.write(
+            "import helper\n\n"
+            "with open('count.txt', 'a') as f:\n    f.write('x')\n"
+            "with open('out.txt', 'w') as f:\n    f.write(str(helper.VALUE))\n"
+        )
+    with open("gen.py", "w") as f:
+        f.write(
+            "with open('stages.yaml', 'w') as f:\n"
+            "    f.write('made:\\n  kind: shell-command\\n'\n"
+            "            '  command: echo made > made.txt\\n'\n"
+            "            '  environment: _system\\n'\n"
+            "            '  outputs:\\n    - path: made.txt\\n'\n"
+            "            '      storage: git\\n')\n"
+        )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "use": {
+                    "kind": "python-script",
+                    "script_path": "run.py",
+                    "environment": "_system",
+                    "detect_inputs": True,
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                },
+                "gen": {
+                    "kind": "shell-command",
+                    "command": "python gen.py",
+                    "environment": "_system",
+                    "inputs": ["gen.py"],
+                    "generates_stages": "stages.yaml",
+                },
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    out = calkit_run()
+    # What it reads is detected first, and it runs once, with that recorded,
+    # and the stage generated runs too, so one run leaves nothing stale
+    assert out.index("Running stage 'use/detect-inputs'") < out.index(
+        "Running stage 'use'"
+    )
+    with open("count.txt") as f:
+        assert f.read() == "x"
+    with open(".calkit/detected-inputs/use.json") as f:
+        assert json.load(f) == {"inputs": ["helper.py"]}
+    assert "helper.py" in get_deps("use")
+    with open("made.txt") as f:
+        assert f.read().strip() == "made"
+    assert get_stale() == []
+    # Both passes' stages are recorded
+    with open(".calkit/stage-runs.json") as f:
+        assert {"use", "use/detect-inputs", "gen", "made"} <= set(json.load(f))
+    # Reading something else is found in the same run, without running again
+    with open("run.py") as f:
+        script = f.read()
+    with open("run.py", "w") as f:
+        f.write("import other\n" + script)
+    assert set(get_stale()) == {"use", "use/detect-inputs"}
+    calkit_run()
+    with open("count.txt") as f:
+        assert f.read() == "xx"
+    assert "other.py" in get_deps("use")
+    assert get_stale() == []
+    # And changing it reruns the stage
+    with open("other.py", "w") as f:
+        f.write("OTHER = 3\n")
+    assert "use" in get_stale()
+    calkit_run()
+    with open("count.txt") as f:
+        assert f.read() == "xxx"
+    assert get_stale() == []
+    # Detected from a file named, which is an input too, in place of what
+    # the stage runs
+    with open("post.py", "w") as f:
+        f.write("import helper\n")
+    ck_info["pipeline"]["stages"]["use"]["detect_inputs"] = "post.py"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    calkit_run()
+    with open(".calkit/detected-inputs/use.json") as f:
+        assert json.load(f) == {"inputs": ["helper.py", "post.py"]}
+    assert "other.py" not in get_deps("use")
+    assert get_stale() == []
+
+
 def test_run_records_requirements(tmp_dir, monkeypatch):
     def get_pipeline_status(*targets: str, cwd: str = ".") -> dict:
         out = subprocess.check_output(
@@ -3052,6 +3164,18 @@ def test_stage_run_info_last_stage():
     info = _stage_run_info_from_log_content(content, run_finished=True)["a"]
     assert info["status"] == "completed"
     assert info["end_time"] == datetime.fromisoformat(f"{ts}1,000").isoformat()
+    # Passing over the pipeline again, e.g., with stages another generated,
+    # doesn't undo what the first pass did
+    content += "\n" + "\n".join(
+        [
+            f"{ts}2,000 - INFO - Stage 'a' didn't change, skipping",
+            f"{ts}3,000 - INFO - Running stage 'b':",
+            f"{ts}4,000 - INFO - Updating lock file 'dvc.lock'",
+        ]
+    )
+    info = _stage_run_info_from_log_content(content, run_finished=True)
+    assert info["a"]["status"] == "completed"
+    assert info["b"]["status"] == "completed"
 
 
 def test_stage_run_info_last_stage_failed():

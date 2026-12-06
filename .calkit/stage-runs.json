@@ -72,13 +72,14 @@
     }
   },
   "latex-image-readme/sizes": {
-    "start_time": "2026-12-04T14:30:15.678000",
-    "end_time": "2026-12-04T14:30:26.251000",
-    "git_rev": "d9b146f751f1caeaba1e195e1a63f71ceac995d6",
-    "git_dirty": true,
-    "dvc_lock_hash": "sha256:572f0205c7b436143d481d01ddc5d38fb9667fbe20b05127a60ac8f43fcf06b5",
-    "calkit_version": "0.54.2.dev103+gd9b146f75.d20261204",
-    "calkit_git_rev": "d9b146f751f1caeaba1e195e1a63f71ceac995d6",
+    "start_time": "2026-12-06T14:10:50.071000",
+    "end_time": "2026-12-06T14:11:04.082000",
+    "environment": "pipeline",
+    "git_rev": "760e3996a39a2d7ba856046f148829cd8042e38f",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:5d0987f6579660739e2d193c5b9bad660350b8f4312fe2efc8da01e46f06beec",
+    "calkit_version": "0.55.2.dev20+g760e3996a",
+    "calkit_git_rev": "760e3996a39a2d7ba856046f148829cd8042e38f",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",
@@ -90,14 +91,14 @@
     }
   },
   "latex-word-round-trip": {
-    "start_time": "2026-12-04T18:58:29.869000",
-    "end_time": "2026-12-04T18:58:54.305000",
+    "start_time": "2026-12-06T14:10:25.303000",
+    "end_time": "2026-12-06T14:10:50.034000",
     "environment": "pipeline",
-    "git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "git_rev": "760e3996a39a2d7ba856046f148829cd8042e38f",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:8654fb26e6edc538d51a3e96f787419c1207ad1d2dd123ef10dfe5b0b3181587",
-    "calkit_version": "0.55.1.dev5+gd338009f0",
-    "calkit_git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "dvc_lock_hash": "sha256:7b5ed11b35438fa61df0c56f0a4b78e10dba0c7c14e32be1a45adeea43e65339",
+    "calkit_version": "0.55.2.dev20+g760e3996a",
+    "calkit_git_rev": "760e3996a39a2d7ba856046f148829cd8042e38f",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",
@@ -106,6 +107,12 @@
       "processor": "arm",
       "cpu_count": 10,
       "memory_gb": 64.0
+    },
+    "requirements": {
+      "apps": {
+        "libreoffice": "26.8.3.1",
+        "pandoc": "3.14"
+      }
     }
   },
   "latex-word-round-trip-docx-pdf": {

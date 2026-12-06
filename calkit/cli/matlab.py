@@ -12,11 +12,17 @@ from calkit.cli.core import raise_error
 
 
 def run_matlab(
-    code: Annotated[
-        list[str] | None,
+    script_path: Annotated[
+        str | None,
         typer.Argument(
-            help="MATLAB code, or a script to run, e.g., 'disp(1)' or "
-            "'scripts/run_sim.m'. Opens MATLAB if not given."
+            help="Script to run, e.g., 'scripts/run_sim.m'. Opens MATLAB if "
+            "neither it nor a command is given."
+        ),
+    ] = None,
+    command: Annotated[
+        str | None,
+        typer.Option(
+            "--command", "-c", help="MATLAB code to run, e.g., 'disp(1)'."
         ),
     ] = None,
     env_name: Annotated[
@@ -31,8 +37,8 @@ def run_matlab(
         bool, typer.Option("--verbose", "-v", help="Print verbose output.")
     ] = False,
 ) -> None:
-    """Run MATLAB code or open MATLAB with the project's release, products,
-    and path.
+    """Run a MATLAB script or command, or open MATLAB, with the project's
+    release, products, and path.
 
     Without a MATLAB environment, the release and products are those the
     project's 'matlab' requirements need.
@@ -40,6 +46,10 @@ def run_matlab(
     from calkit.core import _normalize_requirement
     from calkit.environments import matlab as env_matlab
 
+    if script_path is not None and command is not None:
+        raise_error("Give a script or a command, not both")
+    if script_path is not None and not os.path.isfile(script_path):
+        raise_error(f"{script_path} doesn't exist")
     ck_info = calkit.load_calkit_info()
     envs = ck_info.get("environments") or {}
     matlab_envs = [n for n, e in envs.items() if e.get("kind") == "matlab"]
@@ -78,12 +88,11 @@ def run_matlab(
             found = {"root": root, "paths": []}
     except (ValueError, RuntimeError, OSError) as e:
         raise_error(str(e))
-    if not code:
+    if script_path is not None:
+        command = "run('" + script_path.replace("'", "''") + "');"
+    if command is None:
         env_matlab.open_desktop(found)
         return
-    text = " ".join(code)
-    if len(code) == 1 and text.endswith(".m") and os.path.isfile(text):
-        text = "run('" + text.replace("'", "''") + "');"
-    status = env_matlab.run(found, text, verbose=verbose)
+    status = env_matlab.run(found, command, verbose=verbose)
     if status:
         raise typer.Exit(status)

@@ -2,7 +2,8 @@
 Octave's package index at locked versions.
 
 Like MATLAB environments, packages and the project's own directories are
-listed in ``calkit.yaml``, and the lock holds only what was resolved. Package archives are downloaded once into a store under
+listed in ``calkit.yaml``, and the lock holds only what was resolved.
+Package archives are downloaded once into a store under
 ``~/.calkit/octave``, and each lock's packages are installed together there
 for the Octave version that builds them, so running in an environment
 changes nothing in Octave's own package lists.

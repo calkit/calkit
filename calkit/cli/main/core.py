@@ -5380,28 +5380,31 @@ def run(
     # so stages can't interleave here.
     orig_run = dvc.stage.run._run
     # A stage running MATLAB from the system gets the release its
-    # requirements need first on the PATH, which a missing one is gated by
+    # requirements need first on the PATH, which a missing one is gated by,
+    # by stage, so each of an iterated one's gets it
     matlab_bin_dirs = {}
     for name, release in calkit.pipeline.get_matlab_releases(ck_info).items():
-        stage_cmd = ((dvc_stages or {}).get(name) or {}).get("cmd")
         try:
             matlab_root = calkit.matlab.find_root(release)
         except ValueError:
             continue
-        if isinstance(stage_cmd, str):
-            matlab_bin_dirs[stage_cmd] = os.path.dirname(
-                calkit.matlab.get_exe_path(matlab_root)
+        matlab_bin_dirs[name] = os.path.dirname(
+            calkit.matlab.get_exe_path(matlab_root)
+        )
+    orig_prepare_kwargs = dvc.stage.run.prepare_kwargs
+
+    def _patched_prepare_kwargs(stage: Any, run_env: Any = None) -> dict:
+        kwargs = orig_prepare_kwargs(stage, run_env=run_env)
+        bin_dir = matlab_bin_dirs.get(str(stage.name).split("@")[0])
+        if bin_dir is not None:
+            kwargs["env"]["PATH"] = os.pathsep.join(
+                [bin_dir, kwargs["env"].get("PATH", "")]
             )
+        return kwargs
 
     def _patched_run(executable: str, cmd: str, **kwargs: Any) -> None:
         kwargs["stdout"] = subprocess.PIPE
         kwargs["stderr"] = subprocess.STDOUT
-        if cmd in matlab_bin_dirs:
-            env = dict(kwargs.get("env") or os.environ)
-            env["PATH"] = os.pathsep.join(
-                [matlab_bin_dirs[cmd], env.get("PATH", "")]
-            )
-            kwargs["env"] = env
         # Its output still reaches a terminal through this tee, which passes
         # on prompts as they come, so it can still ask someone there
         if calkit.core.is_terminal(sys.stdout):
@@ -5462,6 +5465,7 @@ def run(
                 f"'{found['stage']}' stores it with DVC"
             )
     dvc.stage.run._run = _patched_run
+    dvc.stage.run.prepare_kwargs = _patched_prepare_kwargs
     # DVC never runs a frozen stage, so one named outright with --force is
     # thawed for this run. When those are all that's named, only they're
     # forced, so what they depend on reruns only if it's out of date, e.g.,
@@ -5592,6 +5596,7 @@ def run(
         os.environ.pop("CALKIT_FORCE", None)
         os.environ.pop(RUN_INFO_ENV_VAR, None)
         dvc.stage.run._run = orig_run
+        dvc.stage.run.prepare_kwargs = orig_prepare_kwargs
     # Parse log to get timing and which stages ran
     with open(log_fpath, encoding="utf-8", errors="replace") as f:
         log_content = f.read()

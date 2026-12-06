@@ -56,7 +56,7 @@ def test_run_matlab(tmp_dir, monkeypatch):
             or 0
         ),
     )
-    run("disp(1)")
+    run("-c", "disp(1)")
     assert calls[0] == [
         os.path.join(roots["R2019a"], "bin", "matlab"),
         "-sd",
@@ -78,7 +78,7 @@ def test_run_matlab(tmp_dir, monkeypatch):
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
     calls.clear()
-    run("disp(2)")
+    run("-c", "disp(2)")
     assert calls[0][0] == os.path.join(roots["R2019b"], "bin", "matlab")
     assert calls[1][0].split(os.pathsep)[0] == os.path.join(here, "src")
     # Without code, MATLAB is opened
@@ -92,12 +92,20 @@ def test_run_matlab(tmp_dir, monkeypatch):
     ck_info["environments"]["other"] = {"kind": "matlab"}
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
-    result = CliRunner().invoke(calkit_app, ["matlab", "disp(3)"])
+    result = CliRunner().invoke(calkit_app, ["matlab", "-c", "disp(3)"])
     assert result.exit_code != 0
     assert "Select an environment with --env: ml, other" in result.output
     calls.clear()
-    run("-e", "ml", "disp(3)")
+    run("-e", "ml", "-c", "disp(3)")
     assert calls[0][-1] == "disp(3)"
     # One that isn't there is said
     result = CliRunner().invoke(calkit_app, ["matlab", "-e", "nope"])
     assert "No MATLAB environment named 'nope'" in result.output
+    # A script and a command can't both be given, and a script must exist
+    for args, message in [
+        (["sim.m", "-c", "disp(1)"], "not both"),
+        (["nope.m"], "nope.m doesn't exist"),
+    ]:
+        result = CliRunner().invoke(calkit_app, ["matlab", *args])
+        assert result.exit_code != 0
+        assert message in result.output

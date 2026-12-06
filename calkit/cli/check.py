@@ -1976,11 +1976,14 @@ def check_matlab_docker_env(
     )
     from calkit.environments import docker as env_docker
 
+    # Kept on this machine, with no registry to push to, nor archived with a
+    # release, since a MATLAB image isn't ours to redistribute. MathWorks'
+    # images are only for linux/amd64, so there's one lock.
     env_docker.check_image(
         tag=tag,
         fpath=dockerfile_fpath,
         lock_fpath=output_fpath,
-        platform="linux/amd64",  # Only one available for now
+        platform="linux/amd64",
         rebuild=rebuild,
         env_name=env_name,
     )

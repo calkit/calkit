@@ -38,6 +38,8 @@ ARCHITECTURES = (
     "macos_x86_64",
     "windows_x86_64",
 )
+# Written last into a package's folder in the store, so one whose download
+# or extraction was cut short isn't taken for installed
 COMPLETE_MARKER = ".calkit-complete"
 
 
@@ -250,10 +252,9 @@ def create_lock(env: dict, previous: dict | None = None) -> dict:
             return {
                 "fqn": source,
                 "repository": f"https://github.com/{repo}",
-                "paths": [
-                    p["path"]
-                    for p in normalize_paths(repo_spec.get("paths"), repo)
-                ]
+                # With what's recursive, since it's built here, rather than
+                # by mip, which expands them
+                "paths": normalize_paths(repo_spec.get("paths"), repo)
                 or ["."],
                 "dependencies": repo_spec.get("dependencies") or [],
             }
@@ -290,6 +291,9 @@ def create_lock(env: dict, previous: dict | None = None) -> dict:
         else:
             channel, found = find_packages(source, name)
             fqn = channel if channel.startswith("gh/") else f"{channel}/{name}"
+            # A repository's package can be named other than it, and its
+            # builds extract into a folder of that name
+            name = next((str(p["name"]) for p in found if p.get("name")), name)
         if fqn in entries:
             entry = entries[fqn]
             if version is not None and version != entry["version"]:
@@ -477,7 +481,16 @@ def install_package(
         )
     sha256 = build.get("mhl_sha256")
     commit = build.get("commit_hash")
-    keys = [k for k in (sha256, commit and f"commit-{commit}") if k]
+    # Only a build for any architecture can be its source at a commit,
+    # which has no compiled parts
+    keys = [
+        k
+        for k in (
+            sha256,
+            build_arch == "any" and commit and f"commit-{commit}",
+        )
+        if k
+    ]
     if not keys:
         raise ValueError(
             f"Package {entry['fqn']}@{entry['version']} has no hash or "
@@ -578,10 +591,13 @@ def check(
         )
         build = entry["builds"].get(arch) or entry["builds"]["any"]
         paths.append(
-            [
-                os.path.normpath(os.path.join(content_dir, p))
-                for p in build["paths"]
-            ]
+            expand_paths(
+                [
+                    p if isinstance(p, dict) else {"path": p}
+                    for p in build["paths"]
+                ],
+                content_dir,
+            )
         )
     # What depends on a package comes before it, as if loaded after it
     return {

@@ -9,7 +9,7 @@
 
 | Command                                          | Description                                                                                                  |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| [`matlab`](#top-command-matlab)                  | Run MATLAB code or open MATLAB with the project's release, products, and path.                               |
+| [`matlab`](#top-command-matlab)                  | Run a MATLAB script or command, or open MATLAB, with the project's release, products, and path.              |
 | [`init`](#top-command-init)                      | Initialize the current working directory.                                                                    |
 | [`clone`](#top-command-clone)                    | Clone or download a copy of a project.                                                                       |
 | [`status\|st`](#top-command-status-st)           | View status (project, version control, and/or pipeline).                                                     |
@@ -64,26 +64,27 @@
 
 ### `calkit matlab`
 
-Run MATLAB code or open MATLAB with the project's release, products, and path.
+Run a MATLAB script or command, or open MATLAB, with the project's release, products, and path.
 
 Without a MATLAB environment, the release and products are those the project's 'matlab' requirements need.
 
 Usage:
 
 ```text
-calkit matlab [OPTIONS] [CODE...]
+calkit matlab [OPTIONS] [SCRIPT-PATH]
 ```
 
 Arguments:
 
-| Argument | Type      | Required | Default | Description                                                                                         |
-| -------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------- |
-| `code`   | list[str] | no       |         | MATLAB code, or a script to run, e.g., 'disp(1)' or 'scripts/run_sim.m'. Opens MATLAB if not given. |
+| Argument      | Type | Required | Default | Description                                                                                  |
+| ------------- | ---- | -------- | ------- | -------------------------------------------------------------------------------------------- |
+| `script_path` | str  | no       |         | Script to run, e.g., 'scripts/run_sim.m'. Opens MATLAB if neither it nor a command is given. |
 
 Options:
 
 | Option            | Type    | Required | Default | Description                                             |
 | ----------------- | ------- | -------- | ------- | ------------------------------------------------------- |
+| `--command`, `-c` | str     | no       |         | MATLAB code to run, e.g., 'disp(1)'.                    |
 | `--env`, `-e`     | str     | no       |         | MATLAB environment; defaults to the project's only one. |
 | `--verbose`, `-v` | boolean | no       | False   | Print verbose output.                                   |
 

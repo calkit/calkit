@@ -1274,15 +1274,18 @@ The lock still pins one:
 the newest allowed that's installed, else the newest allowed,
 which other machines then run with.
 Relocking, e.g., after adding a package, keeps that release
-while `release` allows it,
-so moving to a newer one means deleting the lock.
+while `release` allows it.
+To move to another, e.g., the one installed on your machine
+when picking up someone else's project,
+run `calkit update env -n matlab --lock`,
+which locks the newest one allowed that's installed.
 
 To run code or a script in the environment, or open MATLAB with its
 release and path, outside the pipeline, use `calkit matlab`:
 
 ```sh
 calkit matlab scripts/explore.m
-calkit matlab "disp(pi)"
+calkit matlab -c "disp(pi)"
 calkit matlab
 ```
 

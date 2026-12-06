@@ -217,6 +217,10 @@ def test_create_lock(tmp_dir, monkeypatch):
         (["e"], "Package 'e' isn't in mip channel(s) mip-org/core"),
         (["a@9.9"], "Version '9.9' of mip-org/core/a isn't available"),
         (["a/b/c/d"], "isn't a package from a mip channel"),
+        # Sources mip reserves, which aren't taken for GitHub owners
+        (["fex/foo"], "mip reserves 'fex/'"),
+        (["local/x/y"], "mip reserves 'local/'"),
+        (["gh/foo"], "mip reserves 'gh/'"),
         (["b", "b@master"], "conflicts with mip-org/core/b@main"),
         ("b", "'packages' isn't a list of names"),
     ]

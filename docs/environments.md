@@ -1243,6 +1243,8 @@ One written as `owner/repo` comes from a GitHub repository
 that publishes its own mip package.
 One pinned to a commit, i.e., `@` and a full commit hash,
 is installed from its source at that commit.
+Owners mip reserves for other sources, e.g., `fex/` for File Exchange,
+aren't supported yet.
 
 Calkit locks the release, the products, the paths,
 and the exact version of every package into

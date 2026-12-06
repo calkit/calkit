@@ -246,11 +246,14 @@ The options are:
 - `formats`: how to format each column's numbers, in order,
   e.g., `{, d, .1f}`, an empty one using `format`.
   One with a comma, e.g., `,.0f`, goes in braces, e.g., `{{,.0f}, .2f}`.
+- `header`: `false` for a file whose first row isn't headings,
+  e.g., one MATLAB's `writematrix` wrote,
+  which then has none unless `headers` gives them.
 - `headers`: headings to show instead of the file's, in order,
   as LaTeX, e.g., `{Case, $\bar{x}$ (m)}`,
   an empty one keeping the file's.
   One with a comma goes in braces.
-- `columns`: the `tabular` column spec, e.g., `lrr`.
+- `colspec`: the `tabular` column spec, e.g., `lrr`.
 
 Rules are `booktabs`' if the document loads it, else `\hline`.
 Calkit writes the table's cells to `_calkit/values.tex`,

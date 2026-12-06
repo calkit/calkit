@@ -109,6 +109,11 @@ def is_commit(version: str | None) -> bool:
     return bool(version and re.fullmatch(r"[0-9a-f]{40}", version))
 
 
+# Prefixes mip reserves for sources other than channels and GitHub, e.g.,
+# 'fex/<name>' for File Exchange, so they aren't taken for a GitHub owner
+RESERVED_PREFIXES = ("local", "fex", "web", "mhl")
+
+
 def parse_dependency(dep: str) -> tuple[str | None, str, str | None]:
     """Split a dependency, e.g., ``chebfun@1.2.0``, ``mip-org/core/chebfun``,
     or ``owner/repo@<commit>``, into where it's from, its name, and its
@@ -125,6 +130,13 @@ def parse_dependency(dep: str) -> tuple[str | None, str, str | None]:
     parts = spec.split("/")
     if not all(parts):
         parts = []
+    if len(parts) > 1 and (
+        parts[0] in RESERVED_PREFIXES or (parts[0] == "gh" and len(parts) == 2)
+    ):
+        raise ValueError(
+            f"Can't lock dependency '{dep}': mip reserves '{parts[0]}/' for "
+            "packages from elsewhere, which Calkit doesn't install yet"
+        )
     if len(parts) == 1:
         return None, parts[0], version or None
     if len(parts) == 2:

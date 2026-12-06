@@ -1250,8 +1250,8 @@ def _split_table(
     rows: list[list[str]],
 ) -> tuple[str, list[str], list[list[tuple[str, str]]]]:
     """A CSV's column spec, with numbers to the right, its escaped
-    headings, and its body's cells, each ``n`` for a number, as written,
-    or ``t`` for escaped text.
+    headings, and its rows' cells, the first being the headings', each
+    ``n`` for a number, as written, or ``t`` for escaped text.
     """
     import math
 
@@ -1265,16 +1265,17 @@ def _split_table(
     rows = [[" ".join(c.split()) for c in r] for r in rows]
     header, *body = rows or [[]]
     width = max([len(header)] + [len(r) for r in body])
-    body = [r + [""] * (width - len(r)) for r in body]
+    body = [r + [""] * (width - len(r)) for r in [header] + body]
     cells = [
         [("n", c.strip()) if is_number(c) else ("t", escape_tex(c)) for c in r]
         for r in body
     ]
+    # Judged without the first row, which is usually headings
     numeric = [
-        any(r[i][0] == "n" for r in cells)
+        any(r[i][0] == "n" for r in cells[1:])
         and all(
             r[i][0] == "n" or not body[j][i].strip()
-            for j, r in enumerate(cells)
+            for j, r in enumerate(cells[1:], start=1)
         )
         for i in range(width)
     ]
@@ -1288,16 +1289,19 @@ def tex_table(name: str, rows: list[list[str]]) -> str:
     for calkit.sty to lay out, as the document's options say.
     """
     spec, headings, cells = _split_table(rows)
-    body = "".join(
+    first, *body = [
         "&".join(
             f"\\ck@cell{{{i + 1}}}{{{text}}}" if kind == "n" else text
             for i, (kind, text) in enumerate(row)
         )
         + "\\\\"
         for row in cells
-    )
+    ]
     heads = "".join(f"{{{h}}}" for h in headings)
-    return f"\\cksettable{{{name}}}{{{spec}}}{{{heads}}}{{{body}}}\n"
+    return (
+        f"\\cksettable{{{name}}}{{{spec}}}{{{heads}}}{{{first}}}"
+        f"{{{''.join(body)}}}\n"
+    )
 
 
 def render_table(rows: list[list[str]], option: str = "") -> str:
@@ -1323,15 +1327,22 @@ def render_table(rows: list[list[str]], option: str = "") -> str:
     for part in split_options(option):
         key, _, value = part.partition("=")
         options[key.strip()] = strip_braces(value.strip())
-    spec = options.get("columns") or spec
+    spec = options.get("colspec") or spec
     formats = get_items(options.get("formats", ""))
-    for i, heading in enumerate(get_items(options.get("headers", ""))):
+    # A file without headings has its first row in the body
+    has_header = options.get("header", "true").strip().lower() != "false"
+    if not has_header:
+        headings = [""] * len(headings)
+    else:
+        cells = cells[1:]
+    given = get_items(options.get("headers", ""))
+    for i, heading in enumerate(given):
         if heading and i < len(headings):
             headings[i] = heading
-
     rule = "\\ifdefined\\{0}rule\\{0}rule\\else\\hline\\fi\n"
     lines = [f"\\begin{{tabular}}{{{spec}}}\n", rule.format("top")]
-    lines.append(" & ".join(headings) + " \\\\\n" + rule.format("mid"))
+    if has_header or any(given):
+        lines.append(" & ".join(headings) + " \\\\\n" + rule.format("mid"))
     for row in cells:
         lines.append(
             " & ".join(

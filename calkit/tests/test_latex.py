@@ -184,11 +184,12 @@ def test_ck_components(tmp_dir):
     # A CSV table's cells are written for calkit.sty to lay out, with what
     # the document says, rather than the file being copied: numbers as
     # written, text escaped, numbers' columns to the right, and short rows
-    # filled out
+    # filled out, with the first row again as a row, for a file without
+    # headings
     assert not os.path.exists("paper/_calkit/tables/cases.csv")
     assert (
         "\\cksettable{tables/cases.csv}{lrl}{{case}{n}{rate}}"
-        "{run\\_a&\\ck@cell{2}{3}&\\ck@cell{3}{0.5}\\\\"
+        "{case&n&rate\\\\}{run\\_a&\\ck@cell{2}{3}&\\ck@cell{3}{0.5}\\\\"
         "b&\\ck@cell{2}{4}&1,2\\\\c&&\\\\}\n"
     ) in values
     # Text is escaped, and only numbers are formatted
@@ -332,7 +333,7 @@ def test_ck_components(tmp_dir):
     assert plan.problems == ["README.md has a name Calkit uses in _calkit"]
     # A CSV table stored with DVC and not pulled keeps its cells from the
     # values given, and one named without its extension is found
-    kept = "\\cksettable{tables/t}{l}{{a}}{x\\\\}\n"
+    kept = "\\cksettable{tables/t}{l}{{a}}{a\\\\}{x\\\\}\n"
     plan = calkit.latex.plan_ck_components(
         [
             calkit.latex.CkComponent("table", "tables/t"),
@@ -617,6 +618,8 @@ def test_expand_ck_components(tmp_dir):
         f.write("We ran 42 trials.")
     with open("data/tables/c.tsv", "w") as f:
         f.write("name\tx\tnote\na_1\t0.25\t50%\n")
+    with open("data/tables/d.csv", "w") as f:
+        f.write("1,2\n3,4\n")
     os.makedirs("data/figures")
     with open("data/figures/plot.png", "wb") as fb:
         fb.write(b"png")
@@ -632,8 +635,9 @@ def test_expand_ck_components(tmp_dir):
             "\\ckfigure{figures/plot} {\\small (a) left}\n"
             "\\cktable{tables/t}\n"
             "\\ckinclude{tables/n.tex}\n"
-            "\\cktable[format=.1f, headers={Name, {$x$ [m]}}, columns=lcl]"
+            "\\cktable[format=.1f, headers={Name, {$x$ [m]}}, colspec=lcl]"
             "{tables/c.tsv}\n"
+            "\\cktable[header=false]{tables/d.csv}\n"
             "Split: \\ckvalue{results/m.json}\n  {rmse}.\n"
             "Missing: \\ckvalue{results/m.json}{nope}.\n"
             "% \\ckvalue{results/m.json}{rmse}\n"
@@ -665,6 +669,13 @@ def test_expand_ck_components(tmp_dir):
         "a\\_1 & \\cknum[.1f]{0.25} & 50\\% \\\\\n"
         "\\ifdefined\\bottomrule\\bottomrule\\else\\hline\\fi\n"
         "\\end{tabular}"
+    ) in text
+    # One without headings has none, and its first row in the body
+    assert (
+        "\\begin{tabular}{rr}\n"
+        "\\ifdefined\\toprule\\toprule\\else\\hline\\fi\n"
+        "\\cknum[]{1} & \\cknum[]{2} \\\\\n"
+        "\\cknum[]{3} & \\cknum[]{4} \\\\\n"
     ) in text
     # What can't be found is left to print as ??, and comments alone
     assert "\\ckvalue{results/m.json}{nope}" in text

@@ -61,6 +61,15 @@ INDEXES = {
 
 
 def test_create_lock(tmp_dir, monkeypatch):
+    monkeypatch.setattr(
+        calkit.matlab,
+        "get_product_names",
+        lambda release: {
+            "Curve_Fitting_Toolbox",
+            "Optimization_Toolbox",
+            "Simulink",
+        },
+    )
     loaded = []
     monkeypatch.setattr(
         env_matlab,
@@ -210,6 +219,9 @@ def test_create_lock(tmp_dir, monkeypatch):
             env_matlab.create_lock({"packages": packages})
     with pytest.raises(ValueError, match="isn't a MATLAB release"):
         calkit.matlab.normalize_release("2025b")
+    # A product the release doesn't have
+    with pytest.raises(ValueError, match="'Simulnk' isn't a MATLAB R2025b"):
+        env_matlab.create_lock(env | {"products": ["Simulnk"]})
 
 
 def test_install_package(tmp_dir, monkeypatch):
@@ -299,6 +311,11 @@ def test_check(tmp_dir, monkeypatch):
     ).close()
     monkeypatch.setattr(
         calkit.matlab, "find_installs", lambda: {"R2025b": root}
+    )
+    monkeypatch.setattr(
+        calkit.matlab,
+        "get_product_names",
+        lambda release: {"Optimization_Toolbox", "Simulink"},
     )
     installed = []
 

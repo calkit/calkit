@@ -355,7 +355,9 @@ def create_lock(env: dict) -> dict:
         "lock_format": LOCK_FORMAT_VERSION,
         "spec_hash": calc_spec_hash(env),
         "release": spec["release"],
-        "products": spec["products"],
+        "products": calkit.matlab.check_products(
+            spec["products"], spec["release"]
+        ),
         "paths": spec["paths"],
         "packages": list(entries.values()),
     }

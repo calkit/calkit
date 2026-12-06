@@ -301,3 +301,63 @@ def test_find_installs(tmp_dir, monkeypatch):
     assert calkit.matlab.get_run_cmd(installs["R2025b"], "disp(1)")[0] == (
         calkit.matlab.get_exe_path(installs["R2025b"])
     )
+
+
+def test_check_products(tmp_dir, monkeypatch):
+    monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, os.getcwd())
+    requested = []
+
+    class Response:
+        text = (
+            "# Products\n#product.MATLAB\n#product.Optimization_Toolbox\n"
+            "#product.Statistics_and_Machine_Learning_Toolbox\n"
+        )
+
+        def raise_for_status(self):
+            pass
+
+    def get(url, timeout):
+        requested.append(url)
+        return Response()
+
+    monkeypatch.setattr("requests.get", get)
+    # Downloaded once, from MathWorks' list for the release
+    assert calkit.matlab.get_product_names("R2025b") == {
+        "MATLAB",
+        "Optimization_Toolbox",
+        "Statistics_and_Machine_Learning_Toolbox",
+    }
+    calkit.matlab.get_product_names("R2025b")
+    assert requested == [
+        "https://raw.githubusercontent.com/mathworks-ref-arch/"
+        "matlab-dockerfile/main/mpm-input-files/R2025b/mpm-input-r2025b.txt"
+    ]
+    # Written as MathWorks does, in any case, with spaces or underscores
+    products = calkit.matlab.normalize_products(
+        ["optimization toolbox", "Statistics_and_Machine_Learning_Toolbox"]
+    )
+    assert calkit.matlab.check_products(products, "R2025b") == [
+        "Optimization_Toolbox",
+        "Statistics_and_Machine_Learning_Toolbox",
+    ]
+    # One the release doesn't have is said, with what it's closest to
+    with pytest.raises(ValueError) as e:
+        calkit.matlab.check_products(["Optimisation_Toolbox"], "R2025b")
+    assert str(e.value) == (
+        "'Optimisation Toolbox' isn't a MATLAB R2025b product; did you mean "
+        "'Optimization Toolbox'?"
+    )
+    # Not checked without a release or a list, e.g., offline
+    assert calkit.matlab.check_products(["Nope"], None) == ["Nope"]
+
+    def fail(url, timeout):
+        import requests
+
+        raise requests.ConnectionError()
+
+    monkeypatch.setattr("requests.get", fail)
+    assert calkit.matlab.get_product_names("R2024b") is None
+    assert calkit.matlab.check_products(["Nope"], "R2024b") == ["Nope"]
+    # And not fetched when there are none to check
+    monkeypatch.setattr("requests.get", lambda *args, **kwargs: 1 / 0)
+    assert calkit.matlab.check_products([], "R2023a") == []

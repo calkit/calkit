@@ -13,6 +13,11 @@ from pathlib import Path
 from typing import Literal
 
 MPM_DOCS_URL = "https://www.mathworks.com/help/install/ug/mpminstall.html"
+# MathWorks' list of each release's products, as mpm names them
+PRODUCT_LIST_URL = (
+    "https://raw.githubusercontent.com/mathworks-ref-arch/matlab-dockerfile/"
+    "main/mpm-input-files/{release}/mpm-input-{release_lower}.txt"
+)
 
 DOCKERFILE_TEMPLATE = r"""
 # Copyright 2023-2025 The MathWorks, Inc.
@@ -693,6 +698,59 @@ def normalize_products(products: list[str] | None) -> list[str]:
     return sorted(n for n in names if n and n.lower() != "matlab")
 
 
+def get_product_names(release: str) -> set[str] | None:
+    """Return the products a release has, as ``mpm`` names them, from
+    MathWorks' list, kept once downloaded, or None if it can't be had,
+    e.g., offline.
+    """
+    import requests
+
+    fpath = os.path.join(get_store_dir(), "products", f"{release}.txt")
+    if not os.path.isfile(fpath):
+        url = PRODUCT_LIST_URL.format(
+            release=release, release_lower=release.lower()
+        )
+        try:
+            resp = requests.get(url, timeout=30)
+            resp.raise_for_status()
+        except requests.RequestException:
+            return None
+        os.makedirs(os.path.dirname(fpath), exist_ok=True)
+        with open(fpath, "w", encoding="utf-8") as f:
+            f.write(resp.text)
+    with open(fpath, encoding="utf-8") as f:
+        names = set(re.findall(r"(?m)^#?product\.(\S+)", f.read()))
+    return names or None
+
+
+def check_products(products: list[str], release: str | None) -> list[str]:
+    """Return products as a release names them, in any case, raising if
+    one isn't a product of it.
+
+    Not checked if the release or its products aren't known, e.g., offline.
+    """
+    import difflib
+
+    names = get_product_names(release) if release and products else None
+    if not names:
+        return products
+    by_lower = {n.lower(): n for n in names}
+    checked = []
+    for product in products:
+        name = by_lower.get(product.lower())
+        if name is None:
+            message = (
+                f"'{product.replace('_', ' ')}' isn't a MATLAB {release} "
+                "product"
+            )
+            close = difflib.get_close_matches(product, names, n=1)
+            if close:
+                message += f"; did you mean '{close[0].replace('_', ' ')}'?"
+            raise ValueError(message)
+        checked.append(name)
+    return sorted(set(checked))
+
+
 def read_version_info(root: str) -> dict[str, str]:
     """Read a MATLAB installation's version info, without starting it."""
     try:
@@ -819,8 +877,12 @@ def check_install(
     return its directory.
     """
     products = normalize_products(products)
+    if release:
+        products = check_products(products, normalize_release(release))
     try:
         root: str | None = find_root(release, products)
+        if not release:
+            products = check_products(products, get_release(str(root)))
         missing = [
             p for p in products if p not in get_installed_products(str(root))
         ]

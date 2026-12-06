@@ -324,7 +324,9 @@ requirements:
       - Parallel Computing Toolbox
 ```
 
-The release and products are written as MathWorks writes them.
+The release and products are written as MathWorks writes them,
+with spaces or underscores, e.g., `Parallel_Computing_Toolbox`,
+and a product the release doesn't have is an error.
 Calkit finds MATLAB where it's usually installed,
 even if it's not on the PATH,
 and if the release or a product is missing,

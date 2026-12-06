@@ -768,6 +768,11 @@ def test_check_requirements_reports_how_each_is_met(
     monkeypatch.setattr(
         calkit.matlab, "find_installs", lambda: {"R2025b": str(matlab_root)}
     )
+    monkeypatch.setattr(
+        calkit.matlab,
+        "get_product_names",
+        lambda release: {"Optimization_Toolbox", "Simulink"},
+    )
     system_info = {
         "cpu_count": 8,
         "memory_gb": 15.5,

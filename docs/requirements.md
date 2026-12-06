@@ -312,9 +312,14 @@ pass---an unanswerable question isn't a satisfied one.
 
 <!-- TODO: needs human review -->
 
-A project that runs MATLAB with no packages beyond its own code
-can require a MATLAB release and the products it uses, e.g., toolboxes,
-without an environment:
+Stages that run MATLAB code, i.e., `matlab-script` and `matlab-command`
+ones, are best run in a [`matlab` environment](environments.md#matlab),
+which locks the release, products, packages, and the project's folders
+on the path.
+A `matlab` requirement is for stages that run MATLAB themselves,
+e.g., with `matlab -batch` in a `shell-command` stage,
+which can't use an environment without changing their commands.
+It says which release and products, e.g., toolboxes, they need:
 
 ```yaml
 requirements:
@@ -344,13 +349,11 @@ and if none is, the newest allowed is offered.
 
 A stage can have its own, e.g., one needing an older release,
 and otherwise has the project's.
-When a stage runs MATLAB itself, e.g., with `matlab -batch` in a
-`shell-command` stage, the release it requires is first on the PATH,
+When a stage runs, the release it requires is first on the PATH,
 so its command doesn't change.
-`calkit matlab` runs code or a script, or opens MATLAB,
+`calkit matlab` runs a script or command, or opens MATLAB,
 with the project's release.
-A [`matlab` environment](environments.md#matlab) takes the same
-`release` and `products`, and adds packages and the project's folders.
+A `matlab` environment takes the same `release` and `products`.
 
 ## Stage or environment specific requirements
 

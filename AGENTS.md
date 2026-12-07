@@ -73,6 +73,9 @@ Name the mechanism only when someone would search for it, e.g.,
 "Use native messaging to connect browser extension to local machine".
 Use plain verbs, e.g., "Add", "Fix", "Allow", or "Speed up", drop articles,
 and cover the whole PR, not just its first change.
+Say "current" rather than "this", which has nothing to point to in a title,
+e.g., "when current platform has no lock", not "when this platform has no
+lock".
 
 Tests belong in the test module named after the module the exercised code
 lives in, e.g., tests for `calkit/cli/new.py` go in

@@ -178,6 +178,55 @@ def test_exists_operation_returns_false_for_missing_path(client: TestClient):
     assert body["result"]["exists"] is False
 
 
+def test_accepts_dvc_scoped_token(
+    client: TestClient, normal_user_token_headers: dict[str, str]
+) -> None:
+    from app.config import settings
+    from app.storage import ProjectStorage
+
+    r = client.post(
+        "/user/tokens",
+        headers=normal_user_token_headers,
+        json={"expires_days": 1, "scope": "dvc"},
+    )
+    assert r.status_code == 200, r.text
+    dvc = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    fake_fs = MagicMock()
+    fake_fs.ls.side_effect = FileNotFoundError
+    with (
+        patch(
+            "app.api.routes.projects.fs.app.projects.get_project",
+            return_value=_fake_project(),
+        ) as mock_get_project,
+        patch(
+            "app.api.routes.projects.fs.storage.get_project_storage_locations",
+            return_value=[
+                ProjectStorage(
+                    backend="s3", fs=fake_fs, data_prefix="s3://data"
+                )
+            ],
+        ),
+    ):
+        # The ck:// DVC remote uses these, e.g., with a CI secret
+        single = client.post(
+            FS_OPS_URL,
+            headers=dvc,
+            json={"operation": "exists", "path": "files/md5/ab/cd"},
+        )
+        batch = client.post(
+            f"{FS_OPS_URL}/batch",
+            headers=dvc,
+            json={"operation": "exists", "paths": ["files/md5/ab/cd"]},
+        )
+    assert single.status_code == 200, single.text
+    assert batch.status_code == 200, batch.text
+    for call in mock_get_project.call_args_list:
+        assert call.kwargs["current_user"].email == settings.EMAIL_TEST_USER
+    # The scope still doesn't reach anything else
+    r = client.get("/user", headers=dvc)
+    assert r.status_code == 403 and r.json()["detail"] == "Invalid token scope"
+
+
 def test_list_returns_empty_for_missing_prefix(client: TestClient):
     fake_fs = MagicMock()
     fake_fs.exists.return_value = True

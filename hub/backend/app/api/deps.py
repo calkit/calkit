@@ -418,6 +418,23 @@ SessionUser = Annotated[User, Depends(get_current_session_user)]
 CurrentUserDvcScope = Annotated[
     User, Depends(partial(get_current_user_with_token_scope, scope="dvc"))
 ]
+
+
+def get_current_user_optional_with_token_scope(
+    session: SessionDep, token: OptionalTokenDep, scope: str | None = None
+) -> User | None:
+    if token is None:
+        return None
+    return get_current_user_with_token_scope(
+        session=session, token=token, scope=scope
+    )
+
+
+# For routes the ck:// DVC remote calls, which can serve public projects
+CurrentUserOptionalDvcScope = Annotated[
+    User | None,
+    Depends(partial(get_current_user_optional_with_token_scope, scope="dvc")),
+]
 CurrentUserOptional = Annotated[
     User | None, Depends(get_current_user_optional)
 ]

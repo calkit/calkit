@@ -2,14 +2,9 @@
 
 ## Repo structure
 
-- The main Python package/CLI lives in `calkit`
+Most top-level directories say what they hold. The ones that don't:
+
 - The JupyterLab extension lives in `src`
-- The VS Code extension lives in `vscode-ext`
-- The Chrome extension lives in `browser-ext`
-- The Calkit Assistant desktop app lives in `assistant`
-- The agent plugin for Claude Code, Codex, and OpenCode lives in
-  `agent-plugin`
-- GitHub Actions live in `actions`, e.g., `calkit/calkit/actions/run`
 - Docker images we publish live in `images`, e.g., `images/latex`, which
   is released on its own `latex-image/vX.Y.Z` tag rather than with the CLI
 - Config Calkit installs into projects, e.g., the dev container, VS Code, and
@@ -28,6 +23,18 @@ See `CONTRIBUTING.md` for tool usage, style guidelines, etc.
 Read `docs/dev/principles.md` before designing a feature;
 it says what belongs in the project and why.
 
+<!-- TODO: needs human review -->
+
+Never break something that works for someone today.
+Released CLIs, GitHub Actions pinned to old versions, project files, DVC
+configs, and tokens saved as CI secrets all outlive the code that made them,
+and the hub serves all of them.
+Before tightening validation or auth, renaming, or changing a default, find
+what relies on the old behavior, e.g., by searching the CLI, actions, and
+extensions for callers of a hub route, and keep it working or migrate it
+automatically.
+If a break can't be avoided, say so in the PR description.
+
 To run tests, use `uv run pytest`.
 
 To sync the docs and format all the code, run `make format`.
@@ -38,16 +45,14 @@ and pushes their outputs, so the pipeline check passes.
 
 Before finishing a change, type-check it. The CLI gate is mypy
 (`uv run mypy <changed files>`, or `make check` for the full suite), and the
-VS Code editor uses Pylance (Pyright). Keep new code clean under both, and do
-not introduce new type errors.
+VS Code editor uses Pylance (Pyright); keep new code clean under both.
 
 Wrap prose at natural breakpoints in phrases or punctuation to keep max
 line length below 80 characters.
 
 In the docs, MkDocs Material admonitions (`!!! note`, `!!! tip`, etc.) must be
-preceded by a `<!-- prettier-ignore -->` comment. Otherwise Prettier reformats
-the block and strips the 4-space indentation of the admonition body, which
-breaks rendering.
+preceded by a `<!-- prettier-ignore -->` comment, or Prettier strips the
+admonition body's indentation.
 
 `calkit run` and `calkit status` preprocess the pipeline before asking DVC:
 they check environments and clean notebooks, and compiling a LaTeX stage for
@@ -121,10 +126,8 @@ If a function is only used inside one other function, nest it inside the
 caller at the top.
 
 Start function names with a verb, e.g., `get_evidence_kind` rather than
-`evidence_kind`.
-
-A function returning a bool may drop its verb when its name reads as a
-statement, e.g., `app_installed`, short for `app_is_installed`.
+`evidence_kind`, but a function returning a bool may drop its verb when its
+name reads as a statement, e.g., `app_installed`.
 
 Don't repeat a module's name in its functions, since they're called through
 it, e.g., `calkit.office.app_installed`, not

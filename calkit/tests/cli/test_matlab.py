@@ -157,7 +157,8 @@ def test_run_matlab(tmp_dir, monkeypatch):
     for args, message in [
         (["sim.m", "-e", "ml", "-c", "disp(1)"], "Give a script or a command"),
         (["-e", "ml"], "Give a script or a command"),
-        (["sim.m"], "Give an environment with --env"),
+        (["sim.m"], "Give an environment with --environment"),
+        (["sim.m", "-e", "ml", "-p", "nope"], "Folder nope in matlab_path"),
         (["nope.m", "-e", "ml"], "nope.m doesn't exist"),
         (["sim.m", "-e", "nope"], "No environment named 'nope'"),
         (["sim.m", "-e", "py"], "is of kind 'uv', not 'matlab'"),

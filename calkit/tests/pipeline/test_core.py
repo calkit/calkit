@@ -461,7 +461,24 @@ def test_to_dvc_matlab_stages(tmp_dir):
         "dock": {"kind": "matlab-docker", "version": "R2024b"},
         "cluster": {"kind": "slurm"},
         "lab": {"kind": "system"},
-        "box": {"kind": "docker", "image": "mathworks/matlab:r2025b"},
+        # With a shell and MATLAB on its PATH, unlike MathWorks' image, whose
+        # entrypoint runs MATLAB with whatever it's given
+        "box": {"kind": "docker", "image": "my-matlab-image"},
+        # A switch is a MATLAB environment if all it may pick are
+        "either": {
+            "kind": "switch",
+            "switch": [
+                {"when": [{"os_is": "windows"}], "use": "oct"},
+                {"use": "ml"},
+            ],
+        },
+        "mixed": {
+            "kind": "switch",
+            "switch": [
+                {"when": [{"os_is": "windows"}], "use": "box"},
+                {"use": "ml"},
+            ],
+        },
     }
     stages = {
         "sys-script": {
@@ -519,6 +536,11 @@ def test_to_dvc_matlab_stages(tmp_dir):
             "script_path": "a.m",
             "matlab_path": "src",
         },
+        "switch": {
+            "kind": "matlab-script",
+            "environment": "either",
+            "script_path": "my scripts/a.m",
+        },
     }
     dvc_stages = calkit.pipeline.to_dvc(
         ck_info={"environments": envs, "pipeline": {"stages": stages}}
@@ -558,7 +580,22 @@ def test_to_dvc_matlab_stages(tmp_dir):
             "calkit xenv -n box --no-check -- matlab -noFigureWindows -batch "
             "\"addpath(genpath('src')); run('a.m');\""
         ),
+        "switch": 'calkit matlab -e either --no-check "my scripts/a.m"',
     }
+    # A switch that may pick a MATLAB environment or another, whose commands
+    # differ
+    stage = {
+        "kind": "matlab-script",
+        "environment": "mixed",
+        "script_path": "a.m",
+    }
+    with pytest.raises(ValueError, match="may run in MATLAB environments and"):
+        calkit.pipeline.to_dvc(
+            ck_info={
+                "environments": envs,
+                "pipeline": {"stages": {"s": stage}},
+            }
+        )
     # Combining folders with a MATLAB environment's, without one
     for env_name in ["_system", "box"]:
         stage = {

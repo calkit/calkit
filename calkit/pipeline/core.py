@@ -4160,18 +4160,29 @@ def to_dvc(
         # MATLAB code runs with 'calkit matlab' in a MATLAB environment, or
         # else with the MATLAB found by name, which has no folders of its own
         if isinstance(stage, MatlabStage) and not stage.runs_in_shell:
-            in_matlab_env = [
+            # Every one it may run in, i.e., each item's, and what a switch
+            # may pick, since they share a command
+            env_names = []
+            for env_name in stage._item_environments or [
+                stage.inner_environment
+            ]:
+                env = get_env(env_name, environments) or {}
+                if env.get("kind") == SWITCH_KIND:
+                    env_names += get_switch_options(env_name, environments)
+                else:
+                    env_names.append(env_name)
+            in_matlab_env = {
                 (get_env(env_name, environments) or {}).get("kind")
-                in ("matlab", "matlab-docker", "octave", SWITCH_KIND)
-                for env_name in stage._item_environments
-                or [stage.inner_environment]
-            ]
-            if len(set(in_matlab_env)) > 1:
+                in ("matlab", "matlab-docker", "octave")
+                for env_name in env_names
+            }
+            if len(in_matlab_env) > 1:
                 raise ValueError(
-                    f"Stage '{stage_name}' has items in MATLAB environments "
-                    "and others, whose commands differ"
+                    f"Stage '{stage_name}' may run in MATLAB environments "
+                    "and others, whose commands differ: "
+                    + ", ".join(env_names)
                 )
-            stage._in_matlab_env = in_matlab_env[0]
+            stage._in_matlab_env = in_matlab_env.pop()
         if (
             isinstance(stage, MatlabStage)
             and stage.finds_matlab

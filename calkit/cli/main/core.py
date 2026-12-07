@@ -7000,11 +7000,10 @@ def run_in_env(
         save_env_check_cache()
         # As for Julia, the command is the runtime's own command line, which
         # it may start with
-        if cmd and os.path.basename(cmd[0]) in (
-            "matlab",
-            "octave",
-            "octave-cli",
-        ):
+        names = (
+            ["matlab"] if env["kind"] == "matlab" else ["octave", "octave-cli"]
+        )
+        if cmd and os.path.basename(cmd[0]).removesuffix(".exe") in names:
             cmd = cmd[1:]
         status = env_module.run_cli(found, cmd, wdir=wdir, verbose=verbose)
         if status:
@@ -7026,7 +7025,7 @@ def run_in_env(
             ck_info=ck_info,
             env_name=env_name,
         )
-        if cmd and cmd[0] == "matlab":
+        if cmd and os.path.basename(cmd[0]).removesuffix(".exe") == "matlab":
             cmd = cmd[1:]
         try:
             docker_cmd = calkit.matlab.get_docker_run_cmd(

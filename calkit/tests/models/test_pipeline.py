@@ -1462,11 +1462,12 @@ def test_matlabscriptstage():
         "matlab -noFigureWindows -batch \"addpath(genpath('scripts')); "
         "run('scripts/my_script.m');\""
     )
-    # Several folders, each with its subfolders
+    # Several folders, each with its subfolders, added last first, since each
+    # goes on top, so the first listed wins, as in an environment
     s.matlab_path = ["scripts", "lib"]
     assert s.to_dvc()["cmd"] == (
-        "matlab -noFigureWindows -batch \"addpath(genpath('scripts')); "
-        "addpath(genpath('lib')); run('scripts/my_script.m');\""
+        "matlab -noFigureWindows -batch \"addpath(genpath('lib')); "
+        "addpath(genpath('scripts')); run('scripts/my_script.m');\""
     )
     # In an environment, with how they combine with its own only if not
     # the default
@@ -1486,6 +1487,17 @@ def test_matlabscriptstage():
         name="b", kind="matlab-script", environment="ml", script_path="a.m"
     )
     assert s.to_dvc()["cmd"] == "calkit matlab -e ml --no-check a.m"
+    # A path with a space or a quote is one argument, on every platform
+    s = MatlabScriptStage(
+        name="b",
+        kind="matlab-script",
+        environment="ml",
+        script_path="my scripts/it's.m",
+        matlab_path=["it's lib"],
+    )
+    assert s.to_dvc()["cmd"] == (
+        'calkit matlab -e ml --no-check -p "it\'s lib" "my scripts/it\'s.m"'
+    )
     with pytest.raises(ValidationError):
         s = MatlabScriptStage(
             name="b",

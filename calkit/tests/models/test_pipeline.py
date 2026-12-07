@@ -1421,7 +1421,7 @@ def test_matlabcommandstage():
     sd = s.to_dvc()
     print(sd)
     assert sd["cmd"] == (
-        'calkit xenv -n m1 --no-check -- "disp(\\"Hello, MATLAB!\\");"'
+        'calkit matlab -e m1 --no-check -c "disp(\\"Hello, MATLAB!\\");"'
     )
     s = MatlabCommandStage(
         name="c", environment="_system", command='disp("Hello, MATLAB!");'
@@ -1443,7 +1443,7 @@ def test_matlabcommandstage():
     s = MatlabCommandStage(name="e", environment="lab:m1", command="disp(1);")
     s._system_env = "lab"
     assert s.to_dvc()["cmd"] == (
-        "calkit xenv -n lab --no-check -- calkit xenv -n m1 --no-check -- "
+        "calkit xenv -n lab --no-check -- calkit matlab -e m1 --no-check -c "
         '"disp(1);"'
     )
 
@@ -1462,6 +1462,30 @@ def test_matlabscriptstage():
         "matlab -noFigureWindows -batch \"addpath(genpath('scripts')); "
         "run('scripts/my_script.m');\""
     )
+    # Several folders, each with its subfolders
+    s.matlab_path = ["scripts", "lib"]
+    assert s.to_dvc()["cmd"] == (
+        "matlab -noFigureWindows -batch \"addpath(genpath('scripts')); "
+        "addpath(genpath('lib')); run('scripts/my_script.m');\""
+    )
+    # In an environment, with how they combine with its own only if not
+    # the default
+    s = MatlabScriptStage(
+        name="b",
+        kind="matlab-script",
+        environment="ml",
+        script_path="scripts/my_script.m",
+        matlab_path=["tests", "my lib"],
+        env_matlab_path="replace",
+    )
+    assert s.to_dvc()["cmd"] == (
+        'calkit matlab -e ml --no-check -p tests -p "my lib" '
+        "--env-matlab-path replace scripts/my_script.m"
+    )
+    s = MatlabScriptStage(
+        name="b", kind="matlab-script", environment="ml", script_path="a.m"
+    )
+    assert s.to_dvc()["cmd"] == "calkit matlab -e ml --no-check a.m"
     with pytest.raises(ValidationError):
         s = MatlabScriptStage(
             name="b",

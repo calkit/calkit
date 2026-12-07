@@ -640,7 +640,7 @@ def test_new_matlab_env(tmp_dir):
         "kind": "matlab",
         "release": "R2025b",
         "products": ["Optimization Toolbox"],
-        "paths": [{"path": "src", "recursive": True}],
+        "matlab_path": ["src"],
         "packages": ["chebfun", "cvx@2.2.2"],
     }
     repo = git.Repo()
@@ -1208,8 +1208,10 @@ def test_new_matlab_script_stage(tmp_dir):
     )
     subprocess.check_call(["calkit", "check", "pipeline", "--compile"])
     pipeline = calkit.dvc.read_pipeline()
+    # The image's MATLAB, found by name
     assert pipeline["stages"]["run-script1"]["cmd"] == (
-        "calkit xenv -n matlab1 --no-check -- \"run('scripts/script.m');\""
+        "calkit xenv -n matlab1 --no-check -- matlab -noFigureWindows -batch "
+        "\"run('scripts/script.m');\""
     )
     env_lock_fpath = get_env_lock_fpath(
         calkit.load_calkit_info()["environments"]["matlab1"],

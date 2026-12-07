@@ -122,9 +122,9 @@ app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
 app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
-app.command(name="matlab")(run_matlab)
-# What Quarto and MyST stages run, rather than something for people to use;
-# see docs/dev/cli.md
+# What MATLAB, Quarto, and MyST stages run, rather than something for people
+# to use; see docs/dev/cli.md
+app.command(name="matlab", hidden=True)(run_matlab)
 app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
 app.add_typer(myst_app, name="myst", help="Work with MyST.", hidden=True)
 app.add_typer(overleaf_app, name="overleaf|ol", help="Interact with Overleaf.")
@@ -2134,7 +2134,6 @@ def commit(
     ] = False,
 ) -> bool:
     """Commit a change to the repo."""
-    import posixpath
 
     from git.exc import GitCommandError
 
@@ -6887,13 +6886,15 @@ def run_in_env(
                 "Failed to run in TeX Live environment: command exited "
                 f"with status {status}"
             )
-    elif env["kind"] == "matlab":
+    elif env["kind"] in ("matlab", "octave"):
         from calkit.environments import matlab as env_matlab
+        from calkit.environments import octave as env_octave
 
-        # Checked even with --no-check, since that's what finds MATLAB and
-        # the packages, and it only reads the lock when the env is ready
+        env_module = env_matlab if env["kind"] == "matlab" else env_octave
+        # Checked even with --no-check, since that's what finds the runtime
+        # and the packages, and it only reads the lock when the env is ready
         try:
-            found = env_matlab.check(
+            found = env_module.check(
                 env_name,
                 env,
                 verbose=verbose,
@@ -6904,36 +6905,18 @@ def run_in_env(
         except (ValueError, RuntimeError, OSError) as e:
             raise_error(f"Environment '{env_name}': {e}")
         save_env_check_cache()
-        # What's run is MATLAB code, as for a stage's command
-        status = env_matlab.run(
-            found, " ".join(cmd), wdir=wdir, verbose=verbose
-        )
+        # As for Julia, the command is the runtime's own command line, which
+        # it may start with
+        if cmd and os.path.basename(cmd[0]) in (
+            "matlab",
+            "octave",
+            "octave-cli",
+        ):
+            cmd = cmd[1:]
+        status = env_module.run_cli(found, cmd, wdir=wdir, verbose=verbose)
         if status:
             raise_error(
-                "Failed to run in MATLAB environment: MATLAB exited with "
-                f"status {status}"
-            )
-    elif env["kind"] == "octave":
-        from calkit.environments import octave as env_octave
-
-        try:
-            found = env_octave.check(
-                env_name,
-                env,
-                verbose=verbose,
-                interactive=calkit.core.is_tty()
-                and not os.getenv("DVC_STAGE"),
-            )
-        except (ValueError, RuntimeError, OSError) as e:
-            raise_error(f"Environment '{env_name}': {e}")
-        save_env_check_cache()
-        # What's run is MATLAB code, which Octave runs too
-        status = env_octave.run(
-            found, " ".join(cmd), wdir=wdir, verbose=verbose
-        )
-        if status:
-            raise_error(
-                "Failed to run in Octave environment: Octave exited with "
+                f"Failed to run in environment '{env_name}': exited with "
                 f"status {status}"
             )
     elif env["kind"] == "matlab-docker":
@@ -6950,49 +6933,18 @@ def run_in_env(
             ck_info=ck_info,
             env_name=env_name,
         )
-        license_server = os.getenv("MATLAB_LICENSE_SERVER")
-        if license_server is None:
-            raise_error(
-                "MATLAB_LICENSE_SERVER environment variable must be set"
+        if cmd and cmd[0] == "matlab":
+            cmd = cmd[1:]
+        try:
+            docker_cmd = calkit.matlab.get_docker_run_cmd(
+                image_name, cmd, wdir=wdir
             )
-        # The project's mounted, so MATLAB starts in the command's directory
-        # inside it
-        matlab_wdir = (
-            posixpath.join("/work", Path(wdir).as_posix()) if wdir else "/work"
-        )
-        docker_cmd = [
-            "docker",
-            "run",
-            "--platform",
-            "linux/amd64",  # Ensure compatibility with MATLAB
-            # A pipeline stage is nobody's terminal session: asking for a
-            # TTY there puts the user's terminal into raw mode for the
-            # duration, and the container's own line discipline stops
-            # translating newlines, so everything the stage prints
-            # staircases down the screen. DVC sets DVC_STAGE for the
-            # commands it runs, which is how a stage is told apart from
-            # someone running 'calkit xenv' themselves
-            "-it"
-            if calkit.core.is_tty() and not os.getenv("DVC_STAGE")
-            else "-i",
-            "--rm",
-            "-w",
-            matlab_wdir,
-            "-v",
-            f"{os.getcwd()}:/work",
-            "-e",
-            f"MLM_LICENSE_FILE={license_server}",
-            image_name,
-            "-sd",
-            matlab_wdir,
-            "-noFigureWindows",
-            "-batch",
-            " ".join(cmd),
-        ]
+        except ValueError as e:
+            raise_error(str(e))
         if verbose:
             typer.echo(f"Running command: {docker_cmd}")
         try:
-            subprocess.check_call(docker_cmd, cwd=wdir)
+            subprocess.check_call(docker_cmd)
         except subprocess.CalledProcessError:
             raise_error("Failed to run in MATLAB environment")
     elif env["kind"] == "system":

@@ -1,9 +1,11 @@
-"""The ``calkit matlab`` command, which runs MATLAB as the project needs it."""
+"""The ``calkit matlab`` command, which MATLAB stages run in their
+environment.
+"""
 
 from __future__ import annotations
 
 import os
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 
@@ -14,10 +16,7 @@ from calkit.cli.core import raise_error
 def run_matlab(
     script_path: Annotated[
         str | None,
-        typer.Argument(
-            help="Script to run, e.g., 'scripts/run_sim.m'. Opens MATLAB if "
-            "neither it nor a command is given."
-        ),
+        typer.Argument(help="Script to run, e.g., 'scripts/run_sim.m'."),
     ] = None,
     command: Annotated[
         str | None,
@@ -26,73 +25,155 @@ def run_matlab(
         ),
     ] = None,
     env_name: Annotated[
-        str | None,
+        str,
         typer.Option(
             "--env",
             "-e",
-            help="MATLAB environment; defaults to the project's only one.",
+            help="MATLAB, MATLAB in Docker, or Octave environment.",
         ),
-    ] = None,
+    ] = "",
+    matlab_path: Annotated[
+        list[str],
+        typer.Option(
+            "--matlab-path",
+            "-p",
+            help="Folder to put on the path with its subfolders, relative "
+            "to here. Can be given more than once.",
+        ),
+    ] = [],
+    env_matlab_path: Annotated[
+        Literal["merge", "replace", "ignore"],
+        typer.Option(
+            "--env-matlab-path",
+            help="How to combine --matlab-path with the environment's.",
+        ),
+    ] = "merge",
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check",
+            help="Don't check a MATLAB in Docker environment first; others "
+            "are always checked, since that finds what runs.",
+        ),
+    ] = False,
     verbose: Annotated[
         bool, typer.Option("--verbose", "-v", help="Print verbose output.")
     ] = False,
 ) -> None:
-    """Run a MATLAB script or command, or open MATLAB, with the project's
-    release, products, and path.
+    """Run a MATLAB stage's script or code in its environment.
 
-    Without a MATLAB environment, it's the one on the PATH, as for stages,
-    checked against the project's 'matlab' requirements.
+    What 'matlab-script' and 'matlab-command' stages run, rather than
+    something for people to use; see docs/dev/cli.md. To run MATLAB in an
+    environment, use 'calkit xenv'.
     """
-    from calkit.core import _normalize_requirement
-    from calkit.environments import matlab as env_matlab
+    import subprocess
 
-    if script_path is not None and command is not None:
-        raise_error("Give a script or a command, not both")
+    import dotenv
+
+    from calkit.environments import matlab as env_matlab
+    from calkit.environments import octave as env_octave
+
+    if (script_path is None) == (command is None):
+        raise_error("Give a script or a command")
+    if not env_name:
+        raise_error("Give an environment with --env")
     if script_path is not None and not os.path.isfile(script_path):
         raise_error(f"{script_path} doesn't exist")
-    ck_info = calkit.load_calkit_info()
-    envs = ck_info.get("environments") or {}
-    matlab_envs = [n for n, e in envs.items() if e.get("kind") == "matlab"]
-    if env_name is None and len(matlab_envs) > 1:
-        raise_error(
-            "Select an environment with --env: " + ", ".join(matlab_envs)
-        )
-    if env_name is None and matlab_envs:
-        env_name = matlab_envs[0]
-    interactive = calkit.core.is_tty()
-    try:
-        if env_name is not None:
-            env = envs.get(env_name)
-            if not env or env.get("kind") != "matlab":
-                raise_error(f"No MATLAB environment named '{env_name}'")
-            found = env_matlab.check(
-                env_name, env, verbose=verbose, interactive=interactive
-            )
-        else:
-            reqs = [
-                req
-                for req in map(
-                    _normalize_requirement, calkit.get_requirements(ck_info)
-                )
-                if req["kind"] == "matlab"
-            ]
-            release = next(
-                (r["release"] for r in reqs if r.get("release")), None
-            )
-            products = sorted(
-                {p for r in reqs for p in r.get("products") or []}
-            )
-            root = calkit.matlab.check_path_install(
-                release, products, interactive=interactive
-            )
-            found = {"root": root, "paths": []}
-    except (ValueError, RuntimeError, OSError) as e:
-        raise_error(str(e))
+    # From a stage's wdir, which DVC runs its command in, the environment is
+    # the nearest calkit.yaml's, and is checked from there
+    stage_dir = os.getcwd()
+    project_dir = stage_dir
+    while not os.path.isfile(os.path.join(project_dir, "calkit.yaml")):
+        parent_dir = os.path.dirname(project_dir)
+        if parent_dir == project_dir:
+            project_dir = stage_dir
+            break
+        project_dir = parent_dir
+    rel_wdir = os.path.relpath(stage_dir, project_dir)
     if script_path is not None:
         command = "run('" + script_path.replace("'", "''") + "');"
-    if command is None:
-        env_matlab.open_desktop(found)
-        return
-    status = env_matlab.run(found, command, verbose=verbose)
+    assert command is not None
+    os.chdir(project_dir)
+    try:
+        dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
+        ck_info = calkit.load_calkit_info()
+        calkit.set_env_vars(ck_info=ck_info)
+        envs = ck_info.get("environments") or {}
+        env = envs.get(env_name)
+        if env is None:
+            raise_error(f"No environment named '{env_name}'")
+        if env.get("kind") == calkit.environments.SWITCH_KIND:
+            from calkit.cli.scheduler import _gate_switch_machine_lock
+
+            try:
+                picked = calkit.environments.resolve_switch(env_name, envs)
+            except ValueError as e:
+                raise_error(str(e))
+            if picked is None:
+                raise_error(
+                    calkit.environments.describe_switch_no_match(env_name, env)
+                )
+            _gate_switch_machine_lock(env_name, env, picked, envs, ck_info)
+            env_name = picked
+            env = calkit.environments.get_env(picked, envs) or {}
+        stage_dirs = env_matlab.expand_paths(
+            [
+                {"path": os.path.join(rel_wdir, p), "recursive": True}
+                for p in matlab_path
+            ],
+            project_dir,
+        )
+        interactive = calkit.core.is_tty() and not os.getenv("DVC_STAGE")
+        kind = env.get("kind")
+        if kind in ("matlab", "octave"):
+            env_module = env_matlab if kind == "matlab" else env_octave
+            try:
+                found = env_module.check(
+                    env_name, env, verbose=verbose, interactive=interactive
+                )
+            except (ValueError, RuntimeError, OSError) as e:
+                raise_error(f"Environment '{env_name}': {e}")
+            found["matlab_path"] = env_matlab.combine_path_dirs(
+                found["matlab_path"], stage_dirs, env_matlab_path
+            )
+            status = env_module.run(
+                found, command, wdir=stage_dir, verbose=verbose
+            )
+        elif kind == "matlab-docker":
+            from calkit.cli.check import check_matlab_docker_env
+            from calkit.environments import get_env_lock_fpath
+
+            if not no_check:
+                check_matlab_docker_env(
+                    env_name=env_name,
+                    output_fpath=str(
+                        get_env_lock_fpath(
+                            env=env, env_name=env_name, as_posix=False
+                        )
+                    ),
+                )
+            # The project's mounted in the container, so its folders are
+            # given relative to it
+            try:
+                docker_cmd = calkit.matlab.get_docker_run_cmd(
+                    calkit.matlab.get_docker_image_name(ck_info, env_name),
+                    ["-noFigureWindows", "-batch", command],
+                    wdir=rel_wdir,
+                    matlab_path=[
+                        os.path.relpath(d, project_dir) for d in stage_dirs
+                    ],
+                )
+            except ValueError as e:
+                raise_error(str(e))
+            if verbose:
+                typer.echo(f"Running command: {docker_cmd}")
+            status = subprocess.call(docker_cmd)
+        else:
+            raise_error(
+                f"Environment '{env_name}' is of kind '{kind}', not "
+                "'matlab', 'matlab-docker', or 'octave'"
+            )
+    finally:
+        os.chdir(stage_dir)
     if status:
         raise typer.Exit(status)

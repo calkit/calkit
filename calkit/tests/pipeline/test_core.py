@@ -386,25 +386,48 @@ def test_to_dvc_calkit_commands_exist(
             "target_path": "notes.md",
             "pdf_path": "notes.pdf",
         },
+        "google-docs": {
+            "kind": "google-docs-export",
+            "url": "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv",
+            "outputs": ["doc.pdf"],
+        },
+        "google-sheets": {
+            "kind": "google-sheets-export",
+            "url": "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUv",
+            "outputs": ["sheet.csv"],
+        },
+        "matlab": {
+            "kind": "matlab-script",
+            "environment": "ml",
+            "script_path": "sim.m",
+        },
+        "matlab-cmd": {
+            "kind": "matlab-command",
+            "environment": "ml",
+            "command": "disp(1)",
+        },
     }
     ck_info = {
         "environments": {
             "tex": {"kind": "texlive"},
             "py": {"kind": "uv-venv", "path": "requirements.txt"},
+            "ml": {"kind": "matlab"},
         },
         "procedures": {"prep": {"title": "Prep", "steps": [{"summary": "x"}]}},
         "pipeline": {"stages": stages},
     }
     calkit.save_calkit_info(ck_info)
     # Every stage kind compiling to a Calkit command is covered here, so a
-    # new one is too
+    # new one is too, including from a class it extends
     kinds = set()
     for cls in vars(models).values():
         if not (inspect.isclass(cls) and issubclass(cls, models.Stage)):
             continue
         kind = cls.model_fields["kind"].default
-        if isinstance(kind, str) and re.search(
-            r'"calkit [a-z]', inspect.getsource(cls)
+        if isinstance(kind, str) and any(
+            re.search(r'"calkit [a-z]', inspect.getsource(c))
+            for c in cls.__mro__
+            if issubclass(c, models.Stage) and c is not models.Stage
         ):
             kinds.add(kind)
     assert kinds <= {s["kind"] for s in stages.values()}
@@ -428,6 +451,130 @@ def test_to_dvc_calkit_commands_exist(
             assert not isinstance(command, TyperGroup), (name, stage["cmd"])
             n_checked += 1
     assert n_checked > len(stages)
+
+
+def test_to_dvc_matlab_stages(tmp_dir):
+    subprocess.check_call(["git", "init", "-q"])
+    envs = {
+        "ml": {"kind": "matlab", "release": "R2025b"},
+        "oct": {"kind": "octave"},
+        "dock": {"kind": "matlab-docker", "version": "R2024b"},
+        "cluster": {"kind": "slurm"},
+        "lab": {"kind": "system"},
+        "box": {"kind": "docker", "image": "mathworks/matlab:r2025b"},
+    }
+    stages = {
+        "sys-script": {
+            "kind": "matlab-script",
+            "environment": "_system",
+            "script_path": "a.m",
+            "matlab_path": "src",
+        },
+        "sys-cmd": {
+            "kind": "matlab-command",
+            "environment": "_system",
+            "command": 'disp("x")',
+        },
+        "env-script": {
+            "kind": "matlab-script",
+            "environment": "ml",
+            "script_path": "a.m",
+        },
+        "env-path": {
+            "kind": "matlab-script",
+            "environment": "ml",
+            "script_path": "a.m",
+            "matlab_path": ["tests"],
+            "env_matlab_path": "ignore",
+        },
+        "octave": {
+            "kind": "matlab-command",
+            "environment": "oct",
+            "command": 'disp("x")',
+        },
+        "docker": {
+            "kind": "matlab-script",
+            "environment": "dock",
+            "script_path": "a.m",
+        },
+        "slurm": {
+            "kind": "matlab-script",
+            "environment": "cluster:ml",
+            "script_path": "a.m",
+            "matlab_path": "tests",
+        },
+        "machine": {
+            "kind": "matlab-command",
+            "environment": "lab:ml",
+            "command": "disp(1)",
+        },
+        "machine-sys": {
+            "kind": "matlab-command",
+            "environment": "lab",
+            "command": "disp(1)",
+        },
+        "in-image": {
+            "kind": "matlab-script",
+            "environment": "box",
+            "script_path": "a.m",
+            "matlab_path": "src",
+        },
+    }
+    dvc_stages = calkit.pipeline.to_dvc(
+        ck_info={"environments": envs, "pipeline": {"stages": stages}}
+    )
+    # What's in dvc.yaml can't change without rerunning users' stages
+    assert {name: s["cmd"] for name, s in dvc_stages.items()} == {
+        # As before environments, MATLAB as a shell finds it
+        "sys-script": (
+            "matlab -noFigureWindows -batch "
+            "\"addpath(genpath('src')); run('a.m');\""
+        ),
+        "sys-cmd": 'matlab -noFigureWindows -batch "disp(\\"x\\")"',
+        # In an environment, what to run rather than how
+        "env-script": "calkit matlab -e ml --no-check a.m",
+        "env-path": (
+            "calkit matlab -e ml --no-check -p tests "
+            "--env-matlab-path ignore a.m"
+        ),
+        "octave": 'calkit matlab -e oct --no-check -c "disp(\\"x\\")"',
+        "docker": "calkit matlab -e dock --no-check a.m",
+        "slurm": (
+            "calkit scheduler batch --name slurm --environment cluster "
+            "--dep a.m --dep .calkit/env-locks/ml.json "
+            "--dep .calkit/env-locks/cluster --command -- "
+            "calkit matlab -e ml --no-check -p tests a.m"
+        ),
+        "machine": (
+            "calkit xenv -n lab --no-check -- "
+            'calkit matlab -e ml --no-check -c "disp(1)"'
+        ),
+        "machine-sys": (
+            "calkit xenv -n lab --no-check -- "
+            'matlab -noFigureWindows -batch "disp(1)"'
+        ),
+        # Another kind of environment has to find MATLAB itself
+        "in-image": (
+            "calkit xenv -n box --no-check -- matlab -noFigureWindows -batch "
+            "\"addpath(genpath('src')); run('a.m');\""
+        ),
+    }
+    # Combining folders with a MATLAB environment's, without one
+    for env_name in ["_system", "box"]:
+        stage = {
+            "kind": "matlab-script",
+            "environment": env_name,
+            "script_path": "a.m",
+            "env_matlab_path": "replace",
+        }
+        message = "sets 'env_matlab_path', but has no MATLAB environment"
+        with pytest.raises(ValueError, match=message):
+            calkit.pipeline.to_dvc(
+                ck_info={
+                    "environments": envs,
+                    "pipeline": {"stages": {"s": stage}},
+                }
+            )
 
 
 def test_to_dvc_from_matrix_outs():

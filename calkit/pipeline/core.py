@@ -18,6 +18,7 @@ from calkit.models.iteration import expand_project_parameters
 from calkit.models.pipeline import (
     InputsFromStageOutputs,
     LatexStage,
+    MatlabStage,
     PathOutput,
     Pipeline,
     ShellCommandStage,
@@ -3963,6 +3964,30 @@ def to_dvc(
     output_gitignores: list[str] = []
     for stage_name, stage in pipeline.stages.items():
         _warn_on_system_env(stage_name, stage)
+        # MATLAB code runs with 'calkit matlab' in a MATLAB environment, or
+        # else with the MATLAB found by name, which has no folders of its own
+        if isinstance(stage, MatlabStage) and not stage.runs_in_shell:
+            in_matlab_env = [
+                (get_env(env_name, environments) or {}).get("kind")
+                in ("matlab", "matlab-docker", "octave", SWITCH_KIND)
+                for env_name in stage._item_environments
+                or [stage.inner_environment]
+            ]
+            if len(set(in_matlab_env)) > 1:
+                raise ValueError(
+                    f"Stage '{stage_name}' has items in MATLAB environments "
+                    "and others, whose commands differ"
+                )
+            stage._in_matlab_env = in_matlab_env[0]
+        if (
+            isinstance(stage, MatlabStage)
+            and stage.finds_matlab
+            and stage.env_matlab_path != "merge"
+        ):
+            raise ValueError(
+                f"Stage '{stage_name}' sets 'env_matlab_path', but has no "
+                "MATLAB environment"
+            )
         # If this stage is a Jupyter notebook stage, we need to update its
         # parameters if any reference project-level parameters
         if stage.kind == "jupyter-notebook":

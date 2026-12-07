@@ -1250,7 +1250,7 @@ class JuliaEnvironment(ComposableEnvironment):
 class MatlabPath(Model):
     path: str = Field(description="Directory, relative to the project.")
     recursive: bool = Field(
-        default=False,
+        default=True,
         description="Whether its subdirectories go on the path too, as "
         "MATLAB's genpath adds them.",
     )
@@ -1275,10 +1275,11 @@ class MatlabEnvironment(Environment):
         description="MATLAB products, e.g., toolboxes, needed, as MathWorks "
         "names them, e.g., 'Optimization Toolbox'.",
     )
-    paths: list[str | MatlabPath] | None = Field(
+    matlab_path: str | list[str | MatlabPath] | None = Field(
         default=None,
         description="The project's own directories to put on MATLAB's "
-        "path, e.g., its code or a Git submodule.",
+        "path, e.g., its code or a Git submodule, each with its "
+        "subdirectories unless it says 'recursive: false'.",
     )
     packages: list[str] | None = Field(
         default=None,
@@ -1301,9 +1302,11 @@ class OctaveEnvironment(Environment):
         description="Octave version to run with, e.g., '10.3.0'. Defaults "
         "to the one on the PATH, which isn't locked.",
     )
-    paths: list[str | MatlabPath] | None = Field(
+    matlab_path: str | list[str | MatlabPath] | None = Field(
         default=None,
-        description="The project's own directories to put on Octave's path.",
+        description="The project's own directories to put on Octave's "
+        "path, each with its subdirectories unless it says 'recursive: "
+        "false'.",
     )
     packages: list[str] | None = Field(
         default=None,

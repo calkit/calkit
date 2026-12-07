@@ -5148,6 +5148,95 @@ def test_xenv_env_var(tmp_dir):
     assert "KEY=VALUE" in proc.stderr
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes MATLAB with a shell script"
+)
+def test_xenv_matlab(tmp_dir, monkeypatch):
+    from typer.testing import CliRunner
+
+    from calkit.environments import octave as env_octave
+
+    root = os.path.join(os.getcwd(), "MATLAB", "R2019b")
+    os.makedirs(os.path.join(root, "bin"))
+    os.makedirs(os.path.join(root, "appdata", "products"))
+    with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+        f.write("<x><release>R2019b</release></x>\n")
+    exe_path = os.path.join(root, "bin", "matlab")
+    open(exe_path, "w").close()
+    monkeypatch.setattr(
+        calkit.matlab, "find_installs", lambda: {"R2019b": root}
+    )
+    monkeypatch.delenv("MATLABPATH", raising=False)
+    os.makedirs("proj/src")
+    os.chdir("proj")
+    subprocess.check_call(["calkit", "init"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {
+        "ml": {"kind": "matlab", "release": "R2019b", "matlab_path": "src"},
+        "oct": {"kind": "octave"},
+        "dock": {"kind": "matlab-docker", "version": "R2024b"},
+    }
+    calkit.save_calkit_info(ck_info)
+    calls: list = []
+    monkeypatch.setattr(
+        subprocess,
+        "call",
+        lambda cmd, **kwargs: (
+            calls.append((cmd, (kwargs.get("env") or {}).get("MATLABPATH")))
+            or 0
+        ),
+    )
+
+    def xenv(env_name: str, *args: str) -> None:
+        result = CliRunner().invoke(
+            calkit_app,
+            ["xenv", "-n", env_name, "--no-check", "--", *args],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0, result.output
+
+    # As for Julia, the runtime's own command line, which it may start with,
+    # with the environment's release and path
+    src_dir = os.path.join(os.getcwd(), "src")
+    xenv("ml", "matlab", "-batch", "disp(1)")
+    assert calls == [([exe_path, "-batch", "disp(1)"], src_dir)]
+    calls.clear()
+    xenv("ml", "-batch", "disp(1)")
+    assert calls[0][0] == [exe_path, "-batch", "disp(1)"]
+    # Its name alone opens it
+    calls.clear()
+    xenv("ml", "matlab")
+    assert calls[0][0] == [exe_path]
+    # Octave's the same
+    monkeypatch.setattr(
+        env_octave,
+        "check",
+        lambda *args, **kwargs: {
+            "exe": "octave",
+            "prelude": "",
+            "matlab_path": [],
+        },
+    )
+    calls.clear()
+    xenv("oct", "octave", "--eval", "disp(1)")
+    assert calls[0][0] == ["octave", "--eval", "disp(1)"]
+    # So's MATLAB in Docker, started in the project, which is mounted
+    monkeypatch.setenv("MATLAB_LICENSE_SERVER", "27000@license")
+    run_cmds = []
+    monkeypatch.setattr(
+        subprocess, "check_call", lambda cmd, **kwargs: run_cmds.append(cmd)
+    )
+    xenv("dock", "matlab", "-batch", "disp(1)")
+    assert run_cmds[0][:2] == ["docker", "run"]
+    assert run_cmds[0][-5:] == [
+        calkit.matlab.get_docker_image_name(ck_info, "dock"),
+        "-sd",
+        "/work",
+        "-batch",
+        "disp(1)",
+    ]
+
+
 @pytest.mark.xdist_group("texlive")
 def test_xenv_composed_env(tmp_dir, texlive_user_home, monkeypatch):
     from calkit.cli.main import run_in_env

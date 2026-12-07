@@ -9,7 +9,6 @@
 
 | Command                                          | Description                                                                                                  |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| [`matlab`](#top-command-matlab)                  | Run a MATLAB script or command, or open MATLAB, with the project's release, products, and path.              |
 | [`init`](#top-command-init)                      | Initialize the current working directory.                                                                    |
 | [`clone`](#top-command-clone)                    | Clone or download a copy of a project.                                                                       |
 | [`status\|st`](#top-command-status-st)           | View status (project, version control, and/or pipeline).                                                     |
@@ -58,34 +57,6 @@
 | [`sync`](#command-group-sync)                    | Sync with external systems.                                                                                  |
 
 ## Top-level command details
-
-<a id="top-command-matlab"></a>
-
-### `calkit matlab`
-
-Run a MATLAB script or command, or open MATLAB, with the project's release, products, and path.
-
-Without a MATLAB environment, it's the one on the PATH, as for stages, checked against the project's 'matlab' requirements.
-
-Usage:
-
-```text
-calkit matlab [OPTIONS] [SCRIPT-PATH]
-```
-
-Arguments:
-
-| Argument      | Type | Required | Default | Description                                                                                  |
-| ------------- | ---- | -------- | ------- | -------------------------------------------------------------------------------------------- |
-| `script_path` | str  | no       |         | Script to run, e.g., 'scripts/run_sim.m'. Opens MATLAB if neither it nor a command is given. |
-
-Options:
-
-| Option            | Type    | Required | Default | Description                                             |
-| ----------------- | ------- | -------- | ------- | ------------------------------------------------------- |
-| `--command`, `-c` | str     | no       |         | MATLAB code to run, e.g., 'disp(1)'.                    |
-| `--env`, `-e`     | str     | no       |         | MATLAB environment; defaults to the project's only one. |
-| `--verbose`, `-v` | boolean | no       | False   | Print verbose output.                                   |
 
 <a id="top-command-init"></a>
 

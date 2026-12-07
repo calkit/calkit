@@ -135,8 +135,8 @@ def get_spec(env: dict) -> dict:
     octave = env.get("octave")
     return {
         "packages": packages,
-        "paths": env_matlab.normalize_paths(
-            env.get("paths"), "the environment"
+        "matlab_path": env_matlab.normalize_paths(
+            env.get("matlab_path"), "the environment", recursive=True
         ),
         "octave": str(octave) if octave else None,
     }
@@ -235,7 +235,7 @@ def create_lock(env: dict) -> dict:
         "lock_format": LOCK_FORMAT_VERSION,
         "spec_hash": calc_spec_hash(env),
         "octave": octave,
-        "paths": spec["paths"],
+        "matlab_path": spec["matlab_path"],
         "packages": list(entries.values()),
     }
 
@@ -650,8 +650,8 @@ def check(
     """Make sure an environment is locked and its Octave and packages are
     here, offering to install its Octave version if ``interactive``.
 
-    Returns the Octave executable, and the code and path entries to run
-    with.
+    Returns the Octave executable, the code loading its packages, and the
+    project's folders to run with.
     """
     from calkit.environments import get_env_lock_fpath
 
@@ -679,8 +679,8 @@ def check(
         "prelude": get_prelude(
             env_dir, [p["name"] for p in lock["packages"] if p["direct"]]
         ),
-        "paths": env_matlab.expand_paths(
-            lock.get("paths") or [], os.path.abspath(wdir or ".")
+        "matlab_path": env_matlab.expand_paths(
+            lock.get("matlab_path") or [], os.path.abspath(wdir or ".")
         ),
     }
 
@@ -698,12 +698,53 @@ def run(
         "--eval",
         found["prelude"] + code,
     ]
+    env_vars = get_path_env_vars(found)
+    if verbose:
+        print(f"Running command: {cmd}", file=sys.stderr)
+    return subprocess.call(cmd, cwd=wdir, env=env_vars)
+
+
+def get_path_env_vars(found: dict) -> dict[str, str]:
+    """Return the environment variables to run Octave with in a checked
+    environment, which put its folders first on the path.
+    """
     env_vars = get_run_env_vars(found["exe"])
-    paths = found["paths"] + [
+    paths = found["matlab_path"] + [
         p for p in env_vars.get("OCTAVE_PATH", "").split(os.pathsep) if p
     ]
     if paths:
         env_vars["OCTAVE_PATH"] = os.pathsep.join(paths)
+    return env_vars
+
+
+def run_cli(
+    found: dict,
+    args: list[str],
+    wdir: str | None = None,
+    verbose: bool = False,
+) -> int:
+    """Run Octave's command line in a checked environment, e.g., with
+    ``--eval`` and code, or nothing for its prompt, returning its status.
+
+    Packages are loaded by a site startup file, which Octave reads first
+    whatever it's given, in place of the one a site may have, which it
+    runs too.
+    """
+    env_vars = get_path_env_vars(found)
+    cmd = [found["exe"]] + args
     if verbose:
         print(f"Running command: {cmd}", file=sys.stderr)
-    return subprocess.call(cmd, cwd=wdir, env=env_vars)
+    if not found["prelude"]:
+        return subprocess.call(cmd, cwd=wdir, env=env_vars)
+    site_fpath = "fullfile(OCTAVE_HOME(), 'share', 'octave', 'site', 'm', "
+    site_fpath += "'startup', 'octaverc')"
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        init_fpath = os.path.join(tmp_dir, "octaverc")
+        with open(init_fpath, "w") as f:
+            f.write(
+                f"if exist({site_fpath}, 'file'); source({site_fpath}); end\n"
+                + found["prelude"]
+                + "\n"
+            )
+        env_vars["OCTAVE_SITE_INITFILE"] = init_fpath
+        return subprocess.call(cmd, cwd=wdir, env=env_vars)

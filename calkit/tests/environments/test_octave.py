@@ -62,6 +62,9 @@ def make_install(version: str, root: str) -> str:
             "#!/bin/sh\n"
             'printf "%s\\n" "$OCTAVE_HOME $OCTAVE_PATH" "$@" '
             f'>> "{os.path.abspath("calls.txt")}"\n'
+            'if [ -n "$OCTAVE_SITE_INITFILE" ]; then '
+            f'cat "$OCTAVE_SITE_INITFILE" >> "{os.path.abspath("calls.txt")}"; '
+            "fi\n"
         )
     os.chmod(exe_fpath, os.stat(exe_fpath).st_mode | stat.S_IEXEC)
     return exe_fpath
@@ -77,16 +80,16 @@ def test_create_lock(tmp_dir, monkeypatch):
     env = {
         "octave": "10.3.0",
         "packages": ["signal", "statistics"],
-        "paths": ["src"],
+        "matlab_path": ["src"],
     }
     # Each package after what it depends on, at the highest version that
     # works with the Octave declared
     lock = octave.create_lock(env)
     assert octave.lock_is_current(lock, env)
     assert not octave.lock_is_current(lock, env | {"octave": "11"})
-    assert not octave.lock_is_current(lock, env | {"paths": []})
+    assert not octave.lock_is_current(lock, env | {"matlab_path": []})
     assert lock["octave"] == "10.3.0"
-    assert lock["paths"] == [{"path": "src"}]
+    assert lock["matlab_path"] == [{"path": "src", "recursive": True}]
     assert [(p["name"], p["version"]) for p in lock["packages"]] == [
         ("control", "4.3.0"),
         ("signal", "1.4.9"),
@@ -177,7 +180,7 @@ def test_check(tmp_dir, monkeypatch):
         "kind": "octave",
         "octave": "10.3.0",
         "packages": ["signal"],
-        "paths": [{"path": "src", "recursive": True}],
+        "matlab_path": "src",
     }
     found = octave.check("oct", env)
     # The packages are installed together, after what they depend on, for
@@ -195,7 +198,7 @@ def test_check(tmp_dir, monkeypatch):
     assert found["exe"] == exe_10
     assert found["prelude"].endswith("pkg('load', 'signal'); ")
     src_dir = os.path.abspath("src")
-    assert found["paths"] == [src_dir, os.path.join(src_dir, "sub")]
+    assert found["matlab_path"] == [src_dir, os.path.join(src_dir, "sub")]
     with open(os.path.join(".calkit", "env-locks", "oct.json")) as f:
         assert json.load(f)["octave"] == "10.3.0"
     # Not installed again, and run with the project's paths and the
@@ -208,6 +211,19 @@ def test_check(tmp_dir, monkeypatch):
         lines = f.read().splitlines()
     assert lines[0] == f"/activated {src_dir}{os.pathsep}{src_dir}/sub"
     assert lines[-1] == found["prelude"] + "disp(1)"
+    # Its own command line, as for 'calkit xenv', with the packages loaded by
+    # a site startup file, which runs the site's own too
+    os.remove("calls.txt")
+    assert octave.run_cli(found, ["--eval", "disp(2)"]) == 0
+    with open("calls.txt") as f:
+        lines = f.read().splitlines()
+    assert lines[:3] == [
+        f"/activated {src_dir}{os.pathsep}{src_dir}/sub",
+        "--eval",
+        "disp(2)",
+    ]
+    assert lines[3].startswith("if exist(fullfile(OCTAVE_HOME(), 'share'")
+    assert lines[4] == found["prelude"]
     # A version that isn't here is offered where interactive
     asked = []
     monkeypatch.setattr(

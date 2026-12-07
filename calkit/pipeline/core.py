@@ -4565,6 +4565,65 @@ def get_stages_to_gate(targets: list[str] | None) -> set[str] | None:
     return names
 
 
+def get_reached_stage_names_by_project(
+    targets: list[str], ck_info: dict | None = None
+) -> dict[str, set[str] | None] | None:
+    """Names of the stages a run of these targets reaches, i.e., them and
+    every stage upstream, by project directory, or None if that isn't known,
+    e.g., for a stage not compiled yet.
+
+    A project mapped to None is reached whole, e.g., an isolated subproject
+    whose wrapper stage is reached. One not in it isn't reached at all.
+    """
+    from copy import deepcopy
+
+    import calkit.dvc
+
+    def add(stages: Iterable[Any], root: str) -> None:
+        for stage in stages:
+            name = getattr(stage, "name", None)
+            if not name:
+                continue
+            project = Path(
+                os.path.relpath(os.path.dirname(stage.path), root)
+            ).as_posix()
+            wdir = Path(os.path.relpath(stage.wdir, root)).as_posix()
+            # An isolated subproject's wrapper stage runs its whole pipeline
+            if wdir != project and os.path.isdir(
+                os.path.join(root, wdir, ".dvc")
+            ):
+                reached[wdir] = None
+            if project not in reached:
+                reached[project] = set()
+            names = reached[project]
+            if names is not None:
+                names |= {name, name.split("@")[0]}
+
+    reached: dict[str, set[str] | None] = {}
+    root = os.getcwd()
+    try:
+        parent_targets, isolated_targets = translate_run_targets(
+            deepcopy(targets), ck_info=ck_info
+        )
+        repo = calkit.dvc.get_dvc_repo()
+        for target in parent_targets:
+            add(repo.stage.collect(target, with_deps=True), root)
+        # An isolated subproject's targets are run from its own directory
+        for sp, sp_target in isolated_targets:
+            if sp_target is None:
+                reached[sp] = None
+                continue
+            os.chdir(sp)
+            try:
+                sp_repo = calkit.dvc.get_dvc_repo()
+                add(sp_repo.stage.collect(sp_target, with_deps=True), root)
+            finally:
+                os.chdir(root)
+    except Exception:
+        return None
+    return reached
+
+
 def get_stages_that_would_run(
     stage_names: Iterable[str], force: bool = False, single_item: bool = False
 ) -> set[str]:

@@ -4852,13 +4852,30 @@ def run(
         # Stages that can't run here are skipped, keeping their outputs,
         # and their environments aren't checked
         gate(gate_stage_names)
-        # Check all environments in the pipeline (with caching)
+        # Only the environments of the stages a run of targets reaches,
+        # which are upstream of them, are checked, in this project and its
+        # subprojects, since any other may take long to build or not build
+        reached_by_project = None
+        if targets and targets_bound_run and not single_item:
+            reached_by_project = (
+                calkit.pipeline.get_reached_stage_names_by_project(
+                    targets, ck_info=ck_info
+                )
+            )
+        # Check the pipeline's environments (with caching)
         # If any failed, warn the user that we might have problems running
         step("Checking environments", "📦")
         try:
-            check_envs(
-                ck_info, targets=targets, skip_stages=list(gated_stages)
-            )
+            if reached_by_project is None:
+                check_envs(
+                    ck_info, targets=targets, skip_stages=list(gated_stages)
+                )
+            elif reached_by_project.get("."):
+                check_envs(
+                    ck_info,
+                    targets=sorted(reached_by_project["."] or []),
+                    skip_stages=list(gated_stages),
+                )
         except calkit.docker.DockerNotReadyError as e:
             os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
             raise_error(str(e))
@@ -4888,6 +4905,21 @@ def run(
                         ),
                     )
                     if not sp_selected:
+                        continue
+                elif reached_by_project is not None:
+                    # One in a subproject reached whole is reached whole
+                    parts = sp.split("/")
+                    if any(
+                        reached_by_project.get(d, set()) is None
+                        for d in (
+                            "/".join(parts[:i])
+                            for i in range(1, len(parts) + 1)
+                        )
+                    ):
+                        sp_targets = None
+                    elif reached_by_project.get(sp):
+                        sp_targets = sorted(reached_by_project[sp] or [])
+                    else:
                         continue
                 else:
                     sp_targets = None

@@ -90,14 +90,14 @@
     }
   },
   "latex-word-round-trip": {
-    "start_time": "2026-12-04T18:58:29.869000",
-    "end_time": "2026-12-04T18:58:54.305000",
+    "start_time": "2026-12-07T23:08:54.816000",
+    "end_time": "2026-12-07T23:09:16.868000",
     "environment": "pipeline",
-    "git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "git_rev": "45c0b23ff8b678ad868ade86c697b6b69a980ad1",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:8654fb26e6edc538d51a3e96f787419c1207ad1d2dd123ef10dfe5b0b3181587",
-    "calkit_version": "0.55.1.dev5+gd338009f0",
-    "calkit_git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "dvc_lock_hash": "sha256:35b98a80a6deb52cdfa4428dc485c678649b84e82714e3a897217cc0c421b212",
+    "calkit_version": "0.55.2.dev10+g45c0b23ff",
+    "calkit_git_rev": "45c0b23ff8b678ad868ade86c697b6b69a980ad1",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",
@@ -106,6 +106,12 @@
       "processor": "arm",
       "cpu_count": 10,
       "memory_gb": 64.0
+    },
+    "requirements": {
+      "apps": {
+        "libreoffice": "26.8.3.1",
+        "pandoc": "3.14"
+      }
     }
   },
   "latex-word-round-trip-docx-pdf": {

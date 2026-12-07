@@ -5092,15 +5092,15 @@ Arguments:
 
 Options:
 
-| Option                | Type      | Required | Default | Description                                                                                        |
-| --------------------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------- |
-| `--output`, `-o`      | list[str] | yes      |         | Where to write the PDF, or the LaTeX with a .tex extension; can be given more than once.           |
-| `--environment`, `-e` | str       | no       |         | Environment to run pandoc and LaTeX in, e.g., one using Calkit's LaTeX image, which includes both. |
-| `--template`          | str       | no       |         | Pandoc template.                                                                                   |
-| `--filter`            | list[str] | no       |         | Pandoc Lua filter; can be given more than once.                                                    |
-| `--pandoc-arg`        | list[str] | no       |         | Another argument for pandoc; can be given more than once.                                          |
-| `--no-check`          | boolean   | no       | False   | Don't check the environment first.                                                                 |
-| `--verbose`, `-v`     | boolean   | no       | False   | Print commands.                                                                                    |
+| Option                         | Type      | Required | Default | Description                                                                                        |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------- |
+| `--output`, `-o`               | list[str] | yes      |         | Where to write the PDF, or the LaTeX with a .tex extension; can be given more than once.           |
+| `--environment`, `-e`          | str       | no       |         | Environment to run pandoc and LaTeX in, e.g., one using Calkit's LaTeX image, which includes both. |
+| `--template`                   | str       | no       |         | Pandoc template.                                                                                   |
+| `--filter`                     | list[str] | no       |         | Pandoc Lua filter; can be given more than once.                                                    |
+| `--pandoc-arg`                 | list[str] | no       |         | Another argument for pandoc; can be given more than once.                                          |
+| `--no-check`, `--no-env-check` | boolean   | no       | False   | Don't check the environment first.                                                                 |
+| `--verbose`, `-v`              | boolean   | no       | False   | Print commands.                                                                                    |
 
 <a id="subcommand-latex-tex-map-components"></a>
 
@@ -5163,17 +5163,17 @@ Arguments:
 
 Options:
 
-| Option               | Type      | Required | Default | Description                                                                                      |
-| -------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------ |
-| `--env`, `-e`        | str       | no       |         | Environment in which to run latexmk, if applicable.                                              |
-| `--no-check`         | boolean   | no       | False   | Don't check the environment is valid before running latexmk.                                     |
-| `--latexmk-rc`, `-r` | str       | no       |         | Path to a latexmkrc file to use for compilation.                                                 |
-| `--output-dir`       | str       | no       |         | Directory for the compiled PDF, relative to the current directory. Passed to latexmk as -outdir. |
-| `--aux-dir`          | str       | no       |         | Directory for auxiliary files, relative to the current directory. Passed to latexmk as -auxdir.  |
-| `--latexmk-arg`      | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.              |
-| `--no-synctex`       | boolean   | no       | False   | Don't generate synctex file for source-to-pdf mapping.                                           |
-| `--force`, `-f`      | boolean   | no       | False   | Force latexmk to recompile all files, even if they are up to date.                               |
-| `--verbose`, `-v`    | boolean   | no       | False   | Print verbose output.                                                                            |
+| Option                         | Type      | Required | Default | Description                                                                                      |
+| ------------------------------ | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `--env`, `-e`                  | str       | no       |         | Environment in which to run latexmk, if applicable.                                              |
+| `--no-check`, `--no-env-check` | boolean   | no       | False   | Don't check the environment is valid before running latexmk.                                     |
+| `--latexmk-rc`, `-r`           | str       | no       |         | Path to a latexmkrc file to use for compilation.                                                 |
+| `--output-dir`                 | str       | no       |         | Directory for the compiled PDF, relative to the current directory. Passed to latexmk as -outdir. |
+| `--aux-dir`                    | str       | no       |         | Directory for auxiliary files, relative to the current directory. Passed to latexmk as -auxdir.  |
+| `--latexmk-arg`                | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.              |
+| `--no-synctex`                 | boolean   | no       | False   | Don't generate synctex file for source-to-pdf mapping.                                           |
+| `--force`, `-f`                | boolean   | no       | False   | Force latexmk to recompile all files, even if they are up to date.                               |
+| `--verbose`, `-v`              | boolean   | no       | False   | Print verbose output.                                                                            |
 
 <a id="subcommand-latex-tex-diff"></a>
 
@@ -5203,24 +5203,24 @@ Arguments:
 
 Options:
 
-| Option               | Type      | Required | Default | Description                                                                                                                                                                                                           |
-| -------------------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--from`             | str       | no       |         | Older revision, whose removed text is struck through. Defaults to the merge base with the default branch.                                                                                                             |
-| `--to`               | str       | no       |         | Newer revision, whose additions are marked. Defaults to the working tree.                                                                                                                                             |
-| `--env`, `-e`        | str       | no       |         | Environment in which to run latexdiff and latexmk.                                                                                                                                                                    |
-| `--output`, `-o`     | str       | no       |         | Where to write the diff PDF. Defaults to a path under .calkit/latex-diffs, keeping it with the project's other derived files.                                                                                         |
-| `--output-dir`       | str       | no       |         | Directory to write the diff into, keeping the document's own path inside it. Lets a pipeline name the location after the revisions as written while passing resolved commits to --from and --to.                      |
-| `--latexmk-rc`, `-r` | str       | no       |         | Path to a latexmkrc file to build the marked-up document with.                                                                                                                                                        |
-| `--latexmk-arg`      | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.                                                                                                                                   |
-| `--latexdiff-arg`    | list[str] | no       |         | Extra argument to pass through to latexdiff, e.g., '--type=CFONT'. Changed figures are shown old and new by default; pass '--graphics-markup=new-only' to show only the new. Repeat the option to pass more than one. |
-| `--input`            | list[str] | no       |         | File or directory the document reads. Anything in it tracked with DVC is fetched as it was at each revision. Defaults to the inputs detected in the document. Repeat the option to pass more than one.                |
-| `--force`, `-f`      | boolean   | no       | False   | Rebuild even if nothing the diff depends on has changed since it was last built.                                                                                                                                      |
-| `--keep-tex`         | boolean   | no       | False   | Keep the old, new, and diff .tex files beside the diff PDF for inspection, e.g., .calkit/latex-diffs/v1/paper/main-old.tex.                                                                                           |
-| `--filter-script`    | str       | no       |         | Python script to pipe the marked-up document through before it's built, e.g., to drop changes that don't change the rendered text. It reads the document on stdin and writes the result to stdout.                    |
-| `--filter-env`       | str       | no       |         | Environment to run the filter script in. Defaults to Calkit's own Python.                                                                                                                                             |
-| `--filter-arg`       | list[str] | no       |         | Argument to pass to the filter script. Repeat the option to pass more than one.                                                                                                                                       |
-| `--no-check`         | boolean   | no       | False   | Don't check the environment is valid before running.                                                                                                                                                                  |
-| `--verbose`, `-v`    | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                                 |
+| Option                         | Type      | Required | Default | Description                                                                                                                                                                                                           |
+| ------------------------------ | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--from`                       | str       | no       |         | Older revision, whose removed text is struck through. Defaults to the merge base with the default branch.                                                                                                             |
+| `--to`                         | str       | no       |         | Newer revision, whose additions are marked. Defaults to the working tree.                                                                                                                                             |
+| `--env`, `-e`                  | str       | no       |         | Environment in which to run latexdiff and latexmk.                                                                                                                                                                    |
+| `--output`, `-o`               | str       | no       |         | Where to write the diff PDF. Defaults to a path under .calkit/latex-diffs, keeping it with the project's other derived files.                                                                                         |
+| `--output-dir`                 | str       | no       |         | Directory to write the diff into, keeping the document's own path inside it. Lets a pipeline name the location after the revisions as written while passing resolved commits to --from and --to.                      |
+| `--latexmk-rc`, `-r`           | str       | no       |         | Path to a latexmkrc file to build the marked-up document with.                                                                                                                                                        |
+| `--latexmk-arg`                | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.                                                                                                                                   |
+| `--latexdiff-arg`              | list[str] | no       |         | Extra argument to pass through to latexdiff, e.g., '--type=CFONT'. Changed figures are shown old and new by default; pass '--graphics-markup=new-only' to show only the new. Repeat the option to pass more than one. |
+| `--input`                      | list[str] | no       |         | File or directory the document reads. Anything in it tracked with DVC is fetched as it was at each revision. Defaults to the inputs detected in the document. Repeat the option to pass more than one.                |
+| `--force`, `-f`                | boolean   | no       | False   | Rebuild even if nothing the diff depends on has changed since it was last built.                                                                                                                                      |
+| `--keep-tex`                   | boolean   | no       | False   | Keep the old, new, and diff .tex files beside the diff PDF for inspection, e.g., .calkit/latex-diffs/v1/paper/main-old.tex.                                                                                           |
+| `--filter-script`              | str       | no       |         | Python script to pipe the marked-up document through before it's built, e.g., to drop changes that don't change the rendered text. It reads the document on stdin and writes the result to stdout.                    |
+| `--filter-env`                 | str       | no       |         | Environment to run the filter script in. Defaults to Calkit's own Python.                                                                                                                                             |
+| `--filter-arg`                 | list[str] | no       |         | Argument to pass to the filter script. Repeat the option to pass more than one.                                                                                                                                       |
+| `--no-check`, `--no-env-check` | boolean   | no       | False   | Don't check the environment is valid before running.                                                                                                                                                                  |
+| `--verbose`, `-v`              | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                                 |
 
 <a id="subcommand-latex-tex-to-docx"></a>
 

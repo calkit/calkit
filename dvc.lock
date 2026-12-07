@@ -181,27 +181,27 @@ stages:
       nfiles: 2
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: ac37d2dd74eaa41b00cc3b2eddd7ffdc
+      md5: ee4b1ea638678a6f9b2d19f1f7405490
       size: 36369
     outs:
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: cbb983bed4a1a29ba39da12232122214
+      md5: 86d4d0e0a5f30ef1bad70bc9459cb0ee
       size: 125632
   latex-word-round-trip-figure:
     cmd: uv run --locked --script scripts/plot-latex-word-round-trip.py
     deps:
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 59c6ce7a3814d9e3acd4593f982375a3
+      md5: a600aa96aff8f97dac0b3420f72a8c39
       size: 173483
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 59c6ce7a3814d9e3acd4593f982375a3
+      md5: a600aa96aff8f97dac0b3420f72a8c39
       size: 173483
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: cbb983bed4a1a29ba39da12232122214
+      md5: 86d4d0e0a5f30ef1bad70bc9459cb0ee
       size: 125632
     - path: scripts/.python-version
       hash: md5
@@ -391,8 +391,8 @@ stages:
     deps:
     - path: calkit/cli/latex.py
       hash: md5
-      md5: 902400a5d52bbebc76e9377c7870d0d2
-      size: 199634
+      md5: 560c175146e1986fb43c9a063f59ccfc
+      size: 199759
     - path: calkit/docx.py
       hash: md5
       md5: 83e04bd9da02144e6bcb80a5a749767d
@@ -440,15 +440,15 @@ stages:
       size: 311
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 59c6ce7a3814d9e3acd4593f982375a3
+      md5: a600aa96aff8f97dac0b3420f72a8c39
       size: 173483
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 59c6ce7a3814d9e3acd4593f982375a3
+      md5: a600aa96aff8f97dac0b3420f72a8c39
       size: 173483
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: ac37d2dd74eaa41b00cc3b2eddd7ffdc
+      md5: ee4b1ea638678a6f9b2d19f1f7405490
       size: 36369
   latex-image-readme/sizes:
     cmd: calkit xenv -n pipeline --no-check -- python 

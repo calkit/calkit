@@ -307,12 +307,19 @@ def check_image(
         # A lock from another architecture named an image we've now tried
         # to pull. Failing that, an image already here was built from this
         # same spec, so it stands rather than being rebuilt for a lock that
-        # was never able to describe it
+        # was never able to describe it. A pinned one has to carry the
+        # locked digest, though, since a tag like 'latest' moves, and
+        # locking whatever it left here would relock every platform to it
         if (
             not obtained
             and identity is not None
             and lock is not None
             and not lock_is_current_arch
+            and (
+                not pinned
+                or set(ck_docker.get_content_digests(identity))
+                & set(ck_docker.get_content_digests(lock))
+            )
         ):
             obtained = True
         # Fall back to an image archived in a release, since a registry makes

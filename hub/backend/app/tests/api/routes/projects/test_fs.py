@@ -2,6 +2,8 @@
 
 import base64
 import threading
+import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
 
@@ -182,6 +184,7 @@ def test_accepts_dvc_scoped_token(
     client: TestClient, normal_user_token_headers: dict[str, str]
 ) -> None:
     from app.config import settings
+    from app.security import create_second_factor_token
     from app.storage import ProjectStorage
 
     r = client.post(
@@ -225,6 +228,26 @@ def test_accepts_dvc_scoped_token(
     # The scope still doesn't reach anything else
     r = client.get("/user", headers=dvc)
     assert r.status_code == 403 and r.json()["detail"] == "Invalid token scope"
+    # Nor can a request ask for another scope, e.g., to use a token proving
+    # only a second factor
+    user_id = client.get("/user", headers=normal_user_token_headers).json()
+    second_factor = create_second_factor_token(
+        user_id=uuid.UUID(user_id["id"]),
+        session_id=uuid.uuid4(),
+        expires_delta=timedelta(minutes=5),
+    )
+    headers = {"Authorization": f"Bearer {second_factor}"}
+    for url, body in [
+        (FS_OPS_URL, {"operation": "exists", "path": "files/md5/ab/cd"}),
+        (
+            f"{FS_OPS_URL}/batch",
+            {"operation": "exists", "paths": ["files/md5/ab/cd"]},
+        ),
+    ]:
+        r = client.post(
+            url, params={"scope": "second-factor"}, headers=headers, json=body
+        )
+        assert r.status_code == 403, r.text
 
 
 def test_list_returns_empty_for_missing_prefix(client: TestClient):

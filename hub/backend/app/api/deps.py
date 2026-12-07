@@ -5,7 +5,6 @@ import uuid
 from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import datetime
-from functools import partial
 from typing import Annotated, Any
 
 import jwt
@@ -415,25 +414,28 @@ def get_current_session_user(signed_in: CurrentSession) -> User:
 
 
 SessionUser = Annotated[User, Depends(get_current_session_user)]
-CurrentUserDvcScope = Annotated[
-    User, Depends(partial(get_current_user_with_token_scope, scope="dvc"))
-]
 
 
-def get_current_user_optional_with_token_scope(
-    session: SessionDep, token: OptionalTokenDep, scope: str | None = None
-) -> User | None:
-    if token is None:
-        return None
+# Not a partial of get_current_user_with_token_scope, since FastAPI would
+# read its scope as a query parameter a request could override
+def get_current_user_dvc_scope(session: SessionDep, token: TokenDep) -> User:
     return get_current_user_with_token_scope(
-        session=session, token=token, scope=scope
+        session=session, token=token, scope="dvc"
     )
 
 
+def get_current_user_optional_dvc_scope(
+    session: SessionDep, token: OptionalTokenDep
+) -> User | None:
+    if token is None:
+        return None
+    return get_current_user_dvc_scope(session=session, token=token)
+
+
+CurrentUserDvcScope = Annotated[User, Depends(get_current_user_dvc_scope)]
 # For routes the ck:// DVC remote calls, which can serve public projects
 CurrentUserOptionalDvcScope = Annotated[
-    User | None,
-    Depends(partial(get_current_user_optional_with_token_scope, scope="dvc")),
+    User | None, Depends(get_current_user_optional_dvc_scope)
 ]
 CurrentUserOptional = Annotated[
     User | None, Depends(get_current_user_optional)

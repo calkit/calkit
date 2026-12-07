@@ -1693,14 +1693,14 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
                 [matlab_path] if isinstance(matlab_path, str) else matlab_path
             )
         ]
-        env_matlab_path = stage.get("env_matlab_path") or "merge"
+        env_add_path = stage.get("env_add_path") or "merge"
         if stage_kind == "matlab-command":
             return detect_matlab_command_io(
                 stage.get("command", ""),
                 environment=environment,
                 wdir=wdir or ".",
                 matlab_path=matlab_path,
-                env_matlab_path=env_matlab_path,
+                env_add_path=env_add_path,
             )
         if script_path:
             return detect_matlab_script_io(
@@ -1708,7 +1708,7 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
                 environment=environment,
                 wdir=wdir,
                 matlab_path=matlab_path,
-                env_matlab_path=env_matlab_path,
+                env_add_path=env_add_path,
             )
     elif stage_kind == "shell-command":
         command = stage.get("command", "")

@@ -137,7 +137,7 @@ def test_create_lock(tmp_dir, monkeypatch):
         {"products": ["Simulink"]},
         {"packages": ["a"]},
         {"channels": []},
-        {"matlab_path": ["src"]},
+        {"add_path": ["src"]},
     ]:
         assert not env_matlab.lock_is_current(lock, env | changed)
     assert env_matlab.lock_is_current(
@@ -177,7 +177,7 @@ def test_create_lock(tmp_dir, monkeypatch):
                 f"github.com/someone/q@{sha}",
                 f"mip-org/labs/e@{sha}",
             ],
-            "matlab_path": [
+            "add_path": [
                 {"path": "code", "exclude": ["old"]},
                 {"path": "lib", "recursive": False},
                 "other",
@@ -208,12 +208,12 @@ def test_create_lock(tmp_dir, monkeypatch):
     assert pkgs["mip-org/labs/e"]["version"] == sha
     assert pkgs["mip-org/labs/e"]["builds"]["any"]["paths"] == ["."]
     # A project's folders are with their subfolders unless they say not
-    assert lock["matlab_path"] == [
+    assert lock["add_path"] == [
         {"path": "code", "recursive": True, "exclude": ["old"]},
         {"path": "lib"},
         {"path": "other", "recursive": True},
     ]
-    assert env_matlab.create_lock({"matlab_path": "src"})["matlab_path"] == [
+    assert env_matlab.create_lock({"add_path": "src"})["add_path"] == [
         {"path": "src", "recursive": True}
     ]
     # What can't be locked is said, including one only in a channel that
@@ -460,7 +460,7 @@ def test_check(tmp_dir, monkeypatch):
     ]:
         os.makedirs(os.path.join("code", d))
     os.makedirs(os.path.join("lib", "sub"))
-    env["matlab_path"] = [
+    env["add_path"] = [
         {"path": "code", "exclude": ["old", "sub/tests"]},
         {"path": "lib", "recursive": False},
     ]

@@ -135,8 +135,8 @@ def get_spec(env: dict) -> dict:
     octave = env.get("octave")
     return {
         "packages": packages,
-        "matlab_path": env_matlab.normalize_paths(
-            env.get("matlab_path"), "the environment", recursive=True
+        "add_path": env_matlab.normalize_paths(
+            env.get("add_path"), "the environment", recursive=True
         ),
         "octave": str(octave) if octave else None,
     }
@@ -235,7 +235,7 @@ def create_lock(env: dict) -> dict:
         "lock_format": LOCK_FORMAT_VERSION,
         "spec_hash": calc_spec_hash(env),
         "octave": octave,
-        "matlab_path": spec["matlab_path"],
+        "add_path": spec["add_path"],
         "packages": list(entries.values()),
     }
 
@@ -680,7 +680,7 @@ def check(
             env_dir, [p["name"] for p in lock["packages"] if p["direct"]]
         ),
         "matlab_path": env_matlab.expand_paths(
-            lock.get("matlab_path") or [], os.path.abspath(wdir or ".")
+            lock.get("add_path") or [], os.path.abspath(wdir or ".")
         ),
     }
 

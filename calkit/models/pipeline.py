@@ -2827,6 +2827,9 @@ class MatlabStage(Stage):
     # Whether its inner environment is a MATLAB, MATLAB in Docker, or Octave
     # one, or a switch between them, resolved when the pipeline is compiled
     _in_matlab_env: bool = PrivateAttr(default=True)
+    # Whether it may be a MATLAB in Docker one, the only kind whose check
+    # 'calkit matlab' can skip, since 'calkit run' checked it
+    _in_matlab_docker_env: bool = PrivateAttr(default=False)
 
     matlab_path: (
         RelativeChildPathString | list[RelativeChildPathString] | None
@@ -2834,11 +2837,12 @@ class MatlabStage(Stage):
         default=None,
         description="Folders to put on the MATLAB path, relative to the "
         "stage's wdir, each with its subfolders, the first listed winning, "
-        "in addition to its environment's, as 'env_matlab_path' says.",
+        "in addition to its environment's, as 'env_add_path' says.",
     )
-    env_matlab_path: EnvDefaultsMode = Field(
+    env_add_path: EnvDefaultsMode = Field(
         default="merge",
-        description="How to combine 'matlab_path' with the environment's. "
+        description="How to combine 'matlab_path' with the environment's "
+        "'add_path'. "
         "'merge' (default) puts the stage's first, then the "
         "environment's; 'replace' uses the environment's only when the "
         "stage names none of its own; 'ignore' never uses the "
@@ -2862,12 +2866,14 @@ class MatlabStage(Stage):
     def inner_cmd(self) -> str:
         if not self._in_matlab_env:
             return super().inner_cmd
-        cmd = f"calkit matlab -e {self.inner_environment} --no-check"
+        cmd = f"calkit matlab -e {self.inner_environment}"
+        if self._in_matlab_docker_env:
+            cmd += " --no-env-check"
         for path in self.matlab_path_list:
             cmd += f" -p {quote_literal_arg(path)}"
         # Only when it isn't the default, as for scheduler options
-        if self.env_matlab_path != "merge":
-            cmd += f" --env-matlab-path {self.env_matlab_path}"
+        if self.env_add_path != "merge":
+            cmd += f" --env-add-path {self.env_add_path}"
         return cmd
 
     def get_shell_cmd(self, matlab_cmd: str) -> str:

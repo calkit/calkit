@@ -3990,13 +3990,18 @@ def to_dvc(
                     + ", ".join(env_names)
                 )
             stage._in_matlab_env = in_matlab_env.pop()
+            stage._in_matlab_docker_env = any(
+                (get_env(env_name, environments) or {}).get("kind")
+                == "matlab-docker"
+                for env_name in env_names
+            )
         if (
             isinstance(stage, MatlabStage)
             and stage.finds_matlab
-            and stage.env_matlab_path != "merge"
+            and stage.env_add_path != "merge"
         ):
             raise ValueError(
-                f"Stage '{stage_name}' sets 'env_matlab_path', but has no "
+                f"Stage '{stage_name}' sets 'env_add_path', but has no "
                 "MATLAB environment"
             )
         # If this stage is a Jupyter notebook stage, we need to update its

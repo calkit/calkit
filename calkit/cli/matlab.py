@@ -41,17 +41,17 @@ def run_matlab(
             "to here. Can be given more than once.",
         ),
     ] = [],
-    env_matlab_path: Annotated[
+    env_add_path: Annotated[
         Literal["merge", "replace", "ignore"],
         typer.Option(
-            "--env-matlab-path",
-            help="How to combine --matlab-path with the environment's.",
+            "--env-add-path",
+            help="How to combine --matlab-path with the environment's add_path.",
         ),
     ] = "merge",
-    no_check: Annotated[
+    no_env_check: Annotated[
         bool,
         typer.Option(
-            "--no-check",
+            "--no-env-check",
             help="Don't check a MATLAB in Docker environment first; others "
             "are always checked, since that finds what runs.",
         ),
@@ -137,7 +137,7 @@ def run_matlab(
             except (ValueError, RuntimeError, OSError) as e:
                 raise_error(f"Environment '{env_name}': {e}")
             found["matlab_path"] = env_matlab.combine_path_dirs(
-                found["matlab_path"], stage_dirs, env_matlab_path
+                found["matlab_path"], stage_dirs, env_add_path
             )
             status = env_module.run(
                 found, command, wdir=stage_dir, verbose=verbose
@@ -146,7 +146,7 @@ def run_matlab(
             from calkit.cli.check import check_matlab_docker_env
             from calkit.environments import get_env_lock_fpath
 
-            if not no_check:
+            if not no_env_check:
                 check_matlab_docker_env(
                     env_name=env_name,
                     output_fpath=str(

@@ -640,7 +640,7 @@ def test_new_matlab_env(tmp_dir):
         "kind": "matlab",
         "release": "R2025b",
         "products": ["Optimization Toolbox"],
-        "matlab_path": ["src"],
+        "add_path": ["src"],
         "packages": ["chebfun", "cvx@2.2.2"],
     }
     repo = git.Repo()

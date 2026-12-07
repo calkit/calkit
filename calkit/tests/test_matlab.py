@@ -49,7 +49,7 @@ end
     # In a MATLAB environment, with only its folders, not the whole project
     with open("calkit.yaml", "w") as f:
         f.write(
-            "environments:\n  ml:\n    kind: matlab\n    matlab_path: [src]\n"
+            "environments:\n  ml:\n    kind: matlab\n    add_path: [src]\n"
         )
     os.makedirs("old")
     shutil.copy(os.path.join("src", "matlab_child.m"), "old")

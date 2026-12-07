@@ -80,16 +80,16 @@ def test_create_lock(tmp_dir, monkeypatch):
     env = {
         "octave": "10.3.0",
         "packages": ["signal", "statistics"],
-        "matlab_path": ["src"],
+        "add_path": ["src"],
     }
     # Each package after what it depends on, at the highest version that
     # works with the Octave declared
     lock = octave.create_lock(env)
     assert octave.lock_is_current(lock, env)
     assert not octave.lock_is_current(lock, env | {"octave": "11"})
-    assert not octave.lock_is_current(lock, env | {"matlab_path": []})
+    assert not octave.lock_is_current(lock, env | {"add_path": []})
     assert lock["octave"] == "10.3.0"
-    assert lock["matlab_path"] == [{"path": "src", "recursive": True}]
+    assert lock["add_path"] == [{"path": "src", "recursive": True}]
     assert [(p["name"], p["version"]) for p in lock["packages"]] == [
         ("control", "4.3.0"),
         ("signal", "1.4.9"),
@@ -180,7 +180,7 @@ def test_check(tmp_dir, monkeypatch):
         "kind": "octave",
         "octave": "10.3.0",
         "packages": ["signal"],
-        "matlab_path": "src",
+        "add_path": "src",
     }
     found = octave.check("oct", env)
     # The packages are installed together, after what they depend on, for

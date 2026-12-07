@@ -187,8 +187,8 @@ def get_spec(env: dict) -> dict:
         ):
             raise ValueError(f"'{key}' isn't a list of names")
         spec[key] = value
-    spec["matlab_path"] = normalize_paths(
-        env.get("matlab_path"), "the environment", recursive=True
+    spec["add_path"] = normalize_paths(
+        env.get("add_path"), "the environment", recursive=True
     )
     release = env.get("release")
     spec["release"] = (
@@ -405,7 +405,7 @@ def create_lock(env: dict, previous: dict | None = None) -> dict:
         "spec_hash": calc_spec_hash(env),
         "release": release,
         "products": calkit.matlab.check_products(spec["products"], release),
-        "matlab_path": spec["matlab_path"],
+        "add_path": spec["add_path"],
         "packages": list(entries.values()),
     }
 
@@ -623,7 +623,7 @@ def check(
     return {
         "root": root,
         "matlab_path": expand_paths(
-            lock.get("matlab_path") or [], os.path.abspath(wdir or ".")
+            lock.get("add_path") or [], os.path.abspath(wdir or ".")
         ),
         "package_path": [
             p for pkg_paths in reversed(paths) for p in pkg_paths
@@ -671,7 +671,7 @@ def combine_path_dirs(
     env_dirs: list[str], stage_dirs: list[str], mode: str
 ) -> list[str]:
     """Combine an environment's folders on the path with a stage's, as its
-    ``env_matlab_path`` says, the stage's first so they win.
+    ``env_add_path`` says, the stage's first so they win.
     """
     if mode == "ignore" or (mode == "replace" and stage_dirs):
         return stage_dirs

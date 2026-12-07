@@ -38,7 +38,7 @@ def test_run_matlab(tmp_dir, monkeypatch):
     project_dir = os.getcwd()
     ck_info = calkit.load_calkit_info()
     ck_info["environments"] = {
-        "ml": {"kind": "matlab", "release": "R2019b", "matlab_path": ["src"]},
+        "ml": {"kind": "matlab", "release": "R2019b", "add_path": ["src"]},
         "py": {"kind": "uv", "path": "pyproject.toml"},
     }
     with open("calkit.yaml", "w") as f:
@@ -69,7 +69,7 @@ def test_run_matlab(tmp_dir, monkeypatch):
         assert result.exit_code == 0, result.output
         return result.output
 
-    run("-e", "ml", "--no-check", "-p", "tests", "sim.m")
+    run("-e", "ml", "-p", "tests", "sim.m")
     here = os.getcwd()
     assert calls[0] == [
         os.path.join(roots["R2019b"], "bin", "matlab"),
@@ -97,7 +97,7 @@ def test_run_matlab(tmp_dir, monkeypatch):
         "disp(1)",
         "-p",
         "tests",
-        "--env-matlab-path",
+        "--env-add-path",
         "ignore",
     )
     assert calls[0][-1] == "disp(1)"
@@ -140,7 +140,7 @@ def test_run_matlab(tmp_dir, monkeypatch):
         calkit.ryaml.dump(ck_info, f)
     monkeypatch.setenv("MATLAB_LICENSE_SERVER", "27000@license")
     calls.clear()
-    run("-e", "dock", "--no-check", "-p", "tests", "sim.m")
+    run("-e", "dock", "--no-env-check", "-p", "tests", "sim.m")
     docker_cmd = calls[0]
     assert docker_cmd[:2] == ["docker", "run"]
     assert f"{project_dir}:/work" in docker_cmd

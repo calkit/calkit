@@ -5174,7 +5174,7 @@ def test_xenv_matlab(tmp_dir, monkeypatch):
     subprocess.check_call(["calkit", "init"])
     ck_info = calkit.load_calkit_info()
     ck_info["environments"] = {
-        "ml": {"kind": "matlab", "release": "R2019b", "matlab_path": "src"},
+        "ml": {"kind": "matlab", "release": "R2019b", "add_path": "src"},
         "oct": {"kind": "octave"},
         "dock": {"kind": "matlab-docker", "version": "R2024b"},
     }

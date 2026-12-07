@@ -1275,7 +1275,7 @@ class MatlabEnvironment(Environment):
         description="MATLAB products, e.g., toolboxes, needed, as MathWorks "
         "names them, e.g., 'Optimization Toolbox'.",
     )
-    matlab_path: str | list[str | MatlabPath] | None = Field(
+    add_path: str | list[str | MatlabPath] | None = Field(
         default=None,
         description="The project's own directories to put on MATLAB's "
         "path, e.g., its code or a Git submodule, each with its "
@@ -1302,7 +1302,7 @@ class OctaveEnvironment(Environment):
         description="Octave version to run with, e.g., '10.3.0'. Defaults "
         "to the one on the PATH, which isn't locked.",
     )
-    matlab_path: str | list[str | MatlabPath] | None = Field(
+    add_path: str | list[str | MatlabPath] | None = Field(
         default=None,
         description="The project's own directories to put on Octave's "
         "path, each with its subdirectories unless it says 'recursive: "

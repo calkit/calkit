@@ -1977,7 +1977,8 @@ def test_status_with_edited_env_spec(tmp_dir):
     subprocess.check_call(["calkit", "save", "-am", "Run"])
     # A fresh clone, e.g., in CI, has no record of checking the env, but the
     # spec it was locked from is committed
-    clone_path = os.path.abspath(os.path.join("..", "clone"))
+    # Beside this test's folder, since its parent is shared with others
+    clone_path = os.path.abspath(os.getcwd() + "-clone")
     subprocess.check_call(["git", "clone", "-q", ".", clone_path])
     status = get_pipeline_status("--no-env-check", cwd=clone_path)
     assert not status["is_stale"], status["stale_stages"]
@@ -2318,7 +2319,8 @@ def test_run_records_requirements(tmp_dir, monkeypatch):
     set_recorded_git(["write", "items@a", "doc/one"], "1.9")
     subprocess.check_call(["calkit", "save", "-am", "Run"])
     # A fresh clone, e.g., in CI, judges it from the committed record
-    clone_path = os.path.abspath(os.path.join("..", "clone"))
+    # Beside this test's folder, since its parent is shared with others
+    clone_path = os.path.abspath(os.getcwd() + "-clone")
     subprocess.check_call(["git", "clone", "-q", ".", clone_path])
     status = get_pipeline_status(cwd=clone_path)
     assert status["is_stale"]

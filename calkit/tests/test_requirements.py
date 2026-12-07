@@ -754,7 +754,7 @@ def test_get_found_values(tmp_path, monkeypatch):
     root = tmp_path / "MATLAB_R2025b"
     root.mkdir()
     (root / "VersionInfo.xml").write_text("<x><release>R2025b</release></x>")
-    # A newer one, which a requirement naming no release would find
+    # The one on the PATH, which stages run, rather than a newer one
     newer = tmp_path / "MATLAB_R2026a"
     newer.mkdir()
     (newer / "VersionInfo.xml").write_text("<x><release>R2026a</release></x>")
@@ -763,6 +763,7 @@ def test_get_found_values(tmp_path, monkeypatch):
         "find_installs",
         lambda: {"R2026a": str(newer), "R2025b": str(root)},
     )
+    monkeypatch.setattr(calkit.matlab, "get_path_root", lambda: str(root))
     found = reqs.get_found_values(
         [
             {"kind": "app", "name": "pandoc", "version_spec": ">=3.8"},

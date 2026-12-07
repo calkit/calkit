@@ -978,11 +978,7 @@ class Stage(Model):
             if self.inner_environment == self.outer_environment:
                 # Plain scheduler env: no inner runtime to dispatch into.
                 return sched_cmd + " --command --"
-            return (
-                sched_cmd
-                + " --command -- "
-                + f"calkit xenv -n {self.inner_environment} --no-check --"
-            )
+            return sched_cmd + " --command -- " + self.inner_cmd
         if self._system_env is not None:
             # Dispatch to the machine, telling it what this stage reads and
             # writes so the transfer follows the pipeline instead of a
@@ -1002,11 +998,14 @@ class Stage(Model):
             if self.inner_environment == self.outer_environment:
                 return cmd + " --"
             # The inner xenv runs in the workspace rather than here
-            return (
-                cmd
-                + " -- "
-                + f"calkit xenv -n {self.inner_environment} --no-check --"
-            )
+            return cmd + " -- " + self.inner_cmd
+        return self.inner_cmd
+
+    @property
+    def inner_cmd(self) -> str:
+        """Return the command that runs this stage's command in its inner
+        environment, which ``xenv_cmd`` ends with.
+        """
         return f"calkit xenv -n {self.inner_environment} --no-check --"
 
     @property
@@ -2833,14 +2832,73 @@ class ReferencesCheckStage(Stage):
         return outs
 
 
-class MatlabScriptStage(Stage):
+class MatlabStage(Stage):
+    """A stage running MATLAB code, with ``calkit matlab`` in a MATLAB, MATLAB
+    in Docker, or Octave environment, else with the MATLAB found by name
+    where it runs, e.g., in a shell or a Docker image.
+    """
+
+    # Whether its inner environment is a MATLAB, MATLAB in Docker, or Octave
+    # one, or a switch between them, resolved when the pipeline is compiled
+    _in_matlab_env: bool = PrivateAttr(default=True)
+
+    matlab_path: (
+        RelativeChildPathString | list[RelativeChildPathString] | None
+    ) = Field(
+        default=None,
+        description="Folders to put on the MATLAB path, each with its "
+        "subfolders, in addition to its environment's, as "
+        "'env_matlab_path' says.",
+    )
+    env_matlab_path: EnvDefaultsMode = Field(
+        default="merge",
+        description="How to combine 'matlab_path' with the environment's. "
+        "'merge' (default) puts the stage's first, then the "
+        "environment's; 'replace' uses the environment's only when the "
+        "stage names none of its own; 'ignore' never uses the "
+        "environment's.",
+    )
+
+    @property
+    def matlab_path_list(self) -> list[str]:
+        if self.matlab_path is None:
+            return []
+        if isinstance(self.matlab_path, str):
+            return [self.matlab_path]
+        return list(self.matlab_path)
+
+    @property
+    def finds_matlab(self) -> bool:
+        """Whether it runs the MATLAB found by name where it runs."""
+        return self.runs_in_shell or not self._in_matlab_env
+
+    @property
+    def inner_cmd(self) -> str:
+        if not self._in_matlab_env:
+            return super().inner_cmd
+        cmd = f"calkit matlab -e {self.inner_environment} --no-check"
+        for path in self.matlab_path_list:
+            cmd += f" -p {quote_arg(path)}"
+        # Only when it isn't the default, as for scheduler options
+        if self.env_matlab_path != "merge":
+            cmd += f" --env-matlab-path {self.env_matlab_path}"
+        return cmd
+
+    def get_shell_cmd(self, matlab_cmd: str) -> str:
+        """Return the command running MATLAB code with the MATLAB found by
+        name, its folders added as ``genpath`` does.
+        """
+        add_cmd = "".join(
+            f"addpath(genpath('{path}')); " for path in self.matlab_path_list
+        )
+        cmd = f"{self.xenv_cmd} matlab -noFigureWindows -batch".lstrip()
+        return f'{cmd} "{add_cmd}{matlab_cmd}"'
+
+
+class MatlabScriptStage(MatlabStage):
     kind: Literal["matlab-script"]
     script_path: RelativeChildPathString = Field(
         description="Path to the MATLAB script to run."
-    )
-    matlab_path: RelativeChildPathString | None = Field(
-        default=None,
-        description="Directory added to the MATLAB path, recursively.",
     )
 
     @property
@@ -2849,18 +2907,12 @@ class MatlabScriptStage(Stage):
 
     @property
     def dvc_cmd(self) -> str:
-        cmd = self.xenv_cmd
-        if self.runs_in_shell:
-            cmd = f"{cmd} matlab -noFigureWindows -batch".lstrip()
-        matlab_cmd = ""
-        if self.matlab_path is not None:
-            matlab_cmd += f"addpath(genpath('{self.matlab_path}')); "
-        matlab_cmd += f"run('{self.script_path}');"
-        cmd += f' "{matlab_cmd}"'
-        return cmd
+        if self.finds_matlab:
+            return self.get_shell_cmd(f"run('{self.script_path}');")
+        return f"{self.xenv_cmd} {self.script_path}"
 
 
-class MatlabCommandStage(Stage):
+class MatlabCommandStage(MatlabStage):
     kind: Literal["matlab-command"] = "matlab-command"
     command: str = Field(description="MATLAB command to run.")
 
@@ -2868,11 +2920,9 @@ class MatlabCommandStage(Stage):
     def dvc_cmd(self) -> str:
         # We need to escape quotes in the command
         matlab_cmd = self.command.replace('"', '\\"')
-        cmd = self.xenv_cmd
-        if self.runs_in_shell:
-            cmd = f"{cmd} matlab -noFigureWindows -batch".lstrip()
-        cmd += f' "{matlab_cmd}"'
-        return cmd
+        if self.finds_matlab:
+            return self.get_shell_cmd(matlab_cmd)
+        return f'{self.xenv_cmd} -c "{matlab_cmd}"'
 
 
 # What a shell takes to skip the user's startup files

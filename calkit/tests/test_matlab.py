@@ -46,14 +46,29 @@ end
     assert get_deps_from_matlab("scripts/matlab_parent.m") == [
         "src/matlab_child.m"
     ]
-    # In a MATLAB environment, with only its paths, not the whole project
+    # In a MATLAB environment, with only its folders, not the whole project
     with open("calkit.yaml", "w") as f:
-        f.write("environments:\n  ml:\n    kind: matlab\n    paths: [src]\n")
+        f.write(
+            "environments:\n  ml:\n    kind: matlab\n    matlab_path: [src]\n"
+        )
     os.makedirs("old")
     shutil.copy(os.path.join("src", "matlab_child.m"), "old")
     assert get_deps_from_matlab("scripts/matlab_parent.m", "ml") == [
         "src/matlab_child.m"
     ]
+    # With a stage's folders too, which can be instead of the environment's
+    os.makedirs(os.path.join("tests", "sub"))
+    with open(os.path.join("tests", "sub", "helper.m"), "w") as f:
+        f.write("function helper()\nend\n")
+    with open(os.path.join("scripts", "both.m"), "w") as f:
+        f.write("matlab_child()\nhelper()\n")
+    assert sorted(get_deps_from_matlab("scripts/both.m", "ml", ["tests"])) == [
+        "src/matlab_child.m",
+        "tests/sub/helper.m",
+    ]
+    assert get_deps_from_matlab(
+        "scripts/both.m", "ml", ["tests"], "ignore"
+    ) == ["tests/sub/helper.m"]
 
 
 @pytest.mark.skipif(

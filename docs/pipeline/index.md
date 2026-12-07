@@ -606,6 +606,92 @@ Model class: `DockerCommandStage`
 | ----------------------- | ---- | -------- | ------- | ----------------------------------------------------- |
 | `command`               | str  | yes      |         | Full command to run, including the 'docker run' call. |
 
+### `gimp-export`
+
+Model class: `GimpExportStage`
+
+A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.
+
+| Kind-specific parameter | Type | Required | Default    | Description                                         |
+| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
+| `source_path`           | str  | yes      |            | The XCF file to export from.                        |
+
+### `google-docs-export`
+
+Model class: `GoogleDocsExportStage`
+
+A Google Docs document exported to the project, e.g., as a PDF,
+Word, or Markdown file.
+
+| Kind-specific parameter | Type | Required | Default    | Description                                         |
+| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
+| `url`                   | str  | yes      |            | URL of the document.                                |
+
+### `google-drawings-export`
+
+Model class: `GoogleDrawingsExportStage`
+
+A Google Drawings file exported to the project as a figure, e.g., a
+PNG, SVG, or PDF.
+
+| Kind-specific parameter | Type | Required | Default    | Description                                         |
+| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
+| `url`                   | str  | yes      |            | URL of the drawing.                                 |
+
+### `google-sheets-export`
+
+Model class: `GoogleSheetsExportStage`
+
+A Google Sheets spreadsheet exported to the project, e.g., as an
+Excel file, or its first sheet as a CSV.
+
+| Kind-specific parameter | Type | Required | Default    | Description                                         |
+| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
+| `url`                   | str  | yes      |            | URL of the spreadsheet.                             |
+
+### `google-slides-export`
+
+Model class: `GoogleSlidesExportStage`
+
+A Google Slides presentation exported to the project, e.g., as a PDF
+or PowerPoint file, or one slide of it as a figure, a PDF or PNG cropped
+to what's drawn on it.
+
+Its images among its inputs, i.e., PNG, JPEG, or GIF figures, are put
+in first: each replaces the images whose alt text title is 'calkit:'
+and its path, e.g., 'calkit:figures/rates.png', keeping their place and
+size, or, if there are none, is added to the first slide with that
+title.
+
+Its text boxes and tables can show values and tables from its inputs
+too, tagged with what they show: a text box whose alt text title is,
+e.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that value,
+with the same path, key, and format as '\ckvalue' in LaTeX, and a
+table whose alt text title is, e.g., 'calkit:results/cases.csv' shows
+that CSV's cells.
+
+| Kind-specific parameter | Type                           | Required | Default    | Description                                                                                                                               |
+| ----------------------- | ------------------------------ | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                            | no       | '\_system' | Name of the environment in which to run this stage.                                                                                       |
+| `outputs`               | list[str \| GoogleSlideOutput] | no       |            | Files to export it to, by extension, e.g., a PDF, or a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}. |
+| `url`                   | str                            | yes      |            | URL of the presentation.                                                                                                                  |
+
+### `inkscape-export`
+
+Model class: `InkscapeExportStage`
+
+A figure Inkscape exports from an SVG, e.g., a PNG or PDF.
+
+| Kind-specific parameter | Type        | Required | Default    | Description                                         |
+| ----------------------- | ----------- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str         | no       | '\_system' | Name of the environment in which to run this stage. |
+| `source_path`           | str         | yes      |            | The SVG to export from.                             |
+| `dpi`                   | int \| None | no       | null       | Resolution of an exported PNG.                      |
+
 ### `json-to-latex`
 
 Model class: `JsonToLatexStage`
@@ -769,18 +855,21 @@ extracted from it are written.
 
 Model class: `MatlabCommandStage`
 
-| Kind-specific parameter | Type | Required | Default | Description            |
-| ----------------------- | ---- | -------- | ------- | ---------------------- |
-| `command`               | str  | yes      |         | MATLAB command to run. |
+| Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                               |
+| ----------------------- | ------------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, each with its subfolders, in addition to its environment's, as 'env_matlab_path' says.                                                                                                                 |
+| `env_matlab_path`       | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
+| `command`               | str                                   | yes      |         | MATLAB command to run.                                                                                                                                                                                                                    |
 
 ### `matlab-script`
 
 Model class: `MatlabScriptStage`
 
-| Kind-specific parameter | Type        | Required | Default | Description                                      |
-| ----------------------- | ----------- | -------- | ------- | ------------------------------------------------ |
-| `script_path`           | str         | yes      |         | Path to the MATLAB script to run.                |
-| `matlab_path`           | str \| None | no       | null    | Directory added to the MATLAB path, recursively. |
+| Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                               |
+| ----------------------- | ------------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, each with its subfolders, in addition to its environment's, as 'env_matlab_path' says.                                                                                                                 |
+| `env_matlab_path`       | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
+| `script_path`           | str                                   | yes      |         | Path to the MATLAB script to run.                                                                                                                                                                                                         |
 
 ### `myst`
 
@@ -808,6 +897,27 @@ document's front matter puts them, or `_build/exports`, stored as
 | `target_path`           | str                           | yes      |         | Path to the MyST project's folder, its myst.yml, or a document in it to build alone.                   |
 | `args`                  | list[str]                     | no       |         | Extra arguments passed to 'myst build', e.g., ['--site'].                                              |
 | `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store what it builds, unless outputs lists what it builds, or nowhere, as no output, if null. |
+
+### `pptx-export`
+
+Model class: `PptxExportStage`
+
+Figures exported from slides in a PowerPoint file, e.g., PDFs or
+PNGs, each cropped to what's drawn on it.
+
+Its environment says which app exports them: LibreOffice in a Docker
+environment, e.g., one with the `ghcr.io/calkit/libreoffice` image,
+or the app a system environment requires, PowerPoint or LibreOffice.
+`_system` takes whichever is installed, so it can export differently
+from machine to machine.
+
+| Kind-specific parameter | Type                     | Required | Default    | Description                                                                                                                    |
+| ----------------------- | ------------------------ | -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `environment`           | str                      | no       | '\_system' | Name of the environment in which to run this stage.                                                                            |
+| `outputs`               | list[str \| SlideOutput] | no       |            | Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide. |
+| `source_path`           | str                      | yes      |            | The PowerPoint file to export from.                                                                                            |
+| `dpi`                   | int \| None              | no       | null       | Resolution of an exported PNG.                                                                                                 |
+| `trim`                  | bool \| None             | no       | null       | Crop each slide to what's drawn on it, which it does unless a PDF shows several.                                               |
 
 ### `procedure`
 
@@ -1272,6 +1382,19 @@ name as its key instead.
 | `products`      | list[str] \| None                                                                                | no       | null    |             |
 | `notes`         | str \| None                                                                                      | no       | null    |             |
 
+#### `GoogleSlideOutput`
+
+A file exported from a Google Slides presentation, and which slide it
+shows, if only one.
+
+| Parameter           | Type                                     | Required | Default | Description                                                                                                                               |
+| ------------------- | ---------------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | str                                      | yes      |         | Path to the output file or directory.                                                                                                     |
+| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                               |
+| `delete_before_run` | bool                                     | no       | True    | Delete this output before the stage runs.                                                                                                 |
+| `ignore`            | list[str] \| None                        | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                           |
+| `slide`             | str \| None                              | no       | null    | ID of the slide it shows, cropped to what's drawn on it, which is the end of the slide's URL after 'slide=id.'; every slide if not given. |
+
 #### `NotebookCellOutput`
 
 A value, figure, or table one of a notebook's cells makes, which
@@ -1366,6 +1489,18 @@ versions are pinned with it.
 | `filters`       | list[str]             | no       |         | Pandoc Lua filters, applied in order.                                               |
 | `args`          | list[str]             | no       |         | Other pandoc arguments, e.g., '--shift-heading-level-by=-1'.                        |
 | `storage`       | Literal['git', 'dvc'] | no       | 'dvc'   | Where to store the PDF.                                                             |
+
+#### `SlideOutput`
+
+A file exported from slides, and which ones it shows.
+
+| Parameter           | Type                                     | Required | Default | Description                                                                                                                                        |
+| ------------------- | ---------------------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | str                                      | yes      |         | Path to the output file or directory.                                                                                                              |
+| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                                        |
+| `delete_before_run` | bool                                     | no       | True    | Delete this output before the stage runs.                                                                                                          |
+| `ignore`            | list[str] \| None                        | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                                    |
+| `slide`             | int \| list[int] \| None                 | no       | null    | The slide it shows, numbered from 1 and counting hidden ones, or a list for a PDF of several; every slide if not given, which only a PDF can show. |
 
 #### `RangeIteration`
 

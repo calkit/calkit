@@ -137,7 +137,7 @@ def test_create_lock(tmp_dir, monkeypatch):
         {"products": ["Simulink"]},
         {"packages": ["a"]},
         {"channels": []},
-        {"paths": ["src"]},
+        {"matlab_path": ["src"]},
     ]:
         assert not env_matlab.lock_is_current(lock, env | changed)
     assert env_matlab.lock_is_current(
@@ -177,9 +177,10 @@ def test_create_lock(tmp_dir, monkeypatch):
                 f"github.com/someone/q@{sha}",
                 f"mip-org/labs/e@{sha}",
             ],
-            "paths": [
-                {"path": "code", "recursive": True, "exclude": ["old"]},
-                "lib",
+            "matlab_path": [
+                {"path": "code", "exclude": ["old"]},
+                {"path": "lib", "recursive": False},
+                "other",
             ],
         }
     )
@@ -206,9 +207,14 @@ def test_create_lock(tmp_dir, monkeypatch):
     }
     assert pkgs["mip-org/labs/e"]["version"] == sha
     assert pkgs["mip-org/labs/e"]["builds"]["any"]["paths"] == ["."]
-    assert lock["paths"] == [
+    # A project's folders are with their subfolders unless they say not
+    assert lock["matlab_path"] == [
         {"path": "code", "recursive": True, "exclude": ["old"]},
         {"path": "lib"},
+        {"path": "other", "recursive": True},
+    ]
+    assert env_matlab.create_lock({"matlab_path": "src"})["matlab_path"] == [
+        {"path": "src", "recursive": True}
     ]
     # What can't be locked is said, including one only in a channel that
     # isn't listed
@@ -373,7 +379,11 @@ def test_check(tmp_dir, monkeypatch):
     # What depends on a package comes before it on the path
     assert found == {
         "root": root,
-        "paths": [os.path.join("store", "a"), os.path.join("store", "b")],
+        "matlab_path": [],
+        "package_path": [
+            os.path.join("store", "a"),
+            os.path.join("store", "b"),
+        ],
     }
     lock_fpath = os.path.join(".calkit", "env-locks", "ml.json")
     with open(lock_fpath) as f:
@@ -449,21 +459,41 @@ def test_check(tmp_dir, monkeypatch):
         "tests",
     ]:
         os.makedirs(os.path.join("code", d))
-    env["paths"] = [
-        {"path": "code", "recursive": True, "exclude": ["old", "sub/tests"]},
-        "lib",
+    os.makedirs(os.path.join("lib", "sub"))
+    env["matlab_path"] = [
+        {"path": "code", "exclude": ["old", "sub/tests"]},
+        {"path": "lib", "recursive": False},
     ]
     found = env_matlab.check("ml", env)
     here = os.getcwd()
-    assert found["paths"] == [
+    assert found["matlab_path"] == [
         os.path.join(here, "code"),
         os.path.join(here, "code", "sub"),
         os.path.join(here, "code", "sub", "deeper"),
         os.path.join(here, "code", "tests"),
         os.path.join(here, "lib"),
+    ]
+    # Then its packages, on the path MATLAB runs with
+    monkeypatch.delenv("MATLABPATH", raising=False)
+    assert env_matlab.get_run_env_vars(found)["MATLABPATH"].split(
+        os.pathsep
+    ) == found["matlab_path"] + [
         os.path.join("store", "a"),
         os.path.join("store", "b"),
     ]
+    # A stage's folders come before the environment's, or instead of them
+    for mode, stage_dirs, expected in [
+        ("merge", ["t", "a"], ["t", "a", "b"]),
+        ("merge", [], ["a", "b"]),
+        ("replace", ["t"], ["t"]),
+        ("replace", [], ["a", "b"]),
+        ("ignore", [], []),
+        ("ignore", ["t"], ["t"]),
+    ]:
+        assert (
+            env_matlab.combine_path_dirs(["a", "b"], stage_dirs, mode)
+            == expected
+        )
     # One in Docker, as written before it had its own kind, is pointed there
     with pytest.raises(ValueError, match="now kind 'matlab-docker'"):
         env_matlab.check("ml", {"kind": "matlab", "version": "R2024b"})

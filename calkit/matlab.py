@@ -140,6 +140,55 @@ def get_docker_image_name(ck_info: dict, env_name: str) -> str:
     return f"matlab:{version.lower()}-{products_md5}"
 
 
+def get_docker_run_cmd(
+    image_name: str,
+    args: list[str],
+    wdir: str | None = None,
+    matlab_path: list[str] | None = None,
+) -> list[str]:
+    """Return the command that runs MATLAB's command line in its Docker
+    image, with this directory, the project's, mounted at ``/work`` and
+    MATLAB started in ``wdir`` inside it, and project folders, relative to
+    it, on the path.
+    """
+    import calkit.core
+
+    license_server = os.getenv("MATLAB_LICENSE_SERVER")
+    if license_server is None:
+        raise ValueError(
+            "MATLAB_LICENSE_SERVER environment variable must be set"
+        )
+    matlab_wdir = Path("/work", wdir or ".").as_posix()
+    cmd = [
+        "docker",
+        "run",
+        "--platform",
+        "linux/amd64",  # Ensure compatibility with MATLAB
+        # A pipeline stage is nobody's terminal session: asking for a
+        # TTY there puts the user's terminal into raw mode for the
+        # duration, and the container's own line discipline stops
+        # translating newlines, so everything the stage prints
+        # staircases down the screen. DVC sets DVC_STAGE for the
+        # commands it runs, which is how a stage is told apart from
+        # someone running 'calkit xenv' themselves
+        "-it" if calkit.core.is_tty() and not os.getenv("DVC_STAGE") else "-i",
+        "--rm",
+        "-w",
+        matlab_wdir,
+        "-v",
+        f"{os.getcwd()}:/work",
+        "-e",
+        f"MLM_LICENSE_FILE={license_server}",
+    ]
+    if matlab_path:
+        cmd += [
+            "-e",
+            "MATLABPATH="
+            + ":".join(Path("/work", p).as_posix() for p in matlab_path),
+        ]
+    return cmd + [image_name, "-sd", matlab_wdir] + args
+
+
 def _is_valid_project_path(path: str) -> bool:
     """Check if a path is valid for the project (no traversal,
     not absolute, not URL).
@@ -433,7 +482,10 @@ def _detect_matlab_io_static(
 
 
 def get_deps_from_matlab(
-    filepath: str, environment: str = "_system"
+    filepath: str,
+    environment: str = "_system",
+    matlab_path: list[str] | None = None,
+    env_matlab_path: str = "merge",
 ) -> list[str]:
     """Automatically get dependencies from MATLAB.
 
@@ -447,6 +499,10 @@ def get_deps_from_matlab(
         Path to the MATLAB file (.m) to analyze
     environment : str
         Environment name to use for running MATLAB. Default is "_system".
+    matlab_path : list[str] | None
+        The stage's folders on the path, relative to here.
+    env_matlab_path : str
+        How the stage combines them with its environment's.
 
     Returns
     -------
@@ -455,30 +511,40 @@ def get_deps_from_matlab(
     """
     import calkit
 
-    # Build command as a list to avoid shell injection
-    cmd_list = []
-    runs_code = False
     kind = None
     if environment != "_system":
-        cmd_list.extend(
-            ["calkit", "xenv", "-n", environment, "--no-check", "--"]
-        )
-        # A MATLAB environment runs what it's given as MATLAB code
         envs = calkit.load_calkit_info().get("environments") or {}
         kind = (envs.get(environment) or {}).get("kind")
-        runs_code = kind in ("matlab", "matlab-docker")
     # Octave has no requiredFilesAndProducts
     if kind == "octave":
         return _get_deps_from_matlab_static(filepath)
-    # Started here, since a startup file or MATLAB's default folder could
-    # otherwise put it elsewhere
-    if not runs_code:
-        cmd_list += ["matlab", "-sd", os.getcwd(), "-batch"]
+    # Run as the stage is, in its MATLAB environment with its folders, or
+    # started here, since a startup file or MATLAB's default folder could
+    # otherwise put it elsewhere. A list avoids shell injection.
+    if kind not in ("matlab", "matlab-docker", "switch"):
+        cmd_list = ["matlab", "-sd", os.getcwd(), "-batch"]
+        if environment != "_system":
+            cmd_list = [
+                "calkit",
+                "xenv",
+                "-n",
+                environment,
+                "--no-check",
+                "--",
+            ]
+            cmd_list += ["matlab", "-sd", os.getcwd(), "-batch"]
+    else:
+        cmd_list = ["calkit", "matlab", "-e", environment, "--no-check"]
+        for path in matlab_path or []:
+            cmd_list += ["-p", path]
+        if env_matlab_path != "merge":
+            cmd_list += ["--env-matlab-path", env_matlab_path]
+        cmd_list.append("-c")
     # It's only found by a relative path if its folder is on MATLAB's path,
     # so it's made absolute from MATLAB's folder, which in Docker isn't
     # this one, and what it needs is said relative to it
     quoted = os.path.relpath(filepath).replace("'", "''")
-    # A MATLAB environment's own paths are what the stage runs with, but
+    # A MATLAB environment's own folders are what the stage runs with, but
     # otherwise any of the project's might be added by the code itself
     matlab_code = "" if kind == "matlab" else "addpath(genpath(pwd)); "
     matlab_code += (
@@ -549,7 +615,11 @@ def _get_deps_from_matlab_static(filepath: str) -> list[str]:
 
 
 def detect_matlab_script_io(
-    script_path: str, environment: str = "_system", wdir: str | None = None
+    script_path: str,
+    environment: str = "_system",
+    wdir: str | None = None,
+    matlab_path: list[str] | None = None,
+    env_matlab_path: str = "merge",
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a MATLAB script.
 
@@ -572,7 +642,9 @@ def detect_matlab_script_io(
         Dictionary with 'inputs' and 'outputs' keys containing detected file paths.
     """
     # Get .m file dependencies from MATLAB's requiredFilesAndProducts
-    matlab_deps = get_deps_from_matlab(script_path, environment)
+    matlab_deps = get_deps_from_matlab(
+        script_path, environment, matlab_path, env_matlab_path
+    )
     # Also use static analysis to detect data file I/O
     # (requiredFilesAndProducts only detects .m files, not data files)
     if not os.path.exists(script_path):
@@ -601,7 +673,11 @@ def detect_matlab_script_io(
 
 
 def detect_matlab_command_io(
-    command: str, environment: str = "_system", wdir: str | None = None
+    command: str,
+    environment: str = "_system",
+    wdir: str | None = None,
+    matlab_path: list[str] | None = None,
+    env_matlab_path: str = "merge",
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a MATLAB command.
 
@@ -635,7 +711,9 @@ def detect_matlab_command_io(
         ) as f:
             f.write(command)
             temp_path = f.name
-        matlab_deps = get_deps_from_matlab(temp_path, environment)
+        matlab_deps = get_deps_from_matlab(
+            temp_path, environment, matlab_path, env_matlab_path
+        )
         # Normalize dependency paths and remove the temporary file entry
         root_dir = os.path.realpath(wdir)
         temp_real = os.path.realpath(temp_path)

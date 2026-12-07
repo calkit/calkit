@@ -3383,10 +3383,7 @@ def new_matlab_env(
     if products:
         env["products"] = products
     if paths:
-        env["paths"] = [
-            {"path": pathlib.Path(p).as_posix(), "recursive": True}
-            for p in paths
-        ]
+        env["matlab_path"] = [pathlib.Path(p).as_posix() for p in paths]
     if packages:
         env["packages"] = packages
     if description is not None:
@@ -3471,10 +3468,7 @@ def new_octave_env(
     if octave is not None:
         env["octave"] = octave
     if paths:
-        env["paths"] = [
-            {"path": pathlib.Path(p).as_posix(), "recursive": True}
-            for p in paths
-        ]
+        env["matlab_path"] = [pathlib.Path(p).as_posix() for p in paths]
     if packages:
         env["packages"] = packages
     if description is not None:

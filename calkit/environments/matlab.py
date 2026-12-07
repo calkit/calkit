@@ -152,18 +152,24 @@ def parse_dependency(dep: str) -> tuple[str | None, str, str | None]:
     )
 
 
-def normalize_paths(paths: list | None, where: str) -> list[dict]:
+def normalize_paths(
+    paths: str | list | None, where: str, recursive: bool = False
+) -> list[dict]:
     """Normalize path entries, e.g., ``src`` or ``{path: src, recursive:
     true}``, as written in an environment or a package's ``mip.yaml``.
+
+    ``recursive`` is what an entry not saying is, which for an
+    environment's own folders is with their subfolders, as ``genpath``
+    adds them, and for a package's is not, as in mip.
     """
     entries = []
-    for item in paths or []:
+    for item in [paths] if isinstance(paths, str) else paths or []:
         if isinstance(item, str):
             item = {"path": item}
         if not isinstance(item, dict) or not isinstance(item.get("path"), str):
-            raise ValueError(f"'paths' in {where} has an entry with no path")
+            raise ValueError(f"A path in {where} has no folder")
         entry: dict = {"path": item["path"]}
-        if item.get("recursive"):
+        if item.get("recursive", recursive):
             entry["recursive"] = True
         if item.get("exclude"):
             entry["exclude"] = [str(e) for e in item["exclude"]]
@@ -181,7 +187,9 @@ def get_spec(env: dict) -> dict:
         ):
             raise ValueError(f"'{key}' isn't a list of names")
         spec[key] = value
-    spec["paths"] = normalize_paths(env.get("paths"), "the environment")
+    spec["matlab_path"] = normalize_paths(
+        env.get("matlab_path"), "the environment", recursive=True
+    )
     release = env.get("release")
     spec["release"] = (
         calkit.matlab.normalize_release_spec(release) if release else None
@@ -397,7 +405,7 @@ def create_lock(env: dict, previous: dict | None = None) -> dict:
         "spec_hash": calc_spec_hash(env),
         "release": release,
         "products": calkit.matlab.check_products(spec["products"], release),
-        "paths": spec["paths"],
+        "matlab_path": spec["matlab_path"],
         "packages": list(entries.values()),
     }
 
@@ -572,8 +580,8 @@ def check(
     environment that's ready is reading its lock and seeing that some
     directories exist. ``rebuild`` installs the packages again. A release
     or products missing are offered with ``mpm`` if ``interactive``.
-    Returns the MATLAB installation's directory and the path entries to
-    run with: the project's own, then its packages'.
+    Returns the MATLAB installation's directory, the project's folders to
+    run with, and its packages'.
     """
     from calkit.environments import get_env_lock_fpath
 
@@ -614,10 +622,12 @@ def check(
     # What depends on a package comes before it, as if loaded after it
     return {
         "root": root,
-        "paths": expand_paths(
-            lock.get("paths") or [], os.path.abspath(wdir or ".")
-        )
-        + [p for pkg_paths in reversed(paths) for p in pkg_paths],
+        "matlab_path": expand_paths(
+            lock.get("matlab_path") or [], os.path.abspath(wdir or ".")
+        ),
+        "package_path": [
+            p for pkg_paths in reversed(paths) for p in pkg_paths
+        ],
     }
 
 
@@ -657,14 +667,27 @@ def expand_paths(entries: list[dict], base_dir: str) -> list[str]:
     return dirs
 
 
+def combine_path_dirs(
+    env_dirs: list[str], stage_dirs: list[str], mode: str
+) -> list[str]:
+    """Combine an environment's folders on the path with a stage's, as its
+    ``env_matlab_path`` says, the stage's first so they win.
+    """
+    if mode == "ignore" or (mode == "replace" and stage_dirs):
+        return stage_dirs
+    return stage_dirs + [d for d in env_dirs if d not in stage_dirs]
+
+
 def get_run_env_vars(found: dict) -> dict[str, str]:
     """Return the environment variables MATLAB runs with in a checked
-    environment, which put its paths first.
+    environment, which put its folders and packages first on the path.
     """
     env_vars = os.environ.copy()
     existing = env_vars.get("MATLABPATH")
     env_vars["MATLABPATH"] = os.pathsep.join(
-        found["paths"] + ([existing] if existing else [])
+        found["matlab_path"]
+        + found.get("package_path", [])
+        + ([existing] if existing else [])
     )
     return env_vars
 
@@ -682,13 +705,17 @@ def run(
     return subprocess.call(cmd, cwd=wdir, env=get_run_env_vars(found))
 
 
-def open_desktop(found: dict, wdir: str | None = None) -> None:
-    """Open MATLAB's desktop in a checked environment, leaving it open."""
-    cmd = [
-        calkit.matlab.get_exe_path(found["root"]),
-        "-sd",
-        os.path.abspath(wdir or "."),
-    ]
-    subprocess.Popen(
-        cmd, cwd=wdir, env=get_run_env_vars(found), start_new_session=True
-    )
+def run_cli(
+    found: dict,
+    args: list[str],
+    wdir: str | None = None,
+    verbose: bool = False,
+) -> int:
+    """Run MATLAB's command line in a checked environment, e.g., with
+    ``-batch`` and code, or nothing to open its desktop, returning its
+    status.
+    """
+    cmd = [calkit.matlab.get_exe_path(found["root"])] + args
+    if verbose:
+        print(f"Running command: {cmd}", file=sys.stderr)
+    return subprocess.call(cmd, cwd=wdir, env=get_run_env_vars(found))

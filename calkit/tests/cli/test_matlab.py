@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 
 import calkit
 from calkit.cli.main.core import app as calkit_app
-from calkit.environments import matlab as env_matlab
+from calkit.environments import octave as env_octave
 
 
 @pytest.mark.skipif(
@@ -30,10 +30,37 @@ def test_run_matlab(tmp_dir, monkeypatch):
         os.chmod(exe_path, 0o755)
         roots[release] = root
     monkeypatch.setattr(calkit.matlab, "find_installs", lambda: dict(roots))
+    monkeypatch.delenv("MATLABPATH", raising=False)
     os.makedirs("proj/src")
+    os.makedirs("proj/sub/tests/deeper")
     os.chdir("proj")
     subprocess.check_call(["calkit", "init"])
-    here = os.getcwd()
+    project_dir = os.getcwd()
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {
+        "ml": {"kind": "matlab", "release": "R2019b", "matlab_path": ["src"]},
+        "py": {"kind": "uv", "path": "pyproject.toml"},
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # Run as a stage with a wdir is, from there, recording the command and
+    # path
+    os.chdir("sub")
+    open("sim.m", "w").close()
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess,
+        "call",
+        lambda cmd, **kwargs: (
+            calls.append(cmd)
+            or calls.append(
+                (kwargs.get("env") or {})
+                .get("MATLABPATH", "")
+                .split(os.pathsep)
+            )
+            or 0
+        ),
+    )
 
     def run(*args: str) -> str:
         result = CliRunner().invoke(
@@ -42,77 +69,106 @@ def test_run_matlab(tmp_dir, monkeypatch):
         assert result.exit_code == 0, result.output
         return result.output
 
-    # Without an environment, the one on the PATH, if the project's
-    # requirement allows it
-    monkeypatch.setenv(
-        "PATH",
-        os.path.join(roots["R2019a"], "bin") + os.pathsep + os.environ["PATH"],
-    )
-    with open("calkit.yaml", "w") as f:
-        calkit.ryaml.dump(
-            {"requirements": [{"kind": "matlab", "release": "R2019a"}]}, f
-        )
-    # Run as MATLAB code, recording the command and path
-    calls: list[list[str]] = []
-    monkeypatch.setattr(
-        env_matlab.subprocess,
-        "call",
-        lambda cmd, **kwargs: (
-            calls.append(cmd)
-            or calls.append([kwargs["env"]["MATLABPATH"]])
-            or 0
-        ),
-    )
-    run("-c", "disp(1)")
+    run("-e", "ml", "--no-check", "-p", "tests", "sim.m")
+    here = os.getcwd()
     assert calls[0] == [
-        os.path.join(roots["R2019a"], "bin", "matlab"),
+        os.path.join(roots["R2019b"], "bin", "matlab"),
         "-sd",
         here,
         "-noFigureWindows",
         "-batch",
-        "disp(1)",
+        "run('sim.m');",
     ]
-    # A script is run as one
-    open("sim.m", "w").close()
+    # The stage's folders, relative to its wdir, then the environment's
+    tests_dir = os.path.join(here, "tests")
+    src_dir = os.path.join(project_dir, "src")
+    assert calls[1] == [
+        tests_dir,
+        os.path.join(tests_dir, "deeper"),
+        src_dir,
+    ]
+    assert os.getcwd() == here
+    # Code, and the stage's folders instead of the environment's
     calls.clear()
-    run("sim.m")
-    assert calls[0][-1] == "run('sim.m');"
-    # With an environment, its release and paths
-    ck_info = calkit.load_calkit_info()
-    ck_info["environments"] = {
-        "ml": {"kind": "matlab", "release": "R2019b", "paths": ["src"]}
-    }
-    with open("calkit.yaml", "w") as f:
-        calkit.ryaml.dump(ck_info, f)
-    calls.clear()
-    run("-c", "disp(2)")
-    assert calls[0][0] == os.path.join(roots["R2019b"], "bin", "matlab")
-    assert calls[1][0].split(os.pathsep)[0] == os.path.join(here, "src")
-    # Without code, MATLAB is opened
-    opened = []
-    monkeypatch.setattr(
-        env_matlab, "open_desktop", lambda found: opened.append(found)
+    run(
+        "-e",
+        "ml",
+        "-c",
+        "disp(1)",
+        "-p",
+        "tests",
+        "--env-matlab-path",
+        "ignore",
     )
-    run()
-    assert opened[0]["root"] == roots["R2019b"]
-    # One of several is selected
-    ck_info["environments"]["other"] = {"kind": "matlab"}
-    with open("calkit.yaml", "w") as f:
+    assert calls[0][-1] == "disp(1)"
+    assert calls[1] == [tests_dir, os.path.join(tests_dir, "deeper")]
+    # Octave runs the same code
+    ck_info["environments"]["oct"] = {"kind": "octave"}
+    with open(os.path.join(project_dir, "calkit.yaml"), "w") as f:
         calkit.ryaml.dump(ck_info, f)
-    result = CliRunner().invoke(calkit_app, ["matlab", "-c", "disp(3)"])
-    assert result.exit_code != 0
-    assert "Select an environment with --env: ml, other" in result.output
+    ran = []
+    monkeypatch.setattr(
+        env_octave,
+        "check",
+        lambda *args, **kwargs: {
+            "exe": "octave",
+            "prelude": "",
+            "matlab_path": [src_dir],
+        },
+    )
+    monkeypatch.setattr(
+        env_octave,
+        "run",
+        lambda found, code, wdir=None, verbose=False: (
+            ran.append((found["matlab_path"], code, wdir)) or 0
+        ),
+    )
+    run("-e", "oct", "-p", "tests", "sim.m")
+    assert ran == [
+        (
+            [tests_dir, os.path.join(tests_dir, "deeper"), src_dir],
+            "run('sim.m');",
+            here,
+        )
+    ]
+    # So does MATLAB in Docker, with the project mounted
+    ck_info["environments"]["dock"] = {
+        "kind": "matlab-docker",
+        "version": "R2024b",
+    }
+    with open(os.path.join(project_dir, "calkit.yaml"), "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    monkeypatch.setenv("MATLAB_LICENSE_SERVER", "27000@license")
     calls.clear()
-    run("-e", "ml", "-c", "disp(3)")
-    assert calls[0][-1] == "disp(3)"
-    # One that isn't there is said
-    result = CliRunner().invoke(calkit_app, ["matlab", "-e", "nope"])
-    assert "No MATLAB environment named 'nope'" in result.output
-    # A script and a command can't both be given, and a script must exist
+    run("-e", "dock", "--no-check", "-p", "tests", "sim.m")
+    docker_cmd = calls[0]
+    assert docker_cmd[:2] == ["docker", "run"]
+    assert f"{project_dir}:/work" in docker_cmd
+    assert "MATLABPATH=/work/sub/tests:/work/sub/tests/deeper" in docker_cmd
+    assert docker_cmd[-6:] == [
+        calkit.matlab.get_docker_image_name(ck_info, "dock"),
+        "-sd",
+        "/work/sub",
+        "-noFigureWindows",
+        "-batch",
+        "run('sim.m');",
+    ]
+    # What's wrong is said
     for args, message in [
-        (["sim.m", "-c", "disp(1)"], "not both"),
-        (["nope.m"], "nope.m doesn't exist"),
+        (["sim.m", "-e", "ml", "-c", "disp(1)"], "Give a script or a command"),
+        (["-e", "ml"], "Give a script or a command"),
+        (["sim.m"], "Give an environment with --env"),
+        (["nope.m", "-e", "ml"], "nope.m doesn't exist"),
+        (["sim.m", "-e", "nope"], "No environment named 'nope'"),
+        (["sim.m", "-e", "py"], "is of kind 'uv', not 'matlab'"),
     ]:
         result = CliRunner().invoke(calkit_app, ["matlab", *args])
         assert result.exit_code != 0
         assert message in result.output
+    # A failure is passed on
+    monkeypatch.setattr(subprocess, "call", lambda cmd, **kwargs: 3)
+    result = CliRunner().invoke(calkit_app, ["matlab", "-e", "ml", "sim.m"])
+    assert result.exit_code == 3
+    # Not something for people to use
+    result = CliRunner().invoke(calkit_app, ["--help"])
+    assert "matlab" not in result.output.lower()

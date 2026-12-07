@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import posixpath
 import re
 import shlex
 import sys
@@ -1682,16 +1683,33 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
         return detect_jupyter_notebook_io(script_path, wdir=wdir)
     elif stage_kind == "latex" and script_path:
         return detect_latex_io(script_path)
-    elif stage_kind == "matlab-script" and script_path:
-        return detect_matlab_script_io(
-            script_path, environment=environment, wdir=wdir
-        )
-    elif stage_kind == "matlab-command":
-        command = stage.get("command", "")
-        wdir_str = wdir if wdir else "."
-        return detect_matlab_command_io(
-            command, environment=environment, wdir=wdir_str
-        )
+    elif stage_kind in ("matlab-script", "matlab-command"):
+        # The stage's folders are relative to its wdir, and MATLAB's run
+        # from here
+        matlab_path = stage.get("matlab_path") or []
+        matlab_path = [
+            posixpath.join(wdir or ".", p)
+            for p in (
+                [matlab_path] if isinstance(matlab_path, str) else matlab_path
+            )
+        ]
+        env_matlab_path = stage.get("env_matlab_path") or "merge"
+        if stage_kind == "matlab-command":
+            return detect_matlab_command_io(
+                stage.get("command", ""),
+                environment=environment,
+                wdir=wdir or ".",
+                matlab_path=matlab_path,
+                env_matlab_path=env_matlab_path,
+            )
+        if script_path:
+            return detect_matlab_script_io(
+                script_path,
+                environment=environment,
+                wdir=wdir,
+                matlab_path=matlab_path,
+                env_matlab_path=env_matlab_path,
+            )
     elif stage_kind == "shell-command":
         command = stage.get("command", "")
         return detect_shell_command_io(command)

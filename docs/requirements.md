@@ -347,8 +347,6 @@ with comparisons joined by commas, e.g., `">=R2024b,<R2026a"`,
 or a list of releases or ranges, any of which will do.
 A stage can have its own requirement, which the MATLAB on the PATH
 has to meet when it runs.
-`calkit matlab` runs a script or command, or opens MATLAB,
-with the one on the PATH, if the project's requirements allow it.
 A `matlab` environment takes the same `release` and `products`,
 and finds MATLAB wherever it's installed.
 

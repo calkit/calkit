@@ -7032,6 +7032,17 @@
           "title": "Env Default Setup",
           "type": "string"
         },
+        "env_matlab_path": {
+          "default": "merge",
+          "description": "How to combine 'matlab_path' with the environment's. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Matlab Path",
+          "type": "string"
+        },
         "environment": {
           "description": "Name of the environment in which to run this stage.",
           "title": "Environment",
@@ -7109,6 +7120,25 @@
           "default": "matlab-command",
           "title": "Kind",
           "type": "string"
+        },
+        "matlab_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Folders to put on the MATLAB path, each with its subfolders, in addition to its environment's, as 'env_matlab_path' says.",
+          "title": "Matlab Path"
         },
         "name": {
           "anyOf": [
@@ -7389,24 +7419,11 @@
           "title": "Kind",
           "type": "string"
         },
-        "packages": {
+        "matlab_path": {
           "anyOf": [
             {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
+              "type": "string"
             },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes.",
-          "title": "Packages"
-        },
-        "paths": {
-          "anyOf": [
             {
               "items": {
                 "anyOf": [
@@ -7425,8 +7442,24 @@
             }
           ],
           "default": null,
-          "description": "The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule.",
-          "title": "Paths"
+          "description": "The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule, each with its subdirectories unless it says 'recursive: false'.",
+          "title": "Matlab Path"
+        },
+        "packages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes.",
+          "title": "Packages"
         },
         "products": {
           "anyOf": [
@@ -7491,7 +7524,7 @@
           "type": "string"
         },
         "recursive": {
-          "default": false,
+          "default": true,
           "description": "Whether its subdirectories go on the path too, as MATLAB's genpath adds them.",
           "title": "Recursive",
           "type": "boolean"
@@ -7757,6 +7790,17 @@
           "title": "Env Default Setup",
           "type": "string"
         },
+        "env_matlab_path": {
+          "default": "merge",
+          "description": "How to combine 'matlab_path' with the environment's. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Matlab Path",
+          "type": "string"
+        },
         "environment": {
           "description": "Name of the environment in which to run this stage.",
           "title": "Environment",
@@ -7840,11 +7884,17 @@
               "type": "string"
             },
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Directory added to the MATLAB path, recursively.",
+          "description": "Folders to put on the MATLAB path, each with its subfolders, in addition to its environment's, as 'env_matlab_path' says.",
           "title": "Matlab Path"
         },
         "name": {
@@ -8699,6 +8749,32 @@
           "title": "Kind",
           "type": "string"
         },
+        "matlab_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/MatlabPath"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project's own directories to put on Octave's path, each with its subdirectories unless it says 'recursive: false'.",
+          "title": "Matlab Path"
+        },
         "octave": {
           "anyOf": [
             {
@@ -8727,29 +8803,6 @@
           "default": null,
           "description": "Packages from Octave's package index, e.g., 'signal' or 'signal@1.4.9'. Calkit locks them, so stages rerun only when what's installed changes.",
           "title": "Packages"
-        },
-        "paths": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/MatlabPath"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The project's own directories to put on Octave's path.",
-          "title": "Paths"
         }
       },
       "title": "OctaveEnvironment",

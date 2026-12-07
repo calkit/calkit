@@ -2832,9 +2832,9 @@ class MatlabStage(Stage):
         RelativeChildPathString | list[RelativeChildPathString] | None
     ) = Field(
         default=None,
-        description="Folders to put on the MATLAB path, each with its "
-        "subfolders, in addition to its environment's, as "
-        "'env_matlab_path' says.",
+        description="Folders to put on the MATLAB path, relative to the "
+        "stage's wdir, each with its subfolders, the first listed winning, "
+        "in addition to its environment's, as 'env_matlab_path' says.",
     )
     env_matlab_path: EnvDefaultsMode = Field(
         default="merge",
@@ -2864,7 +2864,7 @@ class MatlabStage(Stage):
             return super().inner_cmd
         cmd = f"calkit matlab -e {self.inner_environment} --no-check"
         for path in self.matlab_path_list:
-            cmd += f" -p {quote_arg(path)}"
+            cmd += f" -p {quote_literal_arg(path)}"
         # Only when it isn't the default, as for scheduler options
         if self.env_matlab_path != "merge":
             cmd += f" --env-matlab-path {self.env_matlab_path}"
@@ -2874,8 +2874,11 @@ class MatlabStage(Stage):
         """Return the command running MATLAB code with the MATLAB found by
         name, its folders added as ``genpath`` does.
         """
+        # Reversed, since each goes on top, so the first listed wins, as
+        # with 'calkit matlab'
         add_cmd = "".join(
-            f"addpath(genpath('{path}')); " for path in self.matlab_path_list
+            f"addpath(genpath('{path}')); "
+            for path in reversed(self.matlab_path_list)
         )
         cmd = f"{self.xenv_cmd} matlab -noFigureWindows -batch".lstrip()
         return f'{cmd} "{add_cmd}{matlab_cmd}"'
@@ -2895,7 +2898,7 @@ class MatlabScriptStage(MatlabStage):
     def dvc_cmd(self) -> str:
         if self.finds_matlab:
             return self.get_shell_cmd(f"run('{self.script_path}');")
-        return f"{self.xenv_cmd} {self.script_path}"
+        return f"{self.xenv_cmd} {quote_literal_arg(self.script_path)}"
 
 
 class MatlabCommandStage(MatlabStage):

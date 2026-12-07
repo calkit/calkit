@@ -279,8 +279,8 @@ export function makeCalkitEnvKernelSourceCandidates(
     "conda",
     "docker",
     "julia",
-    // Not 'matlab' or 'octave', which start their own command line, not Jupyter
-    "matlab-docker",
+    // Not 'matlab', 'matlab-docker', or 'octave', which start their own
+    // command line, not Jupyter
     "pixi",
     "renv",
     "uv",

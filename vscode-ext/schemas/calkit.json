@@ -6669,7 +6669,7 @@
             }
           ],
           "default": null,
-          "description": "Folders to put on the MATLAB path, each with its subfolders, in addition to its environment's, as 'env_matlab_path' says.",
+          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_matlab_path' says.",
           "title": "Matlab Path"
         },
         "name": {
@@ -7400,7 +7400,7 @@
             }
           ],
           "default": null,
-          "description": "Folders to put on the MATLAB path, each with its subfolders, in addition to its environment's, as 'env_matlab_path' says.",
+          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_matlab_path' says.",
           "title": "Matlab Path"
         },
         "name": {

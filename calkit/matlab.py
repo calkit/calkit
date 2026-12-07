@@ -515,13 +515,23 @@ def get_deps_from_matlab(
     if environment != "_system":
         envs = calkit.load_calkit_info().get("environments") or {}
         kind = (envs.get(environment) or {}).get("kind")
+        # What a switch picks here, which is what the stage runs in
+        if kind == calkit.environments.SWITCH_KIND:
+            try:
+                picked = calkit.environments.resolve_switch(environment, envs)
+            except ValueError:
+                picked = None
+            picked_env = (
+                calkit.environments.get_env(picked, envs) if picked else None
+            )
+            kind = (picked_env or {}).get("kind")
     # Octave has no requiredFilesAndProducts
     if kind == "octave":
         return _get_deps_from_matlab_static(filepath)
     # Run as the stage is, in its MATLAB environment with its folders, or
     # started here, since a startup file or MATLAB's default folder could
     # otherwise put it elsewhere. A list avoids shell injection.
-    if kind not in ("matlab", "matlab-docker", "switch"):
+    if kind not in ("matlab", "matlab-docker"):
         cmd_list = ["matlab", "-sd", os.getcwd(), "-batch"]
         if environment != "_system":
             cmd_list = [

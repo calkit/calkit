@@ -27,7 +27,7 @@ def run_matlab(
     env_name: Annotated[
         str,
         typer.Option(
-            "--env",
+            "--environment",
             "-e",
             help="MATLAB, MATLAB in Docker, or Octave environment.",
         ),
@@ -76,9 +76,12 @@ def run_matlab(
     if (script_path is None) == (command is None):
         raise_error("Give a script or a command")
     if not env_name:
-        raise_error("Give an environment with --env")
+        raise_error("Give an environment with --environment")
     if script_path is not None and not os.path.isfile(script_path):
         raise_error(f"{script_path} doesn't exist")
+    for path in matlab_path:
+        if not os.path.isdir(path):
+            raise_error(f"Folder {path} in matlab_path doesn't exist")
     # From a stage's wdir, which DVC runs its command in, the environment is
     # the nearest calkit.yaml's, and is checked from there
     stage_dir = os.getcwd()

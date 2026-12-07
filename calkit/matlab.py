@@ -485,7 +485,7 @@ def get_deps_from_matlab(
     filepath: str,
     environment: str = "_system",
     matlab_path: list[str] | None = None,
-    env_matlab_path: str = "merge",
+    env_add_path: str = "merge",
 ) -> list[str]:
     """Automatically get dependencies from MATLAB.
 
@@ -501,7 +501,7 @@ def get_deps_from_matlab(
         Environment name to use for running MATLAB. Default is "_system".
     matlab_path : list[str] | None
         The stage's folders on the path, relative to here.
-    env_matlab_path : str
+    env_add_path : str
         How the stage combines them with its environment's.
 
     Returns
@@ -544,11 +544,13 @@ def get_deps_from_matlab(
             ]
             cmd_list += ["matlab", "-sd", os.getcwd(), "-batch"]
     else:
-        cmd_list = ["calkit", "matlab", "-e", environment, "--no-check"]
+        cmd_list = ["calkit", "matlab", "-e", environment]
+        if kind == "matlab-docker":
+            cmd_list.append("--no-env-check")
         for path in matlab_path or []:
             cmd_list += ["-p", path]
-        if env_matlab_path != "merge":
-            cmd_list += ["--env-matlab-path", env_matlab_path]
+        if env_add_path != "merge":
+            cmd_list += ["--env-add-path", env_add_path]
         cmd_list.append("-c")
     # It's only found by a relative path if its folder is on MATLAB's path,
     # so it's made absolute from MATLAB's folder, which in Docker isn't
@@ -629,7 +631,7 @@ def detect_matlab_script_io(
     environment: str = "_system",
     wdir: str | None = None,
     matlab_path: list[str] | None = None,
-    env_matlab_path: str = "merge",
+    env_add_path: str = "merge",
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a MATLAB script.
 
@@ -653,7 +655,7 @@ def detect_matlab_script_io(
     """
     # Get .m file dependencies from MATLAB's requiredFilesAndProducts
     matlab_deps = get_deps_from_matlab(
-        script_path, environment, matlab_path, env_matlab_path
+        script_path, environment, matlab_path, env_add_path
     )
     # Also use static analysis to detect data file I/O
     # (requiredFilesAndProducts only detects .m files, not data files)
@@ -687,7 +689,7 @@ def detect_matlab_command_io(
     environment: str = "_system",
     wdir: str | None = None,
     matlab_path: list[str] | None = None,
-    env_matlab_path: str = "merge",
+    env_add_path: str = "merge",
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a MATLAB command.
 
@@ -722,7 +724,7 @@ def detect_matlab_command_io(
             f.write(command)
             temp_path = f.name
         matlab_deps = get_deps_from_matlab(
-            temp_path, environment, matlab_path, env_matlab_path
+            temp_path, environment, matlab_path, env_add_path
         )
         # Normalize dependency paths and remove the temporary file entry
         root_dir = os.path.realpath(wdir)

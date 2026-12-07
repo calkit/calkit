@@ -502,7 +502,7 @@ def test_to_dvc_matlab_stages(tmp_dir):
             "environment": "ml",
             "script_path": "a.m",
             "matlab_path": ["tests"],
-            "env_matlab_path": "ignore",
+            "env_add_path": "ignore",
         },
         "octave": {
             "kind": "matlab-command",
@@ -554,22 +554,18 @@ def test_to_dvc_matlab_stages(tmp_dir):
         ),
         "sys-cmd": 'matlab -noFigureWindows -batch "disp(\\"x\\")"',
         # In an environment, what to run rather than how
-        "env-script": "calkit matlab -e ml --no-check a.m",
-        "env-path": (
-            "calkit matlab -e ml --no-check -p tests "
-            "--env-matlab-path ignore a.m"
-        ),
-        "octave": 'calkit matlab -e oct --no-check -c "disp(\\"x\\")"',
-        "docker": "calkit matlab -e dock --no-check a.m",
+        "env-script": "calkit matlab -e ml a.m",
+        "env-path": ("calkit matlab -e ml -p tests --env-add-path ignore a.m"),
+        "octave": 'calkit matlab -e oct -c "disp(\\"x\\")"',
+        "docker": "calkit matlab -e dock --no-env-check a.m",
         "slurm": (
             "calkit scheduler batch --name slurm --environment cluster "
             "--dep a.m --dep .calkit/env-locks/ml.json "
             "--dep .calkit/env-locks/cluster --command -- "
-            "calkit matlab -e ml --no-check -p tests a.m"
+            "calkit matlab -e ml -p tests a.m"
         ),
         "machine": (
-            "calkit xenv -n lab --no-check -- "
-            'calkit matlab -e ml --no-check -c "disp(1)"'
+            'calkit xenv -n lab --no-check -- calkit matlab -e ml -c "disp(1)"'
         ),
         "machine-sys": (
             "calkit xenv -n lab --no-check -- "
@@ -580,7 +576,7 @@ def test_to_dvc_matlab_stages(tmp_dir):
             "calkit xenv -n box --no-check -- matlab -noFigureWindows -batch "
             "\"addpath(genpath('src')); run('a.m');\""
         ),
-        "switch": 'calkit matlab -e either --no-check "my scripts/a.m"',
+        "switch": 'calkit matlab -e either "my scripts/a.m"',
     }
     # A switch that may pick a MATLAB environment or another, whose commands
     # differ
@@ -602,9 +598,9 @@ def test_to_dvc_matlab_stages(tmp_dir):
             "kind": "matlab-script",
             "environment": env_name,
             "script_path": "a.m",
-            "env_matlab_path": "replace",
+            "env_add_path": "replace",
         }
-        message = "sets 'env_matlab_path', but has no MATLAB environment"
+        message = "sets 'env_add_path', but has no MATLAB environment"
         with pytest.raises(ValueError, match=message):
             calkit.pipeline.to_dvc(
                 ck_info={

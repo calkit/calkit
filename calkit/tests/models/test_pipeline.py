@@ -1421,7 +1421,7 @@ def test_matlabcommandstage():
     sd = s.to_dvc()
     print(sd)
     assert sd["cmd"] == (
-        'calkit matlab -e m1 --no-check -c "disp(\\"Hello, MATLAB!\\");"'
+        'calkit matlab -e m1 -c "disp(\\"Hello, MATLAB!\\");"'
     )
     s = MatlabCommandStage(
         name="c", environment="_system", command='disp("Hello, MATLAB!");'
@@ -1443,8 +1443,7 @@ def test_matlabcommandstage():
     s = MatlabCommandStage(name="e", environment="lab:m1", command="disp(1);")
     s._system_env = "lab"
     assert s.to_dvc()["cmd"] == (
-        "calkit xenv -n lab --no-check -- calkit matlab -e m1 --no-check -c "
-        '"disp(1);"'
+        'calkit xenv -n lab --no-check -- calkit matlab -e m1 -c "disp(1);"'
     )
 
 
@@ -1477,16 +1476,16 @@ def test_matlabscriptstage():
         environment="ml",
         script_path="scripts/my_script.m",
         matlab_path=["tests", "my lib"],
-        env_matlab_path="replace",
+        env_add_path="replace",
     )
     assert s.to_dvc()["cmd"] == (
-        'calkit matlab -e ml --no-check -p tests -p "my lib" '
-        "--env-matlab-path replace scripts/my_script.m"
+        'calkit matlab -e ml -p tests -p "my lib" '
+        "--env-add-path replace scripts/my_script.m"
     )
     s = MatlabScriptStage(
         name="b", kind="matlab-script", environment="ml", script_path="a.m"
     )
-    assert s.to_dvc()["cmd"] == "calkit matlab -e ml --no-check a.m"
+    assert s.to_dvc()["cmd"] == "calkit matlab -e ml a.m"
     # A path with a space or a quote is one argument, on every platform
     s = MatlabScriptStage(
         name="b",
@@ -1496,7 +1495,7 @@ def test_matlabscriptstage():
         matlab_path=["it's lib"],
     )
     assert s.to_dvc()["cmd"] == (
-        'calkit matlab -e ml --no-check -p "it\'s lib" "my scripts/it\'s.m"'
+        'calkit matlab -e ml -p "it\'s lib" "my scripts/it\'s.m"'
     )
     with pytest.raises(ValidationError):
         s = MatlabScriptStage(

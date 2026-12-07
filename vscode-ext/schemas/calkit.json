@@ -7021,6 +7021,17 @@
           "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
+        "env_add_path": {
+          "default": "merge",
+          "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Add Path",
+          "type": "string"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -7030,17 +7041,6 @@
             "merge"
           ],
           "title": "Env Default Setup",
-          "type": "string"
-        },
-        "env_matlab_path": {
-          "default": "merge",
-          "description": "How to combine 'matlab_path' with the environment's. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
-          "enum": [
-            "ignore",
-            "replace",
-            "merge"
-          ],
-          "title": "Env Matlab Path",
           "type": "string"
         },
         "environment": {
@@ -7137,7 +7137,7 @@
             }
           ],
           "default": null,
-          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_matlab_path' says.",
+          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.",
           "title": "Matlab Path"
         },
         "name": {
@@ -7361,6 +7361,32 @@
     },
     "MatlabEnvironment": {
       "properties": {
+        "add_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/MatlabPath"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule, each with its subdirectories unless it says 'recursive: false'.",
+          "title": "Add Path"
+        },
         "channels": {
           "anyOf": [
             {
@@ -7418,32 +7444,6 @@
           "default": "matlab",
           "title": "Kind",
           "type": "string"
-        },
-        "matlab_path": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/MatlabPath"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule, each with its subdirectories unless it says 'recursive: false'.",
-          "title": "Matlab Path"
         },
         "packages": {
           "anyOf": [
@@ -7779,6 +7779,17 @@
           "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
+        "env_add_path": {
+          "default": "merge",
+          "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Add Path",
+          "type": "string"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -7788,17 +7799,6 @@
             "merge"
           ],
           "title": "Env Default Setup",
-          "type": "string"
-        },
-        "env_matlab_path": {
-          "default": "merge",
-          "description": "How to combine 'matlab_path' with the environment's. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
-          "enum": [
-            "ignore",
-            "replace",
-            "merge"
-          ],
-          "title": "Env Matlab Path",
           "type": "string"
         },
         "environment": {
@@ -7894,7 +7894,7 @@
             }
           ],
           "default": null,
-          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_matlab_path' says.",
+          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.",
           "title": "Matlab Path"
         },
         "name": {
@@ -8707,6 +8707,32 @@
     },
     "OctaveEnvironment": {
       "properties": {
+        "add_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/MatlabPath"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project's own directories to put on Octave's path, each with its subdirectories unless it says 'recursive: false'.",
+          "title": "Add Path"
+        },
         "description": {
           "anyOf": [
             {
@@ -8748,32 +8774,6 @@
           "default": "octave",
           "title": "Kind",
           "type": "string"
-        },
-        "matlab_path": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/MatlabPath"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The project's own directories to put on Octave's path, each with its subdirectories unless it says 'recursive: false'.",
-          "title": "Matlab Path"
         },
         "octave": {
           "anyOf": [

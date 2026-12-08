@@ -11,6 +11,7 @@ import json
 import os
 import posixpath
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -564,7 +565,14 @@ def get_cached_figures(
         stamps.setdefault(path, get_stamp(path))
 
     figures = find(record)
-    _FIGURES_CACHE[key] = (stamps, figures)
+    # A file changed within its timestamps' granularity, e.g., up to 2 s
+    # on FAT, can change again without them changing, so, as for Git's
+    # index, what's found in it isn't cached until it's older than that
+    racy_after_ns = time.time_ns() - 2_000_000_000
+    if any(s is not None and s[0] > racy_after_ns for s in stamps.values()):
+        _FIGURES_CACHE.pop(key, None)
+    else:
+        _FIGURES_CACHE[key] = (stamps, figures)
     return figures
 
 

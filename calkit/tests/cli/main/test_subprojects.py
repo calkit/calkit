@@ -123,7 +123,7 @@ def test_inline_subproject(tmp_dir):
         assert "v2" in f.read()
 
 
-def test_single_item_skips_unrelated_subproject_preparation(tmp_dir):
+def test_run_targets_skip_unrelated_subproject_preparation(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     os.makedirs("sub1")
     write_ck_info(
@@ -198,6 +198,113 @@ def test_single_item_skips_unrelated_subproject_preparation(tmp_dir):
     assert "Checking environments for subproject: sub1" in (
         selected_inline_dvc_target.stdout
     )
+    # Without --single-item, only environments of stages upstream of the
+    # targets are checked, here or in subprojects
+    write_ck_info(
+        "sub1/calkit.yaml",
+        {
+            "environments": {
+                "sub-env": {"kind": "system"},
+                "other-sub-env": {"kind": "system"},
+            },
+            "pipeline": {
+                "stages": {
+                    "subproject-only": make_stage(
+                        'echo "subproject" > subproject.txt',
+                        outputs=[{"path": "subproject.txt", "storage": "git"}],
+                    )
+                    | {"environment": "sub-env"},
+                    "unrelated": make_stage("echo unrelated")
+                    | {"environment": "other-sub-env"},
+                }
+            },
+        },
+    )
+    init_isolated_subproject(
+        "sub2",
+        {
+            "make-file": make_stage(
+                'echo "sub2" > out.txt',
+                outputs=[{"path": "out.txt", "storage": "git"}],
+            )
+        },
+    )
+    sub2_info = calkit.load_calkit_info(wdir="sub2")
+    sub2_info["environments"] = {"sub2-env": {"kind": "system"}}
+    sub2_info["pipeline"]["stages"]["make-file"]["environment"] = "sub2-env"
+    write_ck_info("sub2/calkit.yaml", sub2_info)
+    write_ck_info(
+        "calkit.yaml",
+        {
+            "subprojects": [{"path": "sub1"}, {"path": "sub2"}],
+            "environments": {
+                "upstream-env": {"kind": "system"},
+                "unused-env": {"kind": "system"},
+            },
+            "pipeline": {
+                "stages": {
+                    "parent-only": make_stage('echo "parent" > parent.txt')
+                    | {"environment": "unused-env"},
+                    "make-a": make_stage(
+                        "echo a > a.txt",
+                        outputs=[{"path": "a.txt", "storage": "git"}],
+                    )
+                    | {"environment": "upstream-env"},
+                    "use-a": make_stage(
+                        "cat a.txt > b.txt",
+                        inputs=["a.txt"],
+                        outputs=[{"path": "b.txt", "storage": "git"}],
+                    ),
+                    "use-sub1": make_stage(
+                        "cat sub1/subproject.txt > c.txt",
+                        inputs=["sub1/subproject.txt"],
+                        outputs=[{"path": "c.txt", "storage": "git"}],
+                    ),
+                    "use-sub2": make_stage(
+                        "cat sub2/out.txt > d.txt",
+                        inputs=["sub2/out.txt"],
+                        outputs=[{"path": "d.txt", "storage": "git"}],
+                    ),
+                }
+            },
+        },
+    )
+    calkit.pipeline.to_dvc(write=True, manage_gitignore=False)
+
+    def run_verbose(target):
+        # Verbose runs list each environment checked
+        return subprocess.run(
+            ["calkit", "run", "-v", target],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    out = run_verbose("parent-only")
+    assert "unused-env:" in out
+    assert "upstream-env:" not in out
+    assert "Checking environments for subproject" not in out
+    # A stage upstream of the target runs, so its environment is checked
+    out = run_verbose("use-a")
+    assert "upstream-env:" in out
+    assert "unused-env:" not in out
+    assert "Checking environments for subproject" not in out
+    # In an inline subproject, only the stages the target reads from
+    out = run_verbose("use-sub1")
+    assert "sub1:sub-env:" in out
+    assert "sub1:other-sub-env:" not in out
+    assert "Checking environments for subproject: sub2" not in out
+    assert os.path.isfile("c.txt")
+    # A target that reads from an isolated subproject runs all of it
+    out = run_verbose("use-sub2")
+    assert "sub2:sub2-env:" in out
+    assert "Checking environments for subproject: sub1" not in out
+    assert os.path.isfile("d.txt")
+    # As does naming an isolated subproject's stage
+    out = run_verbose("sub2:make-file")
+    assert "sub2:sub2-env:" in out
+    assert "unused-env:" not in out
+    assert "Checking environments for subproject: sub1" not in out
 
 
 def init_isolated_subproject(path, stages):

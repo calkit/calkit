@@ -3437,6 +3437,102 @@ def test_translate_run_targets(tmp_dir):
     assert parent == ["nested"]
 
 
+def test_get_upstream_stages_by_project(tmp_dir):
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["dvc", "init", "-q"])
+    for name in ["a", "b"]:
+        with open(f"{name}.txt", "w") as f:
+            f.write("")
+    # An isolated subproject, run whole by its wrapper stage
+    os.makedirs("sub")
+    subprocess.check_call(["git", "init", "-q"], cwd="sub")
+    subprocess.check_call(["dvc", "init", "-q"], cwd="sub")
+    with open("sub/calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "pipeline": {
+                    "stages": {
+                        "make": {
+                            "kind": "command",
+                            "environment": "_system",
+                            "command": "echo sub > out.txt",
+                            "outputs": [{"path": "out.txt", "storage": "git"}],
+                        }
+                    }
+                }
+            },
+            f,
+        )
+    ck_info = {
+        "subprojects": [{"path": "sub"}],
+        "environments": {
+            "py-a": {"kind": "uv-venv", "path": "a.txt", "prefix": ".venv-a"},
+            "py-b": {"kind": "uv-venv", "path": "b.txt", "prefix": ".venv-b"},
+        },
+        "pipeline": {
+            "stages": {
+                "prep": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "echo prep > prep.txt",
+                    "outputs": [{"path": "prep.txt", "storage": "git"}],
+                },
+                "fit": {
+                    "kind": "command",
+                    "environment": "{env}",
+                    "command": "cat prep.txt",
+                    "inputs": ["prep.txt"],
+                    "iterate_over": [
+                        {"arg_name": "env", "values": ["py-a", "py-b"]}
+                    ],
+                },
+                # Works in the subproject's folder without running it
+                "in-sub": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "cat out.txt",
+                    "wdir": "sub",
+                },
+                "use-sub": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "cat sub/out.txt",
+                    "inputs": ["sub/out.txt"],
+                },
+            }
+        },
+    }
+    calkit.save_calkit_info(ck_info)
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    # An iterated stage's item, not its siblings, so only its environment
+    # is checked, with what it reads from
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
+        ["fit@py-b"], ck_info=ck_info
+    )
+    assert upstream == {".": {"fit@py-b", "prep"}}
+    names = calkit.environments.get_pipeline_env_names(
+        ck_info=ck_info, targets=sorted(upstream["."] or [])
+    )[0]
+    assert names == ["py-b"]
+    # A stage working in an isolated subproject's folder doesn't run its
+    # pipeline, but its wrapper does
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
+        ["in-sub"], ck_info=ck_info
+    )
+    assert upstream == {".": {"in-sub"}}
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
+        ["use-sub"], ck_info=ck_info
+    )
+    assert upstream == {".": {"use-sub", "sub"}, "sub": None}
+    # Not known for a stage that isn't compiled
+    assert (
+        calkit.pipeline.get_upstream_stages_by_project(
+            ["nope"], ck_info=ck_info
+        )
+        is None
+    )
+
+
 def test_get_concurrent_scheduler_stages():
     ck_info = {
         "environments": {

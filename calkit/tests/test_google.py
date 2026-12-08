@@ -857,6 +857,37 @@ def test_components(tmp_path, monkeypatch):
     assert cells_set == [(0, 1), (1, 0), (1, 1)]
 
 
+def test_get_cached_figures(tmp_path: Path) -> None:
+    path = str(tmp_path / "main.tex")
+    with open(path, "w") as f:
+        f.write("a")
+    n_finds = 0
+
+    def find(record):
+        nonlocal n_finds
+        n_finds += 1
+        record(path)
+        return []
+
+    key = ("test", path)
+    # Just written, it could change again within its timestamps' tick, so
+    # it's read every time
+    gs.get_cached_figures(key, find)
+    gs.get_cached_figures(key, find)
+    assert n_finds == 2
+    # Once older than that, it's read again only when it changes
+    old = time.time() - 10
+    os.utime(path, (old, old))
+    gs.get_cached_figures(key, find)
+    gs.get_cached_figures(key, find)
+    assert n_finds == 3
+    with open(path, "w") as f:
+        f.write("bb")
+    os.utime(path, (old + 1, old + 1))
+    gs.get_cached_figures(key, find)
+    assert n_finds == 4
+
+
 def test_get_figure_stages(tmp_path: Path) -> None:
     from calkit.markdown import expand_ck_info
 

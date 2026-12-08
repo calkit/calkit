@@ -478,7 +478,7 @@ def test_new_publication(tmp_dir):
 
 
 @pytest.mark.needs("npm", "bun")
-def test_new_js_env(tmp_dir):
+def test_new_js_env(tmp_dir, monkeypatch):
     subprocess.check_call(["calkit", "init"])
     ck_info = calkit.load_calkit_info()
     ck_info["environments"] = {"py": {"kind": "uv", "path": "pyproject.toml"}}
@@ -537,6 +537,23 @@ def test_new_js_env(tmp_dir):
         )
         assert res.returncode != 0
         assert msg in res.stderr + res.stdout
+    # Its package manager is offered before anything is written
+    from calkit.cli.main.core import app
+
+    offered = []
+    monkeypatch.setattr(
+        "calkit.install.add_installed_to_path", lambda app: False
+    )
+    monkeypatch.setattr(
+        "calkit.install.prompt_and_install",
+        lambda app, interactive: offered.append(app),
+    )
+    res = CliRunner().invoke(app, ["new", "bun-env", "-n", "b2", "semver"])
+    assert res.exit_code != 0
+    assert "bun isn't installed" in res.output
+    assert offered == ["bun"]
+    assert not os.path.exists(".calkit/envs/b2")
+    assert "b2" not in calkit.load_calkit_info()["environments"]
 
 
 def test_new_uv_env(tmp_dir):

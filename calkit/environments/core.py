@@ -2382,6 +2382,14 @@ def check_cache(
             image = None
         if image and not image_exists(image):
             return False
+    # Likewise a JavaScript environment's packages, which aren't hashed
+    if env.get("kind") in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        if not os.path.isdir(
+            os.path.join(wdir, javascript.get_modules_dir(env))
+        ):
+            return False
     # Check if this environment is up-to-date
     current_data = calc_data_for_env(env_name=env_name, env=env, wdir=wdir)
     if env.get("kind") == SWITCH_KIND and not current_data["hashes"].get(

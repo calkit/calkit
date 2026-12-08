@@ -427,7 +427,9 @@ def export_with_mermaid(
     for path in [source] + ([config] if config else []):
         if not os.path.isfile(path):
             raise ValueError(f"'{path}' doesn't exist")
-    envs = calkit.load_calkit_info().get("environments") or {}
+    # From a stage's wdir, the project is above, but the paths are from here
+    project_dir = calkit.find_project_dir()
+    envs = calkit.load_calkit_info(wdir=project_dir).get("environments") or {}
     env = get_env(env_name, envs)
     if env is None:
         raise ValueError(f"Environment '{env_name}' doesn't exist")
@@ -436,7 +438,7 @@ def export_with_mermaid(
             f"Environment '{env_name}' is of kind '{env.get('kind')}'; "
             "Mermaid diagrams are drawn in an npm or Bun one"
         )
-    spec_path = env.get("path") or ""
+    spec_path = os.path.join(project_dir, env.get("path") or "")
     try:
         with open(spec_path, encoding="utf-8") as f:
             spec = json.load(f)

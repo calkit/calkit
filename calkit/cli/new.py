@@ -2413,7 +2413,9 @@ def _new_js_env(
 ) -> None:
     """Create an npm or Bun environment."""
     from calkit.cli.check import check_environment
+    from calkit.core import is_tty
     from calkit.environments import javascript
+    from calkit.install import add_installed_to_path, prompt_and_install
 
     if path is not None and not path.endswith("package.json"):
         raise_error("Environment path must end with 'package.json'")
@@ -2438,6 +2440,13 @@ def _new_js_env(
                 f"Environment '{other_name}' already uses '{path}'; "
                 "select another with --path"
             )
+    app = "npm" if kind == "npm" else "bun"
+    if (
+        (packages or not no_check)
+        and not add_installed_to_path(app)
+        and not prompt_and_install(app, interactive=is_tty())
+    ):
+        raise_error(f"{app} isn't installed")
     _check_path_dir(path)
     if not os.path.isfile(path):
         javascript.create_spec(path, name)

@@ -1563,7 +1563,10 @@ with `import` or `require`,
 though Bun can't find scoped packages, e.g., `@mermaid-js/mermaid-cli`,
 from a script outside the `package.json`'s folder.
 A script can only import packages in the environment,
-so it can't run with versions that aren't locked.
+so it can't run with versions that aren't locked,
+though Node finds those in a `node_modules` folder above the script first,
+so a script at the project root sees a root environment's packages
+when run in another.
 
 An `npm` environment needs Node.js, which comes with npm,
 and runs JavaScript with it.

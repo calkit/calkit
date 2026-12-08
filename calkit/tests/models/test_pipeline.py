@@ -467,6 +467,30 @@ def test_appexportstage():
         "--config figs/mermaid.json"
     )
     assert sd["deps"] == ["figs/flow.mmd", "figs/mermaid.json"]
+    # Quoted for cmd.exe too, and dispatched to another machine, where it
+    # draws in the inner environment
+    remote = Pipeline.model_validate(
+        {
+            "stages": {
+                "diagram": {
+                    "kind": "mermaid-export",
+                    "source_path": "figs/my flow.mmd",
+                    "outputs": ["figs/flow.png"],
+                    "environment": "cluster:mermaid",
+                }
+            }
+        }
+    )
+    remote.set_stage_scheduler_options(
+        {
+            "cluster": {"kind": "system", "host": "box.example.org"},
+            "mermaid": {"kind": "npm", "path": "package.json"},
+        }
+    )
+    assert remote.stages["diagram"].dvc_cmd == (
+        "calkit xenv -n cluster --no-check -- calkit export mermaid "
+        '"figs/my flow.mmd" -o figs/flow.png --env mermaid'
+    )
     # What an app doesn't export from, or to, is refused, as is a stage
     # with other than one output
     for model, bad, error in [

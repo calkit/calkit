@@ -435,6 +435,19 @@ def test_check_cache_can_bypass_ttl(tmp_dir):
     )
 
 
+def test_check_cache_needs_js_packages(tmp_dir):
+    for fname in ["package.json", "package-lock.json"]:
+        with open(fname, "w") as f:
+            f.write("{}")
+    os.makedirs("node_modules")
+    env = {"kind": "npm", "path": "package.json"}
+    calkit.environments.save_cache(env_name="js", env=env, success=True)
+    assert calkit.environments.check_cache(env_name="js", env=env)
+    # Deleting them, which the cache doesn't hash, means checking again
+    os.rmdir("node_modules")
+    assert not calkit.environments.check_cache(env_name="js", env=env)
+
+
 def test_get_venv_activate_cmd():
     get_venv_activate_cmd = calkit.environments.get_venv_activate_cmd
     # POSIX activates by sourcing the script

@@ -3873,14 +3873,23 @@ class MermaidExportStage(AppExportStage):
 
     @property
     def dvc_cmd(self) -> str:
-        cmd = (
-            f"calkit export mermaid {shlex.quote(self.source_path)} "
-            f"-o {shlex.quote(self.output_path)} "
-            f"--env {shlex.quote(self.environment)}"
-        )
+        # Dispatched to a job scheduler or another machine as other stages
+        # are, with the export taking the place of the inner xenv
+        inner_xenv = f"calkit xenv -n {self.inner_environment} --no-check --"
+        prefix = self.xenv_cmd
+        if prefix == inner_xenv:
+            prefix = ""
+        elif prefix.endswith(inner_xenv):
+            prefix = prefix[: -len(inner_xenv)].strip()
+        args = [self.source_path, "-o", self.output_path]
+        args += ["--env", self.inner_environment]
         if self.config_path:
-            cmd += f" --config {shlex.quote(self.config_path)}"
-        return cmd
+            args += ["--config", self.config_path]
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd = "calkit export mermaid " + " ".join(
+            quote_literal_arg(a) for a in args
+        )
+        return f"{prefix} {cmd}".strip()
 
     def get_app_versions(self) -> dict[str, str | None]:
         # The CLI's version is in its environment's lock

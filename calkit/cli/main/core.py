@@ -6192,10 +6192,6 @@ def _env_prefix_exists(env: dict, envs: dict, env_name: str) -> bool:
     could have been deleted since the last check without invalidating the
     cache, in which case it still needs to be rebuilt.
     """
-    if env.get("kind") in ("npm", "bun"):
-        from calkit.environments import javascript
-
-        return os.path.isdir(javascript.get_modules_dir(env))
     if env.get("kind") not in ["uv-venv", "venv"]:
         return True
     if env.get("prefix") or "path" not in env:

@@ -347,6 +347,13 @@ def test_export_mermaid(tmp_path, monkeypatch):
         "figures/flow.mmd", "figures/flow.svg", env_name="mermaid"
     )
     assert "<svg" in pathlib.Path("figures/flow.svg").read_text()
+    # From a stage's wdir, with paths from there
+    monkeypatch.chdir("figures")
+    calkit.cli.export.export_with_mermaid(
+        "flow.mmd", "flow.png", env_name="mermaid", config="mermaid.json"
+    )
+    assert pathlib.Path("flow.png").read_bytes().startswith(b"\x89PNG")
+    monkeypatch.chdir(tmp_path)
     # What can't be drawn says why
     envs = ck_info["environments"]
     envs["py"] = {"kind": "uv", "path": "pyproject.toml"}

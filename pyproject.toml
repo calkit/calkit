@@ -40,6 +40,7 @@ dependencies = [
   "filelock",
   "gitpython",
   "keyring",
+  "latex2arxiv",
   "nbconvert",
   "pathspec<1.0.0",
   "pillow",
@@ -286,6 +287,10 @@ cache-keys = [
 # is noise on top of every pipeline run in this workspace. Nothing here needs
 # chardet 6+, so bound it rather than teach everyone to ignore a warning.
 constraint-dependencies = ["chardet<6"]
+
+[tool.uv.sources.latex2arxiv]
+git = "https://github.com/rebeccamccabe/latex2arxiv"
+branch = "patch-1"
 
 [tool.pytest.ini_options]
 env = [

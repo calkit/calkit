@@ -887,6 +887,13 @@ def ensure_path_is_not_filtered(
 _warned_refs: set[str] = set()
 
 
+def is_upstream_remote(name: str) -> bool:
+    """Whether a remote, Git or DVC, is where a project came from, e.g.,
+    its template or the project a kit was made from, rather than its own.
+    """
+    return name == "upstream" or name.startswith("upstream-")
+
+
 def read_at_ref(repo: git.Repo, ref: str, path: str) -> bytes | None:
     """``path``'s contents at ``ref``, or None if Git doesn't hold it there.
 

@@ -877,3 +877,51 @@ def test_get_source_changes(kit_project, tmp_path, tmp_path_factory):
     )
     assert calkit.kits.get_source_changes(kit, str(other_dir)) is None
     assert calkit.kits.get_source_changes(missing, str(other_dir)) is None
+
+
+def test_from_users_project(kit_project, tmp_path, monkeypatch):
+    import calkit.hub
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    kit_path = str(tmp_path / "fig.png")
+    kit_bytes, manifest = calkit.kits.write_copy(
+        "figures/fig.png", kit_path, up_to_date=True
+    )
+    kit = calkit.kits.read(kit_path)
+    assert kit is not None
+    asked = []
+    access = {"value": None}
+
+    def get(path, **kwargs):
+        asked.append(path)
+        return {"current_user_access": access["value"]}
+
+    monkeypatch.setattr(calkit.hub, "get", get)
+    monkeypatch.setattr(
+        calkit.hub, "get_base_url", lambda: "https://api.calkit.io"
+    )
+    # Nothing says it's the user's: no record here and no hub
+    assert not calkit.kits.from_users_project(kit)
+    assert asked == []
+    # Its hub, if it's the one this machine uses, says whether the user
+    # can write to its project
+    kit.manifest.source.hub_url = "https://calkit.io/someone/kit-test"
+    for value, expected in [
+        ("read", False),
+        (None, False),
+        ("write", True),
+        ("owner", True),
+    ]:
+        access["value"] = value
+        assert calkit.kits.from_users_project(kit) is expected
+    assert asked[-1] == "/projects/someone/kit-test"
+    assert not calkit.kits.from_users_project(kit, ask_hub=False)
+    n_asked = len(asked)
+    kit.manifest.source.hub_url = "https://other.example/someone/kit-test"
+    assert not calkit.kits.from_users_project(kit)
+    assert len(asked) == n_asked
+    # One recorded in a checkout here is the user's, without asking
+    calkit.kits.record(kit_bytes, manifest)
+    calkit.record_project_path(os.getcwd())
+    assert calkit.kits.from_users_project(kit, ask_hub=False)

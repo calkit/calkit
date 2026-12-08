@@ -3180,3 +3180,144 @@ def test_new_subproject(tmp_dir):
         repo.git.show("--name-only", "--format=", "HEAD").split()
     ) == ["studies/sub_1/ab/calkit.yaml", "studies/sub_1/calkit.yaml"]
     assert not repo.is_dirty(untracked_files=True)
+
+
+def test_new_project_from_kit(
+    kit_project, tmp_path, tmp_path_factory, monkeypatch
+):
+    from typer.testing import CliRunner
+
+    import calkit.hub
+    import calkit.kits
+    from calkit.cli.main import app
+
+    runner = CliRunner()
+    # Outside the source project's repo
+    out = tmp_path_factory.mktemp("out")
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for who in ["AUTHOR", "COMMITTER"]:
+        monkeypatch.setenv(f"GIT_{who}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@test.com")
+    # The source project keeps its data on its hub
+    for cmd in [
+        [
+            "dvc",
+            "remote",
+            "add",
+            "-d",
+            "calkit",
+            "https://api.calkit.io/projects/someone/kit-test/dvc",
+        ],
+        ["git", "commit", "-qam", "Add DVC remote"],
+    ]:
+        subprocess.check_call(cmd)
+    kit_path = str(out / "fig.png")
+    kit, manifest = calkit.kits.write_copy(
+        "figures/fig.png", kit_path, up_to_date=True
+    )
+    kit_sha256 = calkit.kits.hashlib.sha256(kit).hexdigest()
+    commit_sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True
+    ).strip()
+    # Nothing goes to the hub without --hub
+    monkeypatch.setattr(
+        calkit.hub,
+        "post",
+        lambda *args, **kwargs: pytest.fail("Posted to the hub"),
+    )
+    # Someone else's kit is unpacked, renamed, and records what it derives
+    # from, keeping its source's remotes as upstream
+    new_dir = str(out / "theirs")
+    res = runner.invoke(
+        app,
+        ["new", "project", new_dir, "--from", kit_path, "--title", "Theirs"],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "Deriving from someone/kit-test" in res.stdout
+    ck_info = calkit.load_calkit_info(wdir=new_dir)
+    assert ck_info["name"] == "theirs"
+    assert ck_info["title"] == "Theirs"
+    assert ck_info["derived_from"] == {
+        "project": "someone/kit-test",
+        "git_repo_url": "https://github.com/someone/kit-test.git",
+        "git_rev": commit_sha,
+        "kit_artifact_path": "figures/fig.png",
+        "kit_sha256": kit_sha256,
+    }
+    calkit.models.ProjectInfo.model_validate(ck_info)
+    assert os.path.isfile(os.path.join(new_dir, "figures/fig.png"))
+    assert os.path.isfile(os.path.join(new_dir, "data/raw.csv"))
+    remotes = subprocess.check_output(
+        ["git", "remote"], cwd=new_dir, text=True
+    ).split()
+    assert remotes == ["upstream"]
+    dvc_remotes = subprocess.check_output(
+        ["dvc", "remote", "list"], cwd=new_dir, text=True
+    )
+    assert dvc_remotes.split()[0::2] == ["upstream"]
+    assert "remote =" not in open(os.path.join(new_dir, ".dvc/config")).read()
+    log = subprocess.check_output(
+        ["git", "log", "--format=%s"], cwd=new_dir, text=True
+    ).splitlines()
+    assert log == [
+        "Create new project from fig.png",
+        f"Unpack kit from fig.png ({commit_sha[:7]})",
+    ]
+    assert not subprocess.check_output(
+        ["git", "status", "--porcelain"], cwd=new_dir, text=True
+    )
+    # One the user made here, which they recorded, is their own work
+    # carried on, so it derives from nothing
+    calkit.kits.record(kit, manifest)
+    calkit.record_project_path(os.getcwd())
+    new_dir = str(out / "mine")
+    res = runner.invoke(
+        app, ["new", "project", new_dir, "--from", kit_path, "--title", "M"]
+    )
+    assert res.exit_code == 0, res.stdout + str(res.stderr)
+    assert "Kit is from one of your projects" in res.stdout
+    assert "derived_from" not in calkit.load_calkit_info(wdir=new_dir)
+    # With --hub, it's made here, since the hub can't read the file, then
+    # connected and pushed
+    calls = []
+    monkeypatch.setattr(
+        "calkit.cli.update.update_hub",
+        lambda **kwargs: calls.append(("connect", kwargs, os.getcwd())),
+    )
+    monkeypatch.setattr(
+        "calkit.cli.main.core.push",
+        lambda **kwargs: calls.append(("push", kwargs, os.getcwd())),
+    )
+    new_dir = str(out / "on-hub")
+    res = runner.invoke(
+        app,
+        [
+            "new",
+            "project",
+            new_dir,
+            "--from",
+            kit_path,
+            "--title",
+            "On hub",
+            "--hub",
+            "--public",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert [c[0] for c in calls] == ["connect", "push"]
+    assert calls[0][1]["public"] is True
+    assert calls[0][1]["create_repo"] is True
+    assert all(
+        os.path.realpath(c[2]) == os.path.realpath(new_dir) for c in calls
+    )
+    # A file without a kit isn't a template
+    plain = str(out / "plain.png")
+    with open(plain, "wb") as f:
+        f.write(open("figures/fig.png", "rb").read())
+    res = runner.invoke(
+        app, ["new", "project", str(out / "x"), "--from", plain]
+    )
+    assert res.exit_code != 0
+    assert "has no kit" in res.stdout + str(res.stderr)

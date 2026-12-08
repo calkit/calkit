@@ -581,11 +581,22 @@ def get_deps_from_matlab_files(
     marker = "::calkit-deps-of::"
     for n, filepath in enumerate(filepaths):
         quoted = os.path.relpath(filepath).replace("'", "''")
-        matlab_code += (
-            f"disp('{marker}{n}'); "
+        find = (
             "f = matlab.codetools.requiredFilesAndProducts("
             f"fullfile(pwd, '{quoted}')); "
-            "for i=1:numel(f); disp(strrep(f{i}, [pwd filesep], '')); end; "
+        )
+        # By its full path, a class folder's method is taken for the whole
+        # class, and what its other methods need, so it's found on the path
+        # first
+        if "@" in Path(quoted).parent.as_posix():
+            find = (
+                "try; f = matlab.codetools.requiredFilesAndProducts("
+                f"'{quoted}'); catch; {find}end; "
+            )
+        matlab_code += (
+            f"disp('{marker}{n}'); "
+            + find
+            + "for i=1:numel(f); disp(strrep(f{i}, [pwd filesep], '')); end; "
         )
     cmd_list.append(matlab_code)
     try:

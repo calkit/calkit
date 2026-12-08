@@ -82,6 +82,23 @@ end
         "tests/sub/helper.m",
     ]
     assert found["scripts/matlab_parent.m"] == ["src/matlab_child.m"]
+    # A class folder's method needs only what it calls, not what the
+    # class's other methods do
+    os.makedirs(os.path.join("src", "@Thing"))
+    with open(os.path.join("src", "@Thing", "Thing.m"), "w") as f:
+        f.write(
+            "classdef Thing\n  methods\n    run(obj)\n    post(obj)\n  end\nend\n"
+        )
+    with open(os.path.join("src", "@Thing", "run.m"), "w") as f:
+        f.write("function run(obj)\nmatlab_child()\nend\n")
+    with open(os.path.join("src", "@Thing", "post.m"), "w") as f:
+        f.write("function post(obj)\nhelper()\nend\n")
+    found = calkit.matlab.get_deps_from_matlab_files(
+        ["src/@Thing/run.m", "src/@Thing/post.m"], "ml", ["tests"]
+    )
+    assert "tests/sub/helper.m" not in found["src/@Thing/run.m"]
+    assert "src/matlab_child.m" in found["src/@Thing/run.m"]
+    assert "tests/sub/helper.m" in found["src/@Thing/post.m"]
 
 
 @pytest.mark.skipif(

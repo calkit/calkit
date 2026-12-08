@@ -194,7 +194,7 @@ can still be listed under `inputs`.
 
 `detect_inputs` can also name a file to detect from
 in place of what the stage runs, e.g., `detect_inputs: src/postprocess.m`,
-which is then an input too.
+or a list of them, which are then inputs too.
 This helps when detecting from the stage's own script finds too much,
 e.g., MATLAB counts every method of a class a script uses,
 so a stage calling one method would depend on all of them.

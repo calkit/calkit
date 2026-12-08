@@ -69,6 +69,19 @@ end
     assert get_deps_from_matlab(
         "scripts/both.m", "ml", ["tests"], "ignore"
     ) == ["tests/sub/helper.m"]
+    # Several files with MATLAB started once, each with its own
+    with mock.patch(
+        "calkit.matlab.subprocess.run", wraps=calkit.matlab.subprocess.run
+    ) as run:
+        found = calkit.matlab.get_deps_from_matlab_files(
+            ["scripts/both.m", "scripts/matlab_parent.m"], "ml", ["tests"]
+        )
+    assert run.call_count == 1
+    assert sorted(found["scripts/both.m"]) == [
+        "src/matlab_child.m",
+        "tests/sub/helper.m",
+    ]
+    assert found["scripts/matlab_parent.m"] == ["src/matlab_child.m"]
 
 
 @pytest.mark.skipif(

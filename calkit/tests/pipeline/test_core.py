@@ -7006,6 +7006,24 @@ def test_expand_detect_inputs(tmp_dir):
     )
     post_detect = from_file["pipeline"]["stages"]["post/detect-inputs"]
     assert post_detect["inputs"] == ["src/post.m"]
+    # Or several
+    several = expand(
+        {
+            "pipeline": {
+                "stages": {
+                    "post": {
+                        "kind": "shell-command",
+                        "command": "./mymatlab post",
+                        "detect_inputs": ["src/base.m", "src/post.m"],
+                    }
+                }
+            }
+        }
+    )
+    assert several["pipeline"]["stages"]["post/detect-inputs"]["inputs"] == [
+        "src/base.m",
+        "src/post.m",
+    ]
     assert post_detect["command"] != stages["sim/detect-inputs"]["command"]
     # An iterated stage's items are each detected into a file of their own,
     # which is all each depends on, with what any found depended on by

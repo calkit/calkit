@@ -16696,12 +16696,7 @@ export type GetProjectDvcFileData = {
      */
     md5: string
   }
-  query?: {
-    /**
-     * Scope
-     */
-    scope?: string | null
-  }
+  query?: never
   url: "/projects/{owner_name}/{project_name}/dvc/files/md5/{idx}/{md5}"
 }
 
@@ -16742,12 +16737,7 @@ export type PostProjectDvcFileData = {
      */
     md5: string
   }
-  query?: {
-    /**
-     * Scope
-     */
-    scope?: string | null
-  }
+  query?: never
   url: "/projects/{owner_name}/{project_name}/dvc/files/md5/{idx}/{md5}"
 }
 

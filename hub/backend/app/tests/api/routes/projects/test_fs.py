@@ -2,6 +2,8 @@
 
 import base64
 import threading
+import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
 
@@ -176,6 +178,76 @@ def test_exists_operation_returns_false_for_missing_path(client: TestClient):
     assert response.status_code == 200
     body = response.json()
     assert body["result"]["exists"] is False
+
+
+def test_accepts_dvc_scoped_token(
+    client: TestClient, normal_user_token_headers: dict[str, str]
+) -> None:
+    from app.config import settings
+    from app.security import create_second_factor_token
+    from app.storage import ProjectStorage
+
+    r = client.post(
+        "/user/tokens",
+        headers=normal_user_token_headers,
+        json={"expires_days": 1, "scope": "dvc"},
+    )
+    assert r.status_code == 200, r.text
+    dvc = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    fake_fs = MagicMock()
+    fake_fs.ls.side_effect = FileNotFoundError
+    with (
+        patch(
+            "app.api.routes.projects.fs.app.projects.get_project",
+            return_value=_fake_project(),
+        ) as mock_get_project,
+        patch(
+            "app.api.routes.projects.fs.storage.get_project_storage_locations",
+            return_value=[
+                ProjectStorage(
+                    backend="s3", fs=fake_fs, data_prefix="s3://data"
+                )
+            ],
+        ),
+    ):
+        # The ck:// DVC remote uses these, e.g., with a CI secret
+        single = client.post(
+            FS_OPS_URL,
+            headers=dvc,
+            json={"operation": "exists", "path": "files/md5/ab/cd"},
+        )
+        batch = client.post(
+            f"{FS_OPS_URL}/batch",
+            headers=dvc,
+            json={"operation": "exists", "paths": ["files/md5/ab/cd"]},
+        )
+    assert single.status_code == 200, single.text
+    assert batch.status_code == 200, batch.text
+    for call in mock_get_project.call_args_list:
+        assert call.kwargs["current_user"].email == settings.EMAIL_TEST_USER
+    # The scope still doesn't reach anything else
+    r = client.get("/user", headers=dvc)
+    assert r.status_code == 403 and r.json()["detail"] == "Invalid token scope"
+    # Nor can a request ask for another scope, e.g., to use a token proving
+    # only a second factor
+    user_id = client.get("/user", headers=normal_user_token_headers).json()
+    second_factor = create_second_factor_token(
+        user_id=uuid.UUID(user_id["id"]),
+        session_id=uuid.uuid4(),
+        expires_delta=timedelta(minutes=5),
+    )
+    headers = {"Authorization": f"Bearer {second_factor}"}
+    for url, body in [
+        (FS_OPS_URL, {"operation": "exists", "path": "files/md5/ab/cd"}),
+        (
+            f"{FS_OPS_URL}/batch",
+            {"operation": "exists", "paths": ["files/md5/ab/cd"]},
+        ),
+    ]:
+        r = client.post(
+            url, params={"scope": "second-factor"}, headers=headers, json=body
+        )
+        assert r.status_code == 403, r.text
 
 
 def test_list_returns_empty_for_missing_prefix(client: TestClient):

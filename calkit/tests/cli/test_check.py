@@ -876,6 +876,27 @@ def test_check_docker_env_locks_every_platform(tmp_dir):
     subprocess.check_call(argv + ["--rebuild"])
     with open(f"locks/{arch}.json") as f:
         assert json.load(f)["RepoDigests"] == mine["RepoDigests"]
+    # On a machine locked only for the other platform, an image left under
+    # the tag that doesn't carry the locked digest, e.g., a newer 'latest',
+    # fails the check rather than relocking both platforms to it
+    os.remove(f"locks/{arch}.json")
+    other_argv = argv + ["--input", f"locks/{other_arch}.json"]
+    with open(f"locks/{other_arch}.json", "w") as f:
+        json.dump(dict(theirs, RepoDigests=gone["RepoDigests"]), f, indent=4)
+    with open(f"locks/{other_arch}.json", "rb") as f:
+        theirs_gone_bytes = f.read()
+    result = subprocess.run(other_argv, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "locked to" in result.stderr
+    assert not os.path.isfile(f"locks/{arch}.json")
+    with open(f"locks/{other_arch}.json", "rb") as f:
+        assert f.read() == theirs_gone_bytes
+    # One that carries it is locked for this platform from the same image
+    with open(f"locks/{other_arch}.json", "w") as f:
+        json.dump(theirs, f, indent=4)
+    subprocess.check_call(other_argv)
+    with open(f"locks/{arch}.json") as f:
+        assert json.load(f)["RepoDigests"] == mine["RepoDigests"]
     # The image named is the spec, so naming another one relocks rather
     # than failing to find the old digest in the new repo, or pulling it
     # from the same repo under a different tag

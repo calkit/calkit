@@ -8963,7 +8963,6 @@ export class ProjectsService {
       project_name: string
       idx: string
       md5: string
-      scope?: string | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -8980,7 +8979,6 @@ export class ProjectsService {
             { in: "path", key: "project_name" },
             { in: "path", key: "idx" },
             { in: "path", key: "md5" },
-            { in: "query", key: "scope" },
           ],
         },
       ],
@@ -9007,7 +9005,6 @@ export class ProjectsService {
       project_name: string
       idx: string
       md5: string
-      scope?: string | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -9024,7 +9021,6 @@ export class ProjectsService {
             { in: "path", key: "project_name" },
             { in: "path", key: "idx" },
             { in: "path", key: "md5" },
-            { in: "query", key: "scope" },
           ],
         },
       ],

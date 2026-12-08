@@ -2405,33 +2405,49 @@ def save_cache(
 
 
 def check_inner_env_there(argv: list[str]) -> list[str]:
-    """Drop ``--no-check`` from an inner ``calkit xenv`` sent elsewhere.
+    """Drop ``--no-check`` from an inner ``calkit xenv`` sent elsewhere, or
+    ``--no-env-check`` from an inner ``calkit matlab``.
 
     A compiled stage skips the inner check because it ran up front, but
     that was here; the machine the command is sent to has to build the
     environment itself.
     """
     for i in range(len(argv) - 1):
-        if argv[i] == "calkit" and argv[i + 1] in ("xenv", "runenv"):
-            rest = argv[i + 2 :]
+        if argv[i] != "calkit":
+            continue
+        rest = argv[i + 2 :]
+        if argv[i + 1] in ("xenv", "runenv"):
             end = rest.index("--") if "--" in rest else len(rest)
             options = [a for a in rest[:end] if a != "--no-check"]
             return argv[: i + 2] + options + rest[end:]
+        # Nothing separates its options from what it runs
+        if argv[i + 1] == "matlab":
+            return argv[: i + 2] + [a for a in rest if a != "--no-env-check"]
     return argv
 
 
 def inner_env_name(argv: list[str]) -> str | None:
-    """The env an inner ``calkit xenv`` in a command runs in, if any."""
+    """The env an inner ``calkit xenv`` or ``calkit matlab`` in a command
+    runs in, if any.
+    """
     for i in range(len(argv) - 1):
-        if argv[i] == "calkit" and argv[i + 1] in ("xenv", "runenv"):
-            rest = argv[i + 2 :]
+        if argv[i] != "calkit":
+            continue
+        rest = argv[i + 2 :]
+        if argv[i + 1] in ("xenv", "runenv"):
             options = rest[: rest.index("--")] if "--" in rest else rest
-            for j, arg in enumerate(options):
-                if arg in ("-n", "--name") and j + 1 < len(options):
-                    return options[j + 1]
-                if arg.startswith("--name="):
-                    return arg.removeprefix("--name=")
-            return None
+            short, long = "-n", "--name"
+        elif argv[i + 1] == "matlab":
+            options = rest
+            short, long = "-e", "--environment"
+        else:
+            continue
+        for j, arg in enumerate(options):
+            if arg in (short, long) and j + 1 < len(options):
+                return options[j + 1]
+            if arg.startswith(long + "="):
+                return arg.removeprefix(long + "=")
+        return None
     return None
 
 

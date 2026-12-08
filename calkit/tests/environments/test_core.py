@@ -265,11 +265,18 @@ def test_check_all_in_pipeline(tmp_dir, capfd):
         "echo",
         "hi",
     ]
+    assert calkit.environments.check_inner_env_there(
+        ["calkit", "matlab", "-e", "dock", "--no-env-check", "sim.m"]
+    ) == ["calkit", "matlab", "-e", "dock", "sim.m"]
     # The inner env a job runs in is read from its command
     for argv, name in [
         (["--", "calkit", "xenv", "-n", "py", "--no-check", "--", "a"], "py"),
         (["calkit", "xenv", "--name=py", "--", "-n", "x"], "py"),
         (["calkit", "xenv", "--", "-n", "x"], None),
+        (["calkit", "matlab", "-e", "ml", "--no-env-check", "sim.m"], "ml"),
+        (["calkit", "matlab", "--environment=ml", "-c", "disp(1)"], "ml"),
+        (["calkit", "matlab", "sim.m"], None),
+        (["calkit", "latex", "build", "-n", "x"], None),
         (["echo", "-n", "hi"], None),
     ]:
         assert calkit.environments.inner_env_name(argv) == name

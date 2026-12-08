@@ -2460,6 +2460,7 @@ STAGE_KINDS_SENT_TO_OUTER_ENV = frozenset(
         "julia-script",
         "matlab-command",
         "matlab-script",
+        "mermaid-export",
         "python-script",
         "quarto",
         "r-script",

@@ -340,6 +340,27 @@ def test_export_mermaid(tmp_path, monkeypatch):
     )
     ck_info = calkit.load_calkit_info()
     assert ck_info["environments"]["mermaid"]["kind"] == "npm"
+    # On another machine it draws in the same one, which isn't created
+    # again, and only in an npm or Bun one
+    ck_info["environments"]["box"] = {"kind": "system", "host": "b.invalid"}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    for env_name, ok in [("box:mermaid", True), ("box", False)]:
+        res = subprocess.run(
+            ["calkit", "new", "mermaid-stage", "-n", f"on-{env_name}"]
+            + ["--source", "figures/flow.mmd", "-o", "figures/b.pdf"]
+            + ["-e", env_name, "--no-commit", "--no-check"],
+            capture_output=True,
+            text=True,
+        )
+        assert (res.returncode == 0) == ok, res.stderr
+    ck_info = calkit.load_calkit_info()
+    assert set(ck_info["environments"]) == {"mermaid", "box"}
+    assert "isn't an npm or Bun one" in res.stderr
+    del ck_info["environments"]["box"]
+    del ck_info["pipeline"]["stages"]["on-box:mermaid"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
     subprocess.check_call(["calkit", "run"])
     assert pathlib.Path("figures/flow.pdf").read_bytes().startswith(b"%PDF")
     # Other formats, from the command the stage runs

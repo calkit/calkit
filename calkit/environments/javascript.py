@@ -37,7 +37,7 @@ def get_modules_dir(env: dict) -> str:
     return os.path.join(get_env_dir(env), "node_modules")
 
 
-def get_exe(kind: str) -> str:
+def get_exe_path(kind: str) -> str:
     """Return the path of the package manager, which on Windows can be a
     ``.cmd`` that can only be run by its full name.
 
@@ -74,8 +74,12 @@ def add_packages(env: dict, packages: list[str]) -> None:
     """
     kind = env["kind"]
     verb = "install" if kind == "npm" else "add"
-    cmd = [get_exe(kind), verb] + get_install_args(kind) + packages
-    if subprocess.run(cmd, cwd=get_env_dir(env)).returncode != 0:
+    cmd = [get_exe_path(kind), verb] + get_install_args(kind) + packages
+    # npm's a .cmd on Windows, so a version range's '>' would be a redirect
+    run_cmd: list[str] | str = (
+        get_cmd_exe_line(cmd) if cmd[0].lower().endswith(".cmd") else cmd
+    )
+    if subprocess.run(run_cmd, cwd=get_env_dir(env)).returncode != 0:
         raise RuntimeError(f"Failed to add packages: {' '.join(packages)}")
 
 
@@ -92,56 +96,60 @@ def check(env_name: str, env: dict, verbose: bool = False) -> None:
             f"Environment '{env_name}' has no package.json at "
             f"'{env.get('path')}'"
         )
-    cmd = [get_exe(kind), "install"] + get_install_args(kind)
+    cmd = [get_exe_path(kind), "install"] + get_install_args(kind)
     if verbose:
         print(f"Running command: {cmd}", file=sys.stderr)
     if subprocess.run(cmd, cwd=env_dir).returncode != 0:
         raise RuntimeError(f"Failed to install environment '{env_name}'")
-    # As uv does for a virtual environment, so Git skips it without the
-    # project having to ignore it
+    # npm makes none without packages, but it's what says it's installed.
+    # As uv does for a virtual environment, it's ignored, so Git skips it
+    # without the project having to ignore it
+    os.makedirs(get_modules_dir(env), exist_ok=True)
     gitignore_fpath = os.path.join(get_modules_dir(env), ".gitignore")
-    if os.path.isdir(get_modules_dir(env)) and not os.path.isfile(
-        gitignore_fpath
-    ):
+    if not os.path.isfile(gitignore_fpath):
         with open(gitignore_fpath, "w", newline="\n") as f:
             f.write("*\n")
 
 
-def get_node_shim_dir() -> str | None:
-    """Return a directory with a ``node`` that's Bun, so programs written
-    for Node run with Bun, or None if one can't be made here.
-
-    Bun acts as Node when it's run by that name, as it does for its own
-    ``bun run``.
-    """
-    import calkit
-
-    bun_exe = shutil.which("bun")
-    if bun_exe is None:
-        return None
-    bun_exe = os.path.realpath(bun_exe)
-    key = hashlib.sha256(bun_exe.encode()).hexdigest()[:16]
-    shim_dir = os.path.join(calkit.get_user_home(), ".calkit", "bun", key)
-    node_fname = "node.exe" if sys.platform == "win32" else "node"
-    node_fpath = os.path.join(shim_dir, node_fname)
-    if os.path.exists(node_fpath):
-        return shim_dir
-    os.makedirs(shim_dir, exist_ok=True)
-    tmp_fpath = f"{node_fpath}.{os.getpid()}.tmp"
-    # Windows only allows symlinks in developer mode, but a hard link works
-    # on the same drive
-    for link in (os.symlink, os.link):
-        try:
-            link(bun_exe, tmp_fpath)
-            os.replace(tmp_fpath, node_fpath)
-            return shim_dir
-        except OSError:
-            continue
-    return None
-
-
 def get_bin_dirs(env: dict) -> list[str]:
     """Return the directories an environment puts first on PATH."""
+
+    def get_node_shim_dir() -> str | None:
+        """Return a directory with a ``node`` that's Bun, so programs written
+        for Node run with Bun, or None if one can't be made here.
+
+        Bun acts as Node when it's run by that name, as it does for its own
+        ``bun run``.
+        """
+        import calkit
+
+        bun_exe = shutil.which("bun")
+        if bun_exe is None:
+            return None
+        bun_exe = os.path.realpath(bun_exe)
+        # A new Bun gets its own, since a hard link keeps the old one
+        st = os.stat(bun_exe)
+        key = hashlib.sha256(
+            f"{bun_exe}:{st.st_size}:{st.st_mtime_ns}".encode()
+        ).hexdigest()[:16]
+        shim_dir = os.path.join(calkit.get_user_home(), ".calkit", "bun", key)
+        node_fname = "node.exe" if sys.platform == "win32" else "node"
+        node_fpath = os.path.join(shim_dir, node_fname)
+        if os.path.exists(node_fpath):
+            return shim_dir
+        os.makedirs(shim_dir, exist_ok=True)
+        tmp_fpath = f"{node_fpath}.{os.getpid()}.tmp"
+        # Windows only allows symlinks in developer mode, but a hard link works
+        # on the same drive
+        for link in (os.symlink, os.link):
+            try:
+                link(bun_exe, tmp_fpath)
+                os.replace(tmp_fpath, node_fpath)
+                return shim_dir
+            except OSError:
+                continue
+        return None
+
     bin_dirs = [os.path.abspath(os.path.join(get_modules_dir(env), ".bin"))]
     if env["kind"] == "bun" and (shim_dir := get_node_shim_dir()):
         bin_dirs.append(shim_dir)
@@ -156,6 +164,19 @@ def get_run_env_vars(env: dict, env_vars: dict | None = None) -> dict:
     the package.json's folder. Bun can't find scoped packages, e.g.,
     ``@mermaid-js/mermaid-cli``, that way.
     """
+
+    def node_has_import_hooks(node_exe: str) -> bool:
+        """Whether a Node can register module hooks with ``--import``, which
+        takes 18.19 or 20.6 and later."""
+        try:
+            out = subprocess.check_output([node_exe, "--version"], text=True)
+            version = tuple(
+                int(p) for p in out.strip().lstrip("v").split(".")[:2]
+            )
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            return False
+        return version >= (20, 6) or (18, 19) <= version < (19, 0)
+
     env_vars = dict(os.environ if env_vars is None else env_vars)
     env_vars["PATH"] = os.pathsep.join(
         get_bin_dirs(env) + [env_vars.get("PATH", "")]
@@ -195,21 +216,12 @@ def get_run_env_vars(env: dict, env_vars: dict | None = None) -> dict:
     return env_vars
 
 
-def node_has_import_hooks(node_exe: str) -> bool:
-    """Whether a Node can register module hooks with ``--import``, which
-    takes 18.19 or 20.6 and later."""
-    try:
-        out = subprocess.check_output([node_exe, "--version"], text=True)
-        version = tuple(int(p) for p in out.strip().lstrip("v").split(".")[:2])
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        return False
-    return version >= (20, 6) or (18, 19) <= version < (19, 0)
-
-
 def get_relock_cmd(env: dict) -> list[str]:
     """Return the command that updates an environment's packages to the
     latest versions its package.json allows."""
-    return [get_exe(env["kind"]), "update"] + get_install_args(env["kind"])
+    return [get_exe_path(env["kind"]), "update"] + get_install_args(
+        env["kind"]
+    )
 
 
 def get_cmd_exe_line(cmd: list[str]) -> str:

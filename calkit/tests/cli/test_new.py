@@ -526,6 +526,17 @@ def test_new_js_env(tmp_dir, monkeypatch):
     subprocess.check_call(["calkit", "new", "npm-env", "-n", "empty"])
     with open(".calkit/envs/empty/package.json") as f:
         assert json.load(f) == {"name": "empty", "private": True}
+    # npm makes no node_modules for it, but it's installed, so it isn't
+    # checked again
+    assert os.path.isdir(".calkit/envs/empty/node_modules")
+    for n in range(2):
+        res = subprocess.run(
+            ["calkit", "xenv", "-n", "empty", "-v", "--", "node", "-e", "0"],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, res.stderr
+    assert "install" not in res.stdout + res.stderr
     # Only a package.json, and one no other environment uses
     for args, msg in [
         (["-n", "x", "--path", "x/requirements.txt"], "must end with"),

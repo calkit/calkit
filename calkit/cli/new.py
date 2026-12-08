@@ -4191,12 +4191,16 @@ def new_mermaid_stage(
         )
     except Exception as e:
         raise_error(f"Invalid stage specification: {e}")
+    # The one drawing it, e.g., 'mermaid' in 'cluster:mermaid'
+    env_name = stage.inner_environment
     envs = calkit.load_calkit_info().get("environments") or {}
-    if environment not in envs:
-        typer.echo(f"Creating npm environment '{environment}'")
+    if env_name in envs and envs[env_name].get("kind") not in ("npm", "bun"):
+        raise_error(f"Environment '{env_name}' isn't an npm or Bun one")
+    if env_name not in envs:
+        typer.echo(f"Creating npm environment '{env_name}'")
         _new_js_env(
             "npm",
-            name=environment,
+            name=env_name,
             path=None,
             packages=[MERMAID_CLI_PACKAGE],
             description="Mermaid CLI, for drawing diagrams.",

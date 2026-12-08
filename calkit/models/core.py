@@ -2563,8 +2563,6 @@ class ProjectInfo(Model):
             | UvVenvEnvironment
             | NpmEnvironment
             | BunEnvironment
-            | NpmEnvironment
-            | BunEnvironment
             | NixEnvironment
             | TexLiveEnvironment
             | SystemEnvironment

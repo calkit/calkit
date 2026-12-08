@@ -3327,6 +3327,10 @@ def test_get_implied_requirements() -> None:
     # there doesn't count for a stage that runs here in its inner env
     remote = used[:1] + [("far", envs["far"] | {"requirements": ["conda"]})]
     assert get(stage, remote, []) == {}
+    diagram = {"kind": "mermaid-export"}
+    js = ("mermaid", {"kind": "npm", "path": "package.json"})
+    assert get(diagram, [js], []) == {"mermaid": "npm"}
+    assert get(diagram, [js, ("far", envs["far"])], []) == {}
     notebook = {"kind": "jupyter-notebook", "requirements": ["conda"]}
     assert get(notebook, remote, []) == {"conda": "conda"}
     assert get(notebook, remote, ["conda"]) == {}

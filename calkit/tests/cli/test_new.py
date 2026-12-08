@@ -477,6 +477,63 @@ def test_new_publication(tmp_dir):
     assert article_stage.get("inputs", []) == []
 
 
+@pytest.mark.needs("npm", "bun")
+def test_new_js_env(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "npm-env",
+            "-n",
+            "js",
+            "--description",
+            "For diagrams.",
+            "semver@7.6.3",
+        ]
+    )
+    # The project's first environment goes in the project directory
+    env = calkit.load_calkit_info()["environments"]["js"]
+    assert env == {
+        "kind": "npm",
+        "path": "package.json",
+        "description": "For diagrams.",
+    }
+    with open("package.json") as f:
+        assert json.load(f)["dependencies"] == {"semver": "^7.6.3"}
+    repo = git.Repo()
+    assert {"package.json", "package-lock.json"} <= set(
+        repo.git.ls_files().split()
+    )
+    # node_modules is left out of Git without the project ignoring it
+    assert os.path.isdir("node_modules/semver")
+    assert not repo.is_dirty(untracked_files=True)
+    assert not repo.ignored("package.json")
+    # A Bun one goes in its own folder, as does one with no packages
+    subprocess.check_call(
+        ["calkit", "new", "bun-env", "-n", "bun-js", "semver@7.6.3"]
+    )
+    env = calkit.load_calkit_info()["environments"]["bun-js"]
+    assert env == {"kind": "bun", "path": ".calkit/envs/bun-js/package.json"}
+    assert os.path.isfile(".calkit/envs/bun-js/bun.lock")
+    assert ".calkit/envs/bun-js/bun.lock" in repo.git.ls_files().split()
+    assert not repo.is_dirty(untracked_files=True)
+    subprocess.check_call(["calkit", "new", "npm-env", "-n", "empty"])
+    with open(".calkit/envs/empty/package.json") as f:
+        assert json.load(f) == {"name": "empty", "private": True}
+    # Only a package.json, and one no other environment uses
+    for args, msg in [
+        (["-n", "x", "--path", "x/requirements.txt"], "must end with"),
+        (["-n", "x", "--path", "package.json"], "already uses"),
+        (["-n", "js"], "already exists"),
+    ]:
+        res = subprocess.run(
+            ["calkit", "new", "npm-env"] + args, capture_output=True, text=True
+        )
+        assert res.returncode != 0
+        assert msg in res.stderr + res.stdout
+
+
 def test_new_uv_env(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     subprocess.check_call(

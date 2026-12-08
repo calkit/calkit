@@ -767,6 +767,14 @@ def check_environment(
         except subprocess.CalledProcessError:
             warn_app_control(maybe=True)
             raise_error("Failed to check uv environment")
+    elif env["kind"] in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        try:
+            javascript.check(env_name, env, verbose=verbose)
+        except RuntimeError as e:
+            warn_app_control(maybe=True)
+            raise_error(str(e))
     elif (kind := env["kind"]) in ["uv-venv", "venv"]:
         if "path" not in env:
             raise_error("venv environments require a path")

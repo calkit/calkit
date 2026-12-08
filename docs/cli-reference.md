@@ -909,6 +909,8 @@ Create a new Calkit object.
 | [`publication\|pub`](#subcommand-new-create-publication-pub)              | Create a new publication.                                                                         |
 | [`conda-env`](#subcommand-new-create-conda-env)                           | Create a new Conda environment.                                                                   |
 | [`uv-env`](#subcommand-new-create-uv-env)                                 | Create a new uv project environment.                                                              |
+| [`npm-env`](#subcommand-new-create-npm-env)                               | Create a new npm environment for JavaScript packages.                                             |
+| [`bun-env`](#subcommand-new-create-bun-env)                               | Create a new Bun environment for JavaScript packages, run with Bun rather than Node.              |
 | [`slurm-env`](#subcommand-new-create-slurm-env)                           | Create a new SLURM environment.                                                                   |
 | [`pbs-env`](#subcommand-new-create-pbs-env)                               | Create a new PBS environment.                                                                     |
 | [`uv-venv`](#subcommand-new-create-uv-venv)                               | Create a new uv virtual environment.                                                              |
@@ -1424,6 +1426,62 @@ Options:
 | `--description`  | str     | no       |         | Description.                                           |
 | `--no-check`     | boolean | no       | False   | Do not check environment is up-to-date after creation. |
 | `--no-commit`    | boolean | no       | False   | Do not commit changes.                                 |
+
+<a id="subcommand-new-create-npm-env"></a>
+
+#### `calkit new|create npm-env`
+
+Create a new npm environment for JavaScript packages.
+
+Usage:
+
+```text
+calkit new|create npm-env [OPTIONS] [PACKAGES...]
+```
+
+Arguments:
+
+| Argument   | Type      | Required | Default | Description                                                                                              |
+| ---------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `packages` | list[str] | no       |         | Packages to include in the environment, e.g., '@mermaid-js/mermaid-cli' or 'd3@7.9.0' to keep a version. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                            |
+| --------------- | ------- | -------- | ------- | ------------------------------------------------------ |
+| `--name`, `-n`  | str     | yes      |         | Environment name.                                      |
+| `--path`        | str     | no       |         | Environment file path. Must end with 'package.json'.   |
+| `--description` | str     | no       |         | Description.                                           |
+| `--no-check`    | boolean | no       | False   | Do not check environment is up-to-date after creation. |
+| `--no-commit`   | boolean | no       | False   | Do not commit changes.                                 |
+
+<a id="subcommand-new-create-bun-env"></a>
+
+#### `calkit new|create bun-env`
+
+Create a new Bun environment for JavaScript packages, run with Bun rather than Node.
+
+Usage:
+
+```text
+calkit new|create bun-env [OPTIONS] [PACKAGES...]
+```
+
+Arguments:
+
+| Argument   | Type      | Required | Default | Description                                                                                              |
+| ---------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `packages` | list[str] | no       |         | Packages to include in the environment, e.g., '@mermaid-js/mermaid-cli' or 'd3@7.9.0' to keep a version. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                            |
+| --------------- | ------- | -------- | ------- | ------------------------------------------------------ |
+| `--name`, `-n`  | str     | yes      |         | Environment name.                                      |
+| `--path`        | str     | no       |         | Environment file path. Must end with 'package.json'.   |
+| `--description` | str     | no       |         | Description.                                           |
+| `--no-check`    | boolean | no       | False   | Do not check environment is up-to-date after creation. |
+| `--no-commit`   | boolean | no       | False   | Do not commit changes.                                 |
 
 <a id="subcommand-new-create-slurm-env"></a>
 

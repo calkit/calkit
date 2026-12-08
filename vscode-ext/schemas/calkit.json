@@ -198,6 +198,71 @@
       "title": "AwsCredentialsRequirement",
       "type": "object"
     },
+    "BunEnvironment": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "bun",
+          "default": "bun",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the package.json. Packages are installed in node_modules beside it, and locked in bun.lock. Commands run JavaScript with Bun, including those written for Node.",
+          "title": "Path",
+          "type": "string"
+        },
+        "with": {
+          "default": [],
+          "description": "Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.",
+          "items": {
+            "type": "string"
+          },
+          "title": "With",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "BunEnvironment",
+      "type": "object"
+    },
     "CommandStage": {
       "additionalProperties": false,
       "properties": {
@@ -7658,6 +7723,71 @@
       "title": "NotebookCellOutput",
       "type": "object"
     },
+    "NpmEnvironment": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "npm",
+          "default": "npm",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the package.json. Packages are installed in node_modules beside it, and locked in package-lock.json.",
+          "title": "Path",
+          "type": "string"
+        },
+        "with": {
+          "default": [],
+          "description": "Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.",
+          "items": {
+            "type": "string"
+          },
+          "title": "With",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "NpmEnvironment",
+      "type": "object"
+    },
     "OsIsCondition": {
       "additionalProperties": false,
       "properties": {
@@ -13368,11 +13498,13 @@
             {
               "discriminator": {
                 "mapping": {
+                  "bun": "#/$defs/BunEnvironment",
                   "conda": "#/$defs/CondaEnvironment",
                   "docker": "#/$defs/DockerEnvironment",
                   "julia": "#/$defs/JuliaEnvironment",
                   "matlab": "#/$defs/MatlabEnvironment",
                   "nix": "#/$defs/NixEnvironment",
+                  "npm": "#/$defs/NpmEnvironment",
                   "pbs": "#/$defs/PBSEnvironment",
                   "pixi": "#/$defs/PixiEnvironment",
                   "renv": "#/$defs/REnvironment",
@@ -13418,6 +13550,12 @@
                 },
                 {
                   "$ref": "#/$defs/UvVenvEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/NpmEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/BunEnvironment"
                 },
                 {
                   "$ref": "#/$defs/NixEnvironment"
@@ -15187,11 +15325,13 @@
       "additionalProperties": {
         "discriminator": {
           "mapping": {
+            "bun": "#/$defs/BunEnvironment",
             "conda": "#/$defs/CondaEnvironment",
             "docker": "#/$defs/DockerEnvironment",
             "julia": "#/$defs/JuliaEnvironment",
             "matlab": "#/$defs/MatlabEnvironment",
             "nix": "#/$defs/NixEnvironment",
+            "npm": "#/$defs/NpmEnvironment",
             "pbs": "#/$defs/PBSEnvironment",
             "pixi": "#/$defs/PixiEnvironment",
             "renv": "#/$defs/REnvironment",
@@ -15238,6 +15378,12 @@
           },
           {
             "$ref": "#/$defs/UvVenvEnvironment"
+          },
+          {
+            "$ref": "#/$defs/NpmEnvironment"
+          },
+          {
+            "$ref": "#/$defs/BunEnvironment"
           },
           {
             "$ref": "#/$defs/NixEnvironment"

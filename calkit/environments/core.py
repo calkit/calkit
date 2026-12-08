@@ -222,8 +222,10 @@ SWITCH_KIND = "switch"
 # they're given, so another environment's programs can be put on PATH for
 # it with ``with``
 COMPOSABLE_HOST_KINDS = [
+    "bun",
     "conda",
     "julia",
+    "npm",
     "pixi",
     "renv",
     "uv",
@@ -687,6 +689,10 @@ def get_env_lock_fpath(
             lock_fpath = os.path.join(env_dir, "pixi.lock")
         else:
             lock_fpath = "pixi.lock"
+    elif env_kind in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        lock_fpath = os.path.normpath(javascript.get_lock_fpath(env))
     elif env_kind in ["venv", "uv-venv"]:
         if legacy:
             lock_fpath += ".txt"
@@ -1382,9 +1388,11 @@ def write_switch_env_lock(
                 specs[Path(path).as_posix()] = content_md5(full)
         # Locks resolved from a spec, which are the same everywhere
         if option_env.get("kind") not in (
+            "bun",
             "conda",
             "julia",
             "nix",
+            "npm",
             "pixi",
             "renv",
             "texlive",
@@ -1630,6 +1638,8 @@ def remove_built_env(env_name: str, envs: dict) -> str | None:
         target = os.path.join(spec_dir, ".venv")
     elif kind == "pixi":
         target = os.path.join(spec_dir, ".pixi", "envs")
+    elif kind in ("npm", "bun"):
+        target = os.path.join(spec_dir, "node_modules")
     elif kind == "renv":
         env_dir = spec_dir if path.endswith("DESCRIPTION") else path
         target = os.path.join(env_dir, "renv", "library")
@@ -2465,11 +2475,13 @@ def runs_elsewhere(env: dict) -> bool:
 # using one needs whether or not the project says so. MATLAB runs in Docker.
 # renv isn't here, since its app depends on the R version.
 KIND_APPS = {
+    "bun": "bun",
     "conda": "conda",
     "docker": "docker",
     "julia": "julia",
     "matlab": "docker",
     "nix": "nix",
+    "npm": "npm",
     "pixi": "pixi",
     "uv": "uv",
     "uv-venv": "uv",
@@ -3187,6 +3199,19 @@ def env_from_name_or_path(
                     "kind": "pixi",
                     "path": env_path,
                 },
+                exists=False,
+            )
+        elif env_path.endswith("package.json"):
+            # Bun's if it's been locked with Bun
+            env_dir = os.path.dirname(env_path)
+            kind = (
+                "bun"
+                if os.path.isfile(os.path.join(env_dir, "bun.lock"))
+                else "npm"
+            )
+            return EnvDetectResult(
+                name=make_env_name(env_path, all_env_names, kind=kind),
+                env={"kind": kind, "path": env_path},
                 exists=False,
             )
         elif env_path.endswith("Project.toml"):
@@ -4475,6 +4500,13 @@ def relock(env_name: str, env: dict) -> None:
         upgrade_cmd = ["pixi", "update"]
         if spec_path:
             upgrade_cmd += ["--manifest-path", os.path.abspath(spec_path)]
+    elif kind in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        try:
+            upgrade_cmd = javascript.get_relock_cmd(env)
+        except RuntimeError as e:
+            raise_error(f"Environment '{env_name}': {e}")
     elif kind == "nix":
         upgrade_cmd = [
             "nix",

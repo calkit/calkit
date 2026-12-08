@@ -1,0 +1,170 @@
+"""JavaScript environments, installed with npm or Bun from a package.json.
+
+Packages go in ``node_modules`` beside the package.json and are locked in
+the package manager's lock file there, which works on every platform. A
+command in one finds the packages' programs, e.g., ``mmdc``, first on PATH.
+A Bun environment runs JavaScript with Bun, including programs written for
+Node, so it doesn't need Node installed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+KINDS = ("npm", "bun")
+LOCK_FNAMES = {"npm": "package-lock.json", "bun": "bun.lock"}
+
+
+def get_env_dir(env: dict) -> str:
+    """Return the directory of an environment's package.json."""
+    return os.path.dirname(env.get("path") or "") or "."
+
+
+def get_lock_fpath(env: dict) -> str:
+    """Return the path of an environment's lock file."""
+    return os.path.join(get_env_dir(env), LOCK_FNAMES[env["kind"]])
+
+
+def get_modules_dir(env: dict) -> str:
+    """Return the directory an environment's packages are installed in."""
+    return os.path.join(get_env_dir(env), "node_modules")
+
+
+def get_exe(kind: str) -> str:
+    """Return the path of the package manager, which on Windows can be a
+    ``.cmd`` that can only be run by its full name.
+
+    Raises ``RuntimeError`` if it isn't installed.
+    """
+    app = "npm" if kind == "npm" else "bun"
+    exe = shutil.which(app)
+    if exe is None:
+        raise RuntimeError(f"{app} isn't installed")
+    return exe
+
+
+def get_install_args(kind: str) -> list[str]:
+    """Return the arguments that keep an install's output to what it did."""
+    return ["--no-audit", "--no-fund"] if kind == "npm" else []
+
+
+def create_spec(path: str, name: str) -> None:
+    """Write a package.json with no dependencies."""
+    # npm wants a lowercase name without spaces
+    pkg_name = "".join(
+        c if c.isalnum() or c in "-_." else "-" for c in name.lower()
+    )
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"name": pkg_name, "private": True}, f, indent=2)
+        f.write("\n")
+
+
+def add_packages(env: dict, packages: list[str]) -> None:
+    """Add packages to an environment's package.json, installing them and
+    updating its lock.
+
+    Raises ``RuntimeError`` if that fails.
+    """
+    kind = env["kind"]
+    verb = "install" if kind == "npm" else "add"
+    cmd = [get_exe(kind), verb] + get_install_args(kind) + packages
+    if subprocess.run(cmd, cwd=get_env_dir(env)).returncode != 0:
+        raise RuntimeError(f"Failed to add packages: {' '.join(packages)}")
+
+
+def check(env_name: str, env: dict, verbose: bool = False) -> None:
+    """Install an environment's packages as locked, locking them first if
+    the package.json changed or there's no lock yet.
+
+    Raises ``RuntimeError`` if that fails.
+    """
+    kind = env["kind"]
+    env_dir = get_env_dir(env)
+    if not os.path.isfile(env.get("path") or ""):
+        raise RuntimeError(
+            f"Environment '{env_name}' has no package.json at "
+            f"'{env.get('path')}'"
+        )
+    cmd = [get_exe(kind), "install"] + get_install_args(kind)
+    if verbose:
+        print(f"Running command: {cmd}", file=sys.stderr)
+    if subprocess.run(cmd, cwd=env_dir).returncode != 0:
+        raise RuntimeError(f"Failed to install environment '{env_name}'")
+    # As uv does for a virtual environment, so Git skips it without the
+    # project having to ignore it
+    gitignore_fpath = os.path.join(get_modules_dir(env), ".gitignore")
+    if os.path.isdir(get_modules_dir(env)) and not os.path.isfile(
+        gitignore_fpath
+    ):
+        with open(gitignore_fpath, "w", newline="\n") as f:
+            f.write("*\n")
+
+
+def get_node_shim_dir() -> str | None:
+    """Return a directory with a ``node`` that's Bun, so programs written
+    for Node run with Bun, or None if one can't be made here.
+
+    Bun acts as Node when it's run by that name, as it does for its own
+    ``bun run``.
+    """
+    import calkit
+
+    bun_exe = shutil.which("bun")
+    if bun_exe is None:
+        return None
+    bun_exe = os.path.realpath(bun_exe)
+    key = hashlib.sha256(bun_exe.encode()).hexdigest()[:16]
+    shim_dir = os.path.join(calkit.get_user_home(), ".calkit", "bun", key)
+    node_fname = "node.exe" if sys.platform == "win32" else "node"
+    node_fpath = os.path.join(shim_dir, node_fname)
+    if os.path.exists(node_fpath):
+        return shim_dir
+    os.makedirs(shim_dir, exist_ok=True)
+    tmp_fpath = f"{node_fpath}.{os.getpid()}.tmp"
+    # Windows only allows symlinks in developer mode, but a hard link works
+    # on the same drive
+    for link in (os.symlink, os.link):
+        try:
+            link(bun_exe, tmp_fpath)
+            os.replace(tmp_fpath, node_fpath)
+            return shim_dir
+        except OSError:
+            continue
+    return None
+
+
+def get_bin_dirs(env: dict) -> list[str]:
+    """Return the directories an environment puts first on PATH."""
+    bin_dirs = [os.path.abspath(os.path.join(get_modules_dir(env), ".bin"))]
+    if env["kind"] == "bun" and (shim_dir := get_node_shim_dir()):
+        bin_dirs.append(shim_dir)
+    return bin_dirs
+
+
+def get_run_env_vars(env: dict, env_vars: dict | None = None) -> dict:
+    """Return the environmental variables a command in an environment gets.
+
+    These are ``env_vars``, by default this process's, with the packages'
+    programs first on PATH, and the packages findable by ``require`` from
+    scripts anywhere, not only those beside the package.json.
+    """
+    env_vars = dict(os.environ if env_vars is None else env_vars)
+    env_vars["PATH"] = os.pathsep.join(
+        get_bin_dirs(env) + [env_vars.get("PATH", "")]
+    )
+    env_vars["NODE_PATH"] = os.pathsep.join(
+        [os.path.abspath(get_modules_dir(env))]
+        + ([env_vars["NODE_PATH"]] if env_vars.get("NODE_PATH") else [])
+    )
+    return env_vars
+
+
+def get_relock_cmd(env: dict) -> list[str]:
+    """Return the command that updates an environment's packages to the
+    latest versions its package.json allows."""
+    return [get_exe(env["kind"]), "update"] + get_install_args(env["kind"])

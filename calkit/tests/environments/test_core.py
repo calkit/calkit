@@ -681,6 +681,21 @@ def test_env_from_name_or_path(tmp_dir):
     )
     assert res.name == "pixi1"
     assert res.env["path"] == "pixi.toml"
+    # A package.json is npm's, or Bun's once it's been locked with Bun
+    os.makedirs("js")
+    with open("js/package.json", "w") as f:
+        f.write("{}")
+    res = calkit.environments.env_from_name_and_or_path(
+        name=None, path="js/package.json"
+    )
+    assert res.name == "js"
+    assert res.env == {"kind": "npm", "path": "js/package.json"}
+    with open("js/bun.lock", "w") as f:
+        f.write("{}")
+    res = calkit.environments.env_from_name_and_or_path(
+        name=None, path="js/package.json"
+    )
+    assert res.env == {"kind": "bun", "path": "js/package.json"}
 
 
 def test_env_from_name_or_path_composite():
@@ -1358,6 +1373,27 @@ def test_nix_env(tmp_dir):
     assert "uv" in content
     assert "nixos-24.05" in content
     assert "devShells" in content
+
+
+def test_js_env_lock_fpath():
+    get = calkit.environments.get_env_lock_fpath
+    for kind, lock_fname in [
+        ("npm", "package-lock.json"),
+        ("bun", "bun.lock"),
+    ]:
+        # Beside the package.json, wherever it is
+        env = {"kind": kind, "path": "package.json"}
+        assert get(env=env, env_name="js") == lock_fname
+        env = {"kind": kind, "path": ".calkit/envs/js/package.json"}
+        assert get(env=env, env_name="js") == f".calkit/envs/js/{lock_fname}"
+        assert get(env=env, env_name="js", for_dvc=True) == (
+            f".calkit/envs/js/{lock_fname}"
+        )
+        # TeX Live can be composed in, e.g., for its fonts
+        envs = {"js": env | {"with": ["tex"]}, "tex": {"kind": "texlive"}}
+        assert calkit.environments.get_guest_envs("js", envs["js"], envs) == [
+            ("tex", {"kind": "texlive"})
+        ]
 
 
 def test_pixi_env_lock_fpath(tmp_dir):
@@ -3215,6 +3251,8 @@ def test_get_implied_requirements() -> None:
         "julia": {"kind": "julia", "path": "Project.toml", "julia": "1.11"},
         "renv": {"kind": "renv", "path": "DESCRIPTION"},
         "nix": {"kind": "nix", "path": "flake.nix"},
+        "npm": {"kind": "npm", "path": "package.json"},
+        "bun": {"kind": "bun", "path": "package.json"},
         "docker": {"kind": "docker", "image": "ubuntu"},
         "matlab": {"kind": "matlab", "version": "R2024a"},
         "here": {"kind": "system"},
@@ -3238,6 +3276,8 @@ def test_get_implied_requirements() -> None:
         "julia": "julia",
         "renv": "Rscript",
         "nix": "nix",
+        "npm": "npm",
+        "bun": "bun",
         "docker": "docker",
         "matlab": "docker",
     }
@@ -3261,7 +3301,7 @@ def test_get_implied_requirements() -> None:
             project_requirements,
         )
         assert left_out not in implied.values()
-        assert len(set(implied.values())) == 6
+        assert len(set(implied.values())) == 8
     # Mamba doesn't provide Conda, which the environment check runs
     assert get(stage, used, ["mamba"])["conda"] == "conda"
     envs["here"]["requirements"] = ["pixi"]

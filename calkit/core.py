@@ -598,7 +598,7 @@ AUTO_IGNORE_PREFIXES = [
 ]
 # Directories ignored wherever they are in the project, e.g., the
 # checkpoints Jupyter writes next to each notebook
-AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__"]
+AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__", "node_modules"]
 
 
 def get_auto_ignore_path(path: str) -> str | None:

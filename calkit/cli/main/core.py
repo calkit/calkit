@@ -6192,6 +6192,10 @@ def _env_prefix_exists(env: dict, envs: dict, env_name: str) -> bool:
     could have been deleted since the last check without invalidating the
     cache, in which case it still needs to be rebuilt.
     """
+    if env.get("kind") in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        return os.path.isdir(javascript.get_modules_dir(env))
     if env.get("kind") not in ["uv-venv", "venv"]:
         return True
     if env.get("prefix") or "path" not in env:
@@ -6626,6 +6630,28 @@ def run_in_env(
         except subprocess.CalledProcessError as e:
             warn_app_control(returncode=e.returncode)
             raise_error("Failed to run in uv environment")
+    elif env["kind"] in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        if not no_check:
+            with checking():
+                try:
+                    javascript.check(env_name, env, verbose=verbose)
+                except RuntimeError as e:
+                    raise_error(str(e))
+                save_env_check_cache()
+        run_env_vars = javascript.get_run_env_vars(env, env_vars=run_env_vars)
+        # Windows looks programs up on this process's PATH, and only runs a
+        # package's .cmd by its full name
+        if exe := shutil.which(cmd[0], path=run_env_vars["PATH"]):
+            cmd = [exe] + cmd[1:]
+        if verbose:
+            typer.echo(f"Running command: {cmd}")
+        try:
+            subprocess.check_call(cmd, cwd=wdir, env=run_env_vars)
+        except subprocess.CalledProcessError as e:
+            warn_app_control(returncode=e.returncode)
+            raise_error(f"Failed to run in {env['kind']} environment")
     elif (kind := env["kind"]) in ["uv-venv", "venv"]:
         if "path" not in env:
             raise_error("venv environments require a path")

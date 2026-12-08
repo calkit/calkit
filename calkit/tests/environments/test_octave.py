@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 
@@ -117,6 +118,18 @@ def test_create_lock(tmp_dir, monkeypatch):
     ]
     lock = octave.create_lock(env | {"octave": "11"})
     assert lock["octave"] == "11"
+    # A bound is met if a version the declared one allows meets it
+    lock = octave.create_lock(env | {"octave": "9"})
+    assert ("statistics", "1.8.2") in [
+        (p["name"], p["version"]) for p in lock["packages"]
+    ]
+    assert octave.can_satisfy("9", ">=", "9.1.0")
+    assert octave.can_satisfy("9", "==", "9.3.0")
+    assert octave.can_satisfy("9", "!=", "9.3.0")
+    assert not octave.can_satisfy("9", ">=", "10.0.0")
+    assert not octave.can_satisfy("9", "<", "9.0.0")
+    assert not octave.can_satisfy("9", "==", "10.0.0")
+    assert not octave.can_satisfy("9.2.0", ">=", "9.2.1")
     # A version asked for
     lock = octave.create_lock(
         {"octave": "10.3.0", "packages": ["signal@1.4.8", "control@4.3.0"]}
@@ -171,6 +184,17 @@ def test_check(tmp_dir, monkeypatch):
     ) as f:
         json.dump({"OCTAVE_HOME": "/activated"}, f)
     assert octave.find_installs() == {"10.3.0": exe_10, "9.4.0": exe_9}
+    # Newest first, with the one on the PATH, if any, before the rest
+    make_install("11.1.0", octave.get_version_dir("11.1.0"))
+    assert list(octave.find_installs()) == ["11.1.0", "10.3.0", "9.4.0"]
+    monkeypatch.setattr(
+        octave.shutil,
+        "which",
+        lambda name: exe_9 if name == "octave-cli" else None,
+    )
+    assert list(octave.find_installs()) == ["9.4.0", "11.1.0", "10.3.0"]
+    monkeypatch.setattr(octave.shutil, "which", lambda name: None)
+    shutil.rmtree(octave.get_version_dir("11.1.0"))
     assert octave.find_exe({}) == exe_10
     assert octave.find_exe({"octave": "9"}) == exe_9
     with pytest.raises(ValueError, match="Octave 8.4 isn't installed"):

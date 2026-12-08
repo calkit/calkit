@@ -445,10 +445,7 @@ def relock(env_name: str, env: dict, wdir: str | None = None) -> dict:
     """Resolve an environment's lock again, write it, and return it."""
     from calkit.environments import get_env_lock_fpath
 
-    lock_fpath = os.path.join(
-        wdir or "",
-        str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir)),
-    )
+    lock_fpath = str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir))
     lock = create_lock(env, previous=read_lock(lock_fpath))
     write_lock(lock, lock_fpath)
     return lock
@@ -591,10 +588,7 @@ def check(
             "MATLAB environments in Docker are now kind 'matlab-docker'; a "
             "'matlab' one takes a 'release'"
         )
-    lock_fpath = os.path.join(
-        wdir or "",
-        str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir)),
-    )
+    lock_fpath = str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir))
     lock = read_lock(lock_fpath)
     if not lock_is_current(lock, env):
         print(f"Locking MATLAB environment '{env_name}'", file=sys.stderr)

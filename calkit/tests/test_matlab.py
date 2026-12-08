@@ -315,7 +315,8 @@ def test_find_installs(tmp_dir, monkeypatch):
     assert calkit.matlab.find_root() == installs["R2024b"]
     assert calkit.matlab.get_path_root() == installs["R2024b"]
     assert calkit.matlab.get_version(installs["R2024b"]) is None
-    # Run with batch licensing's launcher only where it's beside MATLAB
+    # Run with a licensing launcher only where it's beside MATLAB
+    monkeypatch.delenv("MLM_LICENSE_TOKEN", raising=False)
     cmd = calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)", wdir="sub")
     assert cmd == [
         calkit.matlab.get_exe_path(installs["R2024b"]),
@@ -328,10 +329,30 @@ def test_find_installs(tmp_dir, monkeypatch):
     monkeypatch.setattr(
         calkit.matlab.shutil, "which", lambda name: os.path.join(bin_dir, name)
     )
+    # MathWorks' run actions' launcher licenses a public project, and
+    # matlab-batch needs a batch licensing token
+    assert calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)") == [
+        os.path.join(bin_dir, "run-matlab-command"),
+        "disp(1)",
+    ]
+    monkeypatch.setenv("MLM_LICENSE_TOKEN", "token")
     assert calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)") == [
         os.path.join(bin_dir, "matlab-batch"),
         "disp(1)",
     ]
+    monkeypatch.setattr(
+        calkit.matlab.shutil,
+        "which",
+        lambda name: (
+            None if name == "matlab-batch" else os.path.join(bin_dir, name)
+        ),
+    )
+    assert calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)")[0] == (
+        calkit.matlab.get_exe_path(installs["R2024b"])
+    )
+    monkeypatch.setattr(
+        calkit.matlab.shutil, "which", lambda name: os.path.join(bin_dir, name)
+    )
     assert calkit.matlab.get_run_cmd(installs["R2025b"], "disp(1)")[0] == (
         calkit.matlab.get_exe_path(installs["R2025b"])
     )

@@ -432,6 +432,37 @@ runs:
         release: ${{ steps.detect.outputs.matlab_release }}
         products: ${{ steps.detect.outputs.matlab_products }}
 
+    # Without a batch licensing token, MathWorks licenses public projects
+    # only through its run actions' launcher, so Calkit runs MATLAB with it
+    - name: License MATLAB for public project
+      id: license-matlab
+      if: ${{ steps.detect.outputs.needs_matlab == 'true' &&
+        !env.MLM_LICENSE_TOKEN && !github.event.repository.private }}
+      uses: matlab-actions/run-command@v2
+      with:
+        command: version
+
+    - name: Add MATLAB launcher to PATH
+      if: ${{ steps.license-matlab.outcome == 'success' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) arch=glnxa64 ;;
+          macOS-ARM64) arch=maca64 ;;
+          macOS-X64) arch=maci64 ;;
+          Windows-X64) arch=win64 ;;
+          *) echo "::warning::No MATLAB launcher for $RUNNER_OS $RUNNER_ARCH"; exit 0 ;;
+        esac
+        actions_dir="$(dirname "$RUNNER_WORKSPACE")/_actions"
+        launcher=$(find "$actions_dir/matlab-actions/run-command" -path "*/dist/bin/$arch/run-matlab-command*" -type f | head -n 1)
+        if [ -z "$launcher" ]; then
+          echo "::warning::run-matlab-command not found in $actions_dir"
+          exit 0
+        fi
+        chmod +x "$launcher"
+        dirname "$launcher" >> "$GITHUB_PATH"
+
     # Before Buildx, since restarting Docker would take its builder down
     - name: Switch Docker to the containerd image store
       if: ${{ steps.detect.outputs.needs_containerd_store == 'true' }}

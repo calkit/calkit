@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from pydantic import BaseModel
+
 from calkit.windows import is_wsl
 
 # Docker images whose commands should be passed directly to the image
@@ -694,10 +695,10 @@ def ensure_ready(interactive: bool = False) -> None:
             )
             if os.path.isfile(exe):
                 return [exe]
-        elif is_wsl()
+        elif is_wsl():
             exe = "/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe"
             if os.path.isfile(exe):
-                return [exe "desktop" "start" "--detach"]
+                return [exe, "desktop", "start", "--detach"]
         return None
 
     def get_daemon_error() -> str | None:

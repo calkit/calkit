@@ -896,6 +896,10 @@ def _expand_dep_excluding_subprojects(
     return result if result else [dep]
 
 
+# What an isolated subproject's wrapper stage runs, in its directory
+SUBPROJECT_WRAPPER_CMD = "calkit dvc repro"
+
+
 def collapse_dvc_stages(
     stages: dict,
     cmd: str | None = None,
@@ -3588,7 +3592,7 @@ def to_dvc(
         sp_stage_name = Path(sp).name
         wrapper = collapse_dvc_stages(
             sp_dvc_stages,
-            cmd="calkit dvc repro",
+            cmd=SUBPROJECT_WRAPPER_CMD,
             wdir=sp,
             desc=(
                 f"Automatically generated wrapper for subproject '{sp}'. "
@@ -4588,16 +4592,21 @@ def get_reached_stage_names_by_project(
                 os.path.relpath(os.path.dirname(stage.path), root)
             ).as_posix()
             wdir = Path(os.path.relpath(stage.wdir, root)).as_posix()
-            # An isolated subproject's wrapper stage runs its whole pipeline
-            if wdir != project and os.path.isdir(
-                os.path.join(root, wdir, ".dvc")
+            # An isolated subproject's wrapper stage runs its whole pipeline,
+            # unlike another stage working in its directory
+            if (
+                getattr(stage, "cmd", None) == SUBPROJECT_WRAPPER_CMD
+                and wdir != project
+                and os.path.isdir(os.path.join(root, wdir, ".dvc"))
             ):
                 reached[wdir] = None
             if project not in reached:
                 reached[project] = set()
             names = reached[project]
+            # An iterated stage's item alone, since its siblings may run in
+            # other environments
             if names is not None:
-                names |= {name, name.split("@")[0]}
+                names.add(name)
 
     reached: dict[str, set[str] | None] = {}
     root = os.getcwd()

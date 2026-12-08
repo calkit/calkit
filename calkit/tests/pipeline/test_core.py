@@ -4327,6 +4327,54 @@ def test_to_dvc_markdown_scripts_are_gitignored(tmp_dir):
     assert repo.ignored(".calkit/markdown/README.md/example.py")
 
 
+def test_to_dvc_iterated_outputs_gitignored(tmp_dir):
+    import git
+
+    import calkit
+    from calkit.pipeline import to_dvc
+
+    repo = git.Repo.init()
+    ck_info = {
+        "parameters": {"names": ["a", "b"]},
+        "environments": {
+            "main": {"kind": "uv-venv", "path": "requirements.txt"}
+        },
+        "pipeline": {
+            "stages": {
+                "figs": {
+                    "kind": "jupyter-notebook",
+                    "environment": "main",
+                    "notebook_path": "figs/{name}.ipynb",
+                    "iterate_over": [
+                        {
+                            "arg_name": "name",
+                            "values": [{"parameter": "names"}],
+                        }
+                    ],
+                    "executed_ipynb_storage": "git",
+                    "html_storage": None,
+                    "outputs": [
+                        {"path": "results/{name}.json", "storage": None}
+                    ],
+                }
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    with open("requirements.txt", "w") as f:
+        f.write("ipykernel\n")
+    to_dvc(ck_info=ck_info, write=True)
+    with open(".gitignore") as f:
+        assert "{name}" not in f.read()
+    for name in ["a", "b"]:
+        assert repo.ignored(f"results/{name}.json")
+        assert repo.ignored(f".calkit/notebooks/cleaned/figs/{name}.ipynb")
+        assert not repo.ignored(
+            f".calkit/notebooks/executed/figs/{name}.ipynb"
+        )
+
+
 def test_translate_run_targets_markdown(tmp_dir):
     # Naming a Markdown file runs every stage it declares.
     from calkit.pipeline import translate_run_targets

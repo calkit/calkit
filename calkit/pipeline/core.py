@@ -4356,6 +4356,24 @@ def to_dvc(
             def _repo_rel(p: str) -> str:
                 return f"{wdir_rel_posix}/{p}" if wdir_rel_posix != "." else p
 
+            # An iterated stage's output paths are templates, e.g.,
+            # results/{name}/out.csv, so each item's path is handled
+            item_values = (
+                list(
+                    get_iteration_items(
+                        raw_stages.get(stage_name) or {},
+                        params=ck_info.get("parameters"),
+                    ).values()
+                )
+                if stage.iterate_over
+                else [{}]
+            )
+
+            def get_item_paths(p: str) -> list[str]:
+                return list(
+                    dict.fromkeys(fill_item_values(p, v) for v in item_values)
+                )
+
             # Ensure we catch any Jupyter Notebook outputs
             outputs: list[str | PathOutput] = list(stage.outputs or [])
             if stage.kind == "jupyter-notebook":
@@ -4386,29 +4404,33 @@ def to_dvc(
                     )
             # Deal with any gitignore changes necessary
             for out in outputs:
-                if isinstance(out, PathOutput) and out.storage is None:
-                    calkit.git.ensure_path_is_ignored(
-                        repo, path=_repo_rel(out.path)
-                    )
-                elif isinstance(out, PathOutput) and out.storage == "git":
-                    calkit.git.ensure_path_is_not_ignored(
-                        repo, path=_repo_rel(out.path)
-                    )
-                    if out.path.endswith(".ipynb"):
-                        # A notebook stage's storage is declared here, in the
-                        # pipeline, so a clean filter installed in the clone
-                        # (nbstripout) must not overrule it by stripping the
-                        # outputs back out on the way into Git. That would
-                        # commit bytes that don't match what DVC hashed, with
-                        # nothing showing as modified locally.
-                        calkit.git.ensure_path_is_not_filtered(
-                            repo, path=_repo_rel(out.path)
+                if not isinstance(out, PathOutput):
+                    continue
+                for out_path in get_item_paths(out.path):
+                    if out.storage is None:
+                        calkit.git.ensure_path_is_ignored(
+                            repo, path=_repo_rel(out_path)
                         )
-                elif isinstance(out, PathOutput) and out.storage == "dvc-zip":
-                    calkit.git.ensure_path_is_ignored(
-                        repo, path=_repo_rel(out.path)
-                    )
-                    calkit.dvc.zip.add(out.path, is_stage_output=True)
+                    elif out.storage == "git":
+                        calkit.git.ensure_path_is_not_ignored(
+                            repo, path=_repo_rel(out_path)
+                        )
+                        if out_path.endswith(".ipynb"):
+                            # A notebook stage's storage is declared here, in
+                            # the pipeline, so a clean filter installed in the
+                            # clone (nbstripout) must not overrule it by
+                            # stripping the outputs back out on the way into
+                            # Git. That would commit bytes that don't match
+                            # what DVC hashed, with nothing showing as
+                            # modified locally.
+                            calkit.git.ensure_path_is_not_filtered(
+                                repo, path=_repo_rel(out_path)
+                            )
+                    elif out.storage == "dvc-zip":
+                        calkit.git.ensure_path_is_ignored(
+                            repo, path=_repo_rel(out_path)
+                        )
+                        calkit.dvc.zip.add(out_path, is_stage_output=True)
         # What's left out of outputs, by DVC, and by Git for those it stores
         for out in stage.outputs or []:
             if isinstance(out, PathOutput) and out.ignore:

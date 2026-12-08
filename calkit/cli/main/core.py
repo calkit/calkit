@@ -2756,9 +2756,12 @@ def pull(
             ["pull"] + dvc_args,
             lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
         )
+        # A zip a failed pull didn't bring would be taken for deleted, and
+        # its folder removed
         if result != 0:
             failed.append("this project")
-        calkit.dvc.zip.sync_all(direction="to-workspace")
+        else:
+            calkit.dvc.zip.sync_all(direction="to-workspace")
     if "dvc" in selected and not no_recursive:
         # Pull DVC in isolated subprojects (those with their own .dvc folder)
         for sp_path in calkit.dvc.get_isolated_subproject_paths():
@@ -2770,7 +2773,8 @@ def pull(
             )
             if sp_result != 0:
                 failed.append(f"subproject {sp_path}")
-            calkit.dvc.zip.sync_all(direction="to-workspace", wdir=sp_path)
+            else:
+                calkit.dvc.zip.sync_all(direction="to-workspace", wdir=sp_path)
     if failed:
         raise_error("DVC pull failed for " + ", ".join(failed))
     # Said, not done: an import only moves when asked to

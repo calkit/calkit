@@ -2624,13 +2624,19 @@ def test_pull_dvc_keeps_going(tmp_dir, monkeypatch, capsys):
         calkit.dvc, "get_isolated_subproject_paths", lambda: ["sp1", "sp2"]
     )
     monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kwargs: {})
+    synced: list = []
     monkeypatch.setattr(
-        calkit.dvc.zip, "sync_all", lambda direction, wdir=None: None
+        calkit.dvc.zip,
+        "sync_all",
+        lambda direction, wdir=None: synced.append(wdir),
     )
     # This project, then each subproject
     pull(targets=["dvc"])
     assert calls == [None, "sp1", "sp2"]
-    # Each is pulled even if another fails, and every failure is said
+    assert synced == [None, "sp1", "sp2"]
+    # Each is pulled even if another fails, and every failure is said, but
+    # only those pulled have their zips synced, since one missing would be
+    # taken for deleted
     for failing, message in [
         ({None: 1}, "DVC pull failed for this project"),
         ({"sp1": 1}, "DVC pull failed for subproject sp1"),
@@ -2640,10 +2646,12 @@ def test_pull_dvc_keeps_going(tmp_dir, monkeypatch, capsys):
         ),
     ]:
         calls.clear()
+        synced.clear()
         exit_codes = failing
         with pytest.raises(typer.Exit):
             pull(targets=["dvc"])
         assert calls == [None, "sp1", "sp2"]
+        assert synced == [p for p in calls if p not in failing]
         assert message in capsys.readouterr().err
 
 

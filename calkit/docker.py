@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from pydantic import BaseModel
+from calkit.windows import is_wsl
 
 # Docker images whose commands should be passed directly to the image
 # entrypoint when normalizing `xr` commands

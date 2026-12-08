@@ -1231,13 +1231,28 @@ def get_installed_products(root: str) -> set[str]:
     return names
 
 
+def get_mpm_args(
+    release: str, products: list[str], root: str | None
+) -> list[str]:
+    """Return ``mpm``'s arguments to install products into an installation,
+    or a release into the store, where Calkit looks, since ``mpm``'s own
+    default can need root and isn't a standard place.
+    """
+    destination = root or os.path.join(get_store_dir(), "releases", release)
+    products = products if root else ["MATLAB"] + products
+    return [
+        "install",
+        f"--release={release}",
+        f"--destination={destination}",
+        "--products",
+    ] + products
+
+
 def get_mpm_cmd(release: str, products: list[str], root: str | None) -> str:
     """Return the ``mpm`` command that installs a release or products."""
-    products = products if root else ["MATLAB"] + products
-    cmd = f"mpm install --release={release}"
-    if root:
-        cmd += f' --destination="{root}"'
-    return cmd + " --products " + " ".join(products)
+    args = get_mpm_args(release, products, root)
+    args[2] = '--destination="' + args[2].split("=", 1)[1] + '"'
+    return " ".join(["mpm"] + args)
 
 
 def get_mpm_path() -> str:
@@ -1292,10 +1307,7 @@ def install_with_mpm(
     if answer not in ("", "y", "yes"):
         print("  Skipped.")
         return False
-    cmd = [get_mpm_path(), "install", f"--release={release}"]
-    if root:
-        cmd.append(f"--destination={root}")
-    cmd += ["--products"] + (products if root else ["MATLAB"] + products)
+    cmd = [get_mpm_path()] + get_mpm_args(release, products, root)
     if subprocess.call(cmd) != 0:
         return False
     if root is None:

@@ -2608,6 +2608,45 @@ def test_run_dvc_repro_tolerates_teardown_failure(monkeypatch, capsys):
         _run_dvc_repro(["repro"])
 
 
+def test_pull_dvc_keeps_going(tmp_dir, monkeypatch, capsys):
+    from calkit.cli.main.core import pull
+
+    subprocess.check_call(["calkit", "init"])
+    calls: list = []
+    exit_codes: dict = {}
+
+    def run_dvc_command(args, cwd=None, lock_timeout=None):
+        calls.append(cwd)
+        return exit_codes.get(cwd, 0)
+
+    monkeypatch.setattr(calkit.dvc, "run_dvc_command", run_dvc_command)
+    monkeypatch.setattr(
+        calkit.dvc, "get_isolated_subproject_paths", lambda: ["sp1", "sp2"]
+    )
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kwargs: {})
+    monkeypatch.setattr(
+        calkit.dvc.zip, "sync_all", lambda direction, wdir=None: None
+    )
+    # This project, then each subproject
+    pull(targets=["dvc"])
+    assert calls == [None, "sp1", "sp2"]
+    # Each is pulled even if another fails, and every failure is said
+    for failing, message in [
+        ({None: 1}, "DVC pull failed for this project"),
+        ({"sp1": 1}, "DVC pull failed for subproject sp1"),
+        (
+            {None: 1, "sp2": 1},
+            "DVC pull failed for this project, subproject sp2",
+        ),
+    ]:
+        calls.clear()
+        exit_codes = failing
+        with pytest.raises(typer.Exit):
+            pull(targets=["dvc"])
+        assert calls == [None, "sp1", "sp2"]
+        assert message in capsys.readouterr().err
+
+
 def test_run_isolated_subproject_stage_exit_code(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     # An isolated subproject is its own Git/DVC repo, so its stage targets run

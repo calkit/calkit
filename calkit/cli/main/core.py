@@ -2731,6 +2731,9 @@ def pull(
         has_dvc = False
     if targets and "dvc" in targets and not has_dvc:
         typer.echo("This isn't a DVC repo, so there's nothing to DVC pull")
+    # Every project is pulled even if another's pull fails, so one bad
+    # remote doesn't leave the rest unfetched
+    failed = []
     if "dvc" in selected and has_dvc:
         typer.echo("DVC pulling")
         if not no_check_auth:
@@ -2754,7 +2757,7 @@ def pull(
             lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
         )
         if result != 0:
-            raise_error("DVC pull failed")
+            failed.append("this project")
         calkit.dvc.zip.sync_all(direction="to-workspace")
     if "dvc" in selected and not no_recursive:
         # Pull DVC in isolated subprojects (those with their own .dvc folder)
@@ -2766,8 +2769,10 @@ def pull(
                 lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
             )
             if sp_result != 0:
-                raise_error(f"DVC pull failed in subproject: {sp_path}")
+                failed.append(f"subproject {sp_path}")
             calkit.dvc.zip.sync_all(direction="to-workspace", wdir=sp_path)
+    if failed:
+        raise_error("DVC pull failed for " + ", ".join(failed))
     # Said, not done: an import only moves when asked to
     from calkit.provenance import get_imports_with_updates
 

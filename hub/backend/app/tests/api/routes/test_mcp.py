@@ -253,6 +253,13 @@ def test_mcp(client: TestClient, db: Session) -> None:
         "create_project_from_kit",
     } <= set(tools)
     assert all("inputSchema" in t for t in tools.values())
+    # What Claude's connector directory asks of every tool
+    for tool in tools.values():
+        assert tool["title"]
+        hints = tool["annotations"]
+        assert "readOnlyHint" in hints or "destructiveHint" in hints
+    assert tools["read_file"]["annotations"]["readOnlyHint"] is True
+    assert tools["write_file"]["annotations"]["destructiveHint"] is True
     resp = rpc("tools/call", {"name": "list_projects", "arguments": {}})
     result = resp.json()["result"]
     assert result["isError"] is False

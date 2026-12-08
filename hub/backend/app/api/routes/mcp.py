@@ -688,6 +688,8 @@ NEW_PROJECT_PROPS = {
 TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
     "list_projects": (
         {
+            "title": "List projects",
+            "annotations": {"readOnlyHint": True},
             "description": (
                 "List Calkit projects the signed-in user owns or can work "
                 "on, optionally filtered by a search string."
@@ -699,12 +701,13 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
                     "limit": {"type": "integer", "default": 50},
                 },
             },
-            "annotations": {"readOnlyHint": True},
         },
         _tool_list_projects,
     ),
     "get_project": (
         {
+            "title": "Get project",
+            "annotations": {"readOnlyHint": True},
             "description": (
                 "Get a project's details and README. Read its calkit.yaml "
                 "with read_file for its pipeline, figures, datasets, and "
@@ -715,12 +718,13 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
                 "properties": OWNER_NAME_PROPS,
                 "required": ["owner", "name"],
             },
-            "annotations": {"readOnlyHint": True},
         },
         _tool_get_project,
     ),
     "list_files": (
         {
+            "title": "List files",
+            "annotations": {"readOnlyHint": True},
             "description": (
                 "List a directory in a project, at the default branch or a "
                 "given ref. Paths are relative to the project root."
@@ -731,12 +735,13 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
                 | {"path": {"type": "string"}, "ref": {"type": "string"}},
                 "required": ["owner", "name"],
             },
-            "annotations": {"readOnlyHint": True},
         },
         _tool_list_files,
     ),
     "read_file": (
         {
+            "title": "Read file",
+            "annotations": {"readOnlyHint": True},
             "description": "Read a text file in a project.",
             "inputSchema": {
                 "type": "object",
@@ -744,12 +749,17 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
                 | {"path": {"type": "string"}, "ref": {"type": "string"}},
                 "required": ["owner", "name", "path"],
             },
-            "annotations": {"readOnlyHint": True},
         },
         _tool_read_file,
     ),
     "write_file": (
         {
+            "title": "Write file",
+            "annotations": {
+                "readOnlyHint": False,
+                "destructiveHint": True,
+                "idempotentHint": True,
+            },
             "description": (
                 "Write a text file in a project and commit it to the "
                 "default branch. Use for code, config, and docs, not data, "
@@ -770,12 +780,17 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
                 },
                 "required": ["owner", "name", "path", "content"],
             },
-            "annotations": {"destructiveHint": False},
         },
         _tool_write_file,
     ),
     "sync_overleaf": (
         {
+            "title": "Sync with Overleaf",
+            "annotations": {
+                "readOnlyHint": False,
+                "destructiveHint": False,
+                "openWorldHint": True,
+            },
             "description": (
                 "Sync a folder of a project that's linked to an Overleaf "
                 "project, both ways: commits made on Overleaf come into the "
@@ -808,6 +823,8 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
     ),
     "create_project": (
         {
+            "title": "Create project",
+            "annotations": {"readOnlyHint": False, "destructiveHint": False},
             "description": (
                 "Create a new, empty Calkit project, with a GitHub repo, "
                 "owned by the signed-in user."
@@ -832,6 +849,8 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
     ),
     "create_project_from_kit": (
         {
+            "title": "Create project from kit",
+            "annotations": {"readOnlyHint": False, "destructiveHint": False},
             "description": (
                 "Create a new Calkit project from a figure, PDF, SVG, or "
                 "HTML page with an embedded calkit (kit), so its pipeline, "

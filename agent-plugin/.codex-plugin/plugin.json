@@ -11,10 +11,11 @@
   "license": "MIT",
   "keywords": ["reproducibility", "research", "pipelines"],
   "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Calkit",
     "shortDescription": "Make research projects reproducible with Calkit",
-    "longDescription": "Skills for working with Calkit projects: building and extending reproducible pipelines, connecting Overleaf documents, checking reproducibility, reviewing questions and answers, resolving merge conflicts, and starting projects from kits.",
+    "longDescription": "Skills for working with Calkit projects: building and extending reproducible pipelines, connecting Overleaf documents, checking reproducibility, reviewing questions and answers, resolving merge conflicts, and starting projects from kits. Connects to calkit.io through its MCP server.",
     "developerName": "Calkit",
     "category": "Developer Tools",
     "capabilities": ["Read", "Write"],

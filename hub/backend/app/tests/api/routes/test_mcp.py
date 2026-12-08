@@ -303,6 +303,43 @@ def test_mcp(client: TestClient, db: Session) -> None:
     result = resp.json()["result"]
     assert result["isError"] is True
     assert "Can't use that kit" in result["content"][0]["text"]
+    # Overleaf syncs go through the web app's route, conflicts included
+    from app.api.routes.projects.core import OverleafSyncResponse
+
+    with patch(
+        "app.api.routes.mcp.projects_core.post_project_overleaf_sync",
+        return_value=OverleafSyncResponse(
+            commits_from_overleaf=2,
+            overleaf_commit="abc",
+            project_commit="def",
+            committed_overleaf=True,
+            committed_project=True,
+        ),
+    ) as sync:
+        resp = rpc(
+            "tools/call",
+            {
+                "name": "sync_overleaf",
+                "arguments": {"owner": "me", "name": "p", "path": "paper"},
+            },
+        )
+        assert sync.call_args.kwargs["req"].path == "paper"
+        assert sync.call_args.kwargs["owner_name"] == "me"
+        result = resp.json()["result"]
+        assert result["isError"] is False
+        assert result["structuredContent"]["commits_from_overleaf"] == 2
+        sync.side_effect = HTTPException(409, "Changed on Overleaf")
+        resp = rpc(
+            "tools/call",
+            {
+                "name": "sync_overleaf",
+                "arguments": {"owner": "me", "name": "p", "path": "paper"},
+            },
+        )
+        result = resp.json()["result"]
+        assert result["isError"] is True
+        assert "409: Changed on Overleaf" in result["content"][0]["text"]
+    assert "sync_overleaf" in tools
     # Batches
     resp = client.post(
         "/mcp",

@@ -592,6 +592,19 @@ def _tool_write_file(
     return {"path": item.path, "size": item.size, "committed": True}
 
 
+def _tool_sync_overleaf(
+    session: Session, user: User, owner: str, name: str, path: str
+) -> dict[str, Any]:
+    res = projects_core.post_project_overleaf_sync(
+        owner_name=owner,
+        project_name=name,
+        req=projects_core.OverleafSyncPost(path=path),
+        current_user=user,
+        session=session,
+    )
+    return res.model_dump(mode="json")
+
+
 def _tool_create_project(
     session: Session,
     user: User,
@@ -740,7 +753,9 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
             "description": (
                 "Write a text file in a project and commit it to the "
                 "default branch. Use for code, config, and docs, not data, "
-                "which belongs in DVC."
+                "which belongs in DVC. For a file in a folder linked to "
+                "Overleaf, call sync_overleaf before reading it and after "
+                "writing it, so edits on both sides are kept."
             ),
             "inputSchema": {
                 "type": "object",
@@ -758,6 +773,38 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
             "annotations": {"destructiveHint": False},
         },
         _tool_write_file,
+    ),
+    "sync_overleaf": (
+        {
+            "description": (
+                "Sync a folder of a project that's linked to an Overleaf "
+                "project, both ways: commits made on Overleaf come into the "
+                "project, and the project's changes to that folder go to "
+                "Overleaf. Linked folders are the keys of "
+                ".calkit/overleaf-sync.json, or, in older projects, the "
+                "'overleaf' entries of publications in calkit.yaml. Needs "
+                "the user's Overleaf "
+                "account connected on Calkit. A 409 means someone edited "
+                "on Overleaf during the sync, so try again; edits that "
+                "conflict make it fail, and need resolving locally with "
+                "the Calkit CLI."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": OWNER_NAME_PROPS
+                | {
+                    "path": {
+                        "type": "string",
+                        "description": (
+                            "The linked folder, or a file in it, e.g., "
+                            "'paper' or 'paper/main.tex'."
+                        ),
+                    }
+                },
+                "required": ["owner", "name", "path"],
+            },
+        },
+        _tool_sync_overleaf,
     ),
     "create_project": (
         {
@@ -825,7 +872,9 @@ MCP_INSTRUCTIONS = (
     "calkit.yaml that declares the pipeline, datasets, figures, and "
     "publications, with large files in DVC. Figures and pages can embed a "
     "calkit (kit) holding the code and data that made them; use "
-    "create_project_from_kit to start a project from one."
+    "create_project_from_kit to start a project from one. A publication "
+    "can be linked to an Overleaf project; to edit one, call sync_overleaf, "
+    "edit its files with write_file, then call sync_overleaf again."
 )
 
 

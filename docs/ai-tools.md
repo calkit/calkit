@@ -225,7 +225,35 @@ claude mcp add --transport http calkit https://api.calkit.io/mcp
 ```
 
 In Claude on the web or desktop, add it as a custom connector with that URL.
-Other clients that support remote MCP servers with OAuth can use the same URL.
+
+The Codex plugin sets it up for Codex too.
+To add it on its own, or to sign in again:
+
+```bash
+codex mcp add calkit --url https://api.calkit.io/mcp
+codex mcp login calkit
+```
+
+For OpenCode, add it globally, then run `/mcps` in OpenCode,
+select `calkit`, and sign in:
+
+```bash
+opencode mcp add calkit --global --url https://api.calkit.io/mcp
+```
+
+Other clients that support remote MCP servers with OAuth sign-in,
+where the client registers itself, can use the same URL.
+Google Antigravity isn't known to work yet.
+
+### Editing an Overleaf project
+
+<!-- TODO: needs human review -->
+
+If a project's paper is linked to Overleaf, an agent can edit it through the
+MCP server too, as long as your Overleaf account is connected on calkit.io.
+It syncs the linked folder with Overleaf, edits the files in the Calkit
+project, then syncs again, so the changes show up on Overleaf
+and anything changed there in the meantime is kept.
 
 ## What the Calkit conventions cover
 

@@ -509,7 +509,26 @@ def get_deps_from_matlab(
     list[str]
         List of dependency file paths in POSIX format.
     """
+    return get_deps_from_matlab_files(
+        [filepath], environment, matlab_path, env_add_path
+    )[filepath]
+
+
+def get_deps_from_matlab_files(
+    filepaths: list[str],
+    environment: str = "_system",
+    matlab_path: list[str] | None = None,
+    env_add_path: str = "merge",
+) -> dict[str, list[str]]:
+    """Get the dependencies of each of several MATLAB files, by path, with
+    MATLAB started once.
+
+    Falls back to static analysis if MATLAB can't be run.
+    """
     import calkit
+
+    def get_static() -> dict[str, list[str]]:
+        return {f: _get_deps_from_matlab_static(f) for f in filepaths}
 
     kind = None
     if environment != "_system":
@@ -526,8 +545,8 @@ def get_deps_from_matlab(
             )
             kind = (picked_env or {}).get("kind")
     # Octave has no requiredFilesAndProducts
-    if kind == "octave":
-        return _get_deps_from_matlab_static(filepath)
+    if kind == "octave" or not filepaths:
+        return get_static()
     # Run as the stage is, in its MATLAB environment with its folders, or
     # started here, since a startup file or MATLAB's default folder could
     # otherwise put it elsewhere. A list avoids shell injection.
@@ -552,51 +571,60 @@ def get_deps_from_matlab(
         if env_add_path != "merge":
             cmd_list += ["--env-add-path", env_add_path]
         cmd_list.append("-c")
-    # It's only found by a relative path if its folder is on MATLAB's path,
-    # so it's made absolute from MATLAB's folder, which in Docker isn't
-    # this one, and what it needs is said relative to it
-    quoted = os.path.relpath(filepath).replace("'", "''")
     # A MATLAB environment's own folders are what the stage runs with, but
     # otherwise any of the project's might be added by the code itself
     matlab_code = "" if kind == "matlab" else "addpath(genpath(pwd)); "
-    matlab_code += (
-        "f = matlab.codetools.requiredFilesAndProducts("
-        f"fullfile(pwd, '{quoted}')); "
-        "for i=1:numel(f); disp(strrep(f{i}, [pwd filesep], '')); end"
-    )
+    # Each file's are printed after a line marking it. It's only found by a
+    # relative path if its folder is on MATLAB's path, so it's made absolute
+    # from MATLAB's folder, which in Docker isn't this one, and what it
+    # needs is said relative to it.
+    marker = "::calkit-deps-of::"
+    for n, filepath in enumerate(filepaths):
+        quoted = os.path.relpath(filepath).replace("'", "''")
+        matlab_code += (
+            f"disp('{marker}{n}'); "
+            "f = matlab.codetools.requiredFilesAndProducts("
+            f"fullfile(pwd, '{quoted}')); "
+            "for i=1:numel(f); disp(strrep(f{i}, [pwd filesep], '')); end; "
+        )
     cmd_list.append(matlab_code)
     try:
         result = subprocess.run(
-            cmd_list, capture_output=True, text=True, timeout=120
+            cmd_list,
+            capture_output=True,
+            text=True,
+            timeout=60 + 60 * len(filepaths),
         )
     except (subprocess.TimeoutExpired, Exception):
-        # If subprocess fails to start or times out, fall back to
-        # static analysis
-        return _get_deps_from_matlab_static(filepath)
-    if result.returncode != 0:
-        # MATLAB call failed; fall back to static analysis
-        return _get_deps_from_matlab_static(filepath)
-    if not result.stdout.strip():
-        # No output from MATLAB; fall back to static analysis
-        return _get_deps_from_matlab_static(filepath)
-    abs_paths = [
-        p.strip() for p in result.stdout.strip().splitlines() if p.strip()
-    ]
-    rel_paths: list[str] = []
-    for p in abs_paths:
-        try:
-            # Convert to a path relative to the current working dir
-            rel = os.path.relpath(p)
-        except Exception:
-            # If any issue, skip this path
+        return get_static()
+    if result.returncode != 0 or marker not in result.stdout:
+        return get_static()
+    found: dict[str, list[str]] = {}
+    current = None
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if line.startswith(marker):
+            current = filepaths[int(line.removeprefix(marker))]
+            found[current] = []
             continue
-        # Convert to POSIX-style path for DVC compatibility
-        rel_posix = Path(rel).as_posix()
-        if rel_posix not in rel_paths:
-            rel_paths.append(rel_posix)
-    # Remove the target file itself from dependencies
-    fp_posix = Path(filepath).as_posix()
-    return [p for p in rel_paths if p != fp_posix]
+        if current is None or not line:
+            continue
+        try:
+            # Relative to here, in POSIX form for DVC
+            rel_posix = Path(os.path.relpath(line)).as_posix()
+        except Exception:
+            continue
+        # Not the file itself
+        if (
+            rel_posix not in found[current]
+            and rel_posix != Path(current).as_posix()
+        ):
+            found[current].append(rel_posix)
+    # Any it didn't get to falls back too
+    for filepath in filepaths:
+        if filepath not in found:
+            found[filepath] = _get_deps_from_matlab_static(filepath)
+    return found
 
 
 def _get_deps_from_matlab_static(filepath: str) -> list[str]:
@@ -632,8 +660,12 @@ def detect_matlab_script_io(
     wdir: str | None = None,
     matlab_path: list[str] | None = None,
     env_add_path: str = "merge",
+    matlab_deps: list[str] | None = None,
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a MATLAB script.
+
+    ``matlab_deps`` are what MATLAB found it needs, if already known, e.g.,
+    from ``get_deps_from_matlab_files``.
 
     Tries to use MATLAB's requiredFilesAndProducts to detect script
     dependencies. Falls back to static analysis if MATLAB is
@@ -654,9 +686,10 @@ def detect_matlab_script_io(
         Dictionary with 'inputs' and 'outputs' keys containing detected file paths.
     """
     # Get .m file dependencies from MATLAB's requiredFilesAndProducts
-    matlab_deps = get_deps_from_matlab(
-        script_path, environment, matlab_path, env_add_path
-    )
+    if matlab_deps is None:
+        matlab_deps = get_deps_from_matlab(
+            script_path, environment, matlab_path, env_add_path
+        )
     # Also use static analysis to detect data file I/O
     # (requiredFilesAndProducts only detects .m files, not data files)
     if not os.path.exists(script_path):

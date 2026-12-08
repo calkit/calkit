@@ -267,10 +267,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -932,10 +938,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -1928,10 +1940,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -2186,10 +2204,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -2437,10 +2461,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -2688,10 +2718,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -3008,10 +3044,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -3369,10 +3411,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "dpi": {
@@ -3731,10 +3779,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -4010,10 +4064,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -4343,10 +4403,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -4628,10 +4694,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -4958,10 +5030,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "diff_filter": {
@@ -5605,10 +5683,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -5874,10 +5958,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -6157,10 +6247,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -6553,10 +6649,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -6794,10 +6896,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_add_path": {
@@ -7539,10 +7647,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_add_path": {
@@ -7952,10 +8066,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -9165,10 +9285,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "dpi": {
@@ -9633,10 +9759,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -10233,10 +10365,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -10507,10 +10645,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -10938,10 +11082,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -11280,10 +11430,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -11714,10 +11870,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -12705,10 +12867,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -13244,10 +13412,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -13517,10 +13691,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {
@@ -15647,10 +15827,16 @@
             },
             {
               "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           ],
           "default": false,
-          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. A path detects from that file in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
           "title": "Detect Inputs"
         },
         "env_default_setup": {

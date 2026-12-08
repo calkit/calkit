@@ -3462,6 +3462,18 @@ def get_detected_inputs_path(stage_name: str) -> str:
     return posixpath.join(DETECTED_INPUTS_DIR, stage_name + ".json")
 
 
+def get_detect_from_paths(stage: dict) -> list[str]:
+    """Return the files a stage's inputs are detected from in place of what
+    it runs, if any.
+    """
+    detect_from = stage.get("detect_inputs")
+    if isinstance(detect_from, str):
+        return [detect_from]
+    if isinstance(detect_from, list):
+        return [str(p) for p in detect_from]
+    return []
+
+
 def get_item_name_template(stage: dict) -> str:
     """Return a template naming an iterated stage's items by their values,
     e.g., ``{engine}-{seed}``.
@@ -3528,16 +3540,16 @@ def expand_detect_inputs(ck_info: dict, wdir: str | None = None) -> dict:
         if not isinstance(stage, dict) or not stage.get("detect_inputs"):
             expanded[name] = stage
             continue
-        detect_from = stage["detect_inputs"]
-        if isinstance(detect_from, str):
-            ext = posixpath.splitext(detect_from)[1].lower()
+        detect_from = get_detect_from_paths(stage)
+        for path in detect_from:
+            ext = posixpath.splitext(path)[1].lower()
             if ext not in DETECT_FROM_KINDS:
                 raise ValueError(
                     f"Stage '{name}' can't detect its inputs from "
-                    f"'{detect_from}', since its extension isn't one of "
+                    f"'{path}', since its extension isn't one of "
                     f"{', '.join(DETECT_FROM_KINDS)}"
                 )
-        elif stage.get("kind") not in DETECTABLE_KINDS:
+        if not detect_from and stage.get("kind") not in DETECTABLE_KINDS:
             raise ValueError(
                 f"Stage '{name}' can't detect its inputs, since its kind "
                 f"isn't one of {', '.join(DETECTABLE_KINDS)}"
@@ -3585,11 +3597,9 @@ def expand_detect_inputs(ck_info: dict, wdir: str | None = None) -> dict:
         ).hexdigest()[:12]
         detect_inputs: list[str] = []
         for unit in units.values():
-            # A file named is detected from, or else what the stage runs
-            paths = [
-                unit["detect_inputs"]
-                if isinstance(unit["detect_inputs"], str)
-                else unit.get("script_path") or unit.get("notebook_path")
+            # Files named are detected from, or else what the stage runs
+            paths = get_detect_from_paths(unit) or [
+                unit.get("script_path") or unit.get("notebook_path")
             ]
             env_name = unit.get("environment")
             env = get_env(env_name, envs) if env_name else None

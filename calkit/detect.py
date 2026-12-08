@@ -1647,7 +1647,30 @@ def generate_stage_name(cmd: list[str]) -> str:
     return stage_name
 
 
-def detect_io(stage: dict) -> dict[str, list[str]]:
+def get_matlab_options(stage: dict) -> tuple[str, list[str], str]:
+    """Return what a MATLAB stage's dependencies are found with: its
+    environment, its folders relative to here, and how they combine with the
+    environment's.
+    """
+    # The stage's folders are relative to its wdir, and MATLAB's run from
+    # here
+    matlab_path = stage.get("matlab_path") or []
+    matlab_path = [
+        posixpath.join(stage.get("wdir") or ".", p)
+        for p in (
+            [matlab_path] if isinstance(matlab_path, str) else matlab_path
+        )
+    ]
+    return (
+        stage.get("environment", "_system"),
+        matlab_path,
+        stage.get("env_add_path") or "merge",
+    )
+
+
+def detect_io(
+    stage: dict, matlab_deps: dict[str, list[str]] | None = None
+) -> dict[str, list[str]]:
     """Detect inputs and outputs for a stage based on its kind.
 
     Parameters
@@ -1655,6 +1678,8 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
     stage : dict
         Stage configuration dictionary with 'kind', 'environment', and other
         stage-specific fields.
+    matlab_deps : dict[str, list[str]] | None
+        What MATLAB found MATLAB scripts need, by path, if already known.
 
     Returns
     -------
@@ -1684,16 +1709,7 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
     elif stage_kind == "latex" and script_path:
         return detect_latex_io(script_path)
     elif stage_kind in ("matlab-script", "matlab-command"):
-        # The stage's folders are relative to its wdir, and MATLAB's run
-        # from here
-        matlab_path = stage.get("matlab_path") or []
-        matlab_path = [
-            posixpath.join(wdir or ".", p)
-            for p in (
-                [matlab_path] if isinstance(matlab_path, str) else matlab_path
-            )
-        ]
-        env_add_path = stage.get("env_add_path") or "merge"
+        environment, matlab_path, env_add_path = get_matlab_options(stage)
         if stage_kind == "matlab-command":
             return detect_matlab_command_io(
                 stage.get("command", ""),
@@ -1709,6 +1725,7 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
                 wdir=wdir,
                 matlab_path=matlab_path,
                 env_add_path=env_add_path,
+                matlab_deps=(matlab_deps or {}).get(script_path),
             )
     elif stage_kind == "shell-command":
         command = stage.get("command", "")

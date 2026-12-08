@@ -1538,10 +1538,10 @@ def expand_ck_info(
     from copy import deepcopy
 
     import calkit.google
-    from calkit.pipeline import expand_generated_stages
+    from calkit.pipeline import expand_detect_inputs
 
-    # Generated stages are ordinary stages to everything after this
-    ck_info = expand_generated_stages(ck_info, wdir=wdir)
+    # Stages detecting inputs are ordinary stages to everything after this
+    ck_info = expand_detect_inputs(ck_info, wdir=wdir)
     stages = ck_info.get("pipeline", {}).get("stages", {})
     if not isinstance(stages, dict):
         return MarkdownExpansion(ck_info=ck_info)

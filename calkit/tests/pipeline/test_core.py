@@ -6823,17 +6823,12 @@ def test_get_unmet_run_requirements():
     assert status.stale_stage_names == ["export"]
 
 
-def test_expand_generated_stages(tmp_dir):
-    expand = calkit.pipeline.expand_generated_stages
+def test_expand_detect_inputs(tmp_dir):
+    expand = calkit.pipeline.expand_detect_inputs
     ck_info = {
         "environments": {"ml": {"kind": "matlab", "release": "R2025b"}},
         "pipeline": {
             "stages": {
-                "gen": {
-                    "kind": "shell-command",
-                    "command": "make-stages",
-                    "generates_stages": "stages.yaml",
-                },
                 "sim": {
                     "kind": "matlab-command",
                     "command": "run_sim",
@@ -6844,14 +6839,11 @@ def test_expand_generated_stages(tmp_dir):
             }
         },
     }
-    # None generated or detected yet: the file each is written to is an
-    # output, and detection depends on the environment's paths
+    # None detected yet: the file it's written to is an output, and
+    # detection depends on the environment's paths
     expanded = expand(ck_info)
     stages = expanded["pipeline"]["stages"]
-    assert list(stages) == ["gen", "sim/detect-inputs", "sim"]
-    assert stages["gen"]["outputs"] == [
-        {"path": "stages.yaml", "storage": "git"}
-    ]
+    assert list(stages) == ["sim/detect-inputs", "sim"]
     detect = stages["sim/detect-inputs"]
     assert detect["kind"] == "command"
     assert detect["command"].startswith(
@@ -6869,16 +6861,13 @@ def test_expand_generated_stages(tmp_dir):
     # The input isn't modified, and expanding again changes nothing
     assert "sim/detect-inputs" not in ck_info["pipeline"]["stages"]
     assert expand(expanded) == expanded
-    # Those written last time, with what's detected depended on by both,
-    # each once
-    with open("stages.yaml", "w") as f:
-        f.write("made:\n  kind: shell-command\n  command: echo\n")
+    # What was detected last time is depended on by both, each once
     os.makedirs(".calkit/detected-inputs")
     with open(".calkit/detected-inputs/sim.json", "w") as f:
         json.dump({"inputs": ["src/a.m", "src/b.m"]}, f)
     expanded = expand(ck_info)
     stages = expanded["pipeline"]["stages"]
-    assert list(stages) == ["gen", "made", "sim/detect-inputs", "sim"]
+    assert list(stages) == ["sim/detect-inputs", "sim"]
     assert stages["sim/detect-inputs"]["inputs"] == [
         ".calkit/env-locks/ml.json",
         "src/a.m",
@@ -6890,7 +6879,7 @@ def test_expand_generated_stages(tmp_dir):
     ]
     assert expand(expanded) == expanded
     # Detection reruns when what it runs changes
-    changed = calkit.pipeline.expand_generated_stages(
+    changed = expand(
         {
             "environments": ck_info["environments"],
             "pipeline": {
@@ -6923,31 +6912,6 @@ def test_expand_generated_stages(tmp_dir):
     assert post_detect["inputs"] == ["src/post.m"]
     assert post_detect["command"] != stages["sim/detect-inputs"]["command"]
     # What can't be is said
-    cases = [
-        ("made:\n  kind: shell-command\n", "already exists"),
-        ("gen:\n  kind: shell-command\n", "already exists"),
-        (
-            "other:\n  kind: shell-command\n  generates_stages: x.yaml\n",
-            "can't generate stages itself",
-        ),
-        ("- a\n", "isn't stages keyed by name"),
-    ]
-    for text, message in cases:
-        with open("stages.yaml", "w") as f:
-            f.write(text)
-        bad = {
-            "pipeline": {
-                "stages": {
-                    "gen": ck_info["pipeline"]["stages"]["gen"],
-                    "made": {"kind": "shell-command", "command": "x"},
-                }
-            }
-        }
-        if "made:" not in text:
-            del bad["pipeline"]["stages"]["made"]
-        with pytest.raises(ValueError, match=message):
-            expand(bad)
-    os.remove("stages.yaml")
     for stage, message in [
         ({"kind": "latex", "target_path": "p.tex"}, "kind isn't one of"),
         (

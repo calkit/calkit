@@ -2107,7 +2107,7 @@ def test_run_requires_matlab_on_path(tmp_dir, monkeypatch):
     }
 
 
-def test_run_detects_inputs_and_generates_stages(tmp_dir):
+def test_run_detects_inputs(tmp_dir):
     def calkit_run() -> str:
         out = subprocess.run(
             ["calkit", "run"], capture_output=True, text=True, check=True
@@ -2138,15 +2138,6 @@ def test_run_detects_inputs_and_generates_stages(tmp_dir):
             "with open('count.txt', 'a') as f:\n    f.write('x')\n"
             "with open('out.txt', 'w') as f:\n    f.write(str(helper.VALUE))\n"
         )
-    with open("gen.py", "w") as f:
-        f.write(
-            "with open('stages.yaml', 'w') as f:\n"
-            "    f.write('made:\\n  kind: shell-command\\n'\n"
-            "            '  command: echo made > made.txt\\n'\n"
-            "            '  environment: _system\\n'\n"
-            "            '  outputs:\\n    - path: made.txt\\n'\n"
-            "            '      storage: git\\n')\n"
-        )
     ck_info = {
         "pipeline": {
             "stages": {
@@ -2157,13 +2148,6 @@ def test_run_detects_inputs_and_generates_stages(tmp_dir):
                     "detect_inputs": True,
                     "outputs": [{"path": "out.txt", "storage": "git"}],
                 },
-                "gen": {
-                    "kind": "shell-command",
-                    "command": "python gen.py",
-                    "environment": "_system",
-                    "inputs": ["gen.py"],
-                    "generates_stages": "stages.yaml",
-                },
             }
         }
     }
@@ -2171,7 +2155,7 @@ def test_run_detects_inputs_and_generates_stages(tmp_dir):
         calkit.ryaml.dump(ck_info, f)
     out = calkit_run()
     # What it reads is detected first, and it runs once, with that recorded,
-    # and the stage generated runs too, so one run leaves nothing stale
+    # so one run leaves nothing stale
     assert out.index("Running stage 'use/detect-inputs'") < out.index(
         "Running stage 'use'"
     )
@@ -2180,12 +2164,9 @@ def test_run_detects_inputs_and_generates_stages(tmp_dir):
     with open(".calkit/detected-inputs/use.json") as f:
         assert json.load(f) == {"inputs": ["helper.py"]}
     assert "helper.py" in get_deps("use")
-    with open("made.txt") as f:
-        assert f.read().strip() == "made"
     assert get_stale() == []
-    # Both passes' stages are recorded
     with open(".calkit/stage-runs.json") as f:
-        assert {"use", "use/detect-inputs", "gen", "made"} <= set(json.load(f))
+        assert {"use", "use/detect-inputs"} <= set(json.load(f))
     # Reading something else is found in the same run, without running again
     with open("run.py") as f:
         script = f.read()
@@ -3197,7 +3178,7 @@ def test_stage_run_info_last_stage():
     info = _stage_run_info_from_log_content(content, run_finished=True)["a"]
     assert info["status"] == "completed"
     assert info["end_time"] == datetime.fromisoformat(f"{ts}1,000").isoformat()
-    # Passing over the pipeline again, e.g., with stages another generated,
+    # Passing over the pipeline again, e.g., with inputs detected,
     # doesn't undo what the first pass did
     content += "\n" + "\n".join(
         [

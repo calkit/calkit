@@ -3761,8 +3761,8 @@ def _stage_run_info_from_log_content(
                 add_stage_info(current_stage_name, "status", "completed")
             current_stage_name = message.removeprefix("Stage '").split("'")[0]
             current_stage_status = "gated" if gated else "skipped"
-            # A run can pass over the pipeline again, e.g., with stages
-            # another generated, which doesn't undo what it did before
+            # A run can pass over the pipeline again, e.g., with inputs
+            # detected, which doesn't undo what it did before
             if res.get(current_stage_name, {}).get("status") in (
                 "completed",
                 "failed",
@@ -3802,7 +3802,7 @@ def _stage_run_info_from_log_content(
 
 
 # How many times a run compiles and runs the pipeline again when its stages
-# change it, e.g., by generating stages
+# change it, e.g., by detecting inputs
 MAX_RUN_PASSES = 3
 
 
@@ -5489,17 +5489,9 @@ def run(
             calkit.dvc.force_stages(set(unmet_run_requirements)),
         ):
             res = _run_dvc_repro(["repro"] + args)
-            # A stage generating stages or detecting inputs changes the
-            # pipeline, so it's compiled and run again until it doesn't
+            # A stage detecting inputs changes the pipeline, so it's
+            # compiled and run again until it doesn't
             suffix = calkit.pipeline.DETECT_INPUTS_SUFFIX
-            generators = {
-                name
-                for name, stage in calkit.markdown.expand_ck_info(ck_info)
-                .ck_info.get("pipeline", {})
-                .get("stages", {})
-                .items()
-                if isinstance(stage, dict) and stage.get("generates_stages")
-            }
             n_passes = 1
             pass_start = 0
             while not dry and res in (0, None) and dvc_stages:
@@ -5520,8 +5512,7 @@ def run(
                 )
                 pass_start = len(log_text)
                 if not any(
-                    n in completed and (n.endswith(suffix) or n in generators)
-                    for n in ran_now
+                    n in completed and n.endswith(suffix) for n in ran_now
                 ):
                     break
                 try:

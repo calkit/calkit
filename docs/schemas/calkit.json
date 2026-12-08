@@ -295,19 +295,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -972,19 +959,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -1982,19 +1956,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -2253,19 +2214,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -2517,19 +2465,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -2780,19 +2715,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -3113,19 +3035,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -3501,19 +3410,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -3879,19 +3775,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -4154,19 +4037,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -4501,19 +4371,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -4815,19 +4672,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "html_storage": {
           "anyOf": [
@@ -5195,19 +5039,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -5802,19 +5633,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -6083,19 +5901,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -6379,19 +6184,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "include_paths": {
           "default": [],
@@ -6790,19 +6582,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -7053,19 +6832,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -7812,19 +7578,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -8226,19 +7979,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -9466,19 +9206,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -9933,19 +9660,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -10554,19 +10268,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -10833,19 +10534,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -11278,19 +10966,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -11632,19 +11307,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -12080,19 +11742,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -13084,19 +12733,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -13636,19 +13272,6 @@
           "title": "Frozen",
           "type": "boolean"
         },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
-        },
         "inputs": {
           "anyOf": [
             {
@@ -13921,19 +13544,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [
@@ -16064,19 +15674,6 @@
           "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
           "title": "Frozen",
           "type": "boolean"
-        },
-        "generates_stages": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Path to a YAML file of stages this stage writes, keyed by name as in 'pipeline.stages', which are added to the pipeline. When it changes, 'calkit run' runs the pipeline again with them.",
-          "title": "Generates Stages"
         },
         "inputs": {
           "anyOf": [

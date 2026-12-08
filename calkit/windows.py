@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import sys
 
@@ -20,12 +19,6 @@ APP_CONTROL_BLOCK_REGEX = re.compile(
     r"|0xc0e90002|\b3236495362\b|-1058471934\b",
     re.IGNORECASE,
 )
-
-
-def is_wsl() -> bool:
-    if not sys.platform.startswith("linux"):
-        return False
-    return "microsoft" in os.uname().release.lower()
 
 
 def smart_app_control_on() -> bool:

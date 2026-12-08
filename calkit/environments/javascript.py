@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -209,3 +210,25 @@ def get_relock_cmd(env: dict) -> list[str]:
     """Return the command that updates an environment's packages to the
     latest versions its package.json allows."""
     return [get_exe(env["kind"]), "update"] + get_install_args(env["kind"])
+
+
+def get_cmd_exe_line(cmd: list[str]) -> str:
+    """Return the command line that runs a ``.cmd`` program, e.g., an npm
+    package's on Windows, with ``cmd`` as its arguments.
+
+    ``cmd.exe`` runs these, and would take, e.g., the ``>`` in ``>=1`` as a
+    redirect, so such arguments are quoted, which it leaves to the program.
+    """
+
+    def quote(arg: str) -> str:
+        if arg and not re.search(r'[\s&|<>^()"]', arg):
+            return arg
+        # Backslashes before a quote, or the closing one, are doubled
+        escaped = re.sub(
+            r'(\\*)("|$)',
+            lambda m: m[1] * 2 + ('\\"' if m[2] else ""),
+            arg,
+        )
+        return f'"{escaped}"'
+
+    return " ".join(quote(arg) for arg in cmd)

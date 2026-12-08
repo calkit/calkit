@@ -363,6 +363,12 @@ def test_to_dvc_calkit_commands_exist(
             "source_path": "deck.pptx",
             "outputs": ["deck.pdf"],
         },
+        "mermaid": {
+            "kind": "mermaid-export",
+            "environment": "js",
+            "source_path": "flow.mmd",
+            "outputs": ["flow.pdf"],
+        },
         "marimo": {
             "kind": "marimo-html-wasm",
             "environment": "py",
@@ -391,6 +397,7 @@ def test_to_dvc_calkit_commands_exist(
         "environments": {
             "tex": {"kind": "texlive"},
             "py": {"kind": "uv-venv", "path": "requirements.txt"},
+            "js": {"kind": "npm", "path": "package.json"},
         },
         "procedures": {"prep": {"title": "Prep", "steps": [{"summary": "x"}]}},
         "pipeline": {"stages": stages},

@@ -6648,7 +6648,14 @@ def run_in_env(
         if verbose:
             typer.echo(f"Running command: {cmd}")
         try:
-            subprocess.check_call(cmd, cwd=wdir, env=run_env_vars)
+            if cmd[0].lower().endswith((".cmd", ".bat")):
+                subprocess.check_call(
+                    javascript.get_cmd_exe_line(cmd),
+                    cwd=wdir,
+                    env=run_env_vars,
+                )
+            else:
+                subprocess.check_call(cmd, cwd=wdir, env=run_env_vars)
         except subprocess.CalledProcessError as e:
             warn_app_control(returncode=e.returncode)
             raise_error(f"Failed to run in {env['kind']} environment")

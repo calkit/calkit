@@ -2198,6 +2198,38 @@ def test_run_detects_inputs(tmp_dir):
         assert json.load(f) == {"inputs": ["helper.py", "post.py"]}
     assert "other.py" not in get_deps("use")
     assert get_stale() == []
+    # An iterated stage's items each detect theirs, and only the item
+    # reading what changed reruns
+    for word in ("a", "b"):
+        with open(f"mod_{word}.py", "w") as f:
+            f.write("VALUE = 1\n")
+        with open(f"run_{word}.py", "w") as f:
+            f.write(
+                f"import mod_{word}\nimport helper\n\n"
+                "with open('count.txt', 'a') as f:\n"
+                f"    f.write('{word}')\n"
+            )
+    ck_info["pipeline"]["stages"]["each"] = {
+        "kind": "python-script",
+        "script_path": "run_{word}.py",
+        "environment": "_system",
+        "detect_inputs": True,
+        "iterate_over": [{"arg_name": "word", "values": ["a", "b"]}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    calkit_run()
+    with open(".calkit/detected-inputs/each/a.json") as f:
+        assert json.load(f)["inputs"] == ["helper.py", "mod_a.py"]
+    assert get_stale() == []
+    with open("count.txt", "w") as f:
+        f.write("")
+    with open("mod_a.py", "w") as f:
+        f.write("VALUE = 2\n")
+    calkit_run()
+    with open("count.txt") as f:
+        assert f.read() == "a"
+    assert get_stale() == []
 
 
 def test_run_records_requirements(tmp_dir, monkeypatch):

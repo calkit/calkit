@@ -198,7 +198,14 @@ which is then an input too.
 This helps when detecting from the stage's own script finds too much,
 e.g., MATLAB counts every method of a class a script uses,
 so a stage calling one method would depend on all of them.
-Iterated stages can't detect their inputs yet.
+
+<!-- TODO: needs human review -->
+
+In an iterated stage, each item's inputs are detected on their own,
+filling in its values, e.g., `detect_inputs: "src/@{model}/fit.m"`,
+and written to `.calkit/detected-inputs/<stage>/<values>.json`
+with a hash of each file,
+so an item reruns only when something it reads changes.
 
 ## Stage types and unique attributes
 

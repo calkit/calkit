@@ -6911,20 +6911,51 @@ def test_expand_detect_inputs(tmp_dir):
     post_detect = from_file["pipeline"]["stages"]["post/detect-inputs"]
     assert post_detect["inputs"] == ["src/post.m"]
     assert post_detect["command"] != stages["sim/detect-inputs"]["command"]
+    # An iterated stage's items are each detected into a file of their own,
+    # which is all each depends on, with what any found depended on by
+    # detection
+    os.makedirs(".calkit/detected-inputs/fit")
+    with open(".calkit/detected-inputs/fit/a-1.json", "w") as f:
+        json.dump({"inputs": ["src/a.py", "lib.py"]}, f)
+    iterated = expand(
+        {
+            "parameters": {"models": ["a", "b"]},
+            "pipeline": {
+                "stages": {
+                    "fit": {
+                        "kind": "python-script",
+                        "script_path": "src/{model}.py",
+                        "detect_inputs": True,
+                        "inputs": ["data.csv"],
+                        "iterate_over": [
+                            {
+                                "arg_name": "model",
+                                "values": [{"parameter": "models"}],
+                            },
+                            {"arg_name": "seed", "values": [1]},
+                        ],
+                    }
+                }
+            },
+        }
+    )
+    fit_detect = iterated["pipeline"]["stages"]["fit/detect-inputs"]
+    assert fit_detect["inputs"] == ["src/a.py", "src/b.py", "lib.py"]
+    assert [o["path"] for o in fit_detect["outputs"]] == [
+        ".calkit/detected-inputs/fit/a-1.json",
+        ".calkit/detected-inputs/fit/b-1.json",
+    ]
+    assert iterated["pipeline"]["stages"]["fit"]["inputs"] == [
+        "data.csv",
+        ".calkit/detected-inputs/fit/{model}-{seed}.json",
+    ]
+    assert expand(iterated) == iterated
     # What can't be is said
     for stage, message in [
         ({"kind": "latex", "target_path": "p.tex"}, "kind isn't one of"),
         (
             {"kind": "latex", "detect_inputs": "p.tex"},
             "since its extension isn't one of",
-        ),
-        (
-            {
-                "kind": "python-script",
-                "script_path": "a.py",
-                "iterate_over": [{"arg_name": "x", "values": [1]}],
-            },
-            "it's iterated",
         ),
     ]:
         with pytest.raises(ValueError, match=message):

@@ -3462,6 +3462,36 @@ def get_detected_inputs_path(stage_name: str) -> str:
     return posixpath.join(DETECTED_INPUTS_DIR, stage_name + ".json")
 
 
+def get_item_name_template(stage: dict) -> str:
+    """Return a template naming an iterated stage's items by their values,
+    e.g., ``{engine}-{seed}``.
+    """
+    arg_names = []
+    for raw in stage.get("iterate_over") or []:
+        arg_name = raw.get("arg_name") if isinstance(raw, dict) else None
+        arg_names += arg_name if isinstance(arg_name, list) else [arg_name]
+    return "-".join("{" + str(a) + "}" for a in arg_names)
+
+
+def get_detect_units(
+    stage_name: str, stage: dict, params: dict | None = None
+) -> dict[str, dict]:
+    """Return what detecting a stage's inputs detects, by the file it's
+    written to: the stage, or each of an iterated stage's items, with its
+    values filled in.
+    """
+    if not stage.get("iterate_over"):
+        return {get_detected_inputs_path(stage_name): stage}
+    json_path = get_detected_inputs_path(
+        stage_name + "/" + get_item_name_template(stage)
+    )
+    body = {k: v for k, v in stage.items() if k != "iterate_over"}
+    return {
+        fill_item_values(json_path, values): fill_item_values(body, values)
+        for values in get_iteration_items(stage, params=params).values()
+    }
+
+
 def expand_detect_inputs(ck_info: dict, wdir: str | None = None) -> dict:
     """Return project info with a stage detecting the inputs of each one
     that asks, which it then depends on with what it detected.
@@ -3512,10 +3542,6 @@ def expand_detect_inputs(ck_info: dict, wdir: str | None = None) -> dict:
                 f"Stage '{name}' can't detect its inputs, since its kind "
                 f"isn't one of {', '.join(DETECTABLE_KINDS)}"
             )
-        if stage.get("iterate_over"):
-            raise ValueError(
-                f"Stage '{name}' can't detect its inputs, since it's iterated"
-            )
         detect_name = name + DETECT_INPUTS_SUFFIX
         if detect_name in out_stages and not (
             out_stages[detect_name].get("kind") == "command"
@@ -3527,13 +3553,20 @@ def expand_detect_inputs(ck_info: dict, wdir: str | None = None) -> dict:
                 f"Stage '{name}' detects its inputs in a stage named "
                 f"'{detect_name}', which already exists; rename it"
             )
+        units = get_detect_units(name, stage, params=out.get("parameters"))
         json_path = get_detected_inputs_path(name)
-        text = read_file(json_path)
-        try:
-            detected = json.loads(text)["inputs"] if text else []
-        except (ValueError, KeyError, TypeError):
-            detected = []
-        detected = [p for p in detected if isinstance(p, str)]
+        if stage.get("iterate_over"):
+            json_path = get_detected_inputs_path(
+                name + "/" + get_item_name_template(stage)
+            )
+        detected_by_path = {}
+        for path in units:
+            text = read_file(path)
+            try:
+                found = json.loads(text)["inputs"] if text else []
+            except (ValueError, KeyError, TypeError):
+                found = []
+            detected_by_path[path] = [p for p in found if isinstance(p, str)]
         # What detection reads is what it found last time, so a change to
         # any of it, e.g., calling another function, detects again, as does
         # a change to what's run or the paths it runs with
@@ -3545,37 +3578,52 @@ def expand_detect_inputs(ck_info: dict, wdir: str | None = None) -> dict:
             "environment",
             "wdir",
             "detect_inputs",
+            "iterate_over",
         )
         key = hashlib.sha256(
             json.dumps({k: stage.get(k) for k in key_fields}).encode()
         ).hexdigest()[:12]
-        detect_inputs = []
-        if isinstance(detect_from, str):
-            detect_inputs.append(detect_from)
-        elif stage.get("script_path") or stage.get("notebook_path"):
-            detect_inputs.append(
-                stage.get("script_path") or stage.get("notebook_path")
-            )
-        env_name = stage.get("environment")
-        env = get_env(env_name, envs) if env_name else None
-        if isinstance(env, dict) and env.get("kind") in ("matlab", "octave"):
-            lock_path = get_env_lock_fpath(env, str(env_name))
-            if lock_path:
-                detect_inputs.append(lock_path)
+        detect_inputs: list[str] = []
+        for unit in units.values():
+            # A file named is detected from, or else what the stage runs
+            paths = [
+                unit["detect_inputs"]
+                if isinstance(unit["detect_inputs"], str)
+                else unit.get("script_path") or unit.get("notebook_path")
+            ]
+            env_name = unit.get("environment")
+            env = get_env(env_name, envs) if env_name else None
+            if isinstance(env, dict) and env.get("kind") in (
+                "matlab",
+                "octave",
+            ):
+                paths.append(get_env_lock_fpath(env, str(env_name)))
+            for dep in paths:
+                if dep and dep not in detect_inputs:
+                    detect_inputs.append(dep)
+        detected = []
+        for found in detected_by_path.values():
+            detected += [p for p in found if p not in detected]
         expanded[detect_name] = {
             "kind": "command",
             "command": (
                 f"calkit detect stage-inputs {shlex.quote(name)} --key {key}"
             ),
             "environment": "_system",
-            "inputs": detect_inputs + detected,
-            "outputs": [{"path": json_path, "storage": "git"}],
+            "inputs": detect_inputs
+            + [p for p in detected if p not in detect_inputs],
+            "outputs": [{"path": p, "storage": "git"} for p in units],
             "description": f"Detects the inputs of stage '{name}'.",
         }
         declared = [
             i if isinstance(i, str) else (i or {}).get("path")
             for i in stage.get("inputs") or []
         ]
+        # An item's own file holds what it detected with their hashes, so
+        # it reruns when they change, since a DVC matrix can't give its
+        # items different inputs
+        if stage.get("iterate_over"):
+            detected = []
         stage["inputs"] = list(stage.get("inputs") or []) + [
             p for p in [json_path] + detected if p not in declared
         ]

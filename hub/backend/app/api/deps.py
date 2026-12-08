@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from jwt.exceptions import InvalidTokenError
 from pydantic import ValidationError
@@ -144,7 +144,36 @@ def refuse_machine_session_token(token: TokenDep) -> None:
 NoMachineSessionToken = Depends(refuse_machine_session_token)
 
 
-def get_current_user(session: SessionDep, token: TokenDep) -> User:
+def check_repo_bound_token(
+    session: Session, request: Request | None, github_repo: str
+) -> None:
+    """Refuse a token bound to a GitHub repo, e.g., one a CI run got for a
+    collaborator who isn't in the repo owner's org, anywhere but the
+    projects in that repo, or where there's no request to say which
+    project it's for.
+    """
+    from app.github import parse_github_repo
+    from app.projects import find_project
+
+    refused = HTTPException(
+        403, f"Token only works for projects in {github_repo}"
+    )
+    if request is None:
+        raise refused
+    owner_name = request.path_params.get("owner_name")
+    project_name = request.path_params.get("project_name")
+    if not owner_name or not project_name:
+        raise refused
+    project = find_project(session, owner_name, project_name)
+    if project is None or (
+        parse_github_repo(project.git_repo_url or "") != github_repo
+    ):
+        raise refused
+
+
+def get_user_for_token(
+    session: Session, token: str, request: Request | None
+) -> User:
     # Handle personal access tokens, which start with 'ckp_'
     if token.startswith("ckp_"):
         # Try to find the token in the database by its selector
@@ -187,6 +216,10 @@ def get_current_user(session: SessionDep, token: TokenDep) -> User:
             # logins
             if "purpose" in payload:
                 raise HTTPException(403, "Invalid token")
+            if "github_repo" in payload:
+                check_repo_bound_token(
+                    session, request, str(payload["github_repo"])
+                )
             if "token_id" in payload:
                 token_id = payload["token_id"]
                 token_in_db = session.get(UserToken, token_id)
@@ -272,7 +305,10 @@ def get_current_user(session: SessionDep, token: TokenDep) -> User:
 
 
 def get_current_user_with_token_scope(
-    session: SessionDep, token: TokenDep, scope: str | None = None
+    session: SessionDep,
+    token: TokenDep,
+    request: Request,
+    scope: str | None = None,
 ) -> User:
     # Handle personal access tokens, which start with 'ckp_'
     if token.startswith("ckp_"):
@@ -315,6 +351,10 @@ def get_current_user_with_token_scope(
             # logins
             if "purpose" in payload:
                 raise HTTPException(403, "Invalid token")
+            if "github_repo" in payload:
+                check_repo_bound_token(
+                    session, request, str(payload["github_repo"])
+                )
             if "token_id" in payload:
                 token_id = payload["token_id"]
                 token_in_db = session.get(UserToken, token_id)
@@ -350,12 +390,18 @@ def get_current_user_with_token_scope(
     return user
 
 
+def get_current_user(
+    session: SessionDep, token: TokenDep, request: Request
+) -> User:
+    return get_user_for_token(session, token, request)
+
+
 def get_current_user_optional(
-    session: SessionDep, token: OptionalTokenDep
+    session: SessionDep, token: OptionalTokenDep, request: Request
 ) -> User | None:
     if token is None:
         return
-    return get_current_user(session=session, token=token)
+    return get_current_user(session=session, token=token, request=request)
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
@@ -392,7 +438,7 @@ def get_current_session(session: SessionDep, token: TokenDep) -> SignedIn:
         raise refused
     if "token_id" in payload:
         raise refused
-    user = get_current_user(session, token)
+    user = get_user_for_token(session, token, None)
     live = session.exec(
         select(RefreshToken)
         .where(RefreshToken.session_id == session_id)
@@ -418,18 +464,22 @@ SessionUser = Annotated[User, Depends(get_current_session_user)]
 
 # Not a partial of get_current_user_with_token_scope, since FastAPI would
 # read its scope as a query parameter a request could override
-def get_current_user_dvc_scope(session: SessionDep, token: TokenDep) -> User:
+def get_current_user_dvc_scope(
+    session: SessionDep, token: TokenDep, request: Request
+) -> User:
     return get_current_user_with_token_scope(
-        session=session, token=token, scope="dvc"
+        session=session, token=token, request=request, scope="dvc"
     )
 
 
 def get_current_user_optional_dvc_scope(
-    session: SessionDep, token: OptionalTokenDep
+    session: SessionDep, token: OptionalTokenDep, request: Request
 ) -> User | None:
     if token is None:
         return None
-    return get_current_user_dvc_scope(session=session, token=token)
+    return get_current_user_dvc_scope(
+        session=session, token=token, request=request
+    )
 
 
 CurrentUserDvcScope = Annotated[User, Depends(get_current_user_dvc_scope)]

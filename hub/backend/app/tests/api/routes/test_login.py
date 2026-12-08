@@ -1,9 +1,14 @@
 import uuid
 from datetime import timedelta
+from typing import Any
 from unittest.mock import patch
 
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from httpx import Response
+from jwt.algorithms import RSAAlgorithm
 from sqlmodel import Session, select
 
 from app import mixpanel, users
@@ -11,6 +16,7 @@ from app.api.routes import login
 from app.config import settings
 from app.core import utcnow
 from app.models import DeviceAuth, RefreshToken, User, UserCreate, UserToken
+from app.models.core import Account, Org, Project, UserProjectAccess
 from app.security import (
     generate_email_verification_token,
     generate_password_reset_token,
@@ -1057,3 +1063,139 @@ def test_login_with_github_token_refuses_app_installation_tokens(
         )
     assert r.status_code == 401
     assert get.call_args.args[0] == "https://api.github.com/user"
+
+
+def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    jwk["kid"] = "test-key"
+
+    class Jwks:
+        status_code = 200
+
+        def json(self) -> dict[str, list[dict[str, Any]]]:
+            return {"keys": [jwk]}
+
+    def login_from(actor: str, repository: str) -> Response:
+        claims = {
+            "iss": "https://token.actions.githubusercontent.com",
+            "aud": settings.DOMAIN,
+            "exp": utcnow() + timedelta(minutes=5),
+            "repository": repository,
+            "repository_owner": repository.split("/")[0],
+            "actor": actor,
+            "workflow": "Run pipeline",
+        }
+        oidc_token = jwt.encode(
+            claims, key, algorithm="RS256", headers={"kid": "test-key"}
+        )
+        with patch("app.api.routes.login.requests.get", return_value=Jwks()):
+            return client.post(
+                "/login/github-oidc",
+                headers={"Authorization": f"Bearer {oidc_token}"},
+            )
+
+    def make_user(prefix: str) -> User:
+        return users.create_user(
+            session=db,
+            user_create=UserCreate(
+                email=f"{prefix}-{suffix}@example.com",
+                password="testpassword123",
+                account_name=f"{prefix}{suffix}",
+                github_username=f"{prefix}{suffix}",
+            ),
+        )
+
+    # An org's private project, in a repo whose URL is cased differently
+    # from the token's claim, with a subproject in the same repo
+    suffix = uuid.uuid4().hex[:8]
+    org_name = f"org{suffix}"
+    org = Org(
+        account=Account(
+            name=org_name, display_name="Org", github_name=org_name
+        )
+    )
+    db.add(org)
+    db.commit()
+    project = Project(
+        name="proj",
+        title="Project",
+        git_repo_url=f"https://github.com/Org{suffix}/proj",
+        owner_account_id=org.account.id,
+        owner_account=org.account,
+        is_public=False,
+    )
+    db.add(project)
+    db.commit()
+    db.add(
+        Project(
+            subproject_name="notes",
+            title="Notes",
+            git_repo_url=project.git_repo_url,
+            path="notes",
+            owner_account_id=org.account.id,
+            superproject_id=project.id,
+        )
+    )
+    # Collaborators on GitHub who aren't in the org on the hub, one who
+    # can write and one who can only read, and the writer's own project
+    writer = make_user("writer")
+    reader = make_user("reader")
+    for user, level in ((writer, "write"), (reader, "read")):
+        db.add(
+            UserProjectAccess(
+                user_id=user.id, project_id=project.id, github_access=level
+            )
+        )
+    own = Project(
+        name="mine",
+        title="Mine",
+        git_repo_url=f"https://github.com/writer{suffix}/mine",
+        owner_account_id=writer.account.id,
+        owner_account=writer.account,
+        is_public=False,
+    )
+    db.add(own)
+    db.commit()
+    repository = f"org{suffix}/proj"
+    # Someone with no account gets nothing
+    r = login_from(f"nobody{suffix}", repository)
+    assert r.status_code == 404
+    # Nor does a reader
+    r = login_from(f"reader{suffix}", repository)
+    assert r.status_code == 403
+    assert "needs write access" in r.json()["detail"]
+    # A writer gets a token bound to the repo
+    r = login_from(f"writer{suffix}", repository)
+    assert r.status_code == 200, r.text
+    token = r.json()["access_token"]
+    payload = jwt.decode(token, options={"verify_signature": False})
+    assert payload["github_repo"] == repository
+    headers = {"Authorization": f"Bearer {token}"}
+    # Which works for the repo's projects
+    r = client.get(f"/projects/{org_name}/proj", headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["current_user_access"] == "write"
+    r = client.get(f"/projects/{org_name}/proj~notes", headers=headers)
+    assert r.status_code == 200, r.text
+    # But not for anything else, even what the writer owns
+    r = client.get("/user", headers=headers)
+    assert r.status_code == 403
+    assert repository in r.json()["detail"]
+    r = client.get(f"/projects/writer{suffix}/mine", headers=headers)
+    assert r.status_code == 403
+    r = client.post(
+        "/user/tokens",
+        headers=headers,
+        json={"expires_days": 7, "scope": "dvc", "description": "test"},
+    )
+    assert r.status_code == 403
+    # A run in the writer's own repo still gets a token for everything
+    r = login_from(f"writer{suffix}", f"writer{suffix}/mine")
+    assert r.status_code == 200, r.text
+    token = r.json()["access_token"]
+    assert "github_repo" not in jwt.decode(
+        token, options={"verify_signature": False}
+    )
+    r = client.get("/user", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200

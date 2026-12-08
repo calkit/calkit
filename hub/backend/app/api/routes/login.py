@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete
 from sqlmodel import Session, select
 
-from app import github, mixpanel, security, users
+from app import github, mixpanel, projects, security, users
 from app.api.deps import (
     CurrentUser,
     OptionalTokenDep,
@@ -830,15 +830,37 @@ def login_with_github_oidc(
             org_github_name = membership.org.account.github_name
             if org_github_name:
                 allowed_owners.add(org_github_name.lower())
+        # Anyone else with write access to a project in the repo, e.g., a
+        # collaborator on GitHub who isn't in the owner's org on the hub,
+        # gets a token that only works for the repo's projects
+        bound_repo = None
         if owner not in allowed_owners:
+            for project in projects.get_repo_projects(
+                session, f"https://github.com/{repository}"
+            ):
+                if project.superproject_id is not None:
+                    continue
+                try:
+                    projects.get_project(
+                        session=session,
+                        owner_name=project.owner_account.name,
+                        project_name=project.name,
+                        current_user=user,
+                        min_access_level="write",
+                    )
+                except HTTPException:
+                    continue
+                bound_repo = repository.lower()
+                break
+        if owner not in allowed_owners and bound_repo is None:
             logger.warning(
                 f"OIDC actor {github_username} is not authorized for "
-                f"repository owner {repository_owner}"
+                f"repository {repository}"
             )
             raise HTTPException(
                 403,
-                "The OIDC token's repository owner does not match the "
-                "authenticated GitHub user or an organization they belong to.",
+                f"{github_username} needs write access to a project in "
+                f"{repository}, or to be in its owner's org, on the hub",
             )
         if not user.is_active:
             logger.info(f"User {user.email} is not active")
@@ -863,6 +885,9 @@ def login_with_github_oidc(
             access_token=security.create_access_token(
                 subject=user.id,
                 expires_delta=access_token_expires,
+                add_payload=(
+                    None if bound_repo is None else {"github_repo": bound_repo}
+                ),
             )
         )
     except InvalidTokenError as e:

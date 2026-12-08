@@ -3,6 +3,7 @@ import {
   Box,
   Button,
   Checkbox,
+  Code,
   Flex,
   FormControl,
   FormErrorMessage,
@@ -58,7 +59,7 @@ interface ProjectFormValues extends ProjectPost {
 }
 
 /** Where the project comes from. One flat choice rather than a wizard. */
-type Source = "template" | "empty" | "github" | "upload" | "overleaf"
+type Source = "template" | "empty" | "github" | "upload" | "overleaf" | "kit"
 
 const SOURCE_LABELS: { value: Source; label: string }[] = [
   { value: "template", label: "A new project from a template" },
@@ -66,6 +67,7 @@ const SOURCE_LABELS: { value: Source; label: string }[] = [
   { value: "github", label: "An existing GitHub repo" },
   { value: "overleaf", label: "An existing Overleaf project" },
   { value: "upload", label: "A zipped folder upload" },
+  { value: "kit", label: "A figure, PDF, or page with a calkit" },
 ]
 
 const SOURCE_FOR_PATH: Record<StartPath, Source> = {
@@ -102,9 +104,13 @@ function NewProjectForm({
   // The paper already carries a title, so asking for one here is asking the
   // user to copy it across. The server reads it from the main document.
   const fromOverleaf = source === "overleaf"
+  // A kit carries its own project's name and title, which the server uses
+  // when these are left blank, and the repo is created for it
+  const fromKit = source === "kit"
   const path: StartPath =
     source === "overleaf" ? "overleaf" : isExisting ? "existing" : "fresh"
   const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [kitFile, setKitFile] = useState<File | null>(null)
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const githubAppModal = useDisclosure()
@@ -164,6 +170,20 @@ function NewProjectForm({
   })
   const mutation = useMutation({
     mutationFn: (data: ProjectFormValues) => {
+      if (fromKit) {
+        if (!kitFile) {
+          return Promise.reject(new Error("Choose a file with a calkit."))
+        }
+        return ProjectsService.postProjectFromKit({
+          bodyProjectsPostProjectFromKit: {
+            file: kitFile,
+            name: data.name || null,
+            title: data.title || null,
+            description: data.description || null,
+            is_public: Boolean(data.is_public),
+          },
+        }).then((response) => response.data)
+      }
       if (isExisting && Boolean(fromUpload)) {
         if (!uploadFile) {
           return Promise.reject(new Error("Choose a zip file to upload."))
@@ -215,6 +235,7 @@ function NewProjectForm({
         onboarding: true,
         path,
         from_upload: isExisting && Boolean(fromUpload),
+        from_kit: fromKit,
       })
       queryClient.invalidateQueries({ queryKey: ["projects"] })
       onCreated(data)
@@ -380,6 +401,25 @@ function NewProjectForm({
           </FormHelperText>
         </FormControl>
       ) : null}
+      {fromKit ? (
+        <FormControl isRequired mb={4}>
+          <FormLabel htmlFor="kit">File with a calkit</FormLabel>
+          <Input
+            id="kit"
+            type="file"
+            accept=".png,.pdf,.svg,.html,.htm"
+            p={1}
+            onChange={(e) => setKitFile(e.target.files?.[0] ?? null)}
+          />
+          <FormHelperText>
+            {/* TODO: needs human review */}A PNG, PDF, SVG, or HTML file made
+            with <Code>calkit kit</Code>, up to 50 MB. Its pipeline, code, and
+            data become a new project you can build on. If it came from someone
+            else's project, calkit.yaml records that in{" "}
+            <Code>derived_from</Code>.
+          </FormHelperText>
+        </FormControl>
+      ) : null}
       {fromOverleaf ? (
         <FormControl
           isRequired
@@ -404,14 +444,18 @@ function NewProjectForm({
           ) : null}
         </FormControl>
       ) : null}
-      <FormControl isRequired={!fromOverleaf} isInvalid={!!errors.title} mb={4}>
+      <FormControl
+        isRequired={!fromOverleaf && !fromKit}
+        isInvalid={!!errors.title}
+        mb={4}
+      >
         <FormLabel htmlFor="title">
-          {fromOverleaf ? "Title (optional)" : "Title"}
+          {fromOverleaf || fromKit ? "Title (optional)" : "Title"}
         </FormLabel>
         <Input
           id="title"
           {...register("title", {
-            required: fromOverleaf ? false : "Title is required.",
+            required: fromOverleaf || fromKit ? false : "Title is required.",
             // Passed through register so it chains with the form's own
             // handler rather than replacing it.
             onChange: isExisting ? undefined : onTitleChange,
@@ -419,7 +463,9 @@ function NewProjectForm({
           placeholder={
             fromOverleaf
               ? "Read from the Overleaf paper if left blank"
-              : "Ex: Coherent structures in high Reynolds number boundary layers"
+              : fromKit
+                ? "The kit's project title if left blank"
+                : "Ex: Coherent structures in high Reynolds number boundary layers"
           }
           autoComplete="off"
           data-form-type="other"
@@ -469,7 +515,9 @@ function NewProjectForm({
       <FormControl
         isInvalid={!!errors.git_repo_url}
         mb={4}
-        display={isExisting && Boolean(fromUpload) ? "none" : undefined}
+        display={
+          (isExisting && Boolean(fromUpload)) || fromKit ? "none" : undefined
+        }
       >
         <FormLabel htmlFor="git_repo_url">GitHub repo URL</FormLabel>
         <Input
@@ -479,7 +527,7 @@ function NewProjectForm({
             // for the zip, so requiring it there would block submit with an
             // error nobody can see.
             required:
-              isExisting && Boolean(fromUpload)
+              (isExisting && Boolean(fromUpload)) || fromKit
                 ? false
                 : "GitHub repo URL is required.",
           })}

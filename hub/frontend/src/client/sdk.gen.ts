@@ -19,6 +19,7 @@ import type {
   BodyLoginLoginAccessToken,
   BodyProjectsPostProjectDatasetUpload,
   BodyProjectsPostProjectFigure,
+  BodyProjectsPostProjectFromKit,
   BodyProjectsPostProjectGoogleFileFigure,
   BodyProjectsPostProjectOverleafPublication,
   BodyProjectsPostProjectPublication,
@@ -352,6 +353,7 @@ import type {
   MiscArtifactPost,
   NativeCollaboratorPost,
   NewPassword,
+  OAuthApproval,
   OnboardingFlagPost,
   OrgMemberPatch,
   OrgMemberPost,
@@ -412,6 +414,8 @@ import type {
   PostMachineSessionTokenResponses,
   PostMachineWakeErrors,
   PostMachineWakeResponses,
+  PostOauthApproveErrors,
+  PostOauthApproveResponses,
   PostOrgErrors,
   PostOrgResponses,
   PostProjectBoxFolderErrors,
@@ -437,6 +441,8 @@ import type {
   PostProjectFigureScriptResponses,
   PostProjectFileLockErrors,
   PostProjectFileLockResponses,
+  PostProjectFromKitErrors,
+  PostProjectFromKitResponses,
   PostProjectFsBatchOpErrors,
   PostProjectFsBatchOpResponses,
   PostProjectFsOpErrors,
@@ -1239,6 +1245,49 @@ export class LoginService {
     >({
       responseType: "json",
       url: "/login/device/token",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
+export class McpService {
+  /**
+   * Post Oauth Approve
+   *
+   * Approve, or deny, an MCP client's access to the signed-in user's
+   * account, giving the URL to send the browser back to.
+   *
+   * Only a person signed in to the web app can approve, not a token, since
+   * a token could otherwise be traded for another.
+   */
+  public static postOauthApprove<ThrowOnError extends boolean = true>(
+    parameters: {
+      oAuthApproval: OAuthApproval
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostOauthApproveResponses,
+    PostOauthApproveErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "oAuthApproval", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostOauthApproveResponses,
+      PostOauthApproveErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/oauth/approve",
       ...options,
       ...params,
       headers: {
@@ -3883,6 +3932,56 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/upload",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": null,
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project From Kit
+   *
+   * Create a project from a figure, PDF, or page with an embedded kit.
+   *
+   * The name and title default to those of the project the kit came from.
+   * Unless that's one of the user's own projects, the new one records it
+   * in ``derived_from``.
+   */
+  public static postProjectFromKit<ThrowOnError extends boolean = true>(
+    parameters: {
+      "content-length"?: number | null
+      bodyProjectsPostProjectFromKit: BodyProjectsPostProjectFromKit
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectFromKitResponses,
+    PostProjectFromKitErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "headers", key: "content-length" },
+            { key: "bodyProjectsPostProjectFromKit", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectFromKitResponses,
+      PostProjectFromKitErrors,
+      ThrowOnError
+    >({
+      ...formDataBodySerializer,
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/from-kit",
       ...options,
       ...params,
       headers: {

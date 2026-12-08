@@ -771,12 +771,54 @@
     "DerivedFromProject": {
       "properties": {
         "git_repo_url": {
-          "title": "Git Repo Url",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Repo Url"
         },
         "git_rev": {
-          "title": "Git Rev",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Rev"
+        },
+        "kit_artifact_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path of the artifact whose kit the project was started from, if it was.",
+          "title": "Kit Artifact Path"
+        },
+        "kit_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "SHA-256 of that kit, which identifies its record tag.",
+          "title": "Kit Sha256"
         },
         "project": {
           "title": "Project",
@@ -784,9 +826,7 @@
         }
       },
       "required": [
-        "project",
-        "git_repo_url",
-        "git_rev"
+        "project"
       ],
       "title": "DerivedFromProject",
       "type": "object"

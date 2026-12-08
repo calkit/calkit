@@ -124,9 +124,21 @@ This gives you these action skills:
 - **`/calkit:resolve-merge-conflicts`**: resolves merge conflicts, choosing
   for each pipeline stage which run's results to keep. See
   [merging branches](version-control.md#merging-branches).
+- **`/calkit:start-from-kit`**: starts a new project from a figure, PDF,
+  or page with an embedded [kit](kits.md), so you can build on how it was
+  made, crediting the project it came from.
+  <!-- TODO: needs human review -->
 
 Calkit conventions are loaded automatically whenever you work in a Calkit
 project.
+
+<!-- TODO: needs human review -->
+
+The plugin also connects Claude Code to [calkit.io](https://calkit.io)
+through its MCP server, so Claude can list, read, and create projects there,
+commit files to them, and start projects from kits.
+The first time Claude uses it, you'll be asked to sign in to calkit.io in your
+browser and approve access.
 
 To enable auto-update, open `/plugin`, go to the Marketplaces tab, select
 the calkit marketplace, and toggle auto-update on. Or update manually:
@@ -193,6 +205,27 @@ upgrading Calkit to pick up any updates.
 
 For command details, see the
 [CLI reference for `calkit update agent-skills`](cli-reference.md#subcommand-update-agent-skills).
+
+## Connecting to calkit.io with MCP
+
+<!-- TODO: needs human review -->
+
+calkit.io has an [MCP](https://modelcontextprotocol.io) server at
+`https://api.calkit.io/mcp`, so an agent can work with your projects there
+without a local checkout.
+Its tools list, read, and create projects, commit text files to them,
+and create a project from a file with a [kit](kits.md).
+Signing in uses OAuth: the first time, you'll approve access in your browser.
+
+The Claude Code plugin above sets it up.
+To add it on its own in Claude Code:
+
+```bash
+claude mcp add --transport http calkit https://api.calkit.io/mcp
+```
+
+In Claude on the web or desktop, add it as a custom connector with that URL.
+Other clients that support remote MCP servers with OAuth can use the same URL.
 
 ## What the Calkit conventions cover
 

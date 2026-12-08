@@ -557,11 +557,13 @@ def new_project(
                         typer.echo(f"Using known template {project}")
                     template_git_url = known.git_repo_url
                 else:
-                    typer.echo(f"Fetching Git repo URL for {project} from the hub")
+                    typer.echo(
+                        f"Fetching Git repo URL for {project} from the hub"
+                    )
                     try:
-                        template_git_url = calkit.hub.get(f"/projects/{project}")[
-                            "git_repo_url"
-                        ]
+                        template_git_url = calkit.hub.get(
+                            f"/projects/{project}"
+                        )["git_repo_url"]
                     except Exception as e:
                         raise_error(
                             f"Could not fetch project {project} from the hub "
@@ -589,7 +591,9 @@ def new_project(
                         ["git", "clone", template_git_url, clone_path],
                         check=True,
                     )
-                    git_rev = calkit.git.get_repo(clone_path).git.rev_parse("HEAD")
+                    git_rev = calkit.git.get_repo(clone_path).git.rev_parse(
+                        "HEAD"
+                    )
                     src_path = os.path.join(clone_path, template_subdir)
                     if not os.path.isdir(src_path):
                         raise_error(

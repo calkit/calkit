@@ -68,7 +68,7 @@ def get_resource_metadata_url() -> str:
     return f"{get_api_url()}/.well-known/oauth-protected-resource/mcp"
 
 
-def _protected_resource_metadata() -> dict:
+def _protected_resource_metadata() -> dict[str, Any]:
     return {
         "resource": f"{get_api_url()}/mcp",
         "authorization_servers": [get_api_url()],
@@ -82,7 +82,7 @@ def _protected_resource_metadata() -> dict:
     "/.well-known/oauth-protected-resource/mcp", include_in_schema=False
 )
 @router.get("/.well-known/oauth-protected-resource", include_in_schema=False)
-def get_oauth_protected_resource() -> dict:
+def get_oauth_protected_resource() -> dict[str, Any]:
     """What MCP clients read to find where to sign in for ``/mcp``."""
     return _protected_resource_metadata()
 
@@ -91,7 +91,7 @@ def get_oauth_protected_resource() -> dict:
 @router.get(
     "/.well-known/oauth-authorization-server/mcp", include_in_schema=False
 )
-def get_oauth_authorization_server() -> dict:
+def get_oauth_authorization_server() -> dict[str, Any]:
     api_url = get_api_url()
     return {
         "issuer": api_url,
@@ -442,7 +442,7 @@ class ToolError(Exception):
     """
 
 
-def _project_summary(project: Any) -> dict:
+def _project_summary(project: Any) -> dict[str, Any]:
     owner = project.owner_account_name
     return {
         "owner": owner,
@@ -458,7 +458,7 @@ def _project_summary(project: Any) -> dict:
 
 def _tool_list_projects(
     session: Session, user: User, search: str | None = None, limit: int = 50
-) -> dict:
+) -> dict[str, Any]:
     projects = projects_core.get_owned_projects(
         session=session,
         current_user=user,
@@ -474,7 +474,7 @@ def _tool_list_projects(
 
 def _tool_get_project(
     session: Session, user: User, owner: str, name: str
-) -> dict:
+) -> dict[str, Any]:
     project = projects_core.get_project(
         owner_name=owner,
         project_name=name,
@@ -492,7 +492,7 @@ def _tool_list_files(
     name: str,
     path: str | None = None,
     ref: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     item = projects_core.get_project_contents(
         owner_name=owner,
         project_name=name,
@@ -534,7 +534,7 @@ def _tool_read_file(
     name: str,
     path: str,
     ref: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     item = projects_core.get_project_contents(
         owner_name=owner,
         project_name=name,
@@ -576,7 +576,7 @@ def _tool_write_file(
     path: str,
     content: str,
     message: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     data = content.encode("utf-8")
     if len(data) >= 1_000_000:
         raise ToolError("Files written this way must be under 1 MB")
@@ -599,7 +599,7 @@ def _tool_create_project(
     title: str,
     description: str | None = None,
     is_public: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     project = projects_core.post_project(
         session=session,
         current_user=user,
@@ -624,7 +624,7 @@ def _tool_create_project_from_kit(
     title: str | None = None,
     description: str | None = None,
     is_public: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     try:
         kit_bytes = base64.b64decode(kit_base64, validate=True)
     except (binascii.Error, ValueError):
@@ -672,7 +672,7 @@ NEW_PROJECT_PROPS = {
     },
 }
 
-TOOLS: dict[str, tuple[dict, Callable[..., dict]]] = {
+TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
     "list_projects": (
         {
             "description": (
@@ -829,11 +829,11 @@ MCP_INSTRUCTIONS = (
 )
 
 
-def _rpc_result(msg_id: Any, result: dict) -> dict:
+def _rpc_result(msg_id: Any, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
 
-def _rpc_error(msg_id: Any, code: int, message: str) -> dict:
+def _rpc_error(msg_id: Any, code: int, message: str) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
         "id": msg_id,
@@ -841,7 +841,9 @@ def _rpc_error(msg_id: Any, code: int, message: str) -> dict:
     }
 
 
-def _call_tool(session: Session, user: User, params: dict) -> dict:
+def _call_tool(
+    session: Session, user: User, params: dict[str, Any]
+) -> dict[str, Any]:
     name = params.get("name")
     arguments = params.get("arguments") or {}
     if name not in TOOLS or not isinstance(arguments, dict):
@@ -865,11 +867,13 @@ def _call_tool(session: Session, user: User, params: dict) -> dict:
     }
 
 
-def _tool_error(text: str) -> dict:
+def _tool_error(text: str) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": True}
 
 
-def _handle_message(session: Session, user: User, msg: Any) -> dict | None:
+def _handle_message(
+    session: Session, user: User, msg: Any
+) -> dict[str, Any] | None:
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
         return _rpc_error(None, -32600, "Invalid request")
     method = msg.get("method")

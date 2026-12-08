@@ -1,11 +1,13 @@
 import base64
 import hashlib
 import uuid
+from typing import Any
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from httpx import Response
 from sqlmodel import Session
 
 from app import users
@@ -200,8 +202,12 @@ def test_mcp(client: TestClient, db: Session) -> None:
         client=client, email=user.email, db=db
     )
 
-    def rpc(method: str, params: dict | None = None, msg_id: int | None = 1):
-        msg: dict = {"jsonrpc": "2.0", "method": method}
+    def rpc(
+        method: str,
+        params: dict[str, Any] | None = None,
+        msg_id: int | None = 1,
+    ) -> Response:
+        msg: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
         if params is not None:
             msg["params"] = params
         if msg_id is not None:

@@ -123,6 +123,44 @@ The folder is removed if it is, and kept to look at if not.
 Give a folder after the file to unpack it there instead,
 and to reuse it next time.
 
+## Starting a project from one
+
+<!-- TODO: needs human review -->
+
+To build on what a kit holds, rather than only rerun it,
+start a new project from it:
+
+```sh
+calkit new project my-project --from plot.calkit.png
+```
+
+The title defaults to the original project's.
+Add `--hub` to create the project on the hub too, with its own GitHub repo,
+and push it there.
+On calkit.io, choose "A figure, PDF, or page with a calkit" when creating a
+project and upload the file,
+or have an agent do it with the
+[MCP server's](ai-tools.md#connecting-to-calkitio-with-mcp)
+`create_project_from_kit` tool.
+
+Unless the kit came from one of your own projects,
+the new project's `calkit.yaml` says where it started:
+
+```yaml
+derived_from:
+  project: someone/plot-project
+  git_repo_url: https://github.com/someone/plot-project.git
+  git_rev: 3f2c1e9...
+  kit_artifact_path: figures/plot.png
+  kit_sha256: 9b1d...
+```
+
+A kit counts as yours if one of your checkouts of its project made it,
+or the hub it names lets you write to that project.
+The original project's Git and DVC remotes are kept as `upstream`,
+so `calkit dvc pull -r upstream` can still fetch data left out of the kit,
+if you have access, while your own remotes are where you push.
+
 <!-- prettier-ignore -->
 !!! warning
 

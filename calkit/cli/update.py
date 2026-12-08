@@ -2452,7 +2452,9 @@ def get_repo_url_and_path(
         top_dir = repo.working_tree_dir
         # Not where it came from, e.g., its template
         remotes = [
-            r for r in repo.remotes if not calkit.git.is_upstream_remote(r.name)
+            r
+            for r in repo.remotes
+            if not calkit.git.is_upstream_remote(r.name)
         ]
     except Exception:
         top_dir = None

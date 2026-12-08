@@ -109,7 +109,8 @@ def test_calkit_yaml_parts(tmp_dir):
     )
     # Only written when it changes, so what goes by timestamps reruns
     # nothing, and removed when nothing reads it, except the values quoted
-    # from references, which documents read
+    # from references, which documents read, and the pipeline, which a
+    # parent project's wrapper stage reads
     owner = file_parts.get_path("calkit.yaml", "owner")
     assert file_parts.write(owner, "o")
     assert not file_parts.write(owner, "o")
@@ -117,7 +118,10 @@ def test_calkit_yaml_parts(tmp_dir):
     procedure = file_parts.get_path("calkit.yaml", "procedures", "prep")
     values = file_parts.get_path("calkit.yaml", "reference-values", "liu2025")
     file_parts.write(procedure, {"title": "Prep"})
+    pipeline = file_parts.get_path("calkit.yaml", "pipeline")
     file_parts.write(values, {"sigma": 0.3})
+    file_parts.write(pipeline, {"stages": {}})
     file_parts.remove_unused({owner})
-    assert os.path.isfile(owner) and os.path.isfile(values)
+    for path in [owner, values, pipeline]:
+        assert os.path.isfile(path)
     assert not os.path.exists(os.path.dirname(procedure))

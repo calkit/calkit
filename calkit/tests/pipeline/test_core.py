@@ -3257,7 +3257,7 @@ def test_translate_run_targets(tmp_dir):
     assert parent == ["nested"]
 
 
-def test_get_reached_stage_names_by_project(tmp_dir):
+def test_get_upstream_stages_by_project(tmp_dir):
     subprocess.check_call(["git", "init", "-q"])
     subprocess.check_call(["dvc", "init", "-q"])
     for name in ["a", "b"]:
@@ -3326,27 +3326,27 @@ def test_get_reached_stage_names_by_project(tmp_dir):
     calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     # An iterated stage's item, not its siblings, so only its environment
     # is checked, with what it reads from
-    reached = calkit.pipeline.get_reached_stage_names_by_project(
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
         ["fit@py-b"], ck_info=ck_info
     )
-    assert reached == {".": {"fit@py-b", "prep"}}
+    assert upstream == {".": {"fit@py-b", "prep"}}
     names = calkit.environments.get_pipeline_env_names(
-        ck_info=ck_info, targets=sorted(reached["."] or [])
+        ck_info=ck_info, targets=sorted(upstream["."] or [])
     )[0]
     assert names == ["py-b"]
-    # A stage working in an isolated subproject's folder doesn't reach it,
-    # but its wrapper, which runs its pipeline, does
-    reached = calkit.pipeline.get_reached_stage_names_by_project(
+    # A stage working in an isolated subproject's folder doesn't run its
+    # pipeline, but its wrapper does
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
         ["in-sub"], ck_info=ck_info
     )
-    assert reached == {".": {"in-sub"}}
-    reached = calkit.pipeline.get_reached_stage_names_by_project(
+    assert upstream == {".": {"in-sub"}}
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
         ["use-sub"], ck_info=ck_info
     )
-    assert reached == {".": {"use-sub", "sub"}, "sub": None}
+    assert upstream == {".": {"use-sub", "sub"}, "sub": None}
     # Not known for a stage that isn't compiled
     assert (
-        calkit.pipeline.get_reached_stage_names_by_project(
+        calkit.pipeline.get_upstream_stages_by_project(
             ["nope"], ck_info=ck_info
         )
         is None

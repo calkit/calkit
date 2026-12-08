@@ -2981,9 +2981,23 @@ def put_project_contents(
     locked_paths = [lock.path for lock in project.file_locks]
     if path in locked_paths:
         raise HTTPException(400, "Path is currently locked")
+    # Anything under .git would let the upload run code on the server, e.g.,
+    # as a hook
+    parts = PurePosixPath(path).parts
+    if (
+        not path
+        or PurePosixPath(path).is_absolute()
+        or ".." in parts
+        or ".git" in parts
+    ):
+        raise HTTPException(400, f"Can't write to {path}")
     repo = get_repo(
         project=project, user=current_user, session=session, ttl=None
     )
+    if not _inside(
+        str(repo.working_dir), os.path.join(repo.working_dir, path)
+    ):
+        raise HTTPException(400, f"Can't write to {path}")
     dirname = os.path.dirname(path)
     os.makedirs(os.path.join(repo.working_dir, dirname), exist_ok=True)
     with open(os.path.join(repo.working_dir, path), "wb") as f:

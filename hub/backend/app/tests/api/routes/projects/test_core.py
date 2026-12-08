@@ -7674,7 +7674,9 @@ def test_post_project_from_kit(
     resp = post(own_kit, {"name": f"own-{suffix}", "title": "Mine"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["title"] == "Mine"
-    ck_info = ryaml.load(Path(repos[f"own-{suffix}"].working_dir, "calkit.yaml"))
+    ck_info = ryaml.load(
+        Path(repos[f"own-{suffix}"].working_dir, "calkit.yaml")
+    )
     assert "derived_from" not in ck_info
     assert ck_info["name"] == f"own-{suffix}"
     # A file with no kit creates nothing
@@ -7684,6 +7686,59 @@ def test_post_project_from_kit(
     assert "kit" in resp.json()["detail"]
     assert len(repos) == n_repos
     assert (
-        db.exec(select(Project).where(Project.name == f"nokit-{suffix}")).first()
+        db.exec(
+            select(Project).where(Project.name == f"nokit-{suffix}")
+        ).first()
         is None
+    )
+
+
+def test_put_project_contents(tmp_path) -> None:
+    import io
+
+    from fastapi import UploadFile
+
+    from app.api.routes.projects.core import put_project_contents
+
+    repo = git.Repo.init(tmp_path / "repo")
+    project = SimpleNamespace(file_locks=[])
+
+    def put(path: str):
+        with (
+            patch(
+                "app.api.routes.projects.core.app.projects.get_project",
+                return_value=project,
+            ),
+            patch("app.api.routes.projects.core.get_repo", return_value=repo),
+            patch("app.api.routes.projects.core.push_and_expire") as push,
+        ):
+            item = put_project_contents(
+                owner_name="someone",
+                project_name="proj",
+                path=path,
+                file=UploadFile(file=io.BytesIO(b"hi\n"), filename="x"),
+                session=MagicMock(),
+                current_user=MagicMock(),
+                message=None,
+            )
+        return item, push
+
+    for path in [
+        ".git/hooks/post-commit",
+        "sub/.git/config",
+        "../outside.txt",
+        "a/../../outside.txt",
+        "/etc/passwd",
+        "",
+    ]:
+        with pytest.raises(HTTPException) as e:
+            put(path)
+        assert e.value.status_code == 400
+    assert not (tmp_path / "outside.txt").exists()
+    assert not (tmp_path / "repo" / ".git" / "hooks" / "post-commit").exists()
+    item, push = put("notes/hello.txt")
+    assert item.path == "notes/hello.txt"
+    push.assert_called_once()
+    assert (
+        repo.head.commit.message.strip() == "Upload notes/hello.txt from web"
     )

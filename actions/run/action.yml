@@ -278,6 +278,7 @@ runs:
       with:
         auto-activate-base: true
         conda-remove-defaults: true
+        remove-profiles: false
 
     - name: Setup Pixi
       if: ${{ steps.detect.outputs.needs_pixi == 'true' }}

@@ -69,6 +69,39 @@ end
     assert get_deps_from_matlab(
         "scripts/both.m", "ml", ["tests"], "ignore"
     ) == ["tests/sub/helper.m"]
+    # Another kind of environment starts MATLAB in the project where that
+    # is, and only files are kept of what it prints, e.g., not a warning
+    with open("calkit.yaml", "a") as f:
+        f.write("  box:\n    kind: docker\n    image: matlab\n")
+    calls = []
+    stdout = (
+        "[Warning: startup]\n"
+        + os.path.abspath("src/matlab_child.m")
+        + "\nscripts/both.m\n"
+    )
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return calkit.matlab.subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    with mock.patch.object(calkit.matlab.subprocess, "run", side_effect=run):
+        for environment in ["box", "_system"]:
+            assert get_deps_from_matlab("scripts/both.m", environment) == [
+                "src/matlab_child.m"
+            ]
+        stdout = "[Warning: startup]\n"
+        assert get_deps_from_matlab("scripts/both.m", "box") == []
+    assert calls[0][:8] == [
+        "calkit",
+        "xenv",
+        "-n",
+        "box",
+        "--no-check",
+        "--",
+        "matlab",
+        "-batch",
+    ]
+    assert calls[1][:4] == ["matlab", "-sd", os.getcwd(), "-batch"]
 
 
 @pytest.mark.skipif(

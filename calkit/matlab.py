@@ -530,19 +530,14 @@ def get_deps_from_matlab(
         return _get_deps_from_matlab_static(filepath)
     # Run as the stage is, in its MATLAB environment with its folders, or
     # started here, since a startup file or MATLAB's default folder could
-    # otherwise put it elsewhere. A list avoids shell injection.
-    if kind not in ("matlab", "matlab-docker"):
+    # otherwise put it elsewhere. Another kind of environment starts it in
+    # the project where that is, e.g., in a container. A list avoids shell
+    # injection.
+    if environment == "_system":
         cmd_list = ["matlab", "-sd", os.getcwd(), "-batch"]
-        if environment != "_system":
-            cmd_list = [
-                "calkit",
-                "xenv",
-                "-n",
-                environment,
-                "--no-check",
-                "--",
-            ]
-            cmd_list += ["matlab", "-sd", os.getcwd(), "-batch"]
+    elif kind not in ("matlab", "matlab-docker"):
+        cmd_list = ["calkit", "xenv", "-n", environment, "--no-check", "--"]
+        cmd_list += ["matlab", "-batch"]
     else:
         cmd_list = ["calkit", "matlab", "-e", environment]
         if kind == "matlab-docker":
@@ -584,6 +579,9 @@ def get_deps_from_matlab(
     ]
     rel_paths: list[str] = []
     for p in abs_paths:
+        # MATLAB can print other things first, e.g., a startup warning
+        if not os.path.isfile(p):
+            continue
         try:
             # Convert to a path relative to the current working dir
             rel = os.path.relpath(p)
@@ -594,6 +592,9 @@ def get_deps_from_matlab(
         rel_posix = Path(rel).as_posix()
         if rel_posix not in rel_paths:
             rel_paths.append(rel_posix)
+    # It names the file itself, so with no files, it didn't answer
+    if not rel_paths:
+        return _get_deps_from_matlab_static(filepath)
     # Remove the target file itself from dependencies
     fp_posix = Path(filepath).as_posix()
     return [p for p in rel_paths if p != fp_posix]

@@ -20,6 +20,10 @@ APP_CONTROL_BLOCK_REGEX = re.compile(
     re.IGNORECASE,
 )
 
+def is_wsl() -> bool:
+    if not sys.platform.startswith("linux"):
+        return False
+    return "microsoft" in os.uname().release.lower()
 
 def smart_app_control_on() -> bool:
     """True when Windows Smart App Control is enforcing, so it may block

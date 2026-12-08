@@ -890,7 +890,9 @@ def test_check_requirements_reports_how_each_is_met(
     monkeypatch.setattr(
         calkit.matlab, "get_path_root", lambda: str(wrapper_root)
     )
-    monkeypatch.setattr(calkit.matlab, "ask_release", lambda exe: "R2024b")
+    monkeypatch.setattr(
+        calkit.matlab, "ask_release", lambda exe, use_cache=True: "R2024b"
+    )
     calkit.check_requirements(
         requirements=[
             {"kind": "matlab", "release": "R2024b", "products": ["Simulink"]}

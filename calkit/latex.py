@@ -1253,13 +1253,14 @@ def _split_table(
     headings, and its rows' cells, the first being the headings', each
     ``n`` for a number, as written, or ``t`` for escaped text.
     """
-    import math
 
     def is_number(cell: str) -> bool:
-        try:
-            return math.isfinite(float(cell))
-        except ValueError:
-            return False
+        # Stricter than float(), which takes, e.g., 2024_01, inf, and nan
+        return bool(
+            re.fullmatch(
+                r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", cell.strip()
+            )
+        )
 
     # A quoted cell can break across lines, which TeX would end a row at
     rows = [[" ".join(c.split()) for c in r] for r in rows]

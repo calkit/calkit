@@ -118,7 +118,7 @@ def test_ck_components(tmp_dir):
     with open("tables/summary.tex", "w") as f:
         f.write("\\begin{tabular}{l}\\end{tabular}\n")
     with open("tables/cases.csv", "w") as f:
-        f.write('case,n,rate\nrun_a,3,0.5\nb,4,"1,2"\nc\n')
+        f.write('case,n,rate\nrun_a,3,0.5\nb,4,"1,2"\nc\n2024_01,5,inf\n')
     with open("results/sentence.tex", "w") as f:
         f.write("We ran 42 trials.\n")
     os.makedirs("paper/sections")
@@ -190,7 +190,8 @@ def test_ck_components(tmp_dir):
     assert (
         "\\cksettable{tables/cases.csv}{lrl}{{case}{n}{rate}}"
         "{case&n&rate\\\\}{run\\_a&\\ck@cell{2}{3}&\\ck@cell{3}{0.5}\\\\"
-        "b&\\ck@cell{2}{4}&1,2\\\\c&&\\\\}\n"
+        "b&\\ck@cell{2}{4}&1,2\\\\c&&\\\\"
+        "2024\\_01&\\ck@cell{2}{5}&inf\\\\}\n"
     ) in values
     # Text is escaped, and only numbers are formatted
     assert calkit.latex.tex_value("run_a") == ("t", "run\\_a")

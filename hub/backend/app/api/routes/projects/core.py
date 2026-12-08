@@ -64,6 +64,7 @@ import calkit.detect
 import calkit.environments
 import calkit.environments.texlive
 import calkit.google
+import calkit.kits
 import calkit.latex
 import calkit.pipeline
 import calkit.provenance
@@ -710,6 +711,258 @@ def post_project_upload(
         n_dvc_objects=n_objects,
     )
     return created
+
+
+# Kits come embedded in a figure, PDF, or page, so the cap is the file's
+# size, not the project's: what the kit leaves out stays in its source
+# project's DVC remote.
+MAX_KIT_UPLOAD_BYTES = MAX_PROJECT_UPLOAD_BYTES
+
+
+def _kit_source_project(
+    session: Session, kit: Any, current_user: User
+) -> tuple[Project | None, bool]:
+    """Find the project on this hub a kit came from, if the user can read
+    it, and whether the kit is the user's own, i.e., they can write to that
+    project or its GitHub repo is under their GitHub username.
+
+    A kit names its source itself, so a hub URL for another host, or a
+    project the user can't read, is treated as not here rather than trusted.
+    """
+    owner, name = calkit.kits.get_source_owner_and_name(kit.manifest)
+    source = None
+    hub_url = kit.manifest.source.hub_url or ""
+    if (
+        owner
+        and name
+        and urlparse(hub_url).netloc
+        and urlparse(hub_url).netloc == urlparse(settings.frontend_host).netloc
+    ):
+        try:
+            source = app.projects.get_project(
+                session=session,
+                owner_name=owner,
+                project_name=name,
+                if_not_exists="ignore",
+                current_user=current_user,
+            )
+        except HTTPException:
+            source = None
+    owned = source is not None and source.current_user_access in (
+        "write",
+        "admin",
+        "owner",
+    )
+    github_username = (current_user.github_username or "").lower()
+    if not owned and github_username:
+        owned = any(
+            re.match(
+                rf"(https://|git@)github\.com[/:]{re.escape(github_username)}/",
+                url.lower(),
+            )
+            for url in kit.manifest.source.git_remotes.values()
+        )
+    return source, owned
+
+
+def create_project_from_kit(
+    session: Session,
+    current_user: User,
+    kit_bytes: bytes,
+    filename: str,
+    name: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
+    is_public: bool = False,
+) -> ProjectPublic:
+    """Create a project from a file with an embedded kit.
+
+    The kit is unpacked and checked before anything is created, so a bad
+    one leaves no project or repo behind. The project is created and
+    scaffolded like an empty one, and the kit's files are committed on top
+    of it, with what DVC tracks copied into the project's storage. Unless
+    the kit came from one of the user's own projects, ``derived_from`` in
+    calkit.yaml says which project, commit, and artifact it started from.
+    """
+    import configparser
+
+    if len(kit_bytes) > MAX_KIT_UPLOAD_BYTES:
+        raise HTTPException(
+            413,
+            f"Upload is larger than {MAX_KIT_UPLOAD_BYTES // 1_000_000} MB.",
+        )
+    # Only the extension matters, for telling the format apart, and the
+    # rest of the name is the uploader's, so it's never a path here
+    ext = os.path.splitext(os.path.basename(filename or ""))[1].lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,8}", ext):
+        ext = ""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        kit_path = os.path.join(tmp_dir, f"kit{ext}")
+        with open(kit_path, "wb") as f:
+            f.write(kit_bytes)
+        unpack_dir = os.path.join(tmp_dir, "project")
+        try:
+            kit = calkit.kits.unpack(
+                kit_path, unpack_dir, max_size=MAX_PROJECT_UNPACKED_BYTES
+            )
+        except (calkit.kits.KitError, ValueError) as e:
+            raise HTTPException(400, f"Can't use that kit: {e}")
+        source, owned = _kit_source_project(session, kit, current_user)
+        source_name = calkit.kits.get_project_dir_name(kit_path, kit)
+        if source_name == "kit":
+            source_name = os.path.splitext(os.path.basename(filename))[0]
+        created = post_project(
+            session=session,
+            current_user=current_user,
+            project_in=ProjectPost(
+                name=name or source_name,
+                title=title or kit.manifest.source.title or source_name,
+                description=description,
+                is_public=is_public,
+                template=None,
+                git_repo_exists=False,
+            ),
+        )
+        project = app.projects.get_project(
+            session=session,
+            owner_name=created.owner_account_name,
+            project_name=created.name,
+            current_user=current_user,
+            min_access_level="write",
+        )
+        try:
+            if not owned and source is not None:
+                project.derived_from_project_id = source.id
+                session.add(project)
+                session.commit()
+                session.refresh(project)
+            repo = get_repo(
+                project=project, user=current_user, session=session, ttl=None
+            )
+            repo_dir = str(repo.working_dir)
+            unpacked = git.Repo(unpack_dir)
+            # What Git tracks there is the project; what DVC tracks goes to
+            # storage below, and the kit's DVC config is replaced by this
+            # project's, with its remotes kept as upstream ones
+            for rel_path in unpacked.git.ls_files("-z").split("\0"):
+                if not rel_path or rel_path.startswith(".dvc/"):
+                    continue
+                dest = os.path.join(repo_dir, rel_path)
+                if not _inside(repo_dir, dest):
+                    raise HTTPException(
+                        400, f"Kit has a path outside the project: {rel_path}"
+                    )
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                if os.path.lexists(dest):
+                    os.remove(dest)
+                shutil.copy2(os.path.join(unpack_dir, rel_path), dest)
+            kit_dvc_config = configparser.ConfigParser(interpolation=None)
+            kit_dvc_config.read(os.path.join(unpack_dir, ".dvc", "config"))
+            upstream_remotes = {
+                section.split('"')[1]: kit_dvc_config[section]["url"]
+                for section in kit_dvc_config.sections()
+                if section.startswith("'remote ")
+                and '"' in section
+                and "url" in kit_dvc_config[section]
+            }
+            for remote_name, url in upstream_remotes.items():
+                upstream_name = (
+                    "upstream"
+                    if remote_name in ("calkit", "origin")
+                    or len(upstream_remotes) == 1
+                    else f"upstream-{remote_name}"
+                )
+                run_dvc_command(
+                    ["remote", "add", "--force", upstream_name, url],
+                    wdir=repo_dir,
+                    check=True,
+                )
+            ck_info = calkit.load_calkit_info(wdir=repo_dir)
+            ck_info |= {
+                "owner": project.owner_account_name,
+                "name": project.address,
+                "title": project.title,
+                "description": project.description,
+                "hub": settings.frontend_host,
+                "git_repo_url": project.git_repo_url,
+            }
+            if not owned:
+                ck_info["derived_from"] = calkit.kits.get_derived_from(
+                    kit, filename or kit_path
+                )
+            ryaml.dump(ck_info, Path(repo_dir, "calkit.yaml"))
+            n_objects = _push_dvc_cache_to_storage(
+                repo_dir=unpack_dir,
+                target=get_project_storage(session, project),
+                owner_name=project.owner_account_name,
+                project_name=project.address,
+            )
+            repo.git.add(["-A"])
+            if repo.git.diff("--staged"):
+                message = f"Unpack kit from {os.path.basename(filename)}"
+                if kit.manifest.source.commit_sha:
+                    message += f" ({kit.manifest.source.commit_sha[:7]})"
+                repo.git.commit(["-m", message])
+                push_and_expire(project, repo)
+        except Exception as e:
+            # The project and its GitHub repo exist by now, scaffolded and
+            # usable, so they're kept rather than leaving a repo behind
+            # with no project, and the user is told what's missing
+            logger.exception(f"Failed to add kit to {project.address}: {e}")
+            session.rollback()
+            detail = e.detail if isinstance(e, HTTPException) else str(e)
+            raise HTTPException(
+                getattr(e, "status_code", 500),
+                (
+                    f"Created {project.owner_account_name}/{project.name}, "
+                    f"but couldn't add the kit's files to it: {detail}"
+                ),
+            )
+    logger.info(f"Created {project.address} from kit with {n_objects} objects")
+    mixpanel.user_uploaded_project(
+        user=current_user,
+        owner_name=project.owner_account_name,
+        project_name=project.address,
+        n_bytes=len(kit_bytes),
+        n_dvc_objects=n_objects,
+    )
+    return app.projects.get_project(
+        session=session,
+        owner_name=project.owner_account_name,
+        project_name=project.name,
+        current_user=current_user,
+    )
+
+
+@router.post(
+    "/projects/from-kit", dependencies=[Depends(_valid_project_upload_size)]
+)
+def post_project_from_kit(
+    *,
+    session: SessionDep,
+    current_user: CurrentUser,
+    file: Annotated[UploadFile, File()],
+    name: Annotated[str | None, Form()] = None,
+    title: Annotated[str | None, Form()] = None,
+    description: Annotated[str | None, Form()] = None,
+    is_public: Annotated[bool, Form()] = False,
+) -> ProjectPublic:
+    """Create a project from a figure, PDF, or page with an embedded kit.
+
+    The name and title default to those of the project the kit came from.
+    Unless that's one of the user's own projects, the new one records it
+    in ``derived_from``.
+    """
+    return create_project_from_kit(
+        session=session,
+        current_user=current_user,
+        kit_bytes=file.file.read(MAX_KIT_UPLOAD_BYTES + 1),
+        filename=file.filename or "kit",
+        name=name,
+        title=title,
+        description=description,
+        is_public=is_public,
+    )
 
 
 @router.get("/projects/featured")

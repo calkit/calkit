@@ -1089,7 +1089,9 @@ def read(path: str) -> EmbeddedKit | None:
     return EmbeddedKit(kit=kit, artifact=artifact, manifest=read_manifest(kit))
 
 
-def unpack(path: str, dest_dir: str) -> EmbeddedKit:
+def unpack(
+    path: str, dest_dir: str, max_size: int = MAX_UNPACKED_SIZE
+) -> EmbeddedKit:
     """Unpack the kit embedded in a file into a new project in
     ``dest_dir``, with the artifact in place and everything committed.
 
@@ -1097,7 +1099,7 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
     written: every file must be one its manifest lists as included, with
     the same SHA-256, at a path that stays in the project and out of its
     Git and DVC internals, and it must not unpack to more than
-    ``MAX_UNPACKED_SIZE``. The artifact, which is written from outside the
+    ``max_size`` bytes. The artifact, which is written from outside the
     manifest's checks, must be something the stage it names makes, and not
     a file the kit carries. The source project's remotes are added as Git
     remotes prefixed with ``upstream``, so its history can be fetched.
@@ -1169,7 +1171,7 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
             if rel_path in files:
                 raise KitError(f"Kit has {rel_path} twice")
             max_entry = min(
-                MAX_UNPACKED_SIZE - total_size,
+                max_size - total_size,
                 max(
                     1_000_000,
                     MAX_COMPRESSION_RATIO * max(info.compress_size, 1),

@@ -2467,6 +2467,7 @@ def check_requirements(
             req.get("release"),
             req.get("products"),
             interactive=bool(interactive),
+            use_cache=use_cache,
         )
         if report is not None:
             report(

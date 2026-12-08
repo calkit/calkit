@@ -99,6 +99,39 @@ end
     assert "tests/sub/helper.m" not in found["src/@Thing/run.m"]
     assert "src/matlab_child.m" in found["src/@Thing/run.m"]
     assert "tests/sub/helper.m" in found["src/@Thing/post.m"]
+    # Another kind of environment starts MATLAB in the project where that
+    # is, and only files are kept of what it prints, e.g., not a warning
+    with open("calkit.yaml", "a") as f:
+        f.write("  box:\n    kind: docker\n    image: matlab\n")
+    calls = []
+    stdout = (
+        "[Warning: startup]\n::calkit-deps-of::0\n"
+        + os.path.abspath("src/matlab_child.m")
+        + "\n[Warning: other]\nscripts/both.m\n"
+    )
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return calkit.matlab.subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    with mock.patch.object(calkit.matlab.subprocess, "run", side_effect=run):
+        for environment in ["box", "_system"]:
+            assert get_deps_from_matlab("scripts/both.m", environment) == [
+                "src/matlab_child.m"
+            ]
+        stdout = "[Warning: startup]\n"
+        assert get_deps_from_matlab("scripts/both.m", "box") == []
+    assert calls[0][:8] == [
+        "calkit",
+        "xenv",
+        "-n",
+        "box",
+        "--no-check",
+        "--",
+        "matlab",
+        "-batch",
+    ]
+    assert calls[1][:4] == ["matlab", "-sd", os.getcwd(), "-batch"]
 
 
 @pytest.mark.skipif(
@@ -331,9 +364,20 @@ def test_find_installs(tmp_dir, monkeypatch):
     }
     with pytest.raises(ValueError, match="MATLAB R2023a isn't installed") as e:
         calkit.matlab.find_root("R2023a", ["Simulink"])
-    assert "mpm install --release=R2023a --products MATLAB Simulink" in str(
-        e.value
-    )
+    # A release goes into Calkit's store, where it's looked for
+    release_dir = os.path.join(releases_dir, "R2023a")
+    assert (
+        f'mpm install --release=R2023a --destination="{release_dir}" '
+        "--products MATLAB Simulink"
+    ) in str(e.value)
+    assert calkit.matlab.get_mpm_args("R2023a", ["Simulink"], None) == [
+        "install",
+        "--release=R2023a",
+        f"--destination={release_dir}",
+        "--products",
+        "MATLAB",
+        "Simulink",
+    ]
     # One on the PATH comes first
     bin_dir = os.path.join(installs["R2024b"], "bin")
     os.makedirs(bin_dir)
@@ -413,6 +457,40 @@ def test_find_installs(tmp_dir, monkeypatch):
         "R2025b",
         "R2024b",
     ]
+    # One that has to be asked its release, e.g., a wrapper script, is
+    # asked once, until it changes or the cache isn't to be used
+    wrapper = os.path.join(os.getcwd(), "wrapper", "bin", "matlab")
+    os.makedirs(os.path.dirname(wrapper))
+    with open(wrapper, "w") as f:
+        f.write("#!/bin/sh\n")
+    asked = []
+    stdout = "2024b\n"
+
+    def run(cmd, **kwargs):
+        asked.append(cmd)
+        return calkit.matlab.subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    monkeypatch.setattr(calkit.matlab.subprocess, "run", run)
+    assert calkit.matlab.ask_release(wrapper) == "R2024b"
+    assert calkit.matlab.ask_release(wrapper) == "R2024b"
+    assert len(asked) == 1
+    assert asked[0][0] == wrapper
+    stdout = "2025a\n"
+    assert calkit.matlab.ask_release(wrapper) == "R2024b"
+    assert calkit.matlab.ask_release(wrapper, use_cache=False) == "R2025a"
+    assert calkit.matlab.ask_release(wrapper) == "R2025a"
+    assert len(asked) == 2
+    with open(wrapper, "a") as f:
+        f.write("exec /opt/matlab/bin/matlab\n")
+    stdout = "2025b\n"
+    assert calkit.matlab.ask_release(wrapper) == "R2025b"
+    assert len(asked) == 3
+    # No answer isn't kept, e.g., with no license right now
+    stdout = "License checkout failed\n"
+    assert calkit.matlab.ask_release(wrapper, use_cache=False) is None
+    stdout = "2025b\n"
+    assert calkit.matlab.ask_release(wrapper) == "R2025b"
+    assert len(asked) == 4
 
 
 def test_release_specs(tmp_dir, monkeypatch):
@@ -481,9 +559,11 @@ def test_release_specs(tmp_dir, monkeypatch):
     assert m.find_root(["R2023b", ">R2025a"]) == roots["R2023b"]
     with pytest.raises(ValueError) as e:
         m.find_root(">=R2025a,<R2026a", ["Simulink"])
+    release_dir = os.path.join(m.get_store_dir(), "releases", "R2025b")
     assert str(e.value).startswith(
         "No MATLAB >=R2025a,<R2026a is installed; install one with "
-        "'mpm install --release=R2025b --products MATLAB Simulink'"
+        f'\'mpm install --release=R2025b --destination="{release_dir}" '
+        "--products MATLAB Simulink'"
     )
     with pytest.raises(ValueError, match="No MATLAB release is >R2030a"):
         m.find_root(">R2030a")

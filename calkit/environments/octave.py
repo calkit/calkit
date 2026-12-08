@@ -90,6 +90,25 @@ def satisfies(version: str, op: str, required: str) -> bool:
     return ops[op]
 
 
+def can_satisfy(declared: str, op: str, required: str) -> bool:
+    """Whether some version a declared one allows meets a requirement.
+
+    A declared version can leave out its later parts, e.g., ``10`` for any
+    10.x.y, so a lower bound is met if the newest of those meets it, and an
+    upper bound if the oldest does.
+    """
+    n_missing = max(3 - len(parse_version(declared)), 0)
+    if n_missing == 0:
+        return satisfies(declared, op, required)
+    if op == "!=":
+        return True
+    if op in ("==", "="):
+        return version_matches(required, declared)
+    # No part of an Octave version comes close to this
+    pad = "999999" if op in (">=", ">") else "0"
+    return satisfies(".".join([declared] + [pad] * n_missing), op, required)
+
+
 def parse_requirement(req: str) -> tuple[str, str | None, str | None]:
     """Split a requirement as packages write them, e.g.,
     ``control (>= 2.4.0)``, into the package, operator, and version.
@@ -171,7 +190,7 @@ def create_lock(env: dict) -> dict:
         for req in version.get("depends") or []:
             name, op, required = parse_requirement(req)
             if name == "octave" and op and required:
-                if not satisfies(octave, op, required):
+                if not can_satisfy(octave, op, required):
                     return False
         return True
 
@@ -265,7 +284,7 @@ def relock(env_name: str, env: dict, wdir: str | None = None) -> dict:
 
     lock = create_lock(env)
     lock_fpath = str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir))
-    env_matlab.write_lock(lock, os.path.join(wdir or "", lock_fpath))
+    env_matlab.write_lock(lock, lock_fpath)
     return lock
 
 
@@ -307,7 +326,8 @@ def find_installs() -> dict[str, str]:
     first.
     """
     exe = "octave-cli.exe" if sys.platform == "win32" else "octave-cli"
-    candidates = [shutil.which("octave-cli"), shutil.which("octave")]
+    on_path = [shutil.which("octave-cli"), shutil.which("octave")]
+    candidates = list(on_path)
     patterns = [
         os.path.join(
             get_version_dir("*"), ".pixi", "envs", "default", "bin", exe
@@ -337,9 +357,14 @@ def find_installs() -> dict[str, str]:
         version = get_exe_version(fpath)
         if version is not None and version not in found:
             found[version] = fpath
-    items = list(found.items())
-    rest = sorted(items[1:], key=lambda kv: parse_version(kv[0]), reverse=True)
-    return dict(items[:1] + rest)
+    versions = sorted(found, key=parse_version, reverse=True)
+    path_version = next(
+        (v for v, fpath in found.items() if fpath in on_path), None
+    )
+    if path_version is not None:
+        versions.remove(path_version)
+        versions.insert(0, path_version)
+    return {version: found[version] for version in versions}
 
 
 def find_exe(env: dict) -> str:
@@ -655,10 +680,7 @@ def check(
     """
     from calkit.environments import get_env_lock_fpath
 
-    lock_fpath = os.path.join(
-        wdir or "",
-        str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir)),
-    )
+    lock_fpath = str(get_env_lock_fpath(env=env, env_name=env_name, wdir=wdir))
     lock = read_lock(lock_fpath)
     if not lock_is_current(lock, env):
         print(f"Locking Octave environment '{env_name}'", file=sys.stderr)

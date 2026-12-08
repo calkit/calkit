@@ -1141,10 +1141,32 @@ def get_path_root() -> str | None:
     return os.path.dirname(os.path.dirname(os.path.realpath(exe)))
 
 
-def ask_release(exe: str) -> str | None:
+def ask_release(exe: str, use_cache: bool = True) -> str | None:
     """Ask a MATLAB its release, which is slow, for one whose installation
     can't be read, e.g., one run by a wrapper script.
+
+    The answer is kept for the executable as it is, by its size and
+    modification time, since requirements are checked before every run.
+    Without ``use_cache``, it's asked again, e.g., for a wrapper that now
+    runs another release without having changed.
     """
+    import json
+
+    cache_fpath = os.path.join(get_store_dir(), "asked-releases.json")
+    exe = os.path.abspath(exe)
+    try:
+        exe_stat = os.stat(exe)
+        key = [exe_stat.st_size, exe_stat.st_mtime_ns]
+    except OSError:
+        key = None
+    try:
+        with open(cache_fpath, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    entry = cache.get(exe) if isinstance(cache, dict) else None
+    if use_cache and isinstance(entry, dict) and entry.get("key") == key:
+        return entry.get("release")
     try:
         out = subprocess.run(
             [exe, "-batch", "disp(version('-release'))"],
@@ -1155,18 +1177,30 @@ def ask_release(exe: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     found = re.search(r"\b(\d{4}[ab])\b", out)
-    return f"R{found[1]}" if found else None
+    release = f"R{found[1]}" if found else None
+    # No answer could be, e.g., no license right now, so it's asked again
+    if release is not None and key is not None:
+        cache = cache if isinstance(cache, dict) else {}
+        cache[exe] = {"key": key, "release": release}
+        os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
+        with open(cache_fpath, "w", encoding="utf-8") as f:
+            json.dump(cache, f, indent=2)
+    return release
 
 
 def check_path_install(
     release: str | list[str] | None,
     products: list[str] | None,
     interactive: bool = False,
+    use_cache: bool = True,
 ) -> str:
     """Make sure the MATLAB on the PATH, which is what a stage running
     ``matlab`` itself gets, is of a release a spec allows if given, with
     products, offering to install missing products into it with ``mpm`` if
     ``interactive``, and return its directory.
+
+    ``use_cache`` is for the release of one that has to be asked it, as
+    :func:`ask_release` keeps it.
 
     Unlike a 'matlab' environment, nothing is found off the PATH, nor is
     the PATH changed.
@@ -1191,7 +1225,7 @@ def check_path_install(
         )
     found = get_release(root)
     if found is None and release:
-        found = ask_release(get_exe_path(root))
+        found = ask_release(get_exe_path(root), use_cache=use_cache)
     if release and (found is None or not release_matches(found, release)):
         raise ValueError(
             f"MATLAB on the PATH is {found or 'of an unknown release'}, not "

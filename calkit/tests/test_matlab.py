@@ -427,6 +427,40 @@ def test_find_installs(tmp_dir, monkeypatch):
         "R2025b",
         "R2024b",
     ]
+    # One that has to be asked its release, e.g., a wrapper script, is
+    # asked once, until it changes or the cache isn't to be used
+    wrapper = os.path.join(os.getcwd(), "wrapper", "bin", "matlab")
+    os.makedirs(os.path.dirname(wrapper))
+    with open(wrapper, "w") as f:
+        f.write("#!/bin/sh\n")
+    asked = []
+    stdout = "2024b\n"
+
+    def run(cmd, **kwargs):
+        asked.append(cmd)
+        return calkit.matlab.subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    monkeypatch.setattr(calkit.matlab.subprocess, "run", run)
+    assert calkit.matlab.ask_release(wrapper) == "R2024b"
+    assert calkit.matlab.ask_release(wrapper) == "R2024b"
+    assert len(asked) == 1
+    assert asked[0][0] == wrapper
+    stdout = "2025a\n"
+    assert calkit.matlab.ask_release(wrapper) == "R2024b"
+    assert calkit.matlab.ask_release(wrapper, use_cache=False) == "R2025a"
+    assert calkit.matlab.ask_release(wrapper) == "R2025a"
+    assert len(asked) == 2
+    with open(wrapper, "a") as f:
+        f.write("exec /opt/matlab/bin/matlab\n")
+    stdout = "2025b\n"
+    assert calkit.matlab.ask_release(wrapper) == "R2025b"
+    assert len(asked) == 3
+    # No answer isn't kept, e.g., with no license right now
+    stdout = "License checkout failed\n"
+    assert calkit.matlab.ask_release(wrapper, use_cache=False) is None
+    stdout = "2025b\n"
+    assert calkit.matlab.ask_release(wrapper) == "R2025b"
+    assert len(asked) == 4
 
 
 def test_release_specs(tmp_dir, monkeypatch):

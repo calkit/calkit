@@ -1353,20 +1353,24 @@ def install_with_mpm(
 def get_run_cmd(root: str, code: str, wdir: str | None = None) -> list[str]:
     """Return the command that runs MATLAB code with an installation.
 
-    Batch licensing's launcher, e.g., from MathWorks' GitHub Actions, is
-    used where it's beside MATLAB, since MATLAB itself needs a license
-    there.
+    A licensing launcher from MathWorks' GitHub Actions is used where it's
+    beside MATLAB, since MATLAB itself needs a license there:
+    ``matlab-batch`` with a batch licensing token, else
+    ``run-matlab-command``, through which their run actions license public
+    projects.
     """
     bin_dir = os.path.join(root, "bin")
-    launcher = shutil.which("matlab-batch")
     on_path = shutil.which("matlab")
-    if (
-        launcher is not None
-        and on_path is not None
-        and os.path.realpath(os.path.dirname(on_path))
-        == os.path.realpath(bin_dir)
-    ):
-        return [launcher, code]
+    beside = on_path is not None and os.path.realpath(
+        os.path.dirname(on_path)
+    ) == os.path.realpath(bin_dir)
+    launcher_names = ["matlab-batch"]
+    if not os.environ.get("MLM_LICENSE_TOKEN"):
+        launcher_names.insert(0, "run-matlab-command")
+    for name in launcher_names:
+        launcher = shutil.which(name)
+        if launcher is not None and beside:
+            return [launcher, code]
     return [
         get_exe_path(root),
         "-sd",

@@ -415,6 +415,11 @@ def test_appexportstage():
     assert s.to_dvc()["cmd"] == (
         "calkit export gimp figures/src/photo.xcf -o paper/photo.tif"
     )
+    # Quoted for cmd.exe too, which DVC runs commands with on Windows
+    s = GimpExportStage(source_path="my photo.xcf", outputs=["my photo.png"])
+    assert s.dvc_cmd == 'calkit export gimp "my photo.xcf" -o "my photo.png"'
+    s = InkscapeExportStage(source_path="a b.svg", outputs=["a b.pdf"])
+    assert s.dvc_cmd == 'calkit export inkscape "a b.svg" -o "a b.pdf"'
     slide = PptxExportStage.model_validate(
         dict(
             source_path="figures/src/lab setup.pptx",
@@ -422,7 +427,7 @@ def test_appexportstage():
         )
     )
     assert slide.to_dvc()["cmd"] == (
-        "calkit export pptx 'figures/src/lab setup.pptx' -o 2=paper/setup.pdf"
+        'calkit export pptx "figures/src/lab setup.pptx" -o 2=paper/setup.pdf'
     )
     # A file per slide, each its own output, a PDF of several, and the
     # environment that says which app exports them
@@ -441,7 +446,7 @@ def test_appexportstage():
     )
     sd = slides.to_dvc()
     assert sd["cmd"] == (
-        "calkit export pptx setup.pptx -o '5=figs/panel a.png' "
+        'calkit export pptx setup.pptx -o "5=figs/panel a.png" '
         "-o 3=figs/b.png -o 7,3=figs/both.pdf --dpi 150 --no-trim "
         "--env libreoffice"
     )

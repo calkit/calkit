@@ -3691,8 +3691,8 @@ class InkscapeExportStage(AppExportStage):
     @property
     def dvc_cmd(self) -> str:
         cmd = (
-            f"calkit export inkscape {shlex.quote(self.source_path)} "
-            f"-o {shlex.quote(self.output_path)}"
+            f"calkit export inkscape {quote_literal_arg(self.source_path)} "
+            f"-o {quote_literal_arg(self.output_path)}"
         )
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
@@ -3717,8 +3717,8 @@ class GimpExportStage(AppExportStage):
     @property
     def dvc_cmd(self) -> str:
         return (
-            f"calkit export gimp {shlex.quote(self.source_path)} "
-            f"-o {shlex.quote(self.output_path)}"
+            f"calkit export gimp {quote_literal_arg(self.source_path)} "
+            f"-o {quote_literal_arg(self.output_path)}"
         )
 
 
@@ -3800,20 +3800,21 @@ class PptxExportStage(AppExportStage):
                     f"provides, not '{self.environment}'"
                 )
             cmd = self.xenv_cmd + " "
-        cmd += f"calkit export pptx {shlex.quote(self.source_path)}"
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd += f"calkit export pptx {quote_literal_arg(self.source_path)}"
         for slides, path in self.slide_outputs:
             spec = (
                 path
                 if slides is None
                 else f"{','.join(map(str, slides))}={path}"
             )
-            cmd += f" -o {shlex.quote(spec)}"
+            cmd += f" -o {quote_literal_arg(spec)}"
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
         if self.trim is not None:
             cmd += " --trim" if self.trim else " --no-trim"
         if self.environment != "_system":
-            cmd += f" --env {shlex.quote(self.environment)}"
+            cmd += f" --env {quote_literal_arg(self.environment)}"
         return cmd
 
     def get_app_versions(self) -> dict[str, str | None]:

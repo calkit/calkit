@@ -480,6 +480,10 @@ def test_new_publication(tmp_dir):
 @pytest.mark.needs("npm", "bun")
 def test_new_js_env(tmp_dir):
     subprocess.check_call(["calkit", "init"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {"py": {"kind": "uv", "path": "pyproject.toml"}}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
     subprocess.check_call(
         [
             "calkit",
@@ -492,7 +496,8 @@ def test_new_js_env(tmp_dir):
             "semver@7.6.3",
         ]
     )
-    # The project's first environment goes in the project directory
+    # In the project directory, where scripts anywhere find its packages,
+    # though another environment is defined
     env = calkit.load_calkit_info()["environments"]["js"]
     assert env == {
         "kind": "npm",
@@ -509,7 +514,7 @@ def test_new_js_env(tmp_dir):
     assert os.path.isdir("node_modules/semver")
     assert not repo.is_dirty(untracked_files=True)
     assert not repo.ignored("package.json")
-    # A Bun one goes in its own folder, as does one with no packages
+    # Another goes in its own folder, as does one with no packages
     subprocess.check_call(
         ["calkit", "new", "bun-env", "-n", "bun-js", "semver@7.6.3"]
     )

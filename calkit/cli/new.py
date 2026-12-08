@@ -2421,10 +2421,14 @@ def _new_js_env(
     envs = ck_info.get("environments", {})
     if name in envs:
         raise_error(f"Environment with name {name} already exists")
+    # In the project directory, where scripts anywhere in the project find
+    # its packages, unless another environment has it
     if path is None:
         path = "package.json"
-        # Unless another environment, e.g., one for Python, is there
-        if envs or os.path.isfile(path):
+        if any(
+            os.path.normpath(e.get("path") or "") == path
+            for e in envs.values()
+        ):
             path = f".calkit/envs/{name}/package.json"
     for other_name, other_env in envs.items():
         if os.path.normpath(other_env.get("path") or "") == os.path.normpath(

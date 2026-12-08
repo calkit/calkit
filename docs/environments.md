@@ -1533,10 +1533,11 @@ environments:
     path: package.json
 ```
 
-As with `uv-env`, the `package.json` goes in the project directory if it's
-the project's first environment,
-and otherwise in `.calkit/envs/mermaid/package.json`,
-unless you choose its path with `--path`.
+The `package.json` goes in the project directory,
+where scripts anywhere in the project find its packages,
+unless another environment already uses that one,
+in which case it goes in `.calkit/envs/mermaid/package.json`,
+or wherever you choose with `--path`.
 Packages are installed in `node_modules` beside it,
 which Git ignores,
 and locked in `package-lock.json`, or `bun.lock` for Bun,
@@ -1568,8 +1569,12 @@ pipeline:
 ```
 
 The packages' programs come first on `PATH`,
-and scripts anywhere in the project can import the packages with
-`require`.
+and scripts anywhere in the project can import the packages,
+with `import` or `require`,
+though Bun can't find scoped packages, e.g., `@mermaid-js/mermaid-cli`,
+from a script outside the `package.json`'s folder.
+A script can only import packages in the environment,
+so it can't run with versions that aren't locked.
 
 An `npm` environment needs Node.js, which comes with npm,
 and runs JavaScript with it.

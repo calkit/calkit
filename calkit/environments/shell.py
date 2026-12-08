@@ -87,11 +87,15 @@ def get_activation(env_name: str, env: dict, envs: dict) -> Activation:
 
         if not os.path.isdir(javascript.get_modules_dir(env)):
             raise ValueError(f"Environment '{env_name}' hasn't been created")
-        modules_dir = os.path.abspath(javascript.get_modules_dir(env))
+        run_env_vars = javascript.get_run_env_vars(env)
         return Activation(
             name=env_name,
             path=javascript.get_bin_dirs(env),
-            env_vars={"NODE_PATH": modules_dir},
+            env_vars={
+                k: run_env_vars[k]
+                for k in ("NODE_PATH", "NODE_OPTIONS", "BUN_OPTIONS")
+                if k in run_env_vars
+            },
         )
     if kind == "pixi":
         cmd = ["pixi", "shell-hook", "--json"]

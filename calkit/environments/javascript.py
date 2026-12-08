@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 KINDS = ("npm", "bun")
 LOCK_FNAMES = {"npm": "package-lock.json", "bun": "bun.lock"}
@@ -150,8 +151,9 @@ def get_run_env_vars(env: dict, env_vars: dict | None = None) -> dict:
     """Return the environmental variables a command in an environment gets.
 
     These are ``env_vars``, by default this process's, with the packages'
-    programs first on PATH, and the packages findable by ``require`` from
-    scripts anywhere, not only those beside the package.json.
+    programs first on PATH, and the packages importable from scripts outside
+    the package.json's folder. Bun can't find scoped packages, e.g.,
+    ``@mermaid-js/mermaid-cli``, that way.
     """
     env_vars = dict(os.environ if env_vars is None else env_vars)
     env_vars["PATH"] = os.pathsep.join(
@@ -161,7 +163,46 @@ def get_run_env_vars(env: dict, env_vars: dict | None = None) -> dict:
         [os.path.abspath(get_modules_dir(env))]
         + ([env_vars["NODE_PATH"]] if env_vars.get("NODE_PATH") else [])
     )
+    # Node's ES modules ignore NODE_PATH, unlike Bun's, so a hook resolves
+    # from it, with Node versions that can load one
+    node_exe = shutil.which("node", path=env_vars["PATH"])
+    if env["kind"] == "npm" and node_exe and node_has_import_hooks(node_exe):
+        register_url = Path(
+            os.path.join(
+                os.path.dirname(__file__), "node_path", "register.mjs"
+            )
+        ).as_uri()
+        env_vars["NODE_OPTIONS"] = " ".join(
+            [f"--import={register_url}"]
+            + (
+                [env_vars["NODE_OPTIONS"]]
+                if env_vars.get("NODE_OPTIONS")
+                else []
+            )
+        )
+    # Bun would otherwise fetch a package that isn't installed into its own
+    # cache, rather than fail, so a script could run with unlocked packages
+    if env["kind"] == "bun":
+        env_vars["BUN_OPTIONS"] = " ".join(
+            ["--no-install"]
+            + (
+                [env_vars["BUN_OPTIONS"]]
+                if env_vars.get("BUN_OPTIONS")
+                else []
+            )
+        )
     return env_vars
+
+
+def node_has_import_hooks(node_exe: str) -> bool:
+    """Whether a Node can register module hooks with ``--import``, which
+    takes 18.19 or 20.6 and later."""
+    try:
+        out = subprocess.check_output([node_exe, "--version"], text=True)
+        version = tuple(int(p) for p in out.strip().lstrip("v").split(".")[:2])
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return False
+    return version >= (20, 6) or (18, 19) <= version < (19, 0)
 
 
 def get_relock_cmd(env: dict) -> list[str]:

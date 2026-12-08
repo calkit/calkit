@@ -93,7 +93,7 @@ stages:
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: bfc38bfd3aa74e04c57fd9cbd29349fd
+      md5: af8f353e3788395e6e19a5ca1e9f36c4
       size: 11
     - path: data/calkit-projects/papers.csv
       hash: md5
@@ -114,14 +114,14 @@ stages:
     outs:
     - path: results/traction.json
       hash: md5
-      md5: fa4e5d778c6812385b83bb69257f507d
+      md5: 269b6f22acfcd8753955545a7840c31b
       size: 551
   find-calkit-projects:
     cmd: uv run --locked --script scripts/find-calkit-projects.py
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: bfc38bfd3aa74e04c57fd9cbd29349fd
+      md5: af8f353e3788395e6e19a5ca1e9f36c4
       size: 11
     - path: scripts/.python-version
       hash: md5
@@ -138,18 +138,18 @@ stages:
     outs:
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: 2226746aa3da0d33a93fe31c55617da3
+      md5: 656373e2b8fffce126266f39ec273fe7
       size: 12162
   find-calkit-papers:
     cmd: uv run --locked --script scripts/find-calkit-papers.py
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: bfc38bfd3aa74e04c57fd9cbd29349fd
+      md5: af8f353e3788395e6e19a5ca1e9f36c4
       size: 11
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: 2226746aa3da0d33a93fe31c55617da3
+      md5: 656373e2b8fffce126266f39ec273fe7
       size: 12162
     - path: scripts/.python-version
       hash: md5
@@ -306,7 +306,7 @@ stages:
       size: 50359
     - path: docs/one-pager/main.md
       hash: md5
-      md5: c1651d15e73ce6205a7d746bc6833367
+      md5: ac3ed8c56b8cdefbff2d1079ef9ab8e0
       size: 4743
     - path: docs/one-pager/one-pager.lua
       hash: md5
@@ -322,13 +322,13 @@ stages:
       size: 2007
     - path: results/traction.json
       hash: md5
-      md5: fa4e5d778c6812385b83bb69257f507d
+      md5: 269b6f22acfcd8753955545a7840c31b
       size: 551
     outs:
     - path: docs/one-pager/main.pdf
       hash: md5
-      md5: c186b2fa6fbcf6955fb914cd0ce70d07
-      size: 176295
+      md5: 40093f86370d1a38585738a9cb61de5b
+      size: 176296
   research-flow:
     cmd: uv run --locked --script scripts/research-flow.py
     deps:

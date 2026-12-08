@@ -2646,6 +2646,27 @@ def test_switch_env(tmp_dir, monkeypatch):
     envs.write_switch_env_lock("rt", envs_def)
     with open(lock_fpath) as f:
         assert json.load(f)["locks"] != with_lock["locks"]
+    # MATLAB and Octave locks are the same everywhere too
+    envs_def["ml"] = {"kind": "matlab", "release": "R2025b"}
+    envs_def["either"] = {
+        "kind": "switch",
+        "switch": [
+            {"when": [{"os_is": "windows"}], "use": "py"},
+            {"use": "ml"},
+        ],
+    }
+    ml_lock = envs.get_env_lock_fpath(env=envs_def["ml"], env_name="ml")
+    assert ml_lock is not None
+    with open(ml_lock, "w") as f:
+        f.write('{"release": "R2025b"}\n')
+    with open(envs.write_switch_env_lock("either", envs_def)) as f:
+        either_lock = json.load(f)
+    assert "ml" in either_lock["locks"]
+    with open(ml_lock, "w") as f:
+        f.write('{"release": "R2026a"}\n')
+    with open(envs.write_switch_env_lock("either", envs_def)) as f:
+        assert json.load(f)["locks"] != either_lock["locks"]
+    del envs_def["ml"], envs_def["either"]
     # A switch's machine lock is a system env lock beside the definitions
     machine_env = envs.switch_machine_lock_env({"lock": ["os"]})
     envs.write_system_env_lock(env_name="rt", env=machine_env)

@@ -1384,7 +1384,9 @@ def write_switch_env_lock(
         if option_env.get("kind") not in (
             "conda",
             "julia",
+            "matlab",
             "nix",
+            "octave",
             "pixi",
             "renv",
             "texlive",

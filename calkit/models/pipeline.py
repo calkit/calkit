@@ -493,6 +493,7 @@ class Stage(Model):
         "inkscape-export",
         "gimp-export",
         "pptx-export",
+        "mermaid-export",
         "google-slides-export",
         "google-drawings-export",
         "google-docs-export",
@@ -3834,6 +3835,58 @@ class PptxExportStage(AppExportStage):
         }
 
 
+class MermaidExportStage(AppExportStage):
+    """A diagram the Mermaid CLI draws from its text, e.g., a PDF for a
+    paper.
+
+    The CLI comes from its environment, an npm or Bun one with
+    ``@mermaid-js/mermaid-cli`` in its package.json, so its version is
+    locked with the project.
+    """
+
+    kind: Literal["mermaid-export"] = "mermaid-export"
+    source_path: RelativeChildPathString = Field(
+        description="The Mermaid file to draw, e.g., 'figures/setup.mmd'."
+    )
+    environment: str = Field(
+        description="Name of the npm or Bun environment with the Mermaid "
+        "CLI, i.e., '@mermaid-js/mermaid-cli'."
+    )
+    config_path: RelativeChildPathString | None = Field(
+        default=None,
+        description="Mermaid configuration JSON file, e.g., for its theme.",
+    )
+
+    @model_validator(mode="after")
+    def _check_paths(self) -> "MermaidExportStage":
+        from calkit.export import check_mermaid_paths
+
+        check_mermaid_paths(self.source_path, self.output_path)
+        return self
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = super().dvc_deps
+        if self.config_path and self.config_path not in deps:
+            deps.append(self.config_path)
+        return deps
+
+    @property
+    def dvc_cmd(self) -> str:
+        cmd = (
+            f"calkit export mermaid {shlex.quote(self.source_path)} "
+            f"-o {shlex.quote(self.output_path)} "
+            f"--env {shlex.quote(self.environment)}"
+        )
+        if self.config_path:
+            cmd += f" --config {shlex.quote(self.config_path)}"
+        return cmd
+
+    def get_app_versions(self) -> dict[str, str | None]:
+        # The CLI's version is in its environment's lock
+        return {}
+
+
 class GoogleExportStage(Stage):
     """A Google Workspace file exported to the project, which goes out of
     date when an input changes, or when the file is edited, which 'calkit
@@ -4552,6 +4605,7 @@ class Pipeline(Model):
                 | InkscapeExportStage
                 | GimpExportStage
                 | PptxExportStage
+                | MermaidExportStage
                 | GoogleSlidesExportStage
                 | GoogleDrawingsExportStage
                 | GoogleDocsExportStage

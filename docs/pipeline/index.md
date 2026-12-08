@@ -209,6 +209,30 @@ For more details, see `calkit.models.pipeline`.
 
 - `command`
 
+<!-- TODO: needs human review -->
+
+### `mermaid-export`
+
+- `source_path`, e.g., `figures/setup.mmd`
+- `outputs`, one PDF, SVG, or PNG
+- `config_path` (optional, a Mermaid configuration JSON, e.g., for its theme)
+
+Draws a [Mermaid](https://mermaid.js.org) diagram, e.g., a PDF to include
+in a paper.
+The Mermaid CLI comes from the stage's `environment`,
+an [npm or Bun environment](../environments.md#javascript-npm-and-bun)
+with `@mermaid-js/mermaid-cli`,
+so its version is locked with the project and no Docker is needed.
+Add one with, e.g.:
+
+```sh
+calkit new mermaid-stage -n setup-diagram \
+  --source figures/setup.mmd -o figures/setup.pdf
+```
+
+which creates an npm environment named `mermaid` for it,
+unless one by that name exists.
+
 ### `markdown`
 
 - `target_path`

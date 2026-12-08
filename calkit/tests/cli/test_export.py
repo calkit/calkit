@@ -321,3 +321,49 @@ def test_gimp(tmp_path, monkeypatch):
     assert GIMP.find_executable() is None
     with pytest.raises(ValueError, match="needs GIMP installed"):
         calkit.cli.export.export_with_gimp(str(source), str(out))
+
+
+@pytest.mark.needs("npm")
+def test_export_mermaid(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("figures")
+    pathlib.Path("figures/flow.mmd").write_text("graph LR\n  A --> B\n")
+    pathlib.Path("figures/mermaid.json").write_text('{"theme": "neutral"}')
+    # A stage that creates its environment, which the pipeline draws in
+    subprocess.check_call(
+        ["calkit", "new", "mermaid-stage", "-n", "flow"]
+        + ["--source", "figures/flow.mmd", "-o", "figures/flow.pdf"]
+        + ["--config", "figures/mermaid.json"]
+    )
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["environments"]["mermaid"]["kind"] == "npm"
+    subprocess.check_call(["calkit", "run"])
+    assert pathlib.Path("figures/flow.pdf").read_bytes().startswith(b"%PDF")
+    # Other formats, from the command the stage runs
+    calkit.cli.export.export_with_mermaid(
+        "figures/flow.mmd", "figures/flow.svg", env_name="mermaid"
+    )
+    assert "<svg" in pathlib.Path("figures/flow.svg").read_text()
+    # What can't be drawn says why
+    envs = ck_info["environments"]
+    envs["py"] = {"kind": "uv", "path": "pyproject.toml"}
+    os.makedirs("other")
+    pathlib.Path("other/package.json").write_text("{}")
+    envs["other"] = {"kind": "npm", "path": "other/package.json"}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    for args, error in [
+        (("figures/flow.mmd", "a.pdf", "nope"), "doesn't exist"),
+        (("figures/flow.mmd", "a.pdf", "py"), "npm or Bun one"),
+        (("figures/flow.mmd", "a.pdf", "other"), "doesn't have the Mermaid"),
+        (("figures/gone.mmd", "a.pdf", "mermaid"), "doesn't exist"),
+        (("figures/flow.mmd", "a.jpg", "mermaid"), "not 'a.jpg'"),
+    ]:
+        source, output, env_name = args
+        with pytest.raises(ValueError, match=error):
+            calkit.cli.export.export_with_mermaid(
+                source, output, env_name=env_name
+            )

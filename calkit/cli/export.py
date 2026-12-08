@@ -407,6 +407,101 @@ def export_slides(
         shutil.rmtree(work, ignore_errors=True)
 
 
+def export_with_mermaid(
+    source: str, output: str, env_name: str, config: str | None = None
+) -> None:
+    """Draw a Mermaid diagram with the Mermaid CLI in an npm or Bun
+    environment, in the format ``output``'s extension names, raising
+    ``ValueError`` if it can't be.
+    """
+    import json
+    import subprocess
+    import sys
+    import tempfile
+
+    import calkit
+    from calkit.environments import get_env
+    from calkit.export import MERMAID_CLI_PACKAGE, check_mermaid_paths
+
+    check_mermaid_paths(source, output)
+    for path in [source] + ([config] if config else []):
+        if not os.path.isfile(path):
+            raise ValueError(f"'{path}' doesn't exist")
+    envs = calkit.load_calkit_info().get("environments") or {}
+    env = get_env(env_name, envs)
+    if env is None:
+        raise ValueError(f"Environment '{env_name}' doesn't exist")
+    if env.get("kind") not in ("npm", "bun"):
+        raise ValueError(
+            f"Environment '{env_name}' is of kind '{env.get('kind')}'; "
+            "Mermaid diagrams are drawn in an npm or Bun one"
+        )
+    spec_path = env.get("path") or ""
+    try:
+        with open(spec_path, encoding="utf-8") as f:
+            spec = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ValueError(f"Can't read '{spec_path}': {e}")
+    if not any(
+        MERMAID_CLI_PACKAGE in (spec.get(key) or {})
+        for key in ("dependencies", "devDependencies")
+    ):
+        raise ValueError(
+            f"Environment '{env_name}' doesn't have the Mermaid CLI; add "
+            f"'{MERMAID_CLI_PACKAGE}' to '{spec_path}'"
+        )
+    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+    # What was there is from before, so it can't pass for a new export
+    if os.path.exists(output):
+        os.remove(output)
+    cmd = [sys.executable, "-m", "calkit", "xenv", "-n", env_name, "--"]
+    cmd += ["mmdc", "--quiet", "-i", source, "-o", output]
+    if config:
+        cmd += ["-c", config]
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        # Chrome's sandbox can't start on many Linux machines, e.g.,
+        # GitHub's Ubuntu runners or as root in a container, and it only
+        # draws the project's own diagrams
+        if sys.platform.startswith("linux"):
+            puppeteer_config = os.path.join(tmp_dir, "puppeteer.json")
+            with open(puppeteer_config, "w") as f:
+                json.dump({"args": ["--no-sandbox"]}, f)
+            cmd += ["-p", puppeteer_config]
+        result = subprocess.run(cmd)
+    if result.returncode != 0 or not os.path.isfile(output):
+        raise ValueError(f"Mermaid didn't draw '{output}' from '{source}'")
+
+
+@export_app.command(
+    name="mermaid",
+    help="Draw a Mermaid diagram, e.g., as a PDF, in an npm or Bun "
+    "environment with the Mermaid CLI.",
+)
+def export_mermaid(
+    source: Annotated[str, typer.Argument(help="Mermaid file to draw.")],
+    output: Annotated[
+        str,
+        typer.Option(
+            "--output", "-o", help="File to draw to: a PDF, SVG, or PNG."
+        ),
+    ],
+    env_name: Annotated[
+        str,
+        typer.Option(
+            "--env", "-e", help="npm or Bun environment with the Mermaid CLI."
+        ),
+    ],
+    config: Annotated[
+        str | None,
+        typer.Option("--config", "-c", help="Mermaid configuration JSON."),
+    ] = None,
+) -> None:
+    try:
+        export_with_mermaid(source, output, env_name=env_name, config=config)
+    except ValueError as e:
+        raise_error(str(e))
+
+
 @export_app.command(name="inkscape", help="Export a figure from an SVG.")
 def export_inkscape(
     source: Annotated[str, typer.Argument(help="SVG to export from.")],

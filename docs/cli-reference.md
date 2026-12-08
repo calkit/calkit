@@ -925,6 +925,7 @@ Create a new Calkit object.
 | [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                             |
 | [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                            |
 | [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                       |
+| [`mermaid-stage`](#subcommand-new-create-mermaid-stage)                   | Add a stage to the pipeline that draws a Mermaid diagram.                                         |
 | [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                         |
 | [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                             |
 | [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one. |
@@ -1895,6 +1896,31 @@ Options:
 | `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                       |
 | `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
 | `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
+
+<a id="subcommand-new-create-mermaid-stage"></a>
+
+#### `calkit new|create mermaid-stage`
+
+Add a stage to the pipeline that draws a Mermaid diagram.
+
+Usage:
+
+```text
+calkit new|create mermaid-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type    | Required | Default | Description                                                                             |
+| ------------------------------ | ------- | -------- | ------- | --------------------------------------------------------------------------------------- |
+| `--name`, `-n`                 | str     | yes      |         | Stage name, typically kebab-case.                                                       |
+| `--source`                     | str     | yes      |         | Mermaid file to draw, e.g., a .mmd.                                                     |
+| `--output`, `-o`               | str     | yes      |         | File to draw to: a PDF, SVG, or PNG.                                                    |
+| `--environment`, `-e`          | str     | no       | mermaid | npm or Bun environment with the Mermaid CLI, created as an npm one if it doesn't exist. |
+| `--config`                     | str     | no       |         | Mermaid configuration JSON file.                                                        |
+| `--overwrite`, `--force`, `-f` | boolean | no       | False   | Overwrite an existing stage with this name if necessary.                                |
+| `--no-check`                   | boolean | no       | False   | Do not check if the target, deps, environment, etc., exist.                             |
+| `--no-commit`                  | boolean | no       | False   | Do not commit changes to Git.                                                           |
 
 <a id="subcommand-new-create-jupyter-notebook-stage"></a>
 
@@ -3634,6 +3660,7 @@ Export data and artifacts from various applications.
 
 | Command                                                 | Description                                                                                                                  |
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| [`mermaid`](#subcommand-export-mermaid)                 | Draw a Mermaid diagram, e.g., as a PDF, in an npm or Bun environment with the Mermaid CLI.                                   |
 | [`inkscape`](#subcommand-export-inkscape)               | Export a figure from an SVG.                                                                                                 |
 | [`gimp`](#subcommand-export-gimp)                       | Export a flattened figure from an XCF file.                                                                                  |
 | [`pptx`](#subcommand-export-pptx)                       | Export slides from a PowerPoint file to PDF or PNG.                                                                          |
@@ -3641,6 +3668,32 @@ Export data and artifacts from various applications.
 | [`google-drawings`](#subcommand-export-google-drawings) | Export a Google Drawings drawing.                                                                                            |
 | [`google-docs`](#subcommand-export-google-docs)         | Export a Google Docs document.                                                                                               |
 | [`google-sheets`](#subcommand-export-google-sheets)     | Export a Google Sheets spreadsheet.                                                                                          |
+
+<a id="subcommand-export-mermaid"></a>
+
+#### `calkit export mermaid`
+
+Draw a Mermaid diagram, e.g., as a PDF, in an npm or Bun environment with the Mermaid CLI.
+
+Usage:
+
+```text
+calkit export mermaid [OPTIONS] SOURCE
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description           |
+| -------- | ---- | -------- | ------- | --------------------- |
+| `source` | str  | yes      |         | Mermaid file to draw. |
+
+Options:
+
+| Option           | Type | Required | Default | Description                                  |
+| ---------------- | ---- | -------- | ------- | -------------------------------------------- |
+| `--output`, `-o` | str  | yes      |         | File to draw to: a PDF, SVG, or PNG.         |
+| `--env`, `-e`    | str  | yes      |         | npm or Bun environment with the Mermaid CLI. |
+| `--config`, `-c` | str  | no       |         | Mermaid configuration JSON.                  |
 
 <a id="subcommand-export-inkscape"></a>
 

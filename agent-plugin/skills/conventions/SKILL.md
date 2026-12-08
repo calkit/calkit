@@ -58,20 +58,22 @@ Every pipeline stage must reference a named environment defined in
 `environments`. Calkit enforces this to ensure reproducibility. Supported
 kinds:
 
-| Kind      | Spec file                               |
-| --------- | --------------------------------------- |
-| `uv`      | `pyproject.toml` (with `uv.lock`)       |
-| `uv-venv` | `requirements.txt`                      |
-| `venv`    | `requirements.txt`                      |
-| `conda`   | `environment.yml`                       |
-| `pixi`    | `pixi.toml`                             |
-| `docker`  | (image name, no local spec file needed) |
-| `texlive` | (TeX Live packages, listed in the env)  |
-| `renv`    | `renv.lock`                             |
-| `julia`   | `Project.toml`                          |
-| `matlab`  | (no spec file)                          |
-| `ssh`     | (remote host config)                    |
-| `slurm`   | (HPC cluster config)                    |
+| Kind      | Spec file                                 |
+| --------- | ----------------------------------------- |
+| `uv`      | `pyproject.toml` (with `uv.lock`)         |
+| `uv-venv` | `requirements.txt`                        |
+| `venv`    | `requirements.txt`                        |
+| `conda`   | `environment.yml`                         |
+| `pixi`    | `pixi.toml`                               |
+| `docker`  | (image name, no local spec file needed)   |
+| `texlive` | (TeX Live packages, listed in the env)    |
+| `renv`    | `renv.lock`                               |
+| `julia`   | `Project.toml`                            |
+| `npm`     | `package.json` (with `package-lock.json`) |
+| `bun`     | `package.json` (with `bun.lock`)          |
+| `matlab`  | (no spec file)                            |
+| `ssh`     | (remote host config)                      |
+| `slurm`   | (HPC cluster config)                      |
 
 For Python, default to a `uv` project environment, created with
 `calkit new uv-env -n <name> <packages>`, which writes `pyproject.toml` and
@@ -84,6 +86,12 @@ For Python, default to a `uv` project environment, created with
 For LaTeX, default to a `texlive` environment, created with
 `calkit new texlive-env`, which needs no Docker. A build adds the packages
 a document needs to the environment's lock.
+
+<!-- TODO: needs human review -->
+
+For Mermaid diagrams, use a `mermaid-export` stage, added with
+`calkit new mermaid-stage -n <name> --source <file>.mmd -o <file>.pdf`,
+which creates an npm environment with the Mermaid CLI, rather than Docker.
 
 Example environment definitions:
 

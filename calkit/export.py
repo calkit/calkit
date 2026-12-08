@@ -167,6 +167,28 @@ LIBREOFFICE_IMAGE = "ghcr.io/calkit/libreoffice"
 LIBREOFFICE_IMAGE_VERSION = "0.1.0"
 
 
+# Drawn by the Mermaid CLI in an npm or Bun environment, rather than by an
+# app installed on the system, so it isn't an exporter
+MERMAID_SOURCE_EXTS = frozenset({".mmd", ".mermaid"})
+MERMAID_EXPORT_EXTS = frozenset({".pdf", ".png", ".svg"})
+MERMAID_CLI_PACKAGE = "@mermaid-js/mermaid-cli"
+
+
+def check_mermaid_paths(source: str, output: str) -> None:
+    """Raise ``ValueError`` unless the Mermaid CLI can draw ``output`` from
+    ``source``.
+    """
+    if os.path.splitext(source)[1].lower() not in MERMAID_SOURCE_EXTS:
+        raise ValueError(
+            f"Mermaid draws from a .mmd or .mermaid file, not '{source}'"
+        )
+    if os.path.splitext(output)[1].lower() not in MERMAID_EXPORT_EXTS:
+        raise ValueError(
+            "Mermaid can export to "
+            f"{', '.join(sorted(MERMAID_EXPORT_EXTS))}, not '{output}'"
+        )
+
+
 def exporters() -> list[Exporter]:
     return [INKSCAPE, GIMP, LIBREOFFICE, POWERPOINT]
 

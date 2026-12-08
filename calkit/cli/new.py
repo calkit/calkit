@@ -4139,6 +4139,70 @@ def new_latex_stage(
     )
 
 
+@new_app.command(name="mermaid-stage")
+def new_mermaid_stage(
+    name: StageArgs.name,
+    source_path: Annotated[
+        str,
+        typer.Option("--source", help="Mermaid file to draw, e.g., a .mmd."),
+    ],
+    output_path: Annotated[
+        str,
+        typer.Option(
+            "--output", "-o", help="File to draw to: a PDF, SVG, or PNG."
+        ),
+    ],
+    environment: Annotated[
+        str,
+        typer.Option(
+            "--environment",
+            "-e",
+            help="npm or Bun environment with the Mermaid CLI, created as "
+            "an npm one if it doesn't exist.",
+        ),
+    ] = "mermaid",
+    config_path: Annotated[
+        str | None,
+        typer.Option("--config", help="Mermaid configuration JSON file."),
+    ] = None,
+    overwrite: StageArgs.overwrite = False,
+    no_check: StageArgs.no_check = False,
+    no_commit: StageArgs.no_commit = False,
+) -> None:
+    """Add a stage to the pipeline that draws a Mermaid diagram."""
+    from calkit.export import MERMAID_CLI_PACKAGE
+
+    try:
+        stage = calkit.models.pipeline.MermaidExportStage(
+            kind="mermaid-export",
+            environment=environment,
+            source_path=source_path,
+            outputs=[output_path],
+            config_path=config_path,
+        )
+    except Exception as e:
+        raise_error(f"Invalid stage specification: {e}")
+    envs = calkit.load_calkit_info().get("environments") or {}
+    if environment not in envs:
+        typer.echo(f"Creating npm environment '{environment}'")
+        _new_js_env(
+            "npm",
+            name=environment,
+            path=None,
+            packages=[MERMAID_CLI_PACKAGE],
+            description="Mermaid CLI, for drawing diagrams.",
+            no_check=no_check,
+            no_commit=no_commit,
+        )
+    _save_stage(
+        stage=stage,
+        name=name,
+        overwrite=overwrite,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
 class NotebookStorage(str, Enum):
     git = "git"
     dvc = "dvc"

@@ -29,6 +29,7 @@ from calkit.models.pipeline import (
     MarkdownStage,
     MatlabCommandStage,
     MatlabScriptStage,
+    MermaidExportStage,
     MystStage,
     NotebookCellOutput,
     Pipeline,
@@ -452,6 +453,20 @@ def test_appexportstage():
     # Every slide into one PDF
     deck = PptxExportStage(source_path="talk.pptx", outputs=["talk.pdf"])
     assert deck.to_dvc()["cmd"] == "calkit export pptx talk.pptx -o talk.pdf"
+    # A diagram is drawn in its environment, which with its config is an
+    # input
+    diagram = MermaidExportStage(
+        source_path="figs/flow.mmd",
+        outputs=["figs/flow.pdf"],
+        environment="mermaid",
+        config_path="figs/mermaid.json",
+    )
+    sd = diagram.to_dvc()
+    assert sd["cmd"] == (
+        "calkit export mermaid figs/flow.mmd -o figs/flow.pdf --env mermaid "
+        "--config figs/mermaid.json"
+    )
+    assert sd["deps"] == ["figs/flow.mmd", "figs/mermaid.json"]
     # What an app doesn't export from, or to, is refused, as is a stage
     # with other than one output
     for model, bad, error in [
@@ -459,6 +474,16 @@ def test_appexportstage():
         (InkscapeExportStage, dict(outputs=["a.jpg"]), "not 'a.jpg'"),
         (InkscapeExportStage, dict(outputs=[]), "exactly one output"),
         (GimpExportStage, dict(source_path="a.svg"), "from an XCF"),
+        (
+            MermaidExportStage,
+            dict(source_path="a.svg", environment="m"),
+            "from a .mmd",
+        ),
+        (
+            MermaidExportStage,
+            dict(source_path="a.mmd", outputs=["a.jpg"], environment="m"),
+            "not 'a.jpg'",
+        ),
         (GimpExportStage, dict(source_path="a.xcf", dpi=72), "dpi"),
         (PptxExportStage, dict(source_path="a.key"), "PowerPoint file"),
         (

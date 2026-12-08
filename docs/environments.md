@@ -1553,20 +1553,9 @@ Run the packages' programs with `calkit xenv`, e.g.:
 calkit xenv -n mermaid -- mmdc -i diagram.mmd -o diagram.pdf
 ```
 
-or in a pipeline stage:
-
-```yaml
-pipeline:
-  stages:
-    diagram:
-      kind: command
-      environment: mermaid
-      command: mmdc -i diagram.mmd -o diagram.pdf
-      inputs:
-        - diagram.mmd
-      outputs:
-        - diagram.pdf
-```
+or in a pipeline stage,
+e.g., a [`mermaid-export`](pipeline/index.md#mermaid-export) one,
+or a `command` stage for anything else.
 
 The packages' programs come first on `PATH`,
 and scripts anywhere in the project can import the packages,

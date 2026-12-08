@@ -1961,6 +1961,55 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
             == 0
         )
         assert added == expected
+    # A package another build added to the lock since this one's
+    # environment was assembled, e.g., in the default one every build here
+    # shares, is built with rather than taken as not what's wrong
+    locked: dict[str, dict] = {}
+
+    def check(*args, **kwargs):
+        if "x" in locked:
+            state["installed"] |= {"xurl.sty"}
+        return "view"
+
+    def add_by_other_build(name, env, packages):
+        locked.update({p: {} for p in packages})
+        return []
+
+    monkeypatch.setattr(env_texlive, "check", check)
+    monkeypatch.setattr(env_texlive, "add_packages", add_by_other_build)
+    monkeypatch.setattr(
+        env_texlive, "get_lock_fpath", lambda *args, **kwargs: "lock.json"
+    )
+    monkeypatch.setattr(
+        env_texlive, "read_lock", lambda path: {"packages": dict(locked)}
+    )
+    monkeypatch.setattr(
+        env_texlive,
+        "find_packages_for_files",
+        lambda lock, files: {f: "x" for f in files},
+    )
+
+    def build_texlive():
+        return cli_latex._run_latexmk(
+            ["latexmk", "-pdf", "paper/main.tex"],
+            env_vars={},
+            log_path=log_path,
+            fdb_path=fdb_path,
+            environment=None,
+            texlive_env=("texlive", {"kind": "texlive"}),
+            no_check=False,
+            verbose=False,
+        )
+
+    state["installed"] = set()
+    calls.clear()
+    assert build_texlive() == 0
+    assert len([c for c in calls if "latexmk" in c]) == 2
+    # But one the build already had isn't
+    state["unfetchable"] = {"nope.sty"}
+    calls.clear()
+    assert build_texlive() == 12
+    assert len([c for c in calls if "latexmk" in c]) == 1
 
 
 def test_from_questions(tmp_dir):

@@ -896,6 +896,10 @@ def _expand_dep_excluding_subprojects(
     return result if result else [dep]
 
 
+# What an isolated subproject's wrapper stage runs, in its directory
+SUBPROJECT_WRAPPER_CMD = "calkit dvc repro"
+
+
 def collapse_dvc_stages(
     stages: dict,
     cmd: str | None = None,
@@ -3588,7 +3592,7 @@ def to_dvc(
         sp_stage_name = Path(sp).name
         wrapper = collapse_dvc_stages(
             sp_dvc_stages,
-            cmd="calkit dvc repro",
+            cmd=SUBPROJECT_WRAPPER_CMD,
             wdir=sp,
             desc=(
                 f"Automatically generated wrapper for subproject '{sp}'. "
@@ -4563,6 +4567,73 @@ def get_stages_to_gate(targets: list[str] | None) -> set[str] | None:
         # E.g., a stage that isn't compiled yet
         return None
     return names
+
+
+def get_upstream_stages_by_project(
+    targets: list[str], ck_info: dict | None = None
+) -> dict[str, set[str] | None] | None:
+    """Get the names of the targets' stages and those upstream of them,
+    keyed by the directory of the project defining them, relative to this
+    one, e.g., ``{".": {"fit@py-b", "prep", "sub"}, "sub": None}``.
+
+    A directory maps to None when all its stages are upstream, e.g., an
+    isolated subproject whose wrapper stage is, and is left out when none
+    are.
+
+    Returns None if they can't be found, e.g., for a stage not compiled yet.
+    """
+    from copy import deepcopy
+
+    import calkit.dvc
+
+    def add(stages: Iterable[Any], root: str) -> None:
+        for stage in stages:
+            name = getattr(stage, "name", None)
+            if not name:
+                continue
+            project = Path(
+                os.path.relpath(os.path.dirname(stage.path), root)
+            ).as_posix()
+            wdir = Path(os.path.relpath(stage.wdir, root)).as_posix()
+            # An isolated subproject's wrapper stage runs its whole pipeline,
+            # unlike another stage working in its directory
+            if (
+                getattr(stage, "cmd", None) == SUBPROJECT_WRAPPER_CMD
+                and wdir != project
+                and os.path.isdir(os.path.join(root, wdir, ".dvc"))
+            ):
+                stages_by_project[wdir] = None
+            if project not in stages_by_project:
+                stages_by_project[project] = set()
+            names = stages_by_project[project]
+            # An iterated stage's item alone, since its siblings may run in
+            # other environments
+            if names is not None:
+                names.add(name)
+
+    stages_by_project: dict[str, set[str] | None] = {}
+    root = os.getcwd()
+    try:
+        parent_targets, isolated_targets = translate_run_targets(
+            deepcopy(targets), ck_info=ck_info
+        )
+        repo = calkit.dvc.get_dvc_repo()
+        for target in parent_targets:
+            add(repo.stage.collect(target, with_deps=True), root)
+        # An isolated subproject's targets are run from its own directory
+        for sp, sp_target in isolated_targets:
+            if sp_target is None:
+                stages_by_project[sp] = None
+                continue
+            os.chdir(sp)
+            try:
+                sp_repo = calkit.dvc.get_dvc_repo()
+                add(sp_repo.stage.collect(sp_target, with_deps=True), root)
+            finally:
+                os.chdir(root)
+    except Exception:
+        return None
+    return stages_by_project
 
 
 def get_stages_that_would_run(

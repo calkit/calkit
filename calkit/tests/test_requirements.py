@@ -737,7 +737,9 @@ def test_check_aws_credentials_req(tmp_dir, monkeypatch):
     assert reqs.check_aws_credentials_req(
         with_profile, interactive=True, use_cache=False
     )
-    assert ["set -e\naws sso login --profile dev"] in calls
+    # Stopping at a failing line, where the shell can
+    prefix = "" if os.name == "nt" else "set -e\n"
+    assert [prefix + "aws sso login --profile dev"] in calls
     assert calls[-1][-2:] == ["--profile", "dev"]
     # Credentials for another account don't satisfy it
     state["account"] = "999999999999"

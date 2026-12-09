@@ -32,6 +32,7 @@ This guide will help you get started.
    - [R](https://www.r-project.org/)
    - [Node.js](https://nodejs.org/)
    - [gh](https://github.com/cli/cli/blob/trunk/docs/install_linux.md)
+   - make: `sudo apt install make`
 1. **Create the virtual environment:**
    ```bash
    uv sync --all-packages

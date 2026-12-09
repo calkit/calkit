@@ -3574,8 +3574,6 @@ def to_dvc(
     # via --all-pipelines so no wrapper stage is needed.
     wrapper_stages: dict[str, dict] = {}
     isolated_sp_paths: list[str] = []
-    # Parts of subprojects' calkit.yaml files their wrappers read
-    sp_parts: list[str] = []
     for subproject in ck_info.get("subprojects", []):
         if not isinstance(subproject, dict) or not subproject.get("path"):
             raise ValueError("Subprojects must have a 'path' defined")
@@ -3616,18 +3614,17 @@ def to_dvc(
                 "Changes made here will be overwritten."
             ),
         )
-        # The subproject's pipeline, a part of its calkit.yaml kept with this
-        # project's parts, so the wrapper goes stale when its definition
-        # changes, but not when, e.g., its description does
-        sp_source = posixpath.join(Path(sp).as_posix(), "calkit.yaml")
-        part = calkit.file_parts.get_path(sp_source, "pipeline")
-        sp_parts.append(part)
+        # The subproject's pipeline, a part of its calkit.yaml kept with its
+        # own parts, so the wrapper goes stale when its definition changes,
+        # but not when, e.g., its description does
+        part = calkit.file_parts.get_path(
+            calkit.file_parts.CALKIT_YAML, calkit.file_parts.PIPELINE
+        )
         if write:
             sp_info = calkit.load_calkit_info(wdir=sp_dir, read_only=True)
-            calkit.file_parts.write(part, sp_info.get("pipeline"), wdir=wdir)
-        dep = posixpath.relpath(part, Path(sp).as_posix())
-        if dep not in wrapper["deps"]:
-            wrapper["deps"] = sorted(wrapper["deps"] + [dep])
+            calkit.file_parts.write(part, sp_info.get("pipeline"), wdir=sp_dir)
+        if part not in wrapper["deps"]:
+            wrapper["deps"] = sorted(wrapper["deps"] + [part])
         wrapper_stages[sp_stage_name] = wrapper
     if "pipeline" not in ck_info:
         if write and wrapper_stages:
@@ -3905,7 +3902,7 @@ def to_dvc(
         # The parts stages read, except the values quoted from references,
         # which are written above for documents to read, then any left from
         # stages that no longer read them
-        written = set(sp_parts)
+        written: set[str] = set()
         for part in parts_read:
             parsed = calkit.file_parts.parse_path(part)
             if (

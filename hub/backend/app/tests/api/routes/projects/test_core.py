@@ -7691,6 +7691,11 @@ def test_post_project_from_kit(
         ).first()
         is None
     )
+    # Nor does a name the hub won't take
+    resp = post(own_kit, {"name": "ab"})
+    assert resp.status_code == 400, resp.text
+    assert "name" in resp.json()["detail"]
+    assert len(repos) == n_repos
 
 
 def test_put_project_contents(tmp_path) -> None:

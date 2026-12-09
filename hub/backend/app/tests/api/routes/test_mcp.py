@@ -279,6 +279,27 @@ def test_mcp(client: TestClient, db: Session) -> None:
         "tools/call", {"name": "get_project", "arguments": {"owner": "x"}}
     )
     assert resp.json()["result"]["isError"] is True
+    assert "name is required" in resp.json()["result"]["content"][0]["text"]
+    resp = rpc(
+        "tools/call",
+        {
+            "name": "get_project",
+            "arguments": {"owner": 1, "name": "x", "nope": "y"},
+        },
+    )
+    text = resp.json()["result"]["content"][0]["text"]
+    assert "owner must be a string" in text
+    assert "nope isn't an argument" in text
+    # So is a tool that breaks, without saying how
+    with patch(
+        "app.api.routes.mcp.projects_core.get_owned_projects",
+        side_effect=RuntimeError("secret detail"),
+    ):
+        resp = rpc("tools/call", {"name": "list_projects", "arguments": {}})
+    assert resp.status_code == 200
+    result = resp.json()["result"]
+    assert result["isError"] is True
+    assert "secret detail" not in result["content"][0]["text"]
     resp = rpc(
         "tools/call",
         {

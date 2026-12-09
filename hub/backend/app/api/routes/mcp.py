@@ -10,7 +10,8 @@ OAuth metadata, registers itself, and sends the user to ``/oauth/authorize``,
 which hands off to a page in the web app where they approve it. Client
 registrations and authorization codes are signed rather than stored, so no
 table is needed for either, and tokens are the same access and refresh pair
-the CLI's device login gets, listed and revocable like those.
+the CLI's device login gets, ended like those by signing out of other
+sessions.
 """
 
 import base64
@@ -431,9 +432,6 @@ def post_oauth_token(
             refresh_token=raw_refresh,
         )
     )
-
-
-# The MCP server itself
 
 
 class ToolError(Exception):
@@ -916,16 +914,47 @@ def _call_tool(
     arguments = params.get("arguments") or {}
     if name not in TOOLS or not isinstance(arguments, dict):
         raise ValueError(f"Unknown tool: {name}")
-    _, func = TOOLS[name]
+    spec, func = TOOLS[name]
+    # Checked against the tool's schema first, so the agent is told what to
+    # fix, and a mistake in a tool itself isn't reported as the agent's
+    schema = spec["inputSchema"]
+    json_types: dict[str, type | tuple[type, ...]] = {
+        "string": str,
+        "integer": int,
+        "boolean": bool,
+    }
+    problems = [
+        f"{key} is required"
+        for key in schema.get("required", [])
+        if arguments.get(key) is None
+    ]
+    for key, value in arguments.items():
+        prop = schema["properties"].get(key)
+        if prop is None:
+            problems.append(f"{key} isn't an argument of {name}")
+        elif value is not None and (
+            not isinstance(value, json_types[prop["type"]])
+            or (prop["type"] == "integer" and isinstance(value, bool))
+        ):
+            problems.append(f"{key} must be a {prop['type']}")
+    if problems:
+        return _tool_error("Invalid arguments: " + "; ".join(problems))
     try:
-        output = func(session, user, **arguments)
-    except TypeError as e:
-        return _tool_error(f"Invalid arguments: {e}")
+        output = func(
+            session,
+            user,
+            **{k: v for k, v in arguments.items() if v is not None},
+        )
     except ToolError as e:
         return _tool_error(str(e))
     except HTTPException as e:
         session.rollback()
         return _tool_error(f"{e.status_code}: {e.detail}")
+    except Exception:
+        # The agent can act on a failed tool call, but not a failed request
+        logger.exception(f"MCP tool {name} failed")
+        session.rollback()
+        return _tool_error(f"{name} failed with a server error")
     return {
         "content": [
             {"type": "text", "text": json.dumps(output, indent=2, default=str)}

@@ -1443,9 +1443,7 @@ def from_users_project(kit: EmbeddedKit, ask_hub: bool = True) -> bool:
     # Only the hub this machine is logged in to, since its token is the one
     # sent
     try:
-        api_url = calkit.hub.api_url_from_hub_url(
-            f"{parsed.scheme}://{parsed.netloc}"
-        )
+        api_url = calkit.hub.get_api_url(f"{parsed.scheme}://{parsed.netloc}")
         if api_url.rstrip("/") != calkit.hub.get_base_url().rstrip("/"):
             return False
         project = calkit.hub.get(

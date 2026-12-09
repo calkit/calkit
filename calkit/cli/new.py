@@ -332,8 +332,8 @@ def new_project(
             default=kit.manifest.source.title if kit is not None else None,
         )
     typer.echo(f"Using title: {title}")
-    # A kit's project is made on this machine, since the hub can't read the
-    # file, then connected to the hub below
+    # A kit's project is made on this machine, then connected to the hub
+    # below
     if hub is not None and kit is None:
         # The hub should allow None, which will allow us to post just the name
         # NOTE: This will fail if the user hasn't logged into the hub

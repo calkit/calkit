@@ -719,8 +719,8 @@ def post_project_upload(
 MAX_KIT_UPLOAD_BYTES = MAX_PROJECT_UPLOAD_BYTES
 
 
-def _kit_source_project(
-    session: Session, kit: Any, current_user: User
+def _find_kit_source_project(
+    session: Session, kit: calkit.kits.EmbeddedKit, current_user: User
 ) -> tuple[Project | None, bool]:
     """Find the project on this hub a kit came from, if the user can read
     it, and whether the kit is the user's own, i.e., they can write to that
@@ -807,21 +807,32 @@ def create_project_from_kit(
             )
         except (calkit.kits.KitError, ValueError) as e:
             raise HTTPException(400, f"Can't use that kit: {e}")
-        source, owned = _kit_source_project(session, kit, current_user)
-        source_name = calkit.kits.get_project_dir_name(kit_path, kit)
-        if source_name == "kit":
-            source_name = os.path.splitext(os.path.basename(filename))[0]
-        created = post_project(
-            session=session,
-            current_user=current_user,
-            project_in=ProjectPost(
+        source, owned = _find_kit_source_project(session, kit, current_user)
+        # A kit that names no project is named for the file it came in
+        source_name = calkit.kits.get_project_dir_name(
+            re.sub(r"[^A-Za-z0-9._-]", "-", os.path.basename(filename)), kit
+        )
+        # Before anything is created too, e.g., a name that's too short
+        try:
+            project_in = ProjectPost(
                 name=name or source_name,
                 title=title or kit.manifest.source.title or source_name,
                 description=description,
                 is_public=is_public,
                 template=None,
                 git_repo_exists=False,
-            ),
+            )
+        except ValidationError as e:
+            raise HTTPException(
+                400,
+                "Can't create a project from that kit: "
+                + "; ".join(
+                    f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}"
+                    for err in e.errors()
+                ),
+            )
+        created = post_project(
+            session=session, current_user=current_user, project_in=project_in
         )
         project = app.projects.get_project(
             session=session,
@@ -926,11 +937,13 @@ def create_project_from_kit(
         n_bytes=len(kit_bytes),
         n_dvc_objects=n_objects,
     )
-    return app.projects.get_project(
-        session=session,
-        owner_name=project.owner_account_name,
-        project_name=project.name,
-        current_user=current_user,
+    return ProjectPublic.model_validate(
+        app.projects.get_project(
+            session=session,
+            owner_name=project.owner_account_name,
+            project_name=project.address,
+            current_user=current_user,
+        )
     )
 
 

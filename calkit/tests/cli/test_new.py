@@ -3279,8 +3279,7 @@ def test_new_project_from_kit(
     assert res.exit_code == 0, res.stdout + str(res.stderr)
     assert "Kit is from one of your projects" in res.stdout
     assert "derived_from" not in calkit.load_calkit_info(wdir=new_dir)
-    # With --hub, it's made here, since the hub can't read the file, then
-    # connected and pushed
+    # With --hub, it's made here, then connected and pushed
     calls = []
     monkeypatch.setattr(
         "calkit.cli.update.update_hub",

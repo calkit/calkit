@@ -172,7 +172,7 @@ function NewProjectForm({
     mutationFn: (data: ProjectFormValues) => {
       if (fromKit) {
         if (!kitFile) {
-          return Promise.reject(new Error("Choose a file with a calkit."))
+          return Promise.reject(new Error("Select file with calkit"))
         }
         return ProjectsService.postProjectFromKit({
           bodyProjectsPostProjectFromKit: {
@@ -413,9 +413,9 @@ function NewProjectForm({
           />
           <FormHelperText>
             {/* TODO: needs human review */}A PNG, PDF, SVG, or HTML file made
-            with <Code>calkit kit</Code>, up to 50 MB. Its pipeline, code, and
-            data become a new project you can build on. If it came from someone
-            else's project, calkit.yaml records that in{" "}
+            with <Code>calkit new kit</Code>, up to 50 MB. Its pipeline, code,
+            and data become a new project you can build on. If it came from
+            someone else's project, calkit.yaml records that in{" "}
             <Code>derived_from</Code>.
           </FormHelperText>
         </FormControl>

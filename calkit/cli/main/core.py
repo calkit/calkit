@@ -4815,12 +4815,18 @@ def run(
         for req_wdir, req_info in calkit.iter_projects(ck_info=ck_info):
             try:
                 with calkit.in_project(req_wdir):
+                    # Quiet when an unmet one is asked about below, so it
+                    # isn't reported twice
+                    quiet = bool(spinner) and can_ask
                     try:
-                        calkit.check_requirements(
-                            ck_info=req_info,
-                            system_info=system_info,
-                            interactive=False if spinner else None,
-                        )
+                        with contextlib.redirect_stdout(
+                            io.StringIO() if quiet else sys.stdout
+                        ):
+                            calkit.check_requirements(
+                                ck_info=req_info,
+                                system_info=system_info,
+                                interactive=False if spinner else None,
+                            )
                     except Exception:
                         # An unmet one may be one to ask about or install
                         if not spinner or not can_ask:

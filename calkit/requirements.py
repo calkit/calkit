@@ -839,20 +839,29 @@ def _probe_or_set_up(
             "re-run."
         )
         return False
+    # A multi-line command goes on lines of its own, under the message
+    lines = setup_command.strip().splitlines()
+    shown = (
+        f"  {lines[0]}"
+        if len(lines) == 1
+        else "\n" + "\n".join(f"    {line}" for line in lines)
+    )
     if not interactive:
-        print(f"  To satisfy, run:  {setup_command}")
+        print(f"  To satisfy, run:{shown}")
         return False
+    print(f"  Setup command:{shown}")
     try:
-        answer = (
-            input(f"Run setup now ({setup_command!r})? [Y/n] ").strip().lower()
-        )
+        answer = input("Run setup now? [Y/n] ").strip().lower()
     except EOFError:
         answer = "n"
     if answer not in ("", "y", "yes"):
-        print(f"  Skipped. To satisfy, run:  {setup_command}")
+        print(f"  Skipped. To satisfy, run:{shown}")
         return False
     # capture=False so interactive setup tools (e.g., the browser-based
-    # ``gh auth login`` flow) can talk to the terminal directly.
+    # ``gh auth login`` flow) can talk to the terminal directly. A failing
+    # line stops it, as in CI, rather than going on as if it worked.
+    if os.name != "nt":
+        setup_command = "set -e\n" + setup_command
     result = _run_shell(setup_command, capture=False)
     if result.returncode != 0:
         print(f"  Setup command exited {result.returncode}.")

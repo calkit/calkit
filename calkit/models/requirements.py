@@ -24,6 +24,7 @@ class RequirementAttrs(Model):
         "aws-credentials",
         "calkit-config",
         "matlab",
+        "font",
     ] = "app"
     check_command: str | None = None
     setup_command: str | None = None
@@ -34,6 +35,7 @@ class RequirementAttrs(Model):
     account_id: str | None = None
     profile: str | None = None
     search_paths: str | list[str] | None = None
+    path: str | list[str] | None = None
     record: bool | Literal["hash"] = False
     release: str | list[str] | None = None
     products: list[str] | None = None
@@ -71,6 +73,10 @@ class Requirement(Model):
     - ``matlab``: MATLAB, optionally of a ``release`` and with
       ``products``, e.g., toolboxes, which are offered with ``mpm`` when
       missing.
+    - ``font``: font files, given by their ``path`` in the project, that
+      must be installed, which they're found to be by name in the
+      machine's font folders. What's missing is offered to be installed
+      for the user.
 
     These name a thing that must be present, so each has a ``name``. The
     properties of a machine that can't be installed, e.g., how many CPUs
@@ -86,6 +92,7 @@ class Requirement(Model):
         "aws-credentials",
         "calkit-config",
         "matlab",
+        "font",
     ] = "app"
     name: str
     # ``setup``-kind field; ignored for other kinds.
@@ -129,6 +136,12 @@ class Requirement(Model):
         "`~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version "
         "that sorts highest in a pattern comes first.",
     )
+    path: str | list[str] | None = Field(
+        default=None,
+        description="Font files a 'font' needs installed, by their paths in "
+        "the project, which may be folders or glob patterns, e.g., "
+        "`fonts/CharisSIL-*.ttf`.",
+    )
     record: bool | Literal["hash"] = Field(
         default=False,
         description="What a run records of an 'env-var' or 'env-var-path' "
@@ -164,6 +177,11 @@ class Requirement(Model):
                 f"A '{self.kind}' requirement can't have 'release' or "
                 "'products', since only a 'matlab' one is for MATLAB"
             )
+        if (self.path is not None) != (self.kind == "font"):
+            raise ValueError(
+                "A 'font' requirement gives the 'path' of its files in the "
+                "project, and only a 'font' has one"
+            )
         if self.record and self.kind not in ("env-var", "env-var-path"):
             raise ValueError(
                 f"A '{self.kind}' requirement can't have 'record', since "
@@ -187,6 +205,14 @@ class MatlabRequirement(Requirement):
     """A ``matlab`` requirement, whose ``name`` may be omitted."""
 
     kind: Literal["matlab"] = "matlab"  # pyright: ignore[reportIncompatibleVariableOverride]
+    name: str | None = None  # type: ignore[assignment]
+
+
+class FontRequirement(Requirement):
+    """A ``font`` requirement, whose ``name`` may be omitted, in which case
+    it's named after its ``path``."""
+
+    kind: Literal["font"] = "font"  # pyright: ignore[reportIncompatibleVariableOverride]
     name: str | None = None  # type: ignore[assignment]
 
 
@@ -337,6 +363,7 @@ RequirementType = (
     | SystemNumberRequirement
     | SystemValueRequirement
     | SetupRequirement
+    | FontRequirement
     | AwsCredentialsRequirement
     | MatlabRequirement
     | Requirement

@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import uuid
+from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from sqlmodel import Session
 
-from app import users
+from app import security, users
 from app.config import settings
 from app.models import UserCreate
 from app.tests import authentication_token_from_email
@@ -253,6 +254,18 @@ def test_mcp(client: TestClient, db: Session) -> None:
     resp = client.post(
         "/mcp",
         headers={"Authorization": "Bearer bad"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+    )
+    assert resp.status_code == 401
+    # Nor does a token a CI run got for one repo's projects work here
+    repo_token = security.create_access_token(
+        subject=user.id,
+        expires_delta=timedelta(minutes=5),
+        add_payload={"github_repo": "someone/repo", "project_ids": []},
+    )
+    resp = client.post(
+        "/mcp",
+        headers={"Authorization": f"Bearer {repo_token}"},
         json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
     )
     assert resp.status_code == 401

@@ -948,10 +948,15 @@ def _unauthorized(detail: str) -> JSONResponse:
     )
 
 
-def _handle_body(session: Session, token: str, body: Any) -> Response:
+def _handle_body(
+    session: Session, token: str, request: Request, body: Any
+) -> Response:
     try:
         user = get_current_user_with_token_scope(
-            session=session, token=token, scope=MCP_TOKEN_SCOPE
+            session=session,
+            token=token,
+            request=request,
+            scope=MCP_TOKEN_SCOPE,
         )
     except HTTPException as e:
         return _unauthorized(str(e.detail))
@@ -980,7 +985,9 @@ async def post_mcp(request: Request, session: SessionDep) -> Response:
     except Exception:
         return JSONResponse(_rpc_error(None, -32700, "Parse error"))
     # Tools clone repos and talk to GitHub, so they run off the event loop
-    return await run_in_threadpool(_handle_body, session, token.strip(), body)
+    return await run_in_threadpool(
+        _handle_body, session, token.strip(), request, body
+    )
 
 
 @router.get("/mcp", include_in_schema=False)

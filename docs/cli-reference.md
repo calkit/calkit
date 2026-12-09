@@ -891,45 +891,47 @@ calkit config github-codespace
 
 Create a new Calkit object.
 
-| Command                                                                   | Description                                                                                       |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [`project`](#subcommand-new-create-project)                               | Create a new project.                                                                             |
-| [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                              |
-| [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                             |
-| [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                       |
-| [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.      |
-| [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                               |
-| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                  |
-| [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                        |
-| [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX or Markdown document, printing its ID. |
-| [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                               |
-| [`docker-env`](#subcommand-new-create-docker-env)                         | Create a new Docker environment.                                                                  |
-| [`foreach-stage`](#subcommand-new-create-foreach-stage)                   | Create a new DVC 'foreach' stage.                                                                 |
-| [`dataset`](#subcommand-new-create-dataset)                               | Create a new dataset.                                                                             |
-| [`publication\|pub`](#subcommand-new-create-publication-pub)              | Create a new publication.                                                                         |
-| [`conda-env`](#subcommand-new-create-conda-env)                           | Create a new Conda environment.                                                                   |
-| [`uv-env`](#subcommand-new-create-uv-env)                                 | Create a new uv project environment.                                                              |
-| [`npm-env`](#subcommand-new-create-npm-env)                               | Create a new npm environment for JavaScript packages.                                             |
-| [`bun-env`](#subcommand-new-create-bun-env)                               | Create a new Bun environment for JavaScript packages, run with Bun rather than Node.              |
-| [`slurm-env`](#subcommand-new-create-slurm-env)                           | Create a new SLURM environment.                                                                   |
-| [`pbs-env`](#subcommand-new-create-pbs-env)                               | Create a new PBS environment.                                                                     |
-| [`uv-venv`](#subcommand-new-create-uv-venv)                               | Create a new uv virtual environment.                                                              |
-| [`venv`](#subcommand-new-create-venv)                                     | Create a new Python virtual environment with venv.                                                |
-| [`pixi-env`](#subcommand-new-create-pixi-env)                             | Create a new pixi virtual environment.                                                            |
-| [`julia-env`](#subcommand-new-create-julia-env)                           | Create a new Julia environment or add an existing one to calkit.yaml.                             |
-| [`renv`](#subcommand-new-create-renv)                                     | Create a new R environment with renv.                                                             |
-| [`texlive-env`](#subcommand-new-create-texlive-env)                       | Create a new TeX Live environment, which builds LaTeX documents without Docker or a system TeX.   |
-| [`nix-env`](#subcommand-new-create-nix-env)                               | Create a new Nix flake-based environment.                                                         |
-| [`status`](#subcommand-new-create-status)                                 | Add a new project status to the log.                                                              |
-| [`python-script-stage`](#subcommand-new-create-python-script-stage)       | Add a stage to the pipeline that runs a Python script.                                            |
-| [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                             |
-| [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                            |
-| [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                       |
-| [`mermaid-stage`](#subcommand-new-create-mermaid-stage)                   | Add a stage to the pipeline that draws a Mermaid diagram.                                         |
-| [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                         |
-| [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                             |
-| [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one. |
-| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                         |
+| Command                                                                   | Description                                                                                                             |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| [`project`](#subcommand-new-create-project)                               | Create a new project.                                                                                                   |
+| [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                                                    |
+| [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                                                   |
+| [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                                             |
+| [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                            |
+| [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                     |
+| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                        |
+| [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                                              |
+| [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX or Markdown document, printing its ID.                       |
+| [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                                                     |
+| [`docker-env`](#subcommand-new-create-docker-env)                         | Create a new Docker environment.                                                                                        |
+| [`foreach-stage`](#subcommand-new-create-foreach-stage)                   | Create a new DVC 'foreach' stage.                                                                                       |
+| [`dataset`](#subcommand-new-create-dataset)                               | Create a new dataset.                                                                                                   |
+| [`publication\|pub`](#subcommand-new-create-publication-pub)              | Create a new publication.                                                                                               |
+| [`conda-env`](#subcommand-new-create-conda-env)                           | Create a new Conda environment.                                                                                         |
+| [`uv-env`](#subcommand-new-create-uv-env)                                 | Create a new uv project environment.                                                                                    |
+| [`npm-env`](#subcommand-new-create-npm-env)                               | Create a new npm environment for JavaScript packages.                                                                   |
+| [`bun-env`](#subcommand-new-create-bun-env)                               | Create a new Bun environment for JavaScript packages, run with Bun rather than Node.                                    |
+| [`slurm-env`](#subcommand-new-create-slurm-env)                           | Create a new SLURM environment.                                                                                         |
+| [`pbs-env`](#subcommand-new-create-pbs-env)                               | Create a new PBS environment.                                                                                           |
+| [`uv-venv`](#subcommand-new-create-uv-venv)                               | Create a new uv virtual environment.                                                                                    |
+| [`venv`](#subcommand-new-create-venv)                                     | Create a new Python virtual environment with venv.                                                                      |
+| [`pixi-env`](#subcommand-new-create-pixi-env)                             | Create a new pixi virtual environment.                                                                                  |
+| [`julia-env`](#subcommand-new-create-julia-env)                           | Create a new Julia environment or add an existing one to calkit.yaml.                                                   |
+| [`renv`](#subcommand-new-create-renv)                                     | Create a new R environment with renv.                                                                                   |
+| [`texlive-env`](#subcommand-new-create-texlive-env)                       | Create a new TeX Live environment, which builds LaTeX documents without Docker or a system TeX.                         |
+| [`matlab-env`](#subcommand-new-create-matlab-env)                         | Create a new MATLAB environment, with a locked MATLAB release, products, project paths, and packages.                   |
+| [`octave-env`](#subcommand-new-create-octave-env)                         | Create a new Octave environment, with a locked Octave version, project paths, and packages from Octave's package index. |
+| [`nix-env`](#subcommand-new-create-nix-env)                               | Create a new Nix flake-based environment.                                                                               |
+| [`status`](#subcommand-new-create-status)                                 | Add a new project status to the log.                                                                                    |
+| [`python-script-stage`](#subcommand-new-create-python-script-stage)       | Add a stage to the pipeline that runs a Python script.                                                                  |
+| [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                                                   |
+| [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                                                  |
+| [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                                             |
+| [`mermaid-stage`](#subcommand-new-create-mermaid-stage)                   | Add a stage to the pipeline that draws a Mermaid diagram.                                                               |
+| [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                                               |
+| [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                                                   |
+| [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one.                       |
+| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                                               |
 
 <a id="subcommand-new-create-project"></a>
 
@@ -1713,6 +1715,67 @@ Options:
 | `--overwrite`, `-f` | boolean | no       | False   | Overwrite an existing environment.                                                                      |
 | `--no-check`        | boolean | no       | False   | Don't lock and install it now.                                                                          |
 | `--no-commit`       | boolean | no       | False   | Do not commit changes.                                                                                  |
+
+<a id="subcommand-new-create-matlab-env"></a>
+
+#### `calkit new|create matlab-env`
+
+Create a new MATLAB environment, with a locked MATLAB release, products, project paths, and packages.
+
+Usage:
+
+```text
+calkit new|create matlab-env [OPTIONS] [PACKAGES...]
+```
+
+Arguments:
+
+| Argument   | Type      | Required | Default | Description                                                                                   |
+| ---------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------- |
+| `packages` | list[str] | no       |         | Packages to install, e.g., 'chebfun', 'cvx@2.2.2', or 'owner/repo' for a GitHub repository's. |
+
+Options:
+
+| Option              | Type      | Required | Default | Description                                                                                                                                                               |
+| ------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`      | str       | no       | matlab  | Environment name.                                                                                                                                                         |
+| `--release`, `-r`   | str       | no       |         | MATLAB release, e.g., 'R2025b', or releases allowed, e.g., '>=R2024b', locked to one; defaults to the one on the PATH, written out so it only changes when you change it. |
+| `--product`, `-p`   | list[str] | no       |         | MATLAB product needed, e.g., 'Optimization Toolbox'. Can be given more than once.                                                                                         |
+| `--add-path`        | list[str] | no       |         | Project directory to put on MATLAB's path, with its subdirectories. Can be given more than once.                                                                          |
+| `--description`     | str       | no       |         | Description.                                                                                                                                                              |
+| `--overwrite`, `-f` | boolean   | no       | False   | Overwrite an existing environment.                                                                                                                                        |
+| `--no-check`        | boolean   | no       | False   | Don't lock and install it now.                                                                                                                                            |
+| `--no-commit`       | boolean   | no       | False   | Do not commit changes.                                                                                                                                                    |
+
+<a id="subcommand-new-create-octave-env"></a>
+
+#### `calkit new|create octave-env`
+
+Create a new Octave environment, with a locked Octave version, project paths, and packages from Octave's package index.
+
+Usage:
+
+```text
+calkit new|create octave-env [OPTIONS] [PACKAGES...]
+```
+
+Arguments:
+
+| Argument   | Type      | Required | Default | Description                                                             |
+| ---------- | --------- | -------- | ------- | ----------------------------------------------------------------------- |
+| `packages` | list[str] | no       |         | Packages from Octave's package index, e.g., 'signal' or 'signal@1.4.9'. |
+
+Options:
+
+| Option              | Type      | Required | Default | Description                                                                                                         |
+| ------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`      | str       | no       | octave  | Environment name.                                                                                                   |
+| `--octave`          | str       | no       |         | Octave version, e.g., '10.3.0'; defaults to the one on the PATH, written out so it only changes when you change it. |
+| `--add-path`        | list[str] | no       |         | Project directory to put on Octave's path, with its subdirectories. Can be given more than once.                    |
+| `--description`     | str       | no       |         | Description.                                                                                                        |
+| `--overwrite`, `-f` | boolean   | no       | False   | Overwrite an existing environment.                                                                                  |
+| `--no-check`        | boolean   | no       | False   | Don't lock and install it now.                                                                                      |
+| `--no-commit`       | boolean   | no       | False   | Do not commit changes.                                                                                              |
 
 <a id="subcommand-new-create-nix-env"></a>
 
@@ -4511,7 +4574,7 @@ Check things.
 | [`docker-env`](#subcommand-check-docker-env)                | Check that Docker environment is up-to-date.                                                                 |
 | [`conda-env`](#subcommand-check-conda-env)                  | Check a conda environment and rebuild if necessary.                                                          |
 | [`venv`](#subcommand-check-venv)                            | Check a Python virtual environment (uv or virtualenv).                                                       |
-| [`matlab-env`](#subcommand-check-matlab-env)                | Check a MATLAB environment matches its spec and export a JSON lock file.                                     |
+| [`matlab-docker-env`](#subcommand-check-matlab-docker-env)  | Check a MATLAB Docker environment matches its spec and export a JSON lock file.                              |
 | [`reqs\|requirements`](#subcommand-check-reqs-requirements) | Check that this machine meets the project's requirements.                                                    |
 | [`stage-runs`](#subcommand-check-stage-runs)                | Check each stage in dvc.lock matches the recorded run that made it.                                          |
 | [`env-vars`](#subcommand-check-env-vars)                    | Check that the project's required environmental variables exist.                                             |
@@ -4755,16 +4818,16 @@ Options:
 | `--quiet`        | boolean   | no       | False   | Do not print any output                                                                                                                                       |
 | `--verbose`      | boolean   | no       | False   | Print verbose output.                                                                                                                                         |
 
-<a id="subcommand-check-matlab-env"></a>
+<a id="subcommand-check-matlab-docker-env"></a>
 
-#### `calkit check matlab-env`
+#### `calkit check matlab-docker-env`
 
-Check a MATLAB environment matches its spec and export a JSON lock file.
+Check a MATLAB Docker environment matches its spec and export a JSON lock file.
 
 Usage:
 
 ```text
-calkit check matlab-env [OPTIONS]
+calkit check matlab-docker-env [OPTIONS]
 ```
 
 Options:
@@ -5141,15 +5204,15 @@ Arguments:
 
 Options:
 
-| Option                | Type      | Required | Default | Description                                                                                        |
-| --------------------- | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------- |
-| `--output`, `-o`      | list[str] | yes      |         | Where to write the PDF, or the LaTeX with a .tex extension; can be given more than once.           |
-| `--environment`, `-e` | str       | no       |         | Environment to run pandoc and LaTeX in, e.g., one using Calkit's LaTeX image, which includes both. |
-| `--template`          | str       | no       |         | Pandoc template.                                                                                   |
-| `--filter`            | list[str] | no       |         | Pandoc Lua filter; can be given more than once.                                                    |
-| `--pandoc-arg`        | list[str] | no       |         | Another argument for pandoc; can be given more than once.                                          |
-| `--no-check`          | boolean   | no       | False   | Don't check the environment first.                                                                 |
-| `--verbose`, `-v`     | boolean   | no       | False   | Print commands.                                                                                    |
+| Option                         | Type      | Required | Default | Description                                                                                        |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------- |
+| `--output`, `-o`               | list[str] | yes      |         | Where to write the PDF, or the LaTeX with a .tex extension; can be given more than once.           |
+| `--environment`, `-e`          | str       | no       |         | Environment to run pandoc and LaTeX in, e.g., one using Calkit's LaTeX image, which includes both. |
+| `--template`                   | str       | no       |         | Pandoc template.                                                                                   |
+| `--filter`                     | list[str] | no       |         | Pandoc Lua filter; can be given more than once.                                                    |
+| `--pandoc-arg`                 | list[str] | no       |         | Another argument for pandoc; can be given more than once.                                          |
+| `--no-check`, `--no-env-check` | boolean   | no       | False   | Don't check the environment first.                                                                 |
+| `--verbose`, `-v`              | boolean   | no       | False   | Print commands.                                                                                    |
 
 <a id="subcommand-latex-tex-map-components"></a>
 
@@ -5212,17 +5275,17 @@ Arguments:
 
 Options:
 
-| Option               | Type      | Required | Default | Description                                                                                      |
-| -------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------ |
-| `--env`, `-e`        | str       | no       |         | Environment in which to run latexmk, if applicable.                                              |
-| `--no-check`         | boolean   | no       | False   | Don't check the environment is valid before running latexmk.                                     |
-| `--latexmk-rc`, `-r` | str       | no       |         | Path to a latexmkrc file to use for compilation.                                                 |
-| `--output-dir`       | str       | no       |         | Directory for the compiled PDF, relative to the current directory. Passed to latexmk as -outdir. |
-| `--aux-dir`          | str       | no       |         | Directory for auxiliary files, relative to the current directory. Passed to latexmk as -auxdir.  |
-| `--latexmk-arg`      | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.              |
-| `--no-synctex`       | boolean   | no       | False   | Don't generate synctex file for source-to-pdf mapping.                                           |
-| `--force`, `-f`      | boolean   | no       | False   | Force latexmk to recompile all files, even if they are up to date.                               |
-| `--verbose`, `-v`    | boolean   | no       | False   | Print verbose output.                                                                            |
+| Option                         | Type      | Required | Default | Description                                                                                      |
+| ------------------------------ | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `--env`, `-e`                  | str       | no       |         | Environment in which to run latexmk, if applicable.                                              |
+| `--no-check`, `--no-env-check` | boolean   | no       | False   | Don't check the environment is valid before running latexmk.                                     |
+| `--latexmk-rc`, `-r`           | str       | no       |         | Path to a latexmkrc file to use for compilation.                                                 |
+| `--output-dir`                 | str       | no       |         | Directory for the compiled PDF, relative to the current directory. Passed to latexmk as -outdir. |
+| `--aux-dir`                    | str       | no       |         | Directory for auxiliary files, relative to the current directory. Passed to latexmk as -auxdir.  |
+| `--latexmk-arg`                | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.              |
+| `--no-synctex`                 | boolean   | no       | False   | Don't generate synctex file for source-to-pdf mapping.                                           |
+| `--force`, `-f`                | boolean   | no       | False   | Force latexmk to recompile all files, even if they are up to date.                               |
+| `--verbose`, `-v`              | boolean   | no       | False   | Print verbose output.                                                                            |
 
 <a id="subcommand-latex-tex-diff"></a>
 
@@ -5252,24 +5315,24 @@ Arguments:
 
 Options:
 
-| Option               | Type      | Required | Default | Description                                                                                                                                                                                                           |
-| -------------------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--from`             | str       | no       |         | Older revision, whose removed text is struck through. Defaults to the merge base with the default branch.                                                                                                             |
-| `--to`               | str       | no       |         | Newer revision, whose additions are marked. Defaults to the working tree.                                                                                                                                             |
-| `--env`, `-e`        | str       | no       |         | Environment in which to run latexdiff and latexmk.                                                                                                                                                                    |
-| `--output`, `-o`     | str       | no       |         | Where to write the diff PDF. Defaults to a path under .calkit/latex-diffs, keeping it with the project's other derived files.                                                                                         |
-| `--output-dir`       | str       | no       |         | Directory to write the diff into, keeping the document's own path inside it. Lets a pipeline name the location after the revisions as written while passing resolved commits to --from and --to.                      |
-| `--latexmk-rc`, `-r` | str       | no       |         | Path to a latexmkrc file to build the marked-up document with.                                                                                                                                                        |
-| `--latexmk-arg`      | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.                                                                                                                                   |
-| `--latexdiff-arg`    | list[str] | no       |         | Extra argument to pass through to latexdiff, e.g., '--type=CFONT'. Changed figures are shown old and new by default; pass '--graphics-markup=new-only' to show only the new. Repeat the option to pass more than one. |
-| `--input`            | list[str] | no       |         | File or directory the document reads. Anything in it tracked with DVC is fetched as it was at each revision. Defaults to the inputs detected in the document. Repeat the option to pass more than one.                |
-| `--force`, `-f`      | boolean   | no       | False   | Rebuild even if nothing the diff depends on has changed since it was last built.                                                                                                                                      |
-| `--keep-tex`         | boolean   | no       | False   | Keep the old, new, and diff .tex files beside the diff PDF for inspection, e.g., .calkit/latex-diffs/v1/paper/main-old.tex.                                                                                           |
-| `--filter-script`    | str       | no       |         | Python script to pipe the marked-up document through before it's built, e.g., to drop changes that don't change the rendered text. It reads the document on stdin and writes the result to stdout.                    |
-| `--filter-env`       | str       | no       |         | Environment to run the filter script in. Defaults to Calkit's own Python.                                                                                                                                             |
-| `--filter-arg`       | list[str] | no       |         | Argument to pass to the filter script. Repeat the option to pass more than one.                                                                                                                                       |
-| `--no-check`         | boolean   | no       | False   | Don't check the environment is valid before running.                                                                                                                                                                  |
-| `--verbose`, `-v`    | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                                 |
+| Option                         | Type      | Required | Default | Description                                                                                                                                                                                                           |
+| ------------------------------ | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--from`                       | str       | no       |         | Older revision, whose removed text is struck through. Defaults to the merge base with the default branch.                                                                                                             |
+| `--to`                         | str       | no       |         | Newer revision, whose additions are marked. Defaults to the working tree.                                                                                                                                             |
+| `--env`, `-e`                  | str       | no       |         | Environment in which to run latexdiff and latexmk.                                                                                                                                                                    |
+| `--output`, `-o`               | str       | no       |         | Where to write the diff PDF. Defaults to a path under .calkit/latex-diffs, keeping it with the project's other derived files.                                                                                         |
+| `--output-dir`                 | str       | no       |         | Directory to write the diff into, keeping the document's own path inside it. Lets a pipeline name the location after the revisions as written while passing resolved commits to --from and --to.                      |
+| `--latexmk-rc`, `-r`           | str       | no       |         | Path to a latexmkrc file to build the marked-up document with.                                                                                                                                                        |
+| `--latexmk-arg`                | list[str] | no       |         | Extra argument to pass through to latexmk. Repeat the option to pass more than one.                                                                                                                                   |
+| `--latexdiff-arg`              | list[str] | no       |         | Extra argument to pass through to latexdiff, e.g., '--type=CFONT'. Changed figures are shown old and new by default; pass '--graphics-markup=new-only' to show only the new. Repeat the option to pass more than one. |
+| `--input`                      | list[str] | no       |         | File or directory the document reads. Anything in it tracked with DVC is fetched as it was at each revision. Defaults to the inputs detected in the document. Repeat the option to pass more than one.                |
+| `--force`, `-f`                | boolean   | no       | False   | Rebuild even if nothing the diff depends on has changed since it was last built.                                                                                                                                      |
+| `--keep-tex`                   | boolean   | no       | False   | Keep the old, new, and diff .tex files beside the diff PDF for inspection, e.g., .calkit/latex-diffs/v1/paper/main-old.tex.                                                                                           |
+| `--filter-script`              | str       | no       |         | Python script to pipe the marked-up document through before it's built, e.g., to drop changes that don't change the rendered text. It reads the document on stdin and writes the result to stdout.                    |
+| `--filter-env`                 | str       | no       |         | Environment to run the filter script in. Defaults to Calkit's own Python.                                                                                                                                             |
+| `--filter-arg`                 | list[str] | no       |         | Argument to pass to the filter script. Repeat the option to pass more than one.                                                                                                                                       |
+| `--no-check`, `--no-env-check` | boolean   | no       | False   | Don't check the environment is valid before running.                                                                                                                                                                  |
+| `--verbose`, `-v`              | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                                 |
 
 <a id="subcommand-latex-tex-to-docx"></a>
 

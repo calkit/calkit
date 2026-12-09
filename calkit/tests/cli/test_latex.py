@@ -2432,3 +2432,14 @@ def test_from_markdown(tmp_dir):
         text=True,
     )
     assert "isn't in this project" in result.stderr + result.stdout
+
+
+def test_no_env_check_alias():
+    from calkit.cli.latex import latex_app
+
+    # Accepted wherever --no-check is, since it only skips the environment's
+    group = typer.main.get_command(latex_app)
+    assert isinstance(group, typer.core.TyperGroup)
+    for name in ["build", "from-markdown", "diff"]:
+        opts = {o for p in group.commands[name].params for o in p.opts}
+        assert {"--no-check", "--no-env-check"} <= opts

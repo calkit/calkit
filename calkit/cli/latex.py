@@ -266,7 +266,11 @@ def from_markdown(
     ] = None,
     no_check: Annotated[
         bool,
-        typer.Option("--no-check", help="Don't check the environment first."),
+        typer.Option(
+            "--no-check",
+            "--no-env-check",
+            help="Don't check the environment first.",
+        ),
     ] = False,
     verbose: Annotated[
         bool, typer.Option("--verbose", "-v", help="Print commands.")
@@ -769,6 +773,7 @@ def build(
         bool,
         typer.Option(
             "--no-check",
+            "--no-env-check",
             help=(
                 "Don't check the environment is valid before running latexmk."
             ),
@@ -1275,6 +1280,7 @@ def diff(
         bool,
         typer.Option(
             "--no-check",
+            "--no-env-check",
             help="Don't check the environment is valid before running.",
         ),
     ] = False,

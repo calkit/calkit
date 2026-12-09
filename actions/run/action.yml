@@ -225,7 +225,94 @@ runs:
             done < <(git ls-files -z -- '*renv.lock')
           fi
         fi
-        if has_kind "matlab"; then
+        # The release and products MATLAB environments and requirements
+        # need are what's set up, since Calkit checks they're here: the
+        # newest release they all allow, since one is set up, an environment
+        # allowing only the one its lock has while its spec does, with the
+        # products as the lock names them
+        matlab_envs=$(calkit list environments --json | jq -c '
+          [to_entries[] | select(.value.kind == "matlab")]' || echo '[]')
+        matlab_locked='{}'
+        for name in $(echo "$matlab_envs" | jq -r '.[].key'); do
+          lock=".calkit/env-locks/${name}.json"
+          if [ -f "$lock" ]; then
+            matlab_locked=$(echo "$matlab_locked" | jq -c \
+              --arg n "$name" --slurpfile l "$lock" \
+              'if $l[0].release then . + {($n): $l[0]} else . end')
+          fi
+        done
+        matlab_info=$( (echo "$matlab_envs" | jq -c --argjson locked \
+            "$matlab_locked" 'map(.value + {locked: $locked[.key]})'; \
+          calkit list requirements --json 2>/dev/null \
+            | jq -c '[.[] | select(.kind == "matlab")]') | jq -s -c '
+          def norm: (.[0:1] | ascii_upcase) + .[1:5]
+            + (.[5:6] | ascii_downcase);
+          def conds: split(",") | map(capture(
+              "^\\s*(?<op>>=|<=|==|!=|>|<)?\\s*(?<r>[Rr][0-9]{4}[ABab])\\s*$")
+            | {op: (.op // "=="), r: (.r | norm)});
+          def allows($r): (if type == "array" then . else [.] end)
+            | any(.[]; conds | all(.[]; .r as $o
+              | if .op == ">=" then $r >= $o elif .op == "<=" then $r <= $o
+                elif .op == ">" then $r > $o elif .op == "<" then $r < $o
+                elif .op == "!=" then $r != $o else $r == $o end));
+          (now | gmtime) as $t
+          | [range($t[0]; 2016; -1) as $y
+              | ([10, "b"], [6, "a"]) as [$m, $h]
+              | select([$y, $m] <= [$t[0], $t[1] + 1])
+              | "R\($y)\($h)" | select(. >= "R2017b")] as $known
+          | add // []
+          # A lock pins the release while the spec still allows it, since Calkit
+          # relocks otherwise
+          | map(if .locked and ((.release // null) == null
+                or (.locked.release as $l | .release | allows($l)))
+              then .release = .locked.release
+                | .products = (.locked.products // .products)
+              else . end)
+          | (map(.release // empty)) as $specs
+          | (map(.release // empty | select(type == "string") | conds
+              | select(length == 1 and .[0].op == "==") | .[0].r)) as $exact
+          | {
+              found: (length > 0),
+              newest: $known[0],
+              specs: ($specs | map(if type == "array" then join(" or ")
+                else . end) | unique | join(", ")),
+              release: (if ($specs | length) == 0 then ""
+                else (([($known + $exact | unique | reverse)[]
+                    | select(. as $r | all($specs[]; allows($r)))]
+                  | first) // "none") end),
+              products: (map(.products // [] | .[] | gsub("\\s+"; "_"))
+                | unique | join(" "))
+            }' || echo '{}')
+        matlab_products=$(echo "$matlab_info" | jq -r '.products // ""')
+        matlab_release=$(echo "$matlab_info" | jq -r '.release // ""')
+        if [ "$matlab_release" = none ]; then
+          echo "::error::No MATLAB release is allowed by all of" \
+            "$(echo "$matlab_info" | jq -r '.specs'), and one is set up"
+          exit 1
+        fi
+        # Products as mpm names them, from MathWorks' list, since Calkit
+        # takes them in any case
+        if [ -n "$matlab_products" ]; then
+          list_release=${matlab_release:-$(echo "$matlab_info" \
+            | jq -r '.newest')}
+          list_lower=$(echo "$list_release" | tr '[:upper:]' '[:lower:]')
+          product_names=$(curl -fsSL "https://raw.githubusercontent.com/mathworks-ref-arch/matlab-dockerfile/main/mpm-input-files/${list_release}/mpm-input-${list_lower}.txt" \
+            2>/dev/null | sed -nE 's/^#?product\.([^[:space:]]+).*/\1/p' \
+            || true)
+          if [ -n "$product_names" ]; then
+            matlab_products=$(for p in $matlab_products; do
+              name=$(echo "$product_names" | grep -ixF -- "$p" | head -1)
+              echo "${name:-$p}"
+            done | sort -u | tr '\n' ' ' | sed 's/ $//')
+          fi
+        fi
+        if [ "$(echo "$matlab_info" | jq -r '.found // false')" = true ]; then
+          if [ "$matlab_missing" = true ] || [ -n "$matlab_release" ] \
+            || [ -n "$matlab_products" ]; then
+            needs_matlab=true
+          fi
+        fi
+        if has_kind "matlab-docker"; then
           if [ "$matlab_missing" = true ]; then
             needs_matlab=true
           fi
@@ -264,6 +351,8 @@ runs:
         echo "needs_r=${needs_r}" >> "$GITHUB_OUTPUT"
         echo "needs_rig=${needs_rig}" >> "$GITHUB_OUTPUT"
         echo "needs_matlab=${needs_matlab}" >> "$GITHUB_OUTPUT"
+        echo "matlab_release=${matlab_release:-latest}" >> "$GITHUB_OUTPUT"
+        echo "matlab_products=${matlab_products}" >> "$GITHUB_OUTPUT"
         echo "needs_docker=${needs_docker}" >> "$GITHUB_OUTPUT"
         echo "docker_cli_missing=${docker_cli_missing}" >> "$GITHUB_OUTPUT"
         echo "needs_containerd_store=${needs_containerd_store}" >> "$GITHUB_OUTPUT"
@@ -347,6 +436,40 @@ runs:
     - name: Setup MATLAB
       if: ${{ steps.detect.outputs.needs_matlab == 'true' }}
       uses: matlab-actions/setup-matlab@v2
+      with:
+        release: ${{ steps.detect.outputs.matlab_release }}
+        products: ${{ steps.detect.outputs.matlab_products }}
+
+    # Without a batch licensing token, MathWorks licenses public projects
+    # only through its run actions' launcher, so Calkit runs MATLAB with it
+    - name: License MATLAB for public project
+      id: license-matlab
+      if: ${{ steps.detect.outputs.needs_matlab == 'true' &&
+        !env.MLM_LICENSE_TOKEN && !github.event.repository.private }}
+      uses: matlab-actions/run-command@v2
+      with:
+        command: version
+
+    - name: Add MATLAB launcher to PATH
+      if: ${{ steps.license-matlab.outcome == 'success' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) arch=glnxa64 ;;
+          macOS-ARM64) arch=maca64 ;;
+          macOS-X64) arch=maci64 ;;
+          Windows-X64) arch=win64 ;;
+          *) echo "::warning::No MATLAB launcher for $RUNNER_OS $RUNNER_ARCH"; exit 0 ;;
+        esac
+        actions_dir="$(dirname "$RUNNER_WORKSPACE")/_actions"
+        launcher=$(find "$actions_dir/matlab-actions/run-command" -path "*/dist/bin/$arch/run-matlab-command*" -type f | head -n 1)
+        if [ -z "$launcher" ]; then
+          echo "::warning::run-matlab-command not found in $actions_dir"
+          exit 0
+        fi
+        chmod +x "$launcher"
+        dirname "$launcher" >> "$GITHUB_PATH"
 
     # Before Buildx, since restarting Docker would take its builder down
     - name: Switch Docker to the containerd image store

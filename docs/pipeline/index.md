@@ -556,21 +556,21 @@ Stage definitions belong in `pipeline.stages` in `calkit.yaml`.
 
 Common stage parameters:
 
-| Parameter           | Type                                                                                                                                                                                     | Required | Default   | Description                                                                                                                                                                                                                                                                                                           |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`       | str                                                                                                                                                                                      | yes      |           | Name of the environment in which to run this stage.                                                                                                                                                                                                                                                                   |
-| `wdir`              | str \| None                                                                                                                                                                              | no       | null      | Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.                                                                                                                                                                                         |
-| `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| PathInput \| InputsFromStageOutputs]                                                                                                         | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.                  |
-| `outputs`           | list[str \| PathOutput]                                                                                                                                                                  | no       |           | Paths this stage produces.                                                                                                                                                                                                                                                                                            |
-| `always_run`        | bool                                                                                                                                                                                     | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                           |
-| `iterate_over`      | list[StageIteration] \| None                                                                                                                                                             | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                |
-| `description`       | str \| None                                                                                                                                                                              | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                |
-| `frozen`            | bool                                                                                                                                                                                     | no       | False     | Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.                                                                                                                                                                                                     |
-| `scheduler`         | StageSchedulerOptions \| None                                                                                                                                                            | no       | null      | Options for running this stage on a job scheduler (SLURM or PBS).                                                                                                                                                                                                                                                     |
-| `setup`             | list[str] \| None                                                                                                                                                                        | no       | null      | Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'. |
-| `env_default_setup` | Literal['ignore', 'replace', 'merge']                                                                                                                                                    | no       | 'replace' | How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.                                                                   |
-| `requirements`      | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| Requirement \| dict[str, RequirementAttrs \| None]] | no       |           | What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.                                                                                                                                               |
-| `slurm`             | StageSchedulerOptions \| None                                                                                                                                                            | no       | null      | Deprecated name for 'scheduler'; set 'scheduler' instead.                                                                                                                                                                                                                                                             |
+| Parameter           | Type                                                                                                                                                                                                          | Required | Default   | Description                                                                                                                                                                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`       | str                                                                                                                                                                                                           | yes      |           | Name of the environment in which to run this stage.                                                                                                                                                                                                                                                                   |
+| `wdir`              | str \| None                                                                                                                                                                                                   | no       | null      | Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.                                                                                                                                                                                         |
+| `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| PathInput \| InputsFromStageOutputs]                                                                                                                              | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.                  |
+| `outputs`           | list[str \| PathOutput]                                                                                                                                                                                       | no       |           | Paths this stage produces.                                                                                                                                                                                                                                                                                            |
+| `always_run`        | bool                                                                                                                                                                                                          | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                           |
+| `iterate_over`      | list[StageIteration] \| None                                                                                                                                                                                  | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                |
+| `description`       | str \| None                                                                                                                                                                                                   | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                |
+| `frozen`            | bool                                                                                                                                                                                                          | no       | False     | Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.                                                                                                                                                                                                     |
+| `scheduler`         | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Options for running this stage on a job scheduler (SLURM or PBS).                                                                                                                                                                                                                                                     |
+| `setup`             | list[str] \| None                                                                                                                                                                                             | no       | null      | Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'. |
+| `env_default_setup` | Literal['ignore', 'replace', 'merge']                                                                                                                                                                         | no       | 'replace' | How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.                                                                   |
+| `requirements`      | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs \| None]] | no       |           | What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.                                                                                                                                               |
+| `slurm`             | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Deprecated name for 'scheduler'; set 'scheduler' instead.                                                                                                                                                                                                                                                             |
 
 Parameters whose type is a named object, like `PathOutput`, are described under [nested parameter types](#nested-parameter-types).
 
@@ -589,6 +589,92 @@ Model class: `DockerCommandStage`
 | Kind-specific parameter | Type | Required | Default | Description                                           |
 | ----------------------- | ---- | -------- | ------- | ----------------------------------------------------- |
 | `command`               | str  | yes      |         | Full command to run, including the 'docker run' call. |
+
+### `gimp-export`
+
+Model class: `GimpExportStage`
+
+A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.
+
+| Kind-specific parameter | Type | Required | Default    | Description                                         |
+| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
+| `source_path`           | str  | yes      |            | The XCF file to export from.                        |
+
+### `google-docs-export`
+
+Model class: `GoogleDocsExportStage`
+
+A Google Docs document exported to the project, e.g., as a PDF,
+Word, or Markdown file.
+
+| Kind-specific parameter | Type | Required | Default    | Description                                         |
+| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
+| `url`                   | str  | yes      |            | URL of the document.                                |
+
+### `google-drawings-export`
+
+Model class: `GoogleDrawingsExportStage`
+
+A Google Drawings file exported to the project as a figure, e.g., a
+PNG, SVG, or PDF.
+
+| Kind-specific parameter | Type | Required | Default    | Description                                         |
+| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
+| `url`                   | str  | yes      |            | URL of the drawing.                                 |
+
+### `google-sheets-export`
+
+Model class: `GoogleSheetsExportStage`
+
+A Google Sheets spreadsheet exported to the project, e.g., as an
+Excel file, or its first sheet as a CSV.
+
+| Kind-specific parameter | Type | Required | Default    | Description                                         |
+| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
+| `url`                   | str  | yes      |            | URL of the spreadsheet.                             |
+
+### `google-slides-export`
+
+Model class: `GoogleSlidesExportStage`
+
+A Google Slides presentation exported to the project, e.g., as a PDF
+or PowerPoint file, or one slide of it as a figure, a PDF or PNG cropped
+to what's drawn on it.
+
+Its images among its inputs, i.e., PNG, JPEG, or GIF figures, are put
+in first: each replaces the images whose alt text title is 'calkit:'
+and its path, e.g., 'calkit:figures/rates.png', keeping their place and
+size, or, if there are none, is added to the first slide with that
+title.
+
+Its text boxes and tables can show values and tables from its inputs
+too, tagged with what they show: a text box whose alt text title is,
+e.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that value,
+with the same path, key, and format as '\ckvalue' in LaTeX, and a
+table whose alt text title is, e.g., 'calkit:results/cases.csv' shows
+that CSV's cells.
+
+| Kind-specific parameter | Type                           | Required | Default    | Description                                                                                                                               |
+| ----------------------- | ------------------------------ | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                            | no       | '\_system' | Name of the environment in which to run this stage.                                                                                       |
+| `outputs`               | list[str \| GoogleSlideOutput] | no       |            | Files to export it to, by extension, e.g., a PDF, or a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}. |
+| `url`                   | str                            | yes      |            | URL of the presentation.                                                                                                                  |
+
+### `inkscape-export`
+
+Model class: `InkscapeExportStage`
+
+A figure Inkscape exports from an SVG, e.g., a PNG or PDF.
+
+| Kind-specific parameter | Type        | Required | Default    | Description                                         |
+| ----------------------- | ----------- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str         | no       | '\_system' | Name of the environment in which to run this stage. |
+| `source_path`           | str         | yes      |            | The SVG to export from.                             |
+| `dpi`                   | int \| None | no       | null       | Resolution of an exported PNG.                      |
 
 ### `json-to-latex`
 
@@ -753,18 +839,37 @@ extracted from it are written.
 
 Model class: `MatlabCommandStage`
 
-| Kind-specific parameter | Type | Required | Default | Description            |
-| ----------------------- | ---- | -------- | ------- | ---------------------- |
-| `command`               | str  | yes      |         | MATLAB command to run. |
+| Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                                          |
+| ----------------------- | ------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.                                                                       |
+| `env_add_path`          | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
+| `command`               | str                                   | yes      |         | MATLAB command to run.                                                                                                                                                                                                                               |
 
 ### `matlab-script`
 
 Model class: `MatlabScriptStage`
 
-| Kind-specific parameter | Type        | Required | Default | Description                                      |
-| ----------------------- | ----------- | -------- | ------- | ------------------------------------------------ |
-| `script_path`           | str         | yes      |         | Path to the MATLAB script to run.                |
-| `matlab_path`           | str \| None | no       | null    | Directory added to the MATLAB path, recursively. |
+| Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                                          |
+| ----------------------- | ------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.                                                                       |
+| `env_add_path`          | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
+| `script_path`           | str                                   | yes      |         | Path to the MATLAB script to run.                                                                                                                                                                                                                    |
+
+### `mermaid-export`
+
+Model class: `MermaidExportStage`
+
+A diagram the Mermaid CLI draws from its text, e.g., a PDF for a
+paper.
+
+The CLI comes from its environment, an npm or Bun one with
+`@mermaid-js/mermaid-cli` in its package.json, so its version is
+locked with the project.
+
+| Kind-specific parameter | Type        | Required | Default | Description                                           |
+| ----------------------- | ----------- | -------- | ------- | ----------------------------------------------------- |
+| `source_path`           | str         | yes      |         | The Mermaid file to draw, e.g., 'figures/setup.mmd'.  |
+| `config_path`           | str \| None | no       | null    | Mermaid configuration JSON file, e.g., for its theme. |
 
 ### `myst`
 
@@ -792,6 +897,27 @@ document's front matter puts them, or `_build/exports`, stored as
 | `target_path`           | str                           | yes      |         | Path to the MyST project's folder, its myst.yml, or a document in it to build alone.                   |
 | `args`                  | list[str]                     | no       |         | Extra arguments passed to 'myst build', e.g., ['--site'].                                              |
 | `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store what it builds, unless outputs lists what it builds, or nowhere, as no output, if null. |
+
+### `pptx-export`
+
+Model class: `PptxExportStage`
+
+Figures exported from slides in a PowerPoint file, e.g., PDFs or
+PNGs, each cropped to what's drawn on it.
+
+Its environment says which app exports them: LibreOffice in a Docker
+environment, e.g., one with the `ghcr.io/calkit/libreoffice` image,
+or the app a system environment requires, PowerPoint or LibreOffice.
+`_system` takes whichever is installed, so it can export differently
+from machine to machine.
+
+| Kind-specific parameter | Type                     | Required | Default    | Description                                                                                                                    |
+| ----------------------- | ------------------------ | -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `environment`           | str                      | no       | '\_system' | Name of the environment in which to run this stage.                                                                            |
+| `outputs`               | list[str \| SlideOutput] | no       |            | Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide. |
+| `source_path`           | str                      | yes      |            | The PowerPoint file to export from.                                                                                            |
+| `dpi`                   | int \| None              | no       | null       | Resolution of an exported PNG.                                                                                                 |
+| `trim`                  | bool \| None             | no       | null       | Crop each slide to what's drawn on it, which it does unless a PDF shows several.                                               |
 
 ### `procedure`
 
@@ -1129,6 +1255,8 @@ Without a `name`, Calkit derives a stable `setup-<hash>` one from
 | `search_paths`  | str \| list[str] \| None | no       | null    | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
 | `path`          | str \| list[str] \| None | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
 | `record`        | bool \| Literal['hash']  | no       | False   | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
+| `release`       | str \| list[str] \| None | no       | null    | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
+| `products`      | list[str] \| None        | no       | null    | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |
 | `notes`         | str \| None              | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
 
 #### `FontRequirement`
@@ -1151,6 +1279,8 @@ it's named after its `path`.
 | `search_paths`  | str \| list[str] \| None | no       | null    | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
 | `path`          | str \| list[str] \| None | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
 | `record`        | bool \| Literal['hash']  | no       | False   | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
+| `release`       | str \| list[str] \| None | no       | null    | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
+| `products`      | list[str] \| None        | no       | null    | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |
 | `notes`         | str \| None              | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
 
 #### `AwsCredentialsRequirement`
@@ -1172,7 +1302,32 @@ An `aws-credentials` requirement, whose `name` may be omitted.
 | `search_paths`  | str \| list[str] \| None   | no       | null              | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
 | `path`          | str \| list[str] \| None   | no       | null              | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
 | `record`        | bool \| Literal['hash']    | no       | False             | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
+| `release`       | str \| list[str] \| None   | no       | null              | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
+| `products`      | list[str] \| None          | no       | null              | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |
 | `notes`         | str \| None                | no       | null              |                                                                                                                                                                                                                                                                                                                                                                |
+
+#### `MatlabRequirement`
+
+A `matlab` requirement, whose `name` may be omitted.
+
+| Parameter       | Type                     | Required | Default  | Description                                                                                                                                                                                                                                                                                                                                                    |
+| --------------- | ------------------------ | -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`          | Literal['matlab']        | no       | 'matlab' |                                                                                                                                                                                                                                                                                                                                                                |
+| `name`          | str \| None              | no       | null     |                                                                                                                                                                                                                                                                                                                                                                |
+| `check_command` | str \| None              | no       | null     |                                                                                                                                                                                                                                                                                                                                                                |
+| `setup_command` | str \| None              | no       | null     | Command that sets the requirement up, offered on a terminal and printed as the fix otherwise. For an 'app', it installs it, e.g., 'brew install colima', in place of any installer Calkit has for it. For an 'env-var', it's run before the value is asked for, e.g., 'claude setup-token'. For an 'env-var-path', it's offered when the search finds nothing. |
+| `cache_ttl`     | str \| int \| None       | no       | null     |                                                                                                                                                                                                                                                                                                                                                                |
+| `description`   | str \| None              | no       | null     |                                                                                                                                                                                                                                                                                                                                                                |
+| `default`       | str \| None              | no       | null     |                                                                                                                                                                                                                                                                                                                                                                |
+| `version_spec`  | str \| None              | no       | null     | Version specifier an 'app' must satisfy, e.g., '>=2.40'. A string requirement like 'git>=2.40' is shorthand for this.                                                                                                                                                                                                                                          |
+| `account_id`    | str \| None              | no       | null     | AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.                                                                                                                                                                                                                                                                   |
+| `profile`       | str \| None              | no       | null     | AWS profile 'aws-credentials' are checked with, if not the default.                                                                                                                                                                                                                                                                                            |
+| `search_paths`  | str \| list[str] \| None | no       | null     | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
+| `path`          | str \| list[str] \| None | no       | null     | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
+| `record`        | bool \| Literal['hash']  | no       | False    | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
+| `release`       | str \| list[str] \| None | no       | null     | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
+| `products`      | list[str] \| None        | no       | null     | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |
+| `notes`         | str \| None              | no       | null     |                                                                                                                                                                                                                                                                                                                                                                |
 
 #### `Requirement`
 
@@ -1203,6 +1358,9 @@ Seven kinds are supported:
   `aws sts get-caller-identity`.
 - `calkit-config`: a value that must be set in the user's Calkit
   configuration.
+- `matlab`: MATLAB, optionally of a `release` and with
+  `products`, e.g., toolboxes, which are offered with `mpm` when
+  missing.
 - `font`: font files, given by their `path` in the project, that
   must be installed, which they're found to be by name in the
   machine's font folders. What's missing is offered to be installed
@@ -1213,22 +1371,24 @@ properties of a machine that can't be installed, e.g., how many CPUs
 it has or what OS it runs, are constrained by giving the property as
 the `kind` instead, e.g., `kind: cpu-count` with a `min`.
 
-| Parameter       | Type                                                                                           | Required | Default | Description                                                                                                                                                                                                                                                                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`          | Literal['app', 'env-var', 'env-var-path', 'setup', 'aws-credentials', 'calkit-config', 'font'] | no       | 'app'   |                                                                                                                                                                                                                                                                                                                                                                |
-| `name`          | str                                                                                            | yes      |         |                                                                                                                                                                                                                                                                                                                                                                |
-| `check_command` | str \| None                                                                                    | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
-| `setup_command` | str \| None                                                                                    | no       | null    | Command that sets the requirement up, offered on a terminal and printed as the fix otherwise. For an 'app', it installs it, e.g., 'brew install colima', in place of any installer Calkit has for it. For an 'env-var', it's run before the value is asked for, e.g., 'claude setup-token'. For an 'env-var-path', it's offered when the search finds nothing. |
-| `cache_ttl`     | str \| int \| None                                                                             | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
-| `description`   | str \| None                                                                                    | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
-| `default`       | str \| None                                                                                    | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
-| `version_spec`  | str \| None                                                                                    | no       | null    | Version specifier an 'app' must satisfy, e.g., '>=2.40'. A string requirement like 'git>=2.40' is shorthand for this.                                                                                                                                                                                                                                          |
-| `account_id`    | str \| None                                                                                    | no       | null    | AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.                                                                                                                                                                                                                                                                   |
-| `profile`       | str \| None                                                                                    | no       | null    | AWS profile 'aws-credentials' are checked with, if not the default.                                                                                                                                                                                                                                                                                            |
-| `search_paths`  | str \| list[str] \| None                                                                       | no       | null    | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
-| `path`          | str \| list[str] \| None                                                                       | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
-| `record`        | bool \| Literal['hash']                                                                        | no       | False   | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
-| `notes`         | str \| None                                                                                    | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
+| Parameter       | Type                                                                                                     | Required | Default | Description                                                                                                                                                                                                                                                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`          | Literal['app', 'env-var', 'env-var-path', 'setup', 'aws-credentials', 'calkit-config', 'matlab', 'font'] | no       | 'app'   |                                                                                                                                                                                                                                                                                                                                                                |
+| `name`          | str                                                                                                      | yes      |         |                                                                                                                                                                                                                                                                                                                                                                |
+| `check_command` | str \| None                                                                                              | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
+| `setup_command` | str \| None                                                                                              | no       | null    | Command that sets the requirement up, offered on a terminal and printed as the fix otherwise. For an 'app', it installs it, e.g., 'brew install colima', in place of any installer Calkit has for it. For an 'env-var', it's run before the value is asked for, e.g., 'claude setup-token'. For an 'env-var-path', it's offered when the search finds nothing. |
+| `cache_ttl`     | str \| int \| None                                                                                       | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
+| `description`   | str \| None                                                                                              | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
+| `default`       | str \| None                                                                                              | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
+| `version_spec`  | str \| None                                                                                              | no       | null    | Version specifier an 'app' must satisfy, e.g., '>=2.40'. A string requirement like 'git>=2.40' is shorthand for this.                                                                                                                                                                                                                                          |
+| `account_id`    | str \| None                                                                                              | no       | null    | AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.                                                                                                                                                                                                                                                                   |
+| `profile`       | str \| None                                                                                              | no       | null    | AWS profile 'aws-credentials' are checked with, if not the default.                                                                                                                                                                                                                                                                                            |
+| `search_paths`  | str \| list[str] \| None                                                                                 | no       | null    | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
+| `path`          | str \| list[str] \| None                                                                                 | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
+| `record`        | bool \| Literal['hash']                                                                                  | no       | False   | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
+| `release`       | str \| list[str] \| None                                                                                 | no       | null    | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
+| `products`      | list[str] \| None                                                                                        | no       | null    | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |
+| `notes`         | str \| None                                                                                              | no       | null    |                                                                                                                                                                                                                                                                                                                                                                |
 
 #### `RequirementAttrs`
 
@@ -1237,21 +1397,36 @@ A requirement's properties, as written under `{name: {...}}`.
 `Requirement` is this plus the name; the mapping form supplies the
 name as its key instead.
 
-| Parameter       | Type                                                                                           | Required | Default | Description |
-| --------------- | ---------------------------------------------------------------------------------------------- | -------- | ------- | ----------- |
-| `kind`          | Literal['app', 'env-var', 'env-var-path', 'setup', 'aws-credentials', 'calkit-config', 'font'] | no       | 'app'   |             |
-| `check_command` | str \| None                                                                                    | no       | null    |             |
-| `setup_command` | str \| None                                                                                    | no       | null    |             |
-| `cache_ttl`     | str \| int \| None                                                                             | no       | null    |             |
-| `description`   | str \| None                                                                                    | no       | null    |             |
-| `default`       | str \| None                                                                                    | no       | null    |             |
-| `version_spec`  | str \| None                                                                                    | no       | null    |             |
-| `account_id`    | str \| None                                                                                    | no       | null    |             |
-| `profile`       | str \| None                                                                                    | no       | null    |             |
-| `search_paths`  | str \| list[str] \| None                                                                       | no       | null    |             |
-| `path`          | str \| list[str] \| None                                                                       | no       | null    |             |
-| `record`        | bool \| Literal['hash']                                                                        | no       | False   |             |
-| `notes`         | str \| None                                                                                    | no       | null    |             |
+| Parameter       | Type                                                                                                     | Required | Default | Description |
+| --------------- | -------------------------------------------------------------------------------------------------------- | -------- | ------- | ----------- |
+| `kind`          | Literal['app', 'env-var', 'env-var-path', 'setup', 'aws-credentials', 'calkit-config', 'matlab', 'font'] | no       | 'app'   |             |
+| `check_command` | str \| None                                                                                              | no       | null    |             |
+| `setup_command` | str \| None                                                                                              | no       | null    |             |
+| `cache_ttl`     | str \| int \| None                                                                                       | no       | null    |             |
+| `description`   | str \| None                                                                                              | no       | null    |             |
+| `default`       | str \| None                                                                                              | no       | null    |             |
+| `version_spec`  | str \| None                                                                                              | no       | null    |             |
+| `account_id`    | str \| None                                                                                              | no       | null    |             |
+| `profile`       | str \| None                                                                                              | no       | null    |             |
+| `search_paths`  | str \| list[str] \| None                                                                                 | no       | null    |             |
+| `path`          | str \| list[str] \| None                                                                                 | no       | null    |             |
+| `record`        | bool \| Literal['hash']                                                                                  | no       | False   |             |
+| `release`       | str \| list[str] \| None                                                                                 | no       | null    |             |
+| `products`      | list[str] \| None                                                                                        | no       | null    |             |
+| `notes`         | str \| None                                                                                              | no       | null    |             |
+
+#### `GoogleSlideOutput`
+
+A file exported from a Google Slides presentation, and which slide it
+shows, if only one.
+
+| Parameter           | Type                                     | Required | Default | Description                                                                                                                               |
+| ------------------- | ---------------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | str                                      | yes      |         | Path to the output file or directory.                                                                                                     |
+| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                               |
+| `delete_before_run` | bool                                     | no       | True    | Delete this output before the stage runs.                                                                                                 |
+| `ignore`            | list[str] \| None                        | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                           |
+| `slide`             | str \| None                              | no       | null    | ID of the slide it shows, cropped to what's drawn on it, which is the end of the slide's URL after 'slide=id.'; every slide if not given. |
 
 #### `NotebookCellOutput`
 
@@ -1347,6 +1522,18 @@ versions are pinned with it.
 | `filters`       | list[str]             | no       |         | Pandoc Lua filters, applied in order.                                               |
 | `args`          | list[str]             | no       |         | Other pandoc arguments, e.g., '--shift-heading-level-by=-1'.                        |
 | `storage`       | Literal['git', 'dvc'] | no       | 'dvc'   | Where to store the PDF.                                                             |
+
+#### `SlideOutput`
+
+A file exported from slides, and which ones it shows.
+
+| Parameter           | Type                                     | Required | Default | Description                                                                                                                                        |
+| ------------------- | ---------------------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`              | str                                      | yes      |         | Path to the output file or directory.                                                                                                              |
+| `storage`           | Literal['git', 'dvc', 'dvc-zip'] \| None | no       | 'dvc'   | Where to store this output. Use null to leave it untracked.                                                                                        |
+| `delete_before_run` | bool                                     | no       | True    | Delete this output before the stage runs.                                                                                                          |
+| `ignore`            | list[str] \| None                        | no       | null    | Files to leave out of this output directory (neither stored nor hashed), as .gitignore patterns relative to it.                                    |
+| `slide`             | int \| list[int] \| None                 | no       | null    | The slide it shows, numbered from 1 and counting hidden ones, or a list for a PDF of several; every slide if not given, which only a PDF can show. |
 
 #### `RangeIteration`
 

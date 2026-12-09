@@ -92,6 +92,8 @@ a document needs to the environment's lock.
 For Mermaid diagrams, use a `mermaid-export` stage, added with
 `calkit new mermaid-stage -n <name> --source <file>.mmd -o <file>.pdf`,
 which creates an npm environment with the Mermaid CLI, rather than Docker.
+For a specific font, set `fontFamily` to its family name, e.g., `Charis SIL`,
+in the diagram, and give the stage a `font` requirement for its files.
 
 Example environment definitions:
 

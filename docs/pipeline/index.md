@@ -233,6 +233,38 @@ calkit new mermaid-stage -n setup-diagram \
 which creates an npm environment named `mermaid` for it,
 unless one by that name exists.
 
+<!-- TODO: needs human review -->
+
+To draw in a paper's font, set it in the diagram, e.g., in its frontmatter,
+and give the stage a [font requirement](../requirements.md#fonts),
+so it's installed wherever the stage runs:
+
+```yaml
+# figures/setup.mmd
+---
+config:
+  themeVariables:
+    fontFamily: '"Charis SIL", serif'
+---
+```
+
+```yaml
+# calkit.yaml
+pipeline:
+  stages:
+    setup-diagram:
+      kind: mermaid-export
+      # ...
+      requirements:
+        - kind: font
+          name: Charis SIL
+          path: fonts/CharisSIL-*.ttf
+```
+
+Use the font's family name, as a font viewer shows it,
+e.g., `Charis SIL` rather than `CharisSIL`;
+otherwise, on Linux the diagram is drawn in another font, without an error.
+
 ### `markdown`
 
 - `target_path`

@@ -7526,6 +7526,9 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {

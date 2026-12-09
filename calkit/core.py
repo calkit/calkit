@@ -1461,10 +1461,15 @@ def is_tty() -> bool:
 INSTALL_REQS_ENV_VAR = "CALKIT_INSTALL_REQS"
 
 
+def install_agreed() -> bool:
+    """Whether installing what's missing was agreed to ahead of time."""
+    return os.environ.get(INSTALL_REQS_ENV_VAR) == "1"
+
+
 def confirm(question: str) -> bool:
     """Ask a yes-or-no question that defaults to yes, or answer yes without
     asking when installing requirements was asked for."""
-    if os.environ.get(INSTALL_REQS_ENV_VAR) == "1":
+    if install_agreed():
         print(f"{question} [Y/n] y")
         return True
     try:
@@ -2259,8 +2264,12 @@ def check_requirements(
             reqs.append("git")
     # Resolve TTY interactivity once so a single per-call answer drives
     # every prompt (env-var, app installer, setup step).
+    # Unless a caller says whether to ask, installing can be agreed to ahead
+    # of time, e.g., in CI, where a value can't be typed
+    auto = interactive is None
     if interactive is None:
         interactive = is_tty()
+    can_install = interactive or (auto and install_agreed())
     # Process in dependency order: machine properties first, since a
     # machine that is too small to run the project at all should say so
     # before we start installing things on it, then env-vars (some
@@ -2314,7 +2323,7 @@ def check_requirements(
                         check_requirements(
                             wdir=wdir,
                             system_info=system_info,
-                            interactive=interactive,
+                            interactive=None if auto else interactive,
                             use_cache=use_cache,
                             requirements=[req],
                             described_as=described_as,
@@ -2452,7 +2461,7 @@ def check_requirements(
             if description and interactive:
                 print(f"  {description}")
             if _install.prompt_and_install(
-                req_name, interactive=interactive, entry=override
+                req_name, interactive=can_install, entry=override
             ) and check_dep_exists(req_name, "app", system_info=system_info):
                 version = None
                 if spec:
@@ -2487,7 +2496,7 @@ def check_requirements(
         from calkit.requirements import check_font_req
 
         if not check_font_req(
-            req, interactive=interactive, wdir=wdir, report=report
+            req, interactive=can_install, wdir=wdir, report=report
         ):
             raise ValueError(f"font '{req['name']}' is not installed")
     for req in buckets["setup"]:
@@ -2495,7 +2504,7 @@ def check_requirements(
 
         ok = check_setup_dep(
             req,
-            interactive=interactive,
+            interactive=can_install,
             use_cache=use_cache,
             wdir=wdir,
             report=report,
@@ -2509,7 +2518,7 @@ def check_requirements(
 
         ok = check_aws_credentials_req(
             req,
-            interactive=interactive,
+            interactive=can_install,
             use_cache=use_cache,
             wdir=wdir,
             report=report,

@@ -2035,7 +2035,6 @@ def check_project_requirements(
                 use_cache=not no_cache,
                 checked=checked,
                 report=lambda line: typer.echo(f"  {line}"),
-                interactive=True if install else None,
                 **kwargs,
             )
         except Exception as e:

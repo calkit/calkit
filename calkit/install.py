@@ -660,7 +660,9 @@ def get_installer(app: str) -> Installer | None:
 
 
 def get_install_log_path() -> str:
-    return os.path.join(os.path.expanduser("~"), ".calkit", "installed.json")
+    from calkit.core import get_user_home
+
+    return os.path.join(get_user_home(), ".calkit", "installed.json")
 
 
 def read_install_log() -> list[dict]:
@@ -976,6 +978,7 @@ def install(app: str, entry: Installer | None = None) -> bool:
         entry = get_installer(app)
     if entry is None:
         return False
+    path_before = os.environ.get("PATH", "").split(os.pathsep)
     for req in entry.get("requires", []):
         if not add_installed_to_path(req) and not install(req):
             return False
@@ -985,10 +988,17 @@ def install(app: str, entry: Installer | None = None) -> bool:
     if result.returncode != 0:
         return False
     _add_to_path(entry)
-    ok = shutil.which(entry.get("binary", app)) is not None
-    if ok:
-        record_install(app, entry)
-    return ok
+    found = shutil.which(entry.get("binary", app))
+    if found is None:
+        return False
+    record_install(app, entry)
+    # Later steps of a GitHub Actions job only see it on PATH through this
+    github_path = os.environ.get("GITHUB_PATH")
+    folder = os.path.dirname(found)
+    if github_path and folder not in path_before:
+        with open(github_path, "a") as f:
+            f.write(folder + "\n")
+    return True
 
 
 def prompt_and_install(

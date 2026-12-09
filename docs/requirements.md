@@ -836,10 +836,13 @@ asking:
 apps Calkit has an installer for,
 fonts,
 and the `setup_command` of a `setup` requirement.
-It's meant for CI, where there's no one to ask;
-with `--stale`, it only does what `calkit run` needs next.
+It's meant for CI, where there's no one to ask.
+`calkit run` does the same for the project and the stages it runs when
+the `CALKIT_INSTALL_REQS` env var is `1`,
+which the Calkit GitHub Action sets with `install_requirements: true`.
 An env var still needs a value from somewhere,
-e.g., a secret in the CI service.
+e.g., a secret in the CI service,
+and is only asked for on a terminal.
 
 ## Ordering and the requirement flow
 

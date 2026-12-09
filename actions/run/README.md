@@ -106,9 +106,8 @@ before the Calkit Action, and Calkit will detect and skip installation.
 
 <!-- TODO: needs human review -->
 
-With `install_requirements: true`, the action also runs
-`calkit check reqs --stale --install` after pulling,
-which installs what the stages about to run need without asking,
+With `install_requirements: true`, `calkit run` installs what the project
+and the stages it runs need without asking,
 e.g., fonts, apps Calkit has an installer for,
 and the `setup_command` of a `setup` requirement.
 

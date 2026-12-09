@@ -201,10 +201,7 @@ def test_check_font_req(tmp_dir, monkeypatch, capsys):
     monkeypatch.setenv(USER_HOME_ENV_VAR, str(tmp_dir / "me"))
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.delenv(INSTALL_REQS_ENV_VAR, raising=False)
-    monkeypatch.setattr(
-        "calkit.install.get_install_log_path",
-        lambda: str(tmp_dir / "installed.json"),
-    )
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
     os.makedirs("fonts")
     for fname in ["CkTest-Regular.ttf", "CkTest-Bold.ttf", "OFL.txt"]:
         (tmp_dir / "fonts" / fname).write_bytes(b"font")
@@ -231,6 +228,10 @@ def test_check_font_req(tmp_dir, monkeypatch, capsys):
     ]
     assert reported == ["fonts/CkTest-*: installed now"]
     assert install.read_install_log()[-1]["app"] == "font:fonts/CkTest-*"
+    # Which is recorded in the user's own home, like the fonts
+    assert install.get_install_log_path() == str(
+        tmp_dir / "me" / ".calkit" / "installed.json"
+    )
     # Then it's met by name, whether given as a folder, a file, or a file
     # that isn't in the project
     for path in ["fonts", "fonts/CkTest-Bold.ttf", "other/CkTest-Bold.ttf"]:
@@ -242,6 +243,29 @@ def test_check_font_req(tmp_dir, monkeypatch, capsys):
     assert "Missing font file: dvc/*.ttf" in capsys.readouterr().out
     with pytest.raises(ValueError, match="not installed"):
         calkit.check_requirements(requirements=[req], interactive=False)
+    # Nor can a folder's when it has none yet, e.g., only a license
+    os.makedirs("family/static")
+    (tmp_dir / "family" / "OFL.txt").write_text("license")
+    req = _normalize_requirement({"kind": "font", "path": "family"})
+    assert not reqs.check_font_req(req, interactive=True)
+    assert "Missing font file: family" in capsys.readouterr().out
+    # Those in a folder's subfolders are installed too, and without a
+    # terminal when agreed to ahead of time, though no value is asked for
+    (tmp_dir / "family" / "static" / "CkNested.otf").write_bytes(b"font")
+    monkeypatch.delenv("CK_TEST_FONT_VAR", raising=False)
+    env_var = {"kind": "env-var", "name": "CK_TEST_FONT_VAR"}
+    with mock.patch("builtins.input", side_effect=AssertionError):
+        # Not when told not to ask
+        with pytest.raises(ValueError, match="not installed"):
+            calkit.check_requirements(requirements=[req], interactive=False)
+        assert fonts.find("CkNested.otf") is None
+        with pytest.raises(ValueError, match="CK_TEST_FONT_VAR"):
+            calkit.check_requirements(requirements=[req, env_var])
+        assert fonts.find("CkNested.otf") is None
+        calkit.check_requirements(requirements=[req])
+    assert fonts.find("CkNested.otf") == os.path.join(
+        fonts.get_user_dir(), "CkNested.otf"
+    )
     # Only a font has a path, and a font has one
     for bad in [{"kind": "font", "name": "f"}, {"name": "git", "path": "x"}]:
         with pytest.raises(ValueError, match="'path'"):

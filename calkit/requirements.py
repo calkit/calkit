@@ -489,12 +489,20 @@ def check_font_req(
             else:
                 files.setdefault(os.path.basename(pattern), None)
         for match in matches:
-            if os.path.isdir(match):
-                for fname in sorted(os.listdir(match)):
-                    if fname.lower().endswith(fonts.EXTENSIONS):
-                        files[fname] = os.path.join(match, fname)
-            else:
+            if not os.path.isdir(match):
                 files[os.path.basename(match)] = match
+                continue
+            found = sorted(
+                os.path.join(root, fname)
+                for root, _, fnames in os.walk(match)
+                for fname in fnames
+                if fname.lower().endswith(fonts.EXTENSIONS)
+            )
+            # One with no fonts hasn't had them pulled
+            if not found:
+                not_pulled.append(pattern)
+            for path in found:
+                files[os.path.basename(path)] = path
     not_installed = [f for f in files if fonts.find(f) is None]
     if not not_installed and not not_pulled:
         if report is not None:

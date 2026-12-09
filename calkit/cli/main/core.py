@@ -322,6 +322,10 @@ def _exec_with_version(version_spec: str) -> None:
         _format_uvx_from(version_spec),
         "calkit",
     ] + cleaned
+    # Building from Git needs Node for the JupyterLab extension, which the
+    # CLI doesn't use
+    if shutil.which("node") is None:
+        os.environ["SKIP_JUPYTER_BUILDER"] = "1"
     os.execvp(cmd[0], cmd)
 
 
@@ -7218,6 +7222,12 @@ def install_app(
 
     name = _install.NAME_ALIASES.get(name, name)
     is_agent = name in _install.AGENT_PLUGIN_CMDS
+    # Installing puts the installer's folder on PATH only for this process
+    shell_path = [
+        os.path.normcase(os.path.normpath(p))
+        for p in os.environ.get("PATH", "").split(os.pathsep)
+        if p
+    ]
     # An agent that's already installed only needs Calkit's plugin
     binary_path = _install.find(name) if is_agent else None
     if binary_path is None:
@@ -7245,6 +7255,20 @@ def install_app(
         if not ok:
             raise_error(f"Failed to install '{name}'")
         calkit.echo(f"✅ Installed '{name}'")
+        entry = _install.get_installer(name)
+        found = shutil.which(entry.get("binary", name) if entry else name)
+        folder = os.path.dirname(found) if found else None
+        if folder and os.path.normcase(folder) not in shell_path:
+            how = (
+                "add it to PATH"
+                if sys.platform == "win32"
+                else f"add 'export PATH=\"{folder}:$PATH\"' to your shell's "
+                "startup file"
+            )
+            warn(
+                f"'{name}' is in {folder}, which isn't on PATH; "
+                f"restart your shell, or if it's still missing, {how}"
+            )
     if not is_agent:
         return
     binary_path = _install.find(name)

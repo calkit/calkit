@@ -109,6 +109,10 @@ def test_install_and_path_injection(tmp_dir, monkeypatch):
         "path_add": str(fake_bin_dir),
     }
     monkeypatch.setattr("calkit.install.get_installer", lambda app: fake_entry)
+    monkeypatch.setattr(
+        "calkit.install.get_install_log_path",
+        lambda: str(tmp_dir / "installed.json"),
+    )
     # Start without the fake dir on PATH and confirm we can't see it.
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     import shutil
@@ -121,6 +125,17 @@ def test_install_and_path_injection(tmp_dir, monkeypatch):
     assert install.install("pixi") is True
     assert str(fake_bin_dir) in os.environ["PATH"].split(os.pathsep)
     assert shutil.which("pixi") is not None
+    # Installing from the CLI says when the shell won't find it
+    from typer.testing import CliRunner
+
+    from calkit.cli.main.core import app as calkit_app
+
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    result = CliRunner().invoke(calkit_app, ["install", "pixi", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert f"'pixi' is in {fake_bin_dir}, which isn't on PATH" in (
+        result.output
+    )
     # An installer that exits non-zero returns False without touching PATH.
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     with mock.patch(
@@ -261,6 +276,10 @@ def test_check_system_deps_orders_and_auto_installs(tmp_dir, monkeypatch):
         "calkit.install.get_installer",
         lambda app: fake_entry if app == "pixi" else None,
     )
+    monkeypatch.setattr(
+        "calkit.install.get_install_log_path",
+        lambda: str(tmp_dir / "installed.json"),
+    )
     ck_info = {
         "dependencies": [
             {
@@ -370,6 +389,7 @@ def test_install_cli_command(monkeypatch):
     ]:
         with (
             mock.patch("calkit.install.sys.platform", "win32"),
+            mock.patch("shutil.which", return_value=None),
             mock.patch(
                 "calkit.install.install", return_value=True
             ) as m_install,
@@ -554,23 +574,30 @@ def test_platform_entries_prerequisites_and_record(
     assert install.INSTALLERS["Rscript"] is install.INSTALLERS["R"]
     assert install.INSTALLERS["npm"] is install.INSTALLERS["node"]
     assert install.INSTALLERS["npx"] is install.INSTALLERS["node"]
-    # Node comes through pixi everywhere
-    for platform in ["darwin", "linux", "win32"]:
+    # Node comes through each platform's usual way, so it's where shells look
+    for platform, needle in [
+        ("darwin", "brew install node"),
+        ("linux", "nvm install --lts"),
+        ("win32", "OpenJS.NodeJS.LTS"),
+    ]:
         with mock.patch("calkit.install.sys.platform", platform):
             node = install.get_installer("node")
-            assert node is not None and node.get("requires") == ["pixi"]
-    # Without pixi, Node asks about pixi first, and declining installs neither
+        assert node is not None and needle in node["script"]
+    # Without pixi, gh on Linux asks about pixi first, and declining installs
+    # neither
     with (
+        mock.patch("calkit.install.sys.platform", "linux"),
         mock.patch("calkit.install.shutil.which", return_value=None),
         mock.patch("builtins.input", return_value="n") as m_input,
         mock.patch("calkit.install.install") as m_install,
     ):
-        assert install.prompt_and_install("node", interactive=True) is False
+        assert install.prompt_and_install("gh", interactive=True) is False
     assert "'pixi'" in m_input.call_args.args[0]
     m_install.assert_not_called()
     # With pixi installed off PATH, e.g., since this shell started, it's put
     # on PATH rather than offered again
     with (
+        mock.patch("calkit.install.sys.platform", "linux"),
         mock.patch("calkit.install.shutil.which", return_value=None),
         mock.patch(
             "calkit.install.find",
@@ -579,9 +606,10 @@ def test_platform_entries_prerequisites_and_record(
         mock.patch("calkit.install._add_to_path") as m_add,
         mock.patch("builtins.input", return_value="n") as m_input,
     ):
-        assert install.prompt_and_install("node", interactive=True) is False
-    assert "'node'" in m_input.call_args.args[0]
-    assert m_add.call_args.args[0] == install.get_installer("pixi")
+        assert install.prompt_and_install("gh", interactive=True) is False
+        pixi = install.get_installer("pixi")
+    assert "'gh'" in m_input.call_args.args[0]
+    assert m_add.call_args.args[0] == pixi
     # On Windows pixi comes from winget, since Microsoft Defender blocks its
     # own script
     with mock.patch("calkit.install.sys.platform", "win32"):

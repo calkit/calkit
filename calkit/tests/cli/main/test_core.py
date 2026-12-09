@@ -3458,6 +3458,7 @@ def test_use_version_intercepts_before_typer(monkeypatch):
 
     monkeypatch.setattr("os.execvp", fake_execvp)
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/uvx")
+    monkeypatch.delenv("SKIP_JUPYTER_BUILDER", raising=False)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -3495,6 +3496,20 @@ def test_use_version_intercepts_before_typer(monkeypatch):
     ]
     assert "--" not in captured["argv"]
     assert captured["argv"][-1] == "--version"
+    # Without Node, building from Git skips the JupyterLab extension, which
+    # would otherwise fail
+    assert "SKIP_JUPYTER_BUILDER" not in os.environ
+    monkeypatch.setattr(
+        shutil, "which", lambda name: None if name == "node" else "/bin/uvx"
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["calkit", "--use-version", "@git+https://x/calkit@main", "status"],
+    )
+    with pytest.raises(SystemExit):
+        cli_run()
+    assert os.environ["SKIP_JUPYTER_BUILDER"] == "1"
 
 
 def test_use_version_only_scanned_in_group_options(monkeypatch):

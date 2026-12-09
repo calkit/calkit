@@ -416,8 +416,12 @@ def test_appexportstage():
         "calkit export gimp figures/src/photo.xcf -o paper/photo.tif"
     )
     # Quoted for cmd.exe too, which DVC runs commands with on Windows
-    s = GimpExportStage(source_path="my photo.xcf", outputs=["my photo.png"])
-    assert s.dvc_cmd == 'calkit export gimp "my photo.xcf" -o "my photo.png"'
+    gimp_stage = GimpExportStage(
+        source_path="my photo.xcf", outputs=["my photo.png"]
+    )
+    assert gimp_stage.dvc_cmd == (
+        'calkit export gimp "my photo.xcf" -o "my photo.png"'
+    )
     s = InkscapeExportStage(source_path="a b.svg", outputs=["a b.pdf"])
     assert s.dvc_cmd == 'calkit export inkscape "a b.svg" -o "a b.pdf"'
     slide = PptxExportStage.model_validate(

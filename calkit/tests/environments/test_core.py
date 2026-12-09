@@ -1403,7 +1403,10 @@ def test_js_env_lock_fpath():
             f".calkit/envs/js/{lock_fname}"
         )
         # TeX Live can be composed in, e.g., for its fonts
-        envs = {"js": env | {"with": ["tex"]}, "tex": {"kind": "texlive"}}
+        envs: dict[str, dict] = {
+            "js": env | {"with": ["tex"]},
+            "tex": {"kind": "texlive"},
+        }
         assert calkit.environments.get_guest_envs("js", envs["js"], envs) == [
             ("tex", {"kind": "texlive"})
         ]

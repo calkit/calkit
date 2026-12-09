@@ -559,9 +559,9 @@ def test_new_js_env(tmp_dir, monkeypatch):
         "calkit.install.prompt_and_install",
         lambda app, interactive: offered.append(app),
     )
-    res = CliRunner().invoke(app, ["new", "bun-env", "-n", "b2", "semver"])
-    assert res.exit_code != 0
-    assert "bun isn't installed" in res.output
+    cli_res = CliRunner().invoke(app, ["new", "bun-env", "-n", "b2", "semver"])
+    assert cli_res.exit_code != 0
+    assert "bun isn't installed" in cli_res.output
     assert offered == ["bun"]
     assert not os.path.exists(".calkit/envs/b2")
     assert "b2" not in calkit.load_calkit_info()["environments"]

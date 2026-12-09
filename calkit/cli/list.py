@@ -554,9 +554,11 @@ def list_installed(
     found is usually the thing worth seeing, e.g., a system Julia ahead of
     the one a project's environment loads.
     """
+    # Fonts are recorded as 'font:<name>', and aren't apps
     installed_at: dict[str, str] = {
         rec["app"]: rec["installed_at"]
         for rec in calkit.install.read_install_log()
+        if not rec["app"].startswith("font:")
     }
     # The log can name an app the registry no longer carries, which is
     # still worth reporting, since Calkit installed it

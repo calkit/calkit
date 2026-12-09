@@ -5777,6 +5777,40 @@ def test_run_offers_requirements_of_stages_that_would_run(
         "'CK_TEST_FROZEN' not found"
     ) in res.stdout + res.stderr
     assert not os.path.exists("frozen.txt")
+    # Without a terminal, e.g., in CI, what a stage that would run needs is
+    # set up if that was agreed to ahead of time, but no value is asked for
+    del info["pipeline"]["stages"]["frozen"]
+    info["pipeline"]["stages"]["made"] = {
+        "kind": "shell-command",
+        "command": "cat setup.txt > made.txt",
+        "environment": "_system",
+        "requirements": [
+            {
+                "kind": "setup",
+                "name": "make-setup",
+                "check_command": "test -f setup.txt",
+                "setup_command": "echo ready > setup.txt",
+            }
+        ],
+        "outputs": [{"path": "made.txt", "storage": "git"}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(info, f)
+    monkeypatch.delenv("CK_TEST_UP", raising=False)
+    for install_reqs, made in [("", False), ("1", True)]:
+        proc = subprocess.run(
+            ["calkit", "run"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            env=dict(os.environ) | {"CALKIT_INSTALL_REQS": install_reqs},
+        )
+        out = proc.stdout + proc.stderr
+        assert proc.returncode == 0, out
+        assert os.path.exists("made.txt") == made, out
+        assert ("Run setup now? [Y/n] y" in out) == made
+        assert "Enter a value" not in out
+        assert not os.path.exists("up.txt")
 
 
 def test_run_offers_apps_environments_are_built_with(

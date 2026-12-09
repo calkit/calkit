@@ -116,16 +116,21 @@ def test_install_and_path_injection(tmp_dir, monkeypatch):
     )
     # Start without the fake dir on PATH and confirm we can't see it.
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    import shutil
-
     assert shutil.which("pixi") is None
     # Where it's installed but not on PATH, it's still found, without
     # changing PATH
     assert install.find("pixi") == shutil.which("pixi", path=str(fake_bin_dir))
     assert os.environ["PATH"] == "/usr/bin:/bin"
+    github_path = tmp_dir / "github-path"
+    monkeypatch.setenv("GITHUB_PATH", str(github_path))
     assert install.install("pixi") is True
     assert str(fake_bin_dir) in os.environ["PATH"].split(os.pathsep)
     assert shutil.which("pixi") is not None
+    # A GitHub Actions job's later steps get its folder on PATH, but not one
+    # that was already there, which would move it ahead of the others
+    assert github_path.read_text() == f"{fake_bin_dir}\n"
+    assert install.install("pixi") is True
+    assert github_path.read_text() == f"{fake_bin_dir}\n"
     # Installing from the CLI says when the shell won't find it
     from typer.testing import CliRunner
 

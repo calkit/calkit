@@ -5073,7 +5073,10 @@ def run(
         # Those whose requirements are now met, which run once nothing they
         # wait on is still skipped
         reqs_met: set[str] = set()
-        while offered and can_ask and not dry and not nothing_for_dvc:
+        # Without a terminal, only what was agreed to ahead of time is
+        # installed, and no value is asked for
+        can_offer = can_ask or calkit.core.install_agreed()
+        while offered and can_offer and not dry and not nothing_for_dvc:
             try:
                 would_run = calkit.pipeline.get_stages_that_would_run(
                     offered, force=force, single_item=single_item
@@ -5110,7 +5113,7 @@ def run(
                         calkit.check_requirements(
                             requirements=reqs,
                             system_info=system_info,
-                            interactive=True,
+                            interactive=True if can_ask else None,
                             checked=asked,
                         )
                     except ValueError:

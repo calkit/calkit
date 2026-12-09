@@ -681,7 +681,7 @@ Apps currently in the registry:
 | `code`                        | VS Code's own download on macOS, `winget` on Windows; also `calkit install vscode`                                                  |
 | `R`, `Rscript`                | Homebrew cask on macOS, `winget` on Windows                                                                                         |
 | `word`, `excel`, `powerpoint` | Homebrew cask on macOS; Microsoft 365 Apps, with all three, from `winget` on Windows                                                |
-| `node`, `npm`, `npx`          | `pixi global install nodejs`, so `pixi` first; also `calkit install nodejs`                                                         |
+| `node`, `npm`, `npx`          | Homebrew on macOS, [nvm](https://github.com/nvm-sh/nvm) on Linux, `winget` on Windows; also `calkit install nodejs`                 |
 | `claude`                      | upstream script; then adds Calkit's plugin                                                                                          |
 | `codex`                       | upstream script; then adds Calkit's plugin                                                                                          |
 | `opencode`                    | upstream script on Unix; then adds Calkit's plugin                                                                                  |
@@ -834,10 +834,67 @@ invocation, pass `--no-cache`:
 calkit check reqs --no-cache
 ```
 
+## Fonts
+
+<!-- TODO: needs human review -->
+
+A `font` requirement says font files a project needs installed,
+e.g., so figures made by MATLAB or Mermaid match a paper's font:
+
+```yaml
+requirements:
+  - kind: font
+    name: Charis SIL
+    path: fonts/CharisSIL-*.ttf
+```
+
+`path` is where the files are in the project:
+a file, a folder, a glob pattern, or a list of them.
+The files may be stored with DVC;
+if they haven't been pulled, Calkit says so.
+`name` is optional, and defaults to the `path`.
+
+A font is installed if a file of the same name is in one of the machine's
+font folders.
+What's missing is offered to be installed for the user,
+which needs no admin rights,
+in the folder that platform's apps read fonts from:
+
+| Platform | Folder                                   |
+| -------- | ---------------------------------------- |
+| macOS    | `~/Library/Fonts`                        |
+| Linux    | `~/.local/share/fonts`                   |
+| Windows  | `%LOCALAPPDATA%\Microsoft\Windows\Fonts` |
+
+On Linux, the fontconfig cache is refreshed after,
+and on Windows, the font is registered for the user.
+This is the user's own home folder even when the project's `env_vars` set
+`HOME` elsewhere.
+
+Fonts installed on the machine aren't seen inside a Docker environment's
+container, so copy them into its image instead.
+
+## Installing what's missing without asking
+
+<!-- TODO: needs human review -->
+
+`calkit check reqs --install` installs or sets up what's missing without
+asking:
+apps Calkit has an installer for,
+fonts,
+and the `setup_command` of a `setup` requirement.
+It's meant for CI, where there's no one to ask.
+`calkit run` does the same for the project and the stages it runs when
+the `CALKIT_INSTALL_REQS` env var is `1`,
+which the Calkit GitHub Action sets with `install_requirements: true`.
+An env var still needs a value from somewhere,
+e.g., a secret in the CI service,
+and is only asked for on a terminal.
+
 ## Ordering and the requirement flow
 
 Within a single `calkit run` or `calkit check reqs`, Calkit processes
-requirements in four phases regardless of the order they appear in
+requirements in five phases regardless of the order they appear in
 `calkit.yaml`:
 
 1. **machine properties**: First, because a machine too small to run
@@ -848,7 +905,8 @@ requirements in four phases regardless of the order they appear in
    any setup step that runs inside one of those environments. Missing
    apps with a `setup_command` or a registered installer trigger the
    auto-install prompt here.
-4. **`setup`**: Last, since `check_command` typically wraps
+4. **`font`**: Installed for the user from the project's files.
+5. **`setup`**: Last, since `check_command` typically wraps
    `calkit xenv` and depends on both apps and env vars.
 
 This ordering means a single fresh-clone `calkit run` can prompt for

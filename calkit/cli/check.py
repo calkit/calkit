@@ -2064,6 +2064,7 @@ def check_project_requirements(
 
     import calkit.environments as envs_mod
     import calkit.markdown
+    import calkit.pipeline
 
     def check(where: str, **kwargs: Any) -> None:
         """Check some requirements, listing how each is met, and what isn't
@@ -2279,6 +2280,12 @@ def check_project_requirements(
                 stage_reqs = list(stages[name].get("requirements") or [])
                 if name in stage_apps:
                     stage_reqs.append(stage_apps[name])
+                if elsewhere is None:
+                    stage_reqs += (
+                        calkit.pipeline.get_implied_font_requirements(
+                            stages[name], project_requirements
+                        )
+                    )
                 if not stage_reqs:
                     continue
                 where = f"stage '{calkit.qualify_with_project(wdir, name)}'"

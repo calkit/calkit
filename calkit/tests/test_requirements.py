@@ -266,10 +266,32 @@ def test_check_font_req(tmp_dir, monkeypatch, capsys):
     assert fonts.find("CkNested.otf") == os.path.join(
         fonts.get_user_dir(), "CkNested.otf"
     )
-    # Only a font has a path, and a font has one
-    for bad in [{"kind": "font", "name": "f"}, {"name": "git", "path": "x"}]:
-        with pytest.raises(ValueError, match="'path'"):
-            _normalize_requirement(bad)
+    # Without a path, it's found by its family name, whatever the case, and
+    # one only its spaces differ from is suggested
+    monkeypatch.setattr(
+        fonts, "get_installed_families", lambda: {"Ck Test", "Other"}
+    )
+    capsys.readouterr()
+    for name, ok in [("Ck Test", True), ("ck test", True), ("CkTest", False)]:
+        req = _normalize_requirement({"kind": "font", "name": name})
+        assert reqs.check_font_req(req, interactive=True) == ok
+    assert "Did you mean 'Ck Test'?" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="font 'Nope' is not installed"):
+        calkit.check_requirements(
+            requirements=[{"kind": "font", "name": "Nope"}]
+        )
+    # Only a font has a path, and one without needs a name
+    with pytest.raises(ValueError, match="'path'"):
+        _normalize_requirement({"name": "git", "path": "x"})
+    with pytest.raises(ValueError, match="'name'"):
+        _normalize_requirement({"kind": "font"})
+    from calkit.models.requirements import FontRequirement, Requirement
+
+    assert FontRequirement(name="Ck Test").path is None
+    with pytest.raises(ValueError, match="'name'"):
+        FontRequirement()
+    with pytest.raises(ValueError, match="'path'"):
+        Requirement(name="git", path="x")
 
 
 def test_prompt_and_store_env_var(tmp_dir, monkeypatch):

@@ -138,7 +138,7 @@
             }
           ],
           "default": null,
-          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
           "title": "Path"
         },
         "products": {
@@ -1878,7 +1878,7 @@
       "type": "object"
     },
     "FontRequirement": {
-      "description": "A ``font`` requirement, whose ``name`` may be omitted, in which case\nit's named after its ``path``.",
+      "description": "A ``font`` requirement, whose ``name`` may be omitted if it has a\n``path``, in which case it's named after that.",
       "properties": {
         "account_id": {
           "anyOf": [
@@ -1990,7 +1990,7 @@
             }
           ],
           "default": null,
-          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
           "title": "Path"
         },
         "products": {
@@ -7546,7 +7546,7 @@
             }
           ],
           "default": null,
-          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
           "title": "Path"
         },
         "products": {
@@ -12494,7 +12494,7 @@
       "type": "object"
     },
     "Requirement": {
-      "description": "Something that must be true of a machine before the project runs.\n\nSeven kinds are supported:\n\n- ``app``: an executable that must be on ``PATH``, optionally\n  satisfying a ``version_spec``. ``setup_command`` says how to install\n  it, and is offered in place of any installer Calkit has for it.\n- ``env-var``: an environmental variable that must be defined.\n  ``setup_command`` says how to get a value, e.g., a login flow that\n  prints a token, and is offered before the value is asked for.\n- ``env-var-path``: an environmental variable holding a path that must\n  exist, e.g., to a licensed app that can't be installed for the user.\n  ``search_paths`` lists where it's usually found, to suggest.\n  ``setup_command`` is offered when the search finds nothing.\n- ``setup``: a per-machine precondition that isn't a file---e.g.,\n  the user must have authenticated a CLI like ``gh auth login``.\n  A ``setup`` requirement declares ``check_command`` (a shell command\n  whose exit code determines whether it is satisfied) and\n  ``setup_command`` (run on a TTY when the user agrees, or printed\n  as a fix-it command otherwise). To run either inside a project\n  environment, prefix it with ``calkit xenv -n <env> --``.\n  ``cache_ttl`` skips re-probing slow checks.\n- ``aws-credentials``: valid AWS credentials, optionally for a given\n  ``account_id`` and ``profile``, checked with\n  ``aws sts get-caller-identity``.\n- ``calkit-config``: a value that must be set in the user's Calkit\n  configuration.\n- ``matlab``: MATLAB, optionally of a ``release`` and with\n  ``products``, e.g., toolboxes, which are offered with ``mpm`` when\n  missing.\n- ``font``: font files, given by their ``path`` in the project, that\n  must be installed, which they're found to be by name in the\n  machine's font folders. What's missing is offered to be installed\n  for the user.\n\nThese name a thing that must be present, so each has a ``name``. The\nproperties of a machine that can't be installed, e.g., how many CPUs\nit has or what OS it runs, are constrained by giving the property as\nthe ``kind`` instead, e.g., ``kind: cpu-count`` with a ``min``.",
+      "description": "Something that must be true of a machine before the project runs.\n\nSeven kinds are supported:\n\n- ``app``: an executable that must be on ``PATH``, optionally\n  satisfying a ``version_spec``. ``setup_command`` says how to install\n  it, and is offered in place of any installer Calkit has for it.\n- ``env-var``: an environmental variable that must be defined.\n  ``setup_command`` says how to get a value, e.g., a login flow that\n  prints a token, and is offered before the value is asked for.\n- ``env-var-path``: an environmental variable holding a path that must\n  exist, e.g., to a licensed app that can't be installed for the user.\n  ``search_paths`` lists where it's usually found, to suggest.\n  ``setup_command`` is offered when the search finds nothing.\n- ``setup``: a per-machine precondition that isn't a file---e.g.,\n  the user must have authenticated a CLI like ``gh auth login``.\n  A ``setup`` requirement declares ``check_command`` (a shell command\n  whose exit code determines whether it is satisfied) and\n  ``setup_command`` (run on a TTY when the user agrees, or printed\n  as a fix-it command otherwise). To run either inside a project\n  environment, prefix it with ``calkit xenv -n <env> --``.\n  ``cache_ttl`` skips re-probing slow checks.\n- ``aws-credentials``: valid AWS credentials, optionally for a given\n  ``account_id`` and ``profile``, checked with\n  ``aws sts get-caller-identity``.\n- ``calkit-config``: a value that must be set in the user's Calkit\n  configuration.\n- ``matlab``: MATLAB, optionally of a ``release`` and with\n  ``products``, e.g., toolboxes, which are offered with ``mpm`` when\n  missing.\n- ``font``: a font that must be installed. With a ``path``, it's font\n  files in the project, found by file name in the machine's font\n  folders, and what's missing is offered to be installed for the\n  user. Without one, it's found by its family ``name``, e.g.,\n  'Charis SIL', and can't be installed.\n\nThese name a thing that must be present, so each has a ``name``. The\nproperties of a machine that can't be installed, e.g., how many CPUs\nit has or what OS it runs, are constrained by giving the property as\nthe ``kind`` instead, e.g., ``kind: cpu-count`` with a ``min``.",
       "properties": {
         "account_id": {
           "anyOf": [
@@ -12607,7 +12607,7 @@
             }
           ],
           "default": null,
-          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
           "title": "Path"
         },
         "products": {
@@ -13538,7 +13538,7 @@
             }
           ],
           "default": null,
-          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
           "title": "Path"
         },
         "products": {

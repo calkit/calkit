@@ -174,6 +174,67 @@ MERMAID_EXPORT_EXTS = frozenset({".pdf", ".png", ".svg"})
 MERMAID_CLI_PACKAGE = "@mermaid-js/mermaid-cli"
 
 
+def get_mermaid_font_family(
+    source_path: str, config_path: str | None = None
+) -> str | None:
+    """Get the font family a Mermaid diagram is drawn in, if it names one,
+    e.g., 'Charis SIL', from the config in its frontmatter, or else its
+    config file.
+
+    That's the first in its ``fontFamily``, the one Chrome draws it in if
+    it's installed. A generic family, e.g., 'serif', names none.
+    """
+    import json
+
+    import yaml
+
+    def get_family(config: object) -> str | None:
+        """Get the first family a config's ``fontFamily`` lists."""
+        if not isinstance(config, dict):
+            return None
+        theme_vars = config.get("themeVariables")
+        families = (
+            theme_vars.get("fontFamily")
+            if isinstance(theme_vars, dict)
+            else None
+        ) or config.get("fontFamily")
+        if not isinstance(families, str):
+            return None
+        m = re.match(r"""\s*(?:"([^"]*)"|'([^']*)'|([^,]*))""", families)
+        if m is None:
+            return None
+        quoted = m[1] or m[2]
+        family = (quoted or m[3] or "").strip()
+        # Unquoted, these let the browser pick
+        generic = {"serif", "sans-serif", "monospace", "cursive", "fantasy"}
+        if not family or (not quoted and family.casefold() in generic):
+            return None
+        return family
+
+    try:
+        with open(source_path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = re.match(r"---\s*\n(.*?\n)---\s*\n", text, flags=re.S)
+    if m is not None:
+        try:
+            front = yaml.safe_load(m[1])
+        except yaml.YAMLError:
+            front = None
+        if isinstance(front, dict) and (
+            family := get_family(front.get("config"))
+        ):
+            return family
+    if config_path is None:
+        return None
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            return get_family(json.load(f))
+    except (OSError, ValueError):
+        return None
+
+
 def check_mermaid_paths(source: str, output: str) -> None:
     """Raise ``ValueError`` unless the Mermaid CLI can draw ``output`` from
     ``source``.

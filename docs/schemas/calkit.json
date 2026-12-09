@@ -141,6 +141,22 @@
           "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
           "title": "Path"
         },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
         "profile": {
           "anyOf": [
             {
@@ -167,6 +183,25 @@
           "default": false,
           "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
           "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
         },
         "search_paths": {
           "anyOf": [
@@ -378,6 +413,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -1029,6 +1067,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -1887,6 +1928,22 @@
           "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
           "title": "Path"
         },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
         "profile": {
           "anyOf": [
             {
@@ -1913,6 +1970,25 @@
           "default": false,
           "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
           "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
         },
         "search_paths": {
           "anyOf": [
@@ -2207,6 +2283,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -2443,6 +2522,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -2683,6 +2765,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -2919,6 +3004,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -3226,6 +3314,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -3596,6 +3687,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -3957,6 +4051,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -4196,6 +4293,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -4516,6 +4616,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -4852,6 +4955,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -5226,6 +5332,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -5758,6 +5867,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -6025,6 +6137,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -6324,6 +6439,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -6636,6 +6754,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -6742,6 +6863,17 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "env_add_path": {
+          "default": "merge",
+          "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Add Path",
+          "type": "string"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -6818,6 +6950,25 @@
           "title": "Kind",
           "type": "string"
         },
+        "matlab_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.",
+          "title": "Matlab Path"
+        },
         "name": {
           "anyOf": [
             {
@@ -6876,6 +7027,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -6960,8 +7114,127 @@
       "title": "MatlabCommandStage",
       "type": "object"
     },
+    "MatlabDockerEnvironment": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "matlab-docker",
+          "default": "matlab-docker",
+          "title": "Kind",
+          "type": "string"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products (toolboxes) required.",
+          "title": "Products"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB version to use.",
+          "title": "Version"
+        }
+      },
+      "title": "MatlabDockerEnvironment",
+      "type": "object"
+    },
     "MatlabEnvironment": {
       "properties": {
+        "add_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/MatlabPath"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule, each with its subdirectories unless it says 'recursive: false'.",
+          "title": "Add Path"
+        },
+        "channels": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "mip channels to find packages in after mip-org/core, e.g., 'mip-org/labs'.",
+          "title": "Channels"
+        },
         "description": {
           "anyOf": [
             {
@@ -7004,6 +7277,22 @@
           "title": "Kind",
           "type": "string"
         },
+        "packages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes.",
+          "title": "Packages"
+        },
         "products": {
           "anyOf": [
             {
@@ -7017,10 +7306,72 @@
             }
           ],
           "default": null,
-          "description": "MATLAB products (toolboxes) required.",
+          "description": "MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.",
           "title": "Products"
         },
-        "version": {
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release to run with, e.g., 'R2025b', or those allowed, e.g., '>=R2024b,<R2026a' or a list of either, which is locked to one: the one locked before while it's allowed, else the newest installed, else the newest. Defaults to the one on the PATH, which isn't locked.",
+          "title": "Release"
+        }
+      },
+      "title": "MatlabEnvironment",
+      "type": "object"
+    },
+    "MatlabPath": {
+      "properties": {
+        "exclude": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Subdirectories of a recursive one to leave off.",
+          "title": "Exclude"
+        },
+        "path": {
+          "description": "Directory, relative to the project.",
+          "title": "Path",
+          "type": "string"
+        },
+        "recursive": {
+          "default": true,
+          "description": "Whether its subdirectories go on the path too, as MATLAB's genpath adds them.",
+          "title": "Recursive",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "MatlabPath",
+      "type": "object"
+    },
+    "MatlabRequirement": {
+      "description": "A ``matlab`` requirement, whose ``name`` may be omitted.",
+      "properties": {
+        "account_id": {
           "anyOf": [
             {
               "type": "string"
@@ -7030,11 +7381,218 @@
             }
           ],
           "default": null,
-          "description": "MATLAB version to use.",
-          "title": "Version"
+          "description": "AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.",
+          "title": "Account Id"
+        },
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Ttl"
+        },
+        "check_command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Check Command"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "kind": {
+          "const": "matlab",
+          "default": "matlab",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
+          "title": "Path"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
+          "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
+        },
+        "search_paths": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.",
+          "title": "Search Paths"
+        },
+        "setup_command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Command that sets the requirement up, offered on a terminal and printed as the fix otherwise. For an 'app', it installs it, e.g., 'brew install colima', in place of any installer Calkit has for it. For an 'env-var', it's run before the value is asked for, e.g., 'claude setup-token'. For an 'env-var-path', it's offered when the search finds nothing.",
+          "title": "Setup Command"
+        },
+        "version_spec": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version specifier an 'app' must satisfy, e.g., '>=2.40'. A string requirement like 'git>=2.40' is shorthand for this.",
+          "title": "Version Spec"
         }
       },
-      "title": "MatlabEnvironment",
+      "title": "MatlabRequirement",
       "type": "object"
     },
     "MatlabScriptStage": {
@@ -7058,6 +7616,17 @@
           "default": null,
           "description": "A description of what this stage does.",
           "title": "Description"
+        },
+        "env_add_path": {
+          "default": "merge",
+          "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Add Path",
+          "type": "string"
         },
         "env_default_setup": {
           "default": "replace",
@@ -7140,11 +7709,17 @@
               "type": "string"
             },
             {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Directory added to the MATLAB path, recursively.",
+          "description": "Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.",
           "title": "Matlab Path"
         },
         "name": {
@@ -7205,6 +7780,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -7595,6 +8173,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -7929,6 +8510,109 @@
       "title": "NotebookCellOutput",
       "type": "object"
     },
+    "OctaveEnvironment": {
+      "properties": {
+        "add_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/MatlabPath"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project's own directories to put on Octave's path, each with its subdirectories unless it says 'recursive: false'.",
+          "title": "Add Path"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "octave",
+          "default": "octave",
+          "title": "Kind",
+          "type": "string"
+        },
+        "octave": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Octave version to run with, e.g., '10.3.0'. Defaults to the one on the PATH, which isn't locked.",
+          "title": "Octave"
+        },
+        "packages": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Packages from Octave's package index, e.g., 'signal' or 'signal@1.4.9'. Calkit locks them, so stages rerun only when what's installed changes.",
+          "title": "Packages"
+        }
+      },
+      "title": "OctaveEnvironment",
+      "type": "object"
+    },
     "OsIsCondition": {
       "additionalProperties": false,
       "properties": {
@@ -8181,6 +8865,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -8681,6 +9368,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -9139,6 +9829,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -9724,6 +10417,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -9976,6 +10672,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -10396,6 +11095,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -10722,6 +11424,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -11153,6 +11858,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -11390,7 +12098,7 @@
       "type": "object"
     },
     "Requirement": {
-      "description": "Something that must be true of a machine before the project runs.\n\nSeven kinds are supported:\n\n- ``app``: an executable that must be on ``PATH``, optionally\n  satisfying a ``version_spec``. ``setup_command`` says how to install\n  it, and is offered in place of any installer Calkit has for it.\n- ``env-var``: an environmental variable that must be defined.\n  ``setup_command`` says how to get a value, e.g., a login flow that\n  prints a token, and is offered before the value is asked for.\n- ``env-var-path``: an environmental variable holding a path that must\n  exist, e.g., to a licensed app that can't be installed for the user.\n  ``search_paths`` lists where it's usually found, to suggest.\n  ``setup_command`` is offered when the search finds nothing.\n- ``setup``: a per-machine precondition that isn't a file---e.g.,\n  the user must have authenticated a CLI like ``gh auth login``.\n  A ``setup`` requirement declares ``check_command`` (a shell command\n  whose exit code determines whether it is satisfied) and\n  ``setup_command`` (run on a TTY when the user agrees, or printed\n  as a fix-it command otherwise). To run either inside a project\n  environment, prefix it with ``calkit xenv -n <env> --``.\n  ``cache_ttl`` skips re-probing slow checks.\n- ``aws-credentials``: valid AWS credentials, optionally for a given\n  ``account_id`` and ``profile``, checked with\n  ``aws sts get-caller-identity``.\n- ``calkit-config``: a value that must be set in the user's Calkit\n  configuration.\n- ``font``: font files, given by their ``path`` in the project, that\n  must be installed, which they're found to be by name in the\n  machine's font folders. What's missing is offered to be installed\n  for the user.\n\nThese name a thing that must be present, so each has a ``name``. The\nproperties of a machine that can't be installed, e.g., how many CPUs\nit has or what OS it runs, are constrained by giving the property as\nthe ``kind`` instead, e.g., ``kind: cpu-count`` with a ``min``.",
+      "description": "Something that must be true of a machine before the project runs.\n\nSeven kinds are supported:\n\n- ``app``: an executable that must be on ``PATH``, optionally\n  satisfying a ``version_spec``. ``setup_command`` says how to install\n  it, and is offered in place of any installer Calkit has for it.\n- ``env-var``: an environmental variable that must be defined.\n  ``setup_command`` says how to get a value, e.g., a login flow that\n  prints a token, and is offered before the value is asked for.\n- ``env-var-path``: an environmental variable holding a path that must\n  exist, e.g., to a licensed app that can't be installed for the user.\n  ``search_paths`` lists where it's usually found, to suggest.\n  ``setup_command`` is offered when the search finds nothing.\n- ``setup``: a per-machine precondition that isn't a file---e.g.,\n  the user must have authenticated a CLI like ``gh auth login``.\n  A ``setup`` requirement declares ``check_command`` (a shell command\n  whose exit code determines whether it is satisfied) and\n  ``setup_command`` (run on a TTY when the user agrees, or printed\n  as a fix-it command otherwise). To run either inside a project\n  environment, prefix it with ``calkit xenv -n <env> --``.\n  ``cache_ttl`` skips re-probing slow checks.\n- ``aws-credentials``: valid AWS credentials, optionally for a given\n  ``account_id`` and ``profile``, checked with\n  ``aws sts get-caller-identity``.\n- ``calkit-config``: a value that must be set in the user's Calkit\n  configuration.\n- ``matlab``: MATLAB, optionally of a ``release`` and with\n  ``products``, e.g., toolboxes, which are offered with ``mpm`` when\n  missing.\n- ``font``: font files, given by their ``path`` in the project, that\n  must be installed, which they're found to be by name in the\n  machine's font folders. What's missing is offered to be installed\n  for the user.\n\nThese name a thing that must be present, so each has a ``name``. The\nproperties of a machine that can't be installed, e.g., how many CPUs\nit has or what OS it runs, are constrained by giving the property as\nthe ``kind`` instead, e.g., ``kind: cpu-count`` with a ``min``.",
       "properties": {
         "account_id": {
           "anyOf": [
@@ -11465,6 +12173,7 @@
             "setup",
             "aws-credentials",
             "calkit-config",
+            "matlab",
             "font"
           ],
           "title": "Kind",
@@ -11505,6 +12214,22 @@
           "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
           "title": "Path"
         },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
         "profile": {
           "anyOf": [
             {
@@ -11531,6 +12256,25 @@
           "default": false,
           "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
           "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
         },
         "search_paths": {
           "anyOf": [
@@ -11659,6 +12403,7 @@
             "setup",
             "aws-credentials",
             "calkit-config",
+            "matlab",
             "font"
           ],
           "title": "Kind",
@@ -11694,6 +12439,21 @@
           "default": null,
           "title": "Path"
         },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Products"
+        },
         "profile": {
           "anyOf": [
             {
@@ -11718,6 +12478,24 @@
           ],
           "default": false,
           "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Release"
         },
         "search_paths": {
           "anyOf": [
@@ -12123,6 +12901,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -12364,6 +13145,22 @@
           "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.",
           "title": "Path"
         },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
         "profile": {
           "anyOf": [
             {
@@ -12390,6 +13187,25 @@
           "default": false,
           "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
           "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
         },
         "search_paths": {
           "anyOf": [
@@ -12600,6 +13416,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -12860,6 +13679,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -13316,6 +14138,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -13737,7 +14562,9 @@
                   "docker": "#/$defs/DockerEnvironment",
                   "julia": "#/$defs/JuliaEnvironment",
                   "matlab": "#/$defs/MatlabEnvironment",
+                  "matlab-docker": "#/$defs/MatlabDockerEnvironment",
                   "nix": "#/$defs/NixEnvironment",
+                  "octave": "#/$defs/OctaveEnvironment",
                   "pbs": "#/$defs/PBSEnvironment",
                   "pixi": "#/$defs/PixiEnvironment",
                   "renv": "#/$defs/REnvironment",
@@ -13762,6 +14589,12 @@
                 },
                 {
                   "$ref": "#/$defs/MatlabEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/MatlabDockerEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/OctaveEnvironment"
                 },
                 {
                   "$ref": "#/$defs/PixiEnvironment"
@@ -14007,6 +14840,9 @@
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
               },
               {
                 "$ref": "#/$defs/Requirement"
@@ -14972,6 +15808,9 @@
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
                 "$ref": "#/$defs/Requirement"
               },
               {
@@ -15503,6 +16342,9 @@
             "$ref": "#/$defs/AwsCredentialsRequirement"
           },
           {
+            "$ref": "#/$defs/MatlabRequirement"
+          },
+          {
             "$ref": "#/$defs/Requirement"
           },
           {
@@ -15565,7 +16407,9 @@
             "docker": "#/$defs/DockerEnvironment",
             "julia": "#/$defs/JuliaEnvironment",
             "matlab": "#/$defs/MatlabEnvironment",
+            "matlab-docker": "#/$defs/MatlabDockerEnvironment",
             "nix": "#/$defs/NixEnvironment",
+            "octave": "#/$defs/OctaveEnvironment",
             "pbs": "#/$defs/PBSEnvironment",
             "pixi": "#/$defs/PixiEnvironment",
             "renv": "#/$defs/REnvironment",
@@ -15591,6 +16435,12 @@
           },
           {
             "$ref": "#/$defs/MatlabEnvironment"
+          },
+          {
+            "$ref": "#/$defs/MatlabDockerEnvironment"
+          },
+          {
+            "$ref": "#/$defs/OctaveEnvironment"
           },
           {
             "$ref": "#/$defs/PixiEnvironment"
@@ -15867,6 +16717,9 @@
           },
           {
             "$ref": "#/$defs/AwsCredentialsRequirement"
+          },
+          {
+            "$ref": "#/$defs/MatlabRequirement"
           },
           {
             "$ref": "#/$defs/Requirement"

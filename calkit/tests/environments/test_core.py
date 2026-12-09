@@ -265,11 +265,18 @@ def test_check_all_in_pipeline(tmp_dir, capfd):
         "echo",
         "hi",
     ]
+    assert calkit.environments.check_inner_env_there(
+        ["calkit", "matlab", "-e", "dock", "--no-env-check", "sim.m"]
+    ) == ["calkit", "matlab", "-e", "dock", "sim.m"]
     # The inner env a job runs in is read from its command
     for argv, name in [
         (["--", "calkit", "xenv", "-n", "py", "--no-check", "--", "a"], "py"),
         (["calkit", "xenv", "--name=py", "--", "-n", "x"], "py"),
         (["calkit", "xenv", "--", "-n", "x"], None),
+        (["calkit", "matlab", "-e", "ml", "--no-env-check", "sim.m"], "ml"),
+        (["calkit", "matlab", "--environment=ml", "-c", "disp(1)"], "ml"),
+        (["calkit", "matlab", "sim.m"], None),
+        (["calkit", "latex", "build", "-n", "x"], None),
         (["echo", "-n", "hi"], None),
     ]:
         assert calkit.environments.inner_env_name(argv) == name
@@ -2646,6 +2653,27 @@ def test_switch_env(tmp_dir, monkeypatch):
     envs.write_switch_env_lock("rt", envs_def)
     with open(lock_fpath) as f:
         assert json.load(f)["locks"] != with_lock["locks"]
+    # MATLAB and Octave locks are the same everywhere too
+    envs_def["ml"] = {"kind": "matlab", "release": "R2025b"}
+    envs_def["either"] = {
+        "kind": "switch",
+        "switch": [
+            {"when": [{"os_is": "windows"}], "use": "py"},
+            {"use": "ml"},
+        ],
+    }
+    ml_lock = envs.get_env_lock_fpath(env=envs_def["ml"], env_name="ml")
+    assert ml_lock is not None
+    with open(ml_lock, "w") as f:
+        f.write('{"release": "R2025b"}\n')
+    with open(envs.write_switch_env_lock("either", envs_def)) as f:
+        either_lock = json.load(f)
+    assert "ml" in either_lock["locks"]
+    with open(ml_lock, "w") as f:
+        f.write('{"release": "R2026a"}\n')
+    with open(envs.write_switch_env_lock("either", envs_def)) as f:
+        assert json.load(f)["locks"] != either_lock["locks"]
+    del envs_def["ml"], envs_def["either"]
     # A switch's machine lock is a system env lock beside the definitions
     machine_env = envs.switch_machine_lock_env({"lock": ["os"]})
     envs.write_system_env_lock(env_name="rt", env=machine_env)
@@ -3216,7 +3244,10 @@ def test_get_implied_requirements() -> None:
         "renv": {"kind": "renv", "path": "DESCRIPTION"},
         "nix": {"kind": "nix", "path": "flake.nix"},
         "docker": {"kind": "docker", "image": "ubuntu"},
-        "matlab": {"kind": "matlab", "version": "R2024a"},
+        "matlab": {"kind": "matlab-docker", "version": "R2024a"},
+        # Their checks find the MATLAB release and Octave they need
+        "ml": {"kind": "matlab", "release": "R2025b"},
+        "octave": {"kind": "octave"},
         "here": {"kind": "system"},
         "slurm": {"kind": "slurm"},
         "venv": {"kind": "venv", "path": "requirements.txt"},

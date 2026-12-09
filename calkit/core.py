@@ -1728,7 +1728,7 @@ def _normalize_requirement(req) -> dict:
             "'kind', e.g., '- kind: env-var' with 'name: TOKEN'"
         )
 
-    def check_search_paths(out: dict) -> None:
+    def check_kind_fields(out: dict) -> None:
         if (
             out.get("search_paths") is not None
             and out["kind"] != "env-var-path"
@@ -1736,6 +1736,13 @@ def _normalize_requirement(req) -> dict:
             raise ValueError(
                 f"Malformed requirement {req!r}; only an 'env-var-path' can "
                 "have 'search_paths', since it's what names a path to look for"
+            )
+        if (out.get("release") or out.get("products")) and out[
+            "kind"
+        ] != "matlab":
+            raise ValueError(
+                f"Malformed requirement {req!r}; only a 'matlab' one can "
+                "have 'release' or 'products'"
             )
         if (out.get("path") is not None) != (out["kind"] == "font"):
             raise ValueError(
@@ -1787,6 +1794,8 @@ def _normalize_requirement(req) -> dict:
                     check_command.encode("utf-8")
                 ).hexdigest()[:8]
                 out["name"] = f"setup-{short}"
+            elif kind == "matlab":
+                out["name"] = "matlab"
             elif kind == "font" and out.get("path"):
                 path = out["path"]
                 out["name"] = (
@@ -1809,7 +1818,7 @@ def _normalize_requirement(req) -> dict:
                 f"Malformed requirement {req!r}; its 'name' must be text, "
                 'so quote it if it\'s in braces, e.g., name: "{var}"'
             )
-        check_search_paths(out)
+        check_kind_fields(out)
         return out
     if len(keys) != 1:
         raise malformed()
@@ -1821,7 +1830,7 @@ def _normalize_requirement(req) -> dict:
     out = dict(attrs)
     out["name"] = name
     out.setdefault("kind", "app")
-    check_search_paths(out)
+    check_kind_fields(out)
     return out
 
 
@@ -2285,6 +2294,7 @@ def check_requirements(
         "env-var": [],
         "env-var-path": [],
         "app": [],
+        "matlab": [],
         "font": [],
         "setup": [],
         "aws-credentials": [],
@@ -2311,6 +2321,7 @@ def check_requirements(
             "env-var-path",
             "app",
             "_other",
+            "matlab",
             "font",
             "setup",
             "aws-credentials",
@@ -2492,6 +2503,25 @@ def check_requirements(
             raise ValueError(f"{req_kind} '{req_name}' not found")
         if report is not None:
             report(f"{req_name}: found")
+    for req in buckets["matlab"]:
+        import calkit.matlab
+
+        # Stages without a 'matlab' environment run the one on the PATH
+        root = calkit.matlab.check_path_install(
+            req.get("release"),
+            req.get("products"),
+            interactive=bool(interactive),
+            use_cache=use_cache,
+        )
+        if report is not None:
+            report(
+                f"{req['name']}: {calkit.matlab.get_release(root) or root}"
+                + (
+                    f" with {', '.join(req['products'])}"
+                    if req.get("products")
+                    else ""
+                )
+            )
     for req in buckets["font"]:
         from calkit.requirements import check_font_req
 
@@ -2819,8 +2849,16 @@ def get_dep_version(dep_name: str) -> str | None:
     known = {e.name: e for e in exporters()}
     if dep_name.lower() in known:
         return known[dep_name.lower()].version()
-    # MATLAB has no '--version', and starts in full if passed one
+    # MATLAB has no '--version', and starts in full if passed one, so its
+    # version is read from where it's installed, and only asked for, which
+    # is slow, if that can't be read, e.g., for a wrapper script
     if dep_name == "matlab":
+        import calkit.matlab
+
+        root = calkit.matlab.get_path_root()
+        version = calkit.matlab.get_version(root) if root else None
+        if version is not None:
+            return version
         cmd = [dep_name, "-batch", "disp(version)"]
     else:
         cmd = [dep_name, "--version"]

@@ -1421,7 +1421,7 @@ def test_matlabcommandstage():
     sd = s.to_dvc()
     print(sd)
     assert sd["cmd"] == (
-        'calkit xenv -n m1 --no-check -- "disp(\\"Hello, MATLAB!\\");"'
+        'calkit matlab -e m1 -c "disp(\\"Hello, MATLAB!\\");"'
     )
     s = MatlabCommandStage(
         name="c", environment="_system", command='disp("Hello, MATLAB!");'
@@ -1443,8 +1443,7 @@ def test_matlabcommandstage():
     s = MatlabCommandStage(name="e", environment="lab:m1", command="disp(1);")
     s._system_env = "lab"
     assert s.to_dvc()["cmd"] == (
-        "calkit xenv -n lab --no-check -- calkit xenv -n m1 --no-check -- "
-        '"disp(1);"'
+        'calkit xenv -n lab --no-check -- calkit matlab -e m1 -c "disp(1);"'
     )
 
 
@@ -1461,6 +1460,42 @@ def test_matlabscriptstage():
     assert sd["cmd"] == (
         "matlab -noFigureWindows -batch \"addpath(genpath('scripts')); "
         "run('scripts/my_script.m');\""
+    )
+    # Several folders, each with its subfolders, added last first, since each
+    # goes on top, so the first listed wins, as in an environment
+    s.matlab_path = ["scripts", "lib"]
+    assert s.to_dvc()["cmd"] == (
+        "matlab -noFigureWindows -batch \"addpath(genpath('lib')); "
+        "addpath(genpath('scripts')); run('scripts/my_script.m');\""
+    )
+    # In an environment, with how they combine with its own only if not
+    # the default
+    s = MatlabScriptStage(
+        name="b",
+        kind="matlab-script",
+        environment="ml",
+        script_path="scripts/my_script.m",
+        matlab_path=["tests", "my lib"],
+        env_add_path="replace",
+    )
+    assert s.to_dvc()["cmd"] == (
+        'calkit matlab -e ml -p tests -p "my lib" '
+        "--env-add-path replace scripts/my_script.m"
+    )
+    s = MatlabScriptStage(
+        name="b", kind="matlab-script", environment="ml", script_path="a.m"
+    )
+    assert s.to_dvc()["cmd"] == "calkit matlab -e ml a.m"
+    # A path with a space or a quote is one argument, on every platform
+    s = MatlabScriptStage(
+        name="b",
+        kind="matlab-script",
+        environment="ml",
+        script_path="my scripts/it's.m",
+        matlab_path=["it's lib"],
+    )
+    assert s.to_dvc()["cmd"] == (
+        'calkit matlab -e ml -p "it\'s lib" "my scripts/it\'s.m"'
     )
     with pytest.raises(ValidationError):
         s = MatlabScriptStage(

@@ -23,6 +23,7 @@ class RequirementAttrs(Model):
         "setup",
         "aws-credentials",
         "calkit-config",
+        "matlab",
         "font",
     ] = "app"
     check_command: str | None = None
@@ -36,6 +37,8 @@ class RequirementAttrs(Model):
     search_paths: str | list[str] | None = None
     path: str | list[str] | None = None
     record: bool | Literal["hash"] = False
+    release: str | list[str] | None = None
+    products: list[str] | None = None
     notes: str | None = None
 
 
@@ -67,6 +70,9 @@ class Requirement(Model):
       ``aws sts get-caller-identity``.
     - ``calkit-config``: a value that must be set in the user's Calkit
       configuration.
+    - ``matlab``: MATLAB, optionally of a ``release`` and with
+      ``products``, e.g., toolboxes, which are offered with ``mpm`` when
+      missing.
     - ``font``: font files, given by their ``path`` in the project, that
       must be installed, which they're found to be by name in the
       machine's font folders. What's missing is offered to be installed
@@ -85,6 +91,7 @@ class Requirement(Model):
         "setup",
         "aws-credentials",
         "calkit-config",
+        "matlab",
         "font",
     ] = "app"
     name: str
@@ -144,6 +151,18 @@ class Requirement(Model):
         "recovered from. Declare a value that changes outputs as an input "
         "instead.",
     )
+    release: str | list[str] | None = Field(
+        default=None,
+        description="MATLAB release a 'matlab' requirement needs, e.g., "
+        "'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list "
+        "of either, the newest installed of which is used.",
+    )
+    products: list[str] | None = Field(
+        default=None,
+        description="MATLAB products, e.g., toolboxes, a 'matlab' "
+        "requirement needs, as MathWorks names them, e.g., 'Parallel "
+        "Computing Toolbox'.",
+    )
     notes: str | None = None
 
     @model_validator(mode="after")
@@ -152,6 +171,11 @@ class Requirement(Model):
             raise ValueError(
                 f"A '{self.kind}' requirement can't have 'search_paths', "
                 "since only an 'env-var-path' names a path to look for"
+            )
+        if (self.release or self.products) and self.kind != "matlab":
+            raise ValueError(
+                f"A '{self.kind}' requirement can't have 'release' or "
+                "'products', since only a 'matlab' one is for MATLAB"
             )
         if (self.path is not None) != (self.kind == "font"):
             raise ValueError(
@@ -174,6 +198,13 @@ class SetupRequirement(Requirement):
     """
 
     kind: Literal["setup"] = "setup"  # pyright: ignore[reportIncompatibleVariableOverride]
+    name: str | None = None  # type: ignore[assignment]
+
+
+class MatlabRequirement(Requirement):
+    """A ``matlab`` requirement, whose ``name`` may be omitted."""
+
+    kind: Literal["matlab"] = "matlab"  # pyright: ignore[reportIncompatibleVariableOverride]
     name: str | None = None  # type: ignore[assignment]
 
 
@@ -334,6 +365,7 @@ RequirementType = (
     | SetupRequirement
     | FontRequirement
     | AwsCredentialsRequirement
+    | MatlabRequirement
     | Requirement
     | dict[str, RequirementAttrs | None]
 )

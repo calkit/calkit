@@ -626,6 +626,49 @@ def test_new_texlive_env(tmp_dir, texlive_user_home, monkeypatch):
     assert env == {"kind": "texlive", "release": 2024}
 
 
+def test_new_matlab_env(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    # The release is written as MathWorks does
+    cmd = ["calkit", "new", "matlab-env", "--no-check", "-r", "r2025B"]
+    subprocess.check_call(
+        cmd
+        + ["chebfun", "cvx@2.2.2", "-p", "Optimization Toolbox"]
+        + ["--add-path", "src"]
+    )
+    env = calkit.load_calkit_info()["environments"]["matlab"]
+    assert env == {
+        "kind": "matlab",
+        "release": "R2025b",
+        "products": ["Optimization Toolbox"],
+        "add_path": ["src"],
+        "packages": ["chebfun", "cvx@2.2.2"],
+    }
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Add MATLAB environment matlab"
+    # A name already taken is refused unless overwriting it, and a release
+    # that isn't one is said
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
+    out = subprocess.run(
+        cmd[:-1] + ["2025b", "-f"], capture_output=True, text=True
+    )
+    assert out.returncode != 0 and "isn't a MATLAB release" in out.stderr
+
+
+def test_new_octave_env(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    cmd = ["calkit", "new", "octave-env", "--no-check", "--octave", "10.3.0"]
+    subprocess.check_call(cmd + ["signal", "control@4.3.0"])
+    env = calkit.load_calkit_info()["environments"]["octave"]
+    assert env == {
+        "kind": "octave",
+        "octave": "10.3.0",
+        "packages": ["signal", "control@4.3.0"],
+    }
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Add Octave environment octave"
+    assert subprocess.run(cmd, capture_output=True).returncode != 0
+
+
 def test_new_uv_venv(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     subprocess.check_call(
@@ -1165,8 +1208,10 @@ def test_new_matlab_script_stage(tmp_dir):
     )
     subprocess.check_call(["calkit", "check", "pipeline", "--compile"])
     pipeline = calkit.dvc.read_pipeline()
+    # The image's MATLAB, found by name
     assert pipeline["stages"]["run-script1"]["cmd"] == (
-        "calkit xenv -n matlab1 --no-check -- \"run('scripts/script.m');\""
+        "calkit xenv -n matlab1 --no-check -- matlab -noFigureWindows -batch "
+        "\"run('scripts/script.m');\""
     )
     env_lock_fpath = get_env_lock_fpath(
         calkit.load_calkit_info()["environments"]["matlab1"],

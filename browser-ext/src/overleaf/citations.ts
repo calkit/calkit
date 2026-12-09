@@ -779,10 +779,10 @@ export function renderInsert(
   const showTables = async () => {
     clear(list).append(loading());
     try {
-      // \cktable inputs TeX, so a CSV would need a stage to typeset it
+      // What \cktable shows: TeX a stage wrote, or a CSV or TSV it lays out
       const tables = (
         await send({ type: "project.tables", owner, project })
-      ).filter((table) => table.path.endsWith(".tex"));
+      ).filter((table) => /\.(tex|csv|tsv)$/i.test(table.path));
       clear(list);
       for (const table of tables) {
         list.append(

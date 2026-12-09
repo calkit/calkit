@@ -134,16 +134,34 @@ _R_INSTALLER: dict[Platform, Installer] = {
     },
 }
 
-# Through pixi everywhere: Linux packages of Node are often old, and version
-# managers like nvm only put it on PATH in shells set up for them
-_NODE_VIA_PIXI: Installer = {
-    "script": "pixi global install nodejs",
-    "path_add": "~/.pixi/bin",
-    "requires": ["pixi"],
-}
+# Each platform's usual way, which puts it where shells look; on Linux nvm,
+# as nodejs.org recommends, since distributions' packages are often old,
+# and its installer adds it to the shell's startup file. nvm installs into
+# NVM_DIR, or under XDG_CONFIG_HOME, before ~/.nvm.
 _NODE_INSTALLER: dict[Platform, Installer] = {
-    "unix": _NODE_VIA_PIXI,
-    "windows": _NODE_VIA_PIXI,
+    "mac": {
+        "script": "brew install node",
+        "path_add": _BREW_BINS,
+        "requires": ["brew"],
+    },
+    "linux": {
+        "script": (
+            "curl -fsSL "
+            "https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh"
+            " | bash && bash -c '"
+            'export NVM_DIR="${NVM_DIR:-${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/nvm}}"; '
+            '. "${NVM_DIR:=$HOME/.nvm}/nvm.sh" && nvm install --lts\''
+        ),
+        "path_add": [
+            "$NVM_DIR/versions/node/*/bin",
+            "$XDG_CONFIG_HOME/nvm/versions/node/*/bin",
+            "~/.nvm/versions/node/*/bin",
+        ],
+    },
+    "windows": {
+        "script": _WINGET + "OpenJS.NodeJS.LTS --source winget",
+        "path_add": "%ProgramFiles%\\nodejs",
+    },
 }
 
 
@@ -699,7 +717,8 @@ def _add_to_path(entry: Installer) -> None:
     paths = entry["path_add"]
     if isinstance(paths, str):
         paths = [paths]
-    for path in paths:
+    # Last to first, so the first listed ends up first, as find looks
+    for path in reversed(paths):
         path_add = _expand_path(path)
         if not os.path.isdir(path_add):
             continue

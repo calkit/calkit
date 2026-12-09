@@ -72,7 +72,7 @@ def test_setup_dep_caches_by_default(tmp_dir):
     assert reqs.cache_lookup("alpha", "true") is None
 
 
-def test_check_setup_dep(tmp_dir):
+def test_check_setup_dep(tmp_dir, capsys):
     # Passing check returns True without prompting.
     ok = reqs.check_setup_dep(
         {"name": "alpha", "kind": "setup", "check_command": "true"},
@@ -143,6 +143,25 @@ def test_check_setup_dep(tmp_dir):
             interactive=True,
         )
     assert ok is False
+    # A multi-line setup is shown a line at a time, and stops at a line that
+    # fails, as in CI
+    after = tmp_dir / "after"
+    capsys.readouterr()
+    with mock.patch("builtins.input", return_value="y"):
+        ok = reqs.check_setup_dep(
+            {
+                "name": "eta",
+                "kind": "setup",
+                "check_command": "false",
+                "setup_command": f"false\ntouch {after}\n",
+            },
+            interactive=True,
+        )
+    assert ok is False
+    assert not after.exists()
+    out = capsys.readouterr().out
+    assert f"Setup command:\n    false\n    touch {after}\n" in out
+    assert "Setup command exited 1" in out
     # Missing check_command is a configuration error.
     with pytest.raises(ValueError, match="check_command"):
         reqs.check_setup_dep(
@@ -718,7 +737,9 @@ def test_check_aws_credentials_req(tmp_dir, monkeypatch):
     assert reqs.check_aws_credentials_req(
         with_profile, interactive=True, use_cache=False
     )
-    assert ["aws sso login --profile dev"] in calls
+    # Stopping at a failing line, where the shell can
+    prefix = "" if os.name == "nt" else "set -e\n"
+    assert [prefix + "aws sso login --profile dev"] in calls
     assert calls[-1][-2:] == ["--profile", "dev"]
     # Credentials for another account don't satisfy it
     state["account"] = "999999999999"

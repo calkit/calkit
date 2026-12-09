@@ -634,7 +634,7 @@ Apps currently in the registry:
 | `code`                        | VS Code's own download on macOS, `winget` on Windows; also `calkit install vscode`                                                  |
 | `R`, `Rscript`                | Homebrew cask on macOS, `winget` on Windows                                                                                         |
 | `word`, `excel`, `powerpoint` | Homebrew cask on macOS; Microsoft 365 Apps, with all three, from `winget` on Windows                                                |
-| `node`, `npm`, `npx`          | `pixi global install nodejs`, so `pixi` first; also `calkit install nodejs`                                                         |
+| `node`, `npm`, `npx`          | Homebrew on macOS, [nvm](https://github.com/nvm-sh/nvm) on Linux, `winget` on Windows; also `calkit install nodejs`                 |
 | `claude`                      | upstream script; then adds Calkit's plugin                                                                                          |
 | `codex`                       | upstream script; then adds Calkit's plugin                                                                                          |
 | `opencode`                    | upstream script on Unix; then adds Calkit's plugin                                                                                  |

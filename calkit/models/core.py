@@ -791,6 +791,8 @@ class Environment(Model):
         "renv",
         "switch",
         "texlive",
+        "npm",
+        "bun",
     ] = Field(description="What kind of environment this is.")
     # Note: ``path`` is declared on the specific subclasses that need it (most
     # of them, required; optional for Docker) rather than here, so subclasses
@@ -1045,6 +1047,23 @@ class PixiEnvironment(ComposableEnvironment):
     name: str | None = Field(
         default=None,
         description="Name of the environment within the Pixi manifest.",
+    )
+
+
+class NpmEnvironment(ComposableEnvironment):
+    kind: Literal["npm"] = "npm"
+    path: str = Field(
+        description="Path to the package.json. Packages are installed in "
+        "node_modules beside it, and locked in package-lock.json."
+    )
+
+
+class BunEnvironment(ComposableEnvironment):
+    kind: Literal["bun"] = "bun"
+    path: str = Field(
+        description="Path to the package.json. Packages are installed in "
+        "node_modules beside it, and locked in bun.lock. Commands run "
+        "JavaScript with Bun, including those written for Node."
     )
 
 
@@ -1648,6 +1667,8 @@ InlineEnvironment = Annotated[
     | VenvEnvironment
     | UvEnvironment
     | UvVenvEnvironment
+    | NpmEnvironment
+    | BunEnvironment
     | NixEnvironment
     | TexLiveEnvironment
     | SystemEnvironment,
@@ -2617,6 +2638,8 @@ class ProjectInfo(Model):
             | VenvEnvironment
             | UvEnvironment
             | UvVenvEnvironment
+            | NpmEnvironment
+            | BunEnvironment
             | NixEnvironment
             | TexLiveEnvironment
             | SystemEnvironment

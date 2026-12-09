@@ -477,6 +477,104 @@ def test_new_publication(tmp_dir):
     assert article_stage.get("inputs", []) == []
 
 
+@pytest.mark.needs("npm", "bun")
+def test_new_js_env(tmp_dir, monkeypatch):
+    subprocess.check_call(["calkit", "init"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {"py": {"kind": "uv", "path": "pyproject.toml"}}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "npm-env",
+            "-n",
+            "js",
+            "--description",
+            "For diagrams.",
+            "semver@7.6.3",
+        ]
+    )
+    # In the project directory, where scripts anywhere find its packages,
+    # though another environment is defined
+    env = calkit.load_calkit_info()["environments"]["js"]
+    assert env == {
+        "kind": "npm",
+        "path": "package.json",
+        "description": "For diagrams.",
+    }
+    with open("package.json") as f:
+        assert json.load(f)["dependencies"] == {"semver": "^7.6.3"}
+    repo = git.Repo()
+    assert {"package.json", "package-lock.json"} <= set(
+        repo.git.ls_files().split()
+    )
+    # node_modules is left out of Git without the project ignoring it
+    assert os.path.isdir("node_modules/semver")
+    assert not repo.is_dirty(untracked_files=True)
+    assert not repo.ignored("package.json")
+    # Another goes in its own folder, as does one with no packages
+    subprocess.check_call(
+        ["calkit", "new", "bun-env", "-n", "bun-js", "semver@7.6.3"]
+    )
+    env = calkit.load_calkit_info()["environments"]["bun-js"]
+    assert env == {"kind": "bun", "path": ".calkit/envs/bun-js/package.json"}
+    assert os.path.isfile(".calkit/envs/bun-js/bun.lock")
+    assert ".calkit/envs/bun-js/bun.lock" in repo.git.ls_files().split()
+    assert not repo.is_dirty(untracked_files=True)
+    subprocess.check_call(["calkit", "new", "npm-env", "-n", "empty"])
+    with open(".calkit/envs/empty/package.json") as f:
+        assert json.load(f) == {"name": "empty", "private": True}
+    # npm makes no node_modules for it, but it's installed, so it isn't
+    # checked again
+    assert os.path.isdir(".calkit/envs/empty/node_modules")
+    for n in range(2):
+        res = subprocess.run(
+            ["calkit", "xenv", "-n", "empty", "-v", "--", "node", "-e", "0"],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, res.stderr
+    assert "install" not in res.stdout + res.stderr
+    # Packages added without a check are left out of Git too
+    subprocess.check_call(
+        ["calkit", "new", "npm-env", "-n", "nc", "--path", "nc/package.json"]
+        + ["--no-check", "semver@7.6.3"]
+    )
+    assert os.path.isfile("nc/node_modules/.gitignore")
+    assert not repo.is_dirty(untracked_files=True)
+    # Only a package.json, and one no other environment uses
+    for args, msg in [
+        (["-n", "x", "--path", "x/requirements.txt"], "must be a"),
+        (["-n", "x", "--path", "x/my-package.json"], "must be a"),
+        (["-n", "x", "--path", "package.json"], "already uses"),
+        (["-n", "js"], "already exists"),
+    ]:
+        res = subprocess.run(
+            ["calkit", "new", "npm-env"] + args, capture_output=True, text=True
+        )
+        assert res.returncode != 0
+        assert msg in res.stderr + res.stdout
+    # Its package manager is offered before anything is written
+    from calkit.cli.main.core import app
+
+    offered = []
+    monkeypatch.setattr(
+        "calkit.install.add_installed_to_path", lambda app: False
+    )
+    monkeypatch.setattr(
+        "calkit.install.prompt_and_install",
+        lambda app, interactive: offered.append(app),
+    )
+    cli_res = CliRunner().invoke(app, ["new", "bun-env", "-n", "b2", "semver"])
+    assert cli_res.exit_code != 0
+    assert "bun isn't installed" in cli_res.output
+    assert offered == ["bun"]
+    assert not os.path.exists(".calkit/envs/b2")
+    assert "b2" not in calkit.load_calkit_info()["environments"]
+
+
 def test_new_uv_env(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     subprocess.check_call(

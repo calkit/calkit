@@ -491,14 +491,33 @@ def check_font_req(
 
     A font is installed if a file of the same name is in one of the
     machine's font folders. ``path`` is the project's files, folders, or
-    glob patterns, from which what's missing is installed.
+    glob patterns, from which what's missing is installed. Without one, the
+    font is installed if one with its family ``name`` is, as apps find
+    fonts, which can't be installed.
     """
     import glob
 
     from calkit import fonts
     from calkit.core import confirm, is_tty
 
+    def squash(family: str) -> str:
+        """Lowercase without spaces, hyphens, or underscores, so a family's
+        name written as its file or PostScript name, e.g., 'CharisSIL',
+        matches it."""
+        return re.sub(r"[\s_-]", "", family).casefold()
+
     name = req["name"]
+    if not req.get("path"):
+        installed = fonts.get_installed_families()
+        if name.casefold() in {family.casefold() for family in installed}:
+            if report is not None:
+                report(f"{name}: installed")
+            return True
+        print(f"Font '{name}' is not installed")
+        similar = sorted(f for f in installed if squash(f) == squash(name))
+        if similar:
+            print(f"  Did you mean '{similar[0]}'? Fonts go by family name")
+        return False
     patterns = req.get("path") or []
     if isinstance(patterns, str):
         patterns = [patterns]

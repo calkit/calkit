@@ -581,15 +581,18 @@ runs:
       env:
         TOKEN_REQUIRED: ${{ inputs.save == 'true' || inputs.pull_dvc == 'true' }}
       run: |
-        CALKIT_TOKEN=$(curl -X POST https://api.calkit.io/login/github-oidc \
+        RESPONSE=$(curl -X POST https://api.calkit.io/login/github-oidc \
           -H "Authorization: Bearer ${{ steps.get-oidc-token.outputs.oidc-token }}" \
-          -s | jq -r '.access_token' || true)
-        if [ -z "$CALKIT_TOKEN" ] || [ "$CALKIT_TOKEN" == "null" ]; then
+          -s || true)
+        CALKIT_TOKEN=$(echo "$RESPONSE" | jq -r '.access_token // empty' 2>/dev/null || true)
+        if [ -z "$CALKIT_TOKEN" ]; then
+          # The hub says why, e.g., that the actor has no account
+          DETAIL=$(echo "$RESPONSE" | jq -r '.detail // empty' 2>/dev/null || true)
           if [ "$TOKEN_REQUIRED" == "true" ]; then
-            echo "Failed to obtain Calkit token"
+            echo "Failed to obtain Calkit token${DETAIL:+: $DETAIL}"
             exit 1
           fi
-          echo "No Calkit token available; stages will run unauthenticated"
+          echo "No Calkit token available${DETAIL:+ ($DETAIL)}; stages will run unauthenticated"
           exit 0
         fi
         echo "::add-mask::$CALKIT_TOKEN"

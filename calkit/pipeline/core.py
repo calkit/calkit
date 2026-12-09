@@ -1181,6 +1181,58 @@ def get_unmet_run_requirements(
 REQUIREMENTS_FIX_HINT = "see 'calkit check reqs'"
 
 
+def get_implied_font_requirements(stage: dict, declared: list) -> list:
+    """Get a requirement for the font a stage draws in, if what it draws
+    names one, e.g., a Mermaid diagram in its frontmatter, and the stage
+    doesn't already require it.
+
+    One of the project's ``declared`` requirements with the font's name is
+    used, e.g., one with the files to install it from, and otherwise the
+    font is found by its family name.
+    """
+    from calkit.core import _normalize_requirement
+    from calkit.export import get_mermaid_font_family
+
+    def get_font_reqs(reqs: list) -> list[dict]:
+        """Get the font requirements of a list, normalized."""
+        normalized = []
+        for req in reqs:
+            try:
+                req = _normalize_requirement(req)
+            except ValueError:
+                continue
+            if req["kind"] == "font":
+                normalized.append(req)
+        return normalized
+
+    if stage.get("kind") != "mermaid-export":
+        return []
+    stage_dir = stage.get("wdir") or ""
+    source_path = stage.get("source_path")
+    config_path = stage.get("config_path")
+    # An iterated stage's are only known per item
+    if (
+        not isinstance(source_path, str)
+        or "{" in f"{source_path}{config_path}"
+    ):
+        return []
+    family = get_mermaid_font_family(
+        os.path.join(stage_dir, source_path),
+        os.path.join(stage_dir, config_path) if config_path else None,
+    )
+    if family is None:
+        return []
+    if any(
+        req["name"].casefold() == family.casefold()
+        for req in get_font_reqs(stage.get("requirements") or [])
+    ):
+        return []
+    for req in get_font_reqs(declared):
+        if req["name"].casefold() == family.casefold():
+            return [req]
+    return [{"kind": "font", "name": family}]
+
+
 def get_gated_stages(
     ck_info: dict,
     stage_names: list[str] | set[str] | None = None,
@@ -1542,6 +1594,11 @@ def get_gated_stages(
             requirements = list(stage.get("requirements") or [])
             for _, env in resolved:
                 requirements += machine_requirements(env)
+            # Fonts are only checked here
+            if machine_name is None:
+                requirements += get_implied_font_requirements(
+                    stage, project_requirements
+                )
             reason, is_error = check(
                 ["requirements", machine_name, requirements],
                 lambda: requirements_problem(

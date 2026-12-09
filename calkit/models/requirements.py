@@ -23,6 +23,7 @@ class RequirementAttrs(Model):
         "setup",
         "aws-credentials",
         "calkit-config",
+        "font",
     ] = "app"
     check_command: str | None = None
     setup_command: str | None = None
@@ -33,6 +34,7 @@ class RequirementAttrs(Model):
     account_id: str | None = None
     profile: str | None = None
     search_paths: str | list[str] | None = None
+    path: str | list[str] | None = None
     record: bool | Literal["hash"] = False
     notes: str | None = None
 
@@ -40,7 +42,7 @@ class RequirementAttrs(Model):
 class Requirement(Model):
     """Something that must be true of a machine before the project runs.
 
-    Six kinds are supported:
+    Seven kinds are supported:
 
     - ``app``: an executable that must be on ``PATH``, optionally
       satisfying a ``version_spec``. ``setup_command`` says how to install
@@ -65,6 +67,10 @@ class Requirement(Model):
       ``aws sts get-caller-identity``.
     - ``calkit-config``: a value that must be set in the user's Calkit
       configuration.
+    - ``font``: font files, given by their ``path`` in the project, that
+      must be installed, which they're found to be by name in the
+      machine's font folders. What's missing is offered to be installed
+      for the user.
 
     These name a thing that must be present, so each has a ``name``. The
     properties of a machine that can't be installed, e.g., how many CPUs
@@ -79,6 +85,7 @@ class Requirement(Model):
         "setup",
         "aws-credentials",
         "calkit-config",
+        "font",
     ] = "app"
     name: str
     # ``setup``-kind field; ignored for other kinds.
@@ -122,6 +129,12 @@ class Requirement(Model):
         "`~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version "
         "that sorts highest in a pattern comes first.",
     )
+    path: str | list[str] | None = Field(
+        default=None,
+        description="Font files a 'font' needs installed, by their paths in "
+        "the project, which may be folders or glob patterns, e.g., "
+        "`fonts/CharisSIL-*.ttf`.",
+    )
     record: bool | Literal["hash"] = Field(
         default=False,
         description="What a run records of an 'env-var' or 'env-var-path' "
@@ -140,6 +153,11 @@ class Requirement(Model):
                 f"A '{self.kind}' requirement can't have 'search_paths', "
                 "since only an 'env-var-path' names a path to look for"
             )
+        if (self.path is not None) != (self.kind == "font"):
+            raise ValueError(
+                "A 'font' requirement gives the 'path' of its files in the "
+                "project, and only a 'font' has one"
+            )
         if self.record and self.kind not in ("env-var", "env-var-path"):
             raise ValueError(
                 f"A '{self.kind}' requirement can't have 'record', since "
@@ -156,6 +174,14 @@ class SetupRequirement(Requirement):
     """
 
     kind: Literal["setup"] = "setup"  # pyright: ignore[reportIncompatibleVariableOverride]
+    name: str | None = None  # type: ignore[assignment]
+
+
+class FontRequirement(Requirement):
+    """A ``font`` requirement, whose ``name`` may be omitted, in which case
+    it's named after its ``path``."""
+
+    kind: Literal["font"] = "font"  # pyright: ignore[reportIncompatibleVariableOverride]
     name: str | None = None  # type: ignore[assignment]
 
 
@@ -306,6 +332,7 @@ RequirementType = (
     | SystemNumberRequirement
     | SystemValueRequirement
     | SetupRequirement
+    | FontRequirement
     | AwsCredentialsRequirement
     | Requirement
     | dict[str, RequirementAttrs | None]

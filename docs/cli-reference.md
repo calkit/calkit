@@ -4670,7 +4670,7 @@ Options:
 
 Check that this machine meets the project's requirements.
 
-That's the project's own, and those of every stage and environment, including the app each environment is built with, e.g., Conda, and the one a stage's kind runs, e.g., Word, so this says whether the whole project can run here. Subprojects' are checked too. On a terminal, what's missing is offered, as by 'calkit run'. Those of an environment on another machine are checked there, by 'calkit run'.
+That's the project's own, and those of every stage and environment, including the app each environment is built with, e.g., Conda, and the one a stage's kind runs, e.g., Word, so this says whether the whole project can run here. Subprojects' are checked too. On a terminal, what's missing is offered, as by 'calkit run', and with '--install' it's installed or set up without asking. Those of an environment on another machine are checked there, by 'calkit run'.
 
 Usage:
 
@@ -4684,6 +4684,7 @@ Options:
 | ------------ | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `--no-cache` | boolean | no       | False   | Re-probe every setup requirement, ignoring (and clearing) the cache at .calkit/local/dep-checks.sqlite.                     |
 | `--stale`    | boolean | no       | False   | Only check what 'calkit run' needs now: the project's requirements, and those of out-of-date stages and their environments. |
+| `--install`  | boolean | no       | False   | Install or set up what's missing without asking, e.g., in CI: apps Calkit can install, fonts, and setup commands.           |
 
 <a id="subcommand-check-stage-runs"></a>
 

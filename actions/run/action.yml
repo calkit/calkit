@@ -40,6 +40,13 @@ inputs:
       "packages: write" permission.
     required: false
     default: "true"
+  install_requirements:
+    description: >-
+      Whether to install what the stages about to run need without asking,
+      e.g., fonts, apps Calkit has an installer for, and setup commands, with
+      'calkit check reqs --stale --install'.
+    required: false
+    default: "false"
 outputs:
   calkit_token:
     description: >-
@@ -479,6 +486,16 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working_directory }}
       continue-on-error: true
+      env:
+        CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
+        CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
+
+    # After pulling, since what's installed may be stored with DVC, e.g., a
+    # font's files
+    - run: calkit check reqs --stale --install
+      if: ${{ inputs.install_requirements == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}

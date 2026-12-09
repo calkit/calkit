@@ -1456,6 +1456,24 @@ def is_tty() -> bool:
         return False
 
 
+# Set by 'calkit check reqs --install', so what's missing is installed or set
+# up without asking, e.g., in CI
+INSTALL_REQS_ENV_VAR = "CALKIT_INSTALL_REQS"
+
+
+def confirm(question: str) -> bool:
+    """Ask a yes-or-no question that defaults to yes, or answer yes without
+    asking when installing requirements was asked for."""
+    if os.environ.get(INSTALL_REQS_ENV_VAR) == "1":
+        print(f"{question} [Y/n] y")
+        return True
+    try:
+        answer = input(f"{question} [Y/n] ").strip().lower()
+    except EOFError:
+        return False
+    return answer in ("", "y", "yes")
+
+
 def is_wsl() -> bool:
     """Whether this is Linux running under the Windows Subsystem for Linux."""
     if not sys.platform.startswith("linux"):
@@ -1714,6 +1732,11 @@ def _normalize_requirement(req) -> dict:
                 f"Malformed requirement {req!r}; only an 'env-var-path' can "
                 "have 'search_paths', since it's what names a path to look for"
             )
+        if (out.get("path") is not None) != (out["kind"] == "font"):
+            raise ValueError(
+                f"Malformed requirement {req!r}; a 'font' gives the 'path' "
+                "of its files in the project, and only a 'font' has one"
+            )
         if out.get("record") and out["kind"] not in (
             "env-var",
             "env-var-path",
@@ -1759,6 +1782,11 @@ def _normalize_requirement(req) -> dict:
                     check_command.encode("utf-8")
                 ).hexdigest()[:8]
                 out["name"] = f"setup-{short}"
+            elif kind == "font" and out.get("path"):
+                path = out["path"]
+                out["name"] = (
+                    path if isinstance(path, str) else ", ".join(path)
+                )
             elif kind == "aws-credentials":
                 out["name"] = "-".join(
                     ["aws-credentials"]
@@ -2113,7 +2141,12 @@ def get_requirement_key(req: Any, wdir: str | None = None) -> str:
     project's directory too.
     """
     normalized = _normalize_requirement(req)
-    if normalized["kind"] in ("setup", "aws-credentials", "env-var-path"):
+    if normalized["kind"] in (
+        "setup",
+        "aws-credentials",
+        "env-var-path",
+        "font",
+    ):
         normalized = normalized | {"_wdir": os.path.abspath(wdir or ".")}
     return json.dumps(normalized, sort_keys=True, default=str)
 
@@ -2243,6 +2276,7 @@ def check_requirements(
         "env-var": [],
         "env-var-path": [],
         "app": [],
+        "font": [],
         "setup": [],
         "aws-credentials": [],
     }
@@ -2268,6 +2302,7 @@ def check_requirements(
             "env-var-path",
             "app",
             "_other",
+            "font",
             "setup",
             "aws-credentials",
         ):
@@ -2448,6 +2483,13 @@ def check_requirements(
             raise ValueError(f"{req_kind} '{req_name}' not found")
         if report is not None:
             report(f"{req_name}: found")
+    for req in buckets["font"]:
+        from calkit.requirements import check_font_req
+
+        if not check_font_req(
+            req, interactive=interactive, wdir=wdir, report=report
+        ):
+            raise ValueError(f"font '{req['name']}' is not installed")
     for req in buckets["setup"]:
         from calkit.requirements import check_setup_dep
 

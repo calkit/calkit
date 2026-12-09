@@ -1999,6 +1999,16 @@ def check_project_requirements(
             ),
         ),
     ] = False,
+    install: Annotated[
+        bool,
+        typer.Option(
+            "--install",
+            help=(
+                "Install or set up what's missing without asking, e.g., in "
+                "CI: apps Calkit can install, fonts, and setup commands."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Check that this machine meets the project's requirements.
 
@@ -2006,7 +2016,8 @@ def check_project_requirements(
     including the app each environment is built with, e.g., Conda, and the
     one a stage's kind runs, e.g., Word, so this says whether the whole
     project can run here. Subprojects' are checked too. On a terminal,
-    what's missing is offered, as by 'calkit run'. Those of an environment
+    what's missing is offered, as by 'calkit run', and with '--install' it's
+    installed or set up without asking. Those of an environment
     on another machine are checked there, by 'calkit run'.
     """
     import contextlib
@@ -2024,6 +2035,7 @@ def check_project_requirements(
                 use_cache=not no_cache,
                 checked=checked,
                 report=lambda line: typer.echo(f"  {line}"),
+                interactive=True if install else None,
                 **kwargs,
             )
         except Exception as e:
@@ -2051,6 +2063,8 @@ def check_project_requirements(
         return used
 
     dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
+    if install:
+        os.environ[calkit.core.INSTALL_REQS_ENV_VAR] = "1"
     if no_cache:
         calkit.requirements.cache_clear()
     # Each requirement is checked once, however many declare it

@@ -994,6 +994,8 @@ def prompt_and_install(
     expected to surface the missing dep so the user can install it
     themselves.
     """
+    from calkit.core import confirm
+
     registered = entry is None
     if entry is None:
         entry = get_installer(app)
@@ -1032,11 +1034,7 @@ def prompt_and_install(
     # command you haven't been shown isn't agreeing to much, and this is
     # often the first thing Calkit asks anyone
     print(f"  {entry['script']}")
-    try:
-        answer = input(f"Run this to install '{app}'? [Y/n] ").strip().lower()
-    except EOFError:
-        answer = "n"
-    if answer not in ("", "y", "yes"):
+    if not confirm(f"Run this to install '{app}'?"):
         # Only the registry's way can be run later by name
         later = f"calkit install {app}" if registered else entry["script"]
         print(f"  Skipped. Run '{later}' when you want it.")

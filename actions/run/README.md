@@ -104,6 +104,14 @@ corresponding kind.
 If you'd like control over which versions are used, you can add setup steps
 before the Calkit Action, and Calkit will detect and skip installation.
 
+<!-- TODO: needs human review -->
+
+With `install_requirements: true`, the action also runs
+`calkit check reqs --stale --install` after pulling,
+which installs what the stages about to run need without asking,
+e.g., fonts, apps Calkit has an installer for,
+and the `setup_command` of a `setup` requirement.
+
 ## Development
 
 `example.yml` is the source for both the snippet above and the copy bundled

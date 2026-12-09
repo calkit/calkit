@@ -4618,6 +4618,92 @@ def run(
                 )
             warn(message)
 
+    def prepare_projects(
+        upstream_by_project: dict[str, set[str] | None] | None,
+    ) -> None:
+        """Check environments and clean notebooks, in this project and its
+        subprojects, for the stages upstream of the run's targets, or for
+        all of them if that's not known."""
+        # Check the pipeline's environments (with caching)
+        # If any failed, warn the user that we might have problems running
+        step("Checking environments", "📦")
+        try:
+            if upstream_by_project is None:
+                check_envs(
+                    ck_info, targets=targets, skip_stages=list(gated_stages)
+                )
+            elif upstream_by_project.get("."):
+                check_envs(
+                    ck_info,
+                    targets=sorted(upstream_by_project["."] or []),
+                    skip_stages=list(gated_stages),
+                )
+        except calkit.docker.DockerNotReadyError as e:
+            os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+            raise_error(str(e))
+        # Clean all notebooks in the pipeline
+        try:
+            step("Cleaning notebooks", "📓")
+            calkit.notebooks.clean_all_in_pipeline(ck_info=ck_info)
+        except Exception as e:
+            raise_error(
+                f"Failed to clean notebooks: {e.__class__.__name__}: {e}"
+            )
+        # Check environments and clean notebooks for each subproject, nested
+        # ones included
+        subprojects = ck_info.get("subprojects", [])
+        if subprojects:
+            prev_cwd = os.getcwd()
+            for sp_wdir, _ in calkit.iter_projects(ck_info=ck_info):
+                if sp_wdir == ".":
+                    continue
+                sp = Path(sp_wdir).as_posix()
+                if single_item:
+                    sp_selected, sp_targets = _get_subproject_targets_for_run(
+                        subproject_path=sp,
+                        targets=targets,
+                        include_dvc_yaml_targets=not os.path.isdir(
+                            os.path.join(sp, ".dvc")
+                        ),
+                    )
+                    if not sp_selected:
+                        continue
+                elif upstream_by_project is not None:
+                    # One in a subproject wholly upstream is too
+                    parts = sp.split("/")
+                    if any(
+                        upstream_by_project.get(d, set()) is None
+                        for d in (
+                            "/".join(parts[:i])
+                            for i in range(1, len(parts) + 1)
+                        )
+                    ):
+                        sp_targets = None
+                    elif upstream_by_project.get(sp):
+                        sp_targets = sorted(upstream_by_project[sp] or [])
+                    else:
+                        continue
+                else:
+                    sp_targets = None
+                os.chdir(sp)
+                try:
+                    sp_ck_info = calkit.load_calkit_info()
+                    step(f"Checking environments for subproject: {sp}", "📦")
+                    check_envs(sp_ck_info, targets=sp_targets, sp=sp)
+                    step(f"Cleaning notebooks for subproject: {sp}", "📓")
+                    calkit.notebooks.clean_all_in_pipeline(ck_info=sp_ck_info)
+                except calkit.docker.DockerNotReadyError as e:
+                    os.chdir(prev_cwd)
+                    os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                    raise_error(str(e))
+                except Exception as e:
+                    warn(
+                        f"Failed to prepare subproject '{sp}': "
+                        f"{e.__class__.__name__}: {e}"
+                    )
+                finally:
+                    os.chdir(prev_cwd)
+
     def gate_failed_envs() -> None:
         """Skip the stages that use an environment that failed its check,
         and those that need what they haven't made, as for a machine that
@@ -4887,85 +4973,7 @@ def run(
                     targets, ck_info=ck_info
                 )
             )
-        # Check the pipeline's environments (with caching)
-        # If any failed, warn the user that we might have problems running
-        step("Checking environments", "📦")
-        try:
-            if upstream_by_project is None:
-                check_envs(
-                    ck_info, targets=targets, skip_stages=list(gated_stages)
-                )
-            elif upstream_by_project.get("."):
-                check_envs(
-                    ck_info,
-                    targets=sorted(upstream_by_project["."] or []),
-                    skip_stages=list(gated_stages),
-                )
-        except calkit.docker.DockerNotReadyError as e:
-            os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
-            raise_error(str(e))
-        # Clean all notebooks in the pipeline
-        try:
-            step("Cleaning notebooks", "📓")
-            calkit.notebooks.clean_all_in_pipeline(ck_info=ck_info)
-        except Exception as e:
-            raise_error(
-                f"Failed to clean notebooks: {e.__class__.__name__}: {e}"
-            )
-        # Check environments and clean notebooks for each subproject, nested
-        # ones included
-        subprojects = ck_info.get("subprojects", [])
-        if subprojects:
-            prev_cwd = os.getcwd()
-            for sp_wdir, _ in calkit.iter_projects(ck_info=ck_info):
-                if sp_wdir == ".":
-                    continue
-                sp = Path(sp_wdir).as_posix()
-                if single_item:
-                    sp_selected, sp_targets = _get_subproject_targets_for_run(
-                        subproject_path=sp,
-                        targets=targets,
-                        include_dvc_yaml_targets=not os.path.isdir(
-                            os.path.join(sp, ".dvc")
-                        ),
-                    )
-                    if not sp_selected:
-                        continue
-                elif upstream_by_project is not None:
-                    # One in a subproject wholly upstream is too
-                    parts = sp.split("/")
-                    if any(
-                        upstream_by_project.get(d, set()) is None
-                        for d in (
-                            "/".join(parts[:i])
-                            for i in range(1, len(parts) + 1)
-                        )
-                    ):
-                        sp_targets = None
-                    elif upstream_by_project.get(sp):
-                        sp_targets = sorted(upstream_by_project[sp] or [])
-                    else:
-                        continue
-                else:
-                    sp_targets = None
-                os.chdir(sp)
-                try:
-                    sp_ck_info = calkit.load_calkit_info()
-                    step(f"Checking environments for subproject: {sp}", "📦")
-                    check_envs(sp_ck_info, targets=sp_targets, sp=sp)
-                    step(f"Cleaning notebooks for subproject: {sp}", "📓")
-                    calkit.notebooks.clean_all_in_pipeline(ck_info=sp_ck_info)
-                except calkit.docker.DockerNotReadyError as e:
-                    os.chdir(prev_cwd)
-                    os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
-                    raise_error(str(e))
-                except Exception as e:
-                    warn(
-                        f"Failed to prepare subproject '{sp}': "
-                        f"{e.__class__.__name__}: {e}"
-                    )
-                finally:
-                    os.chdir(prev_cwd)
+        prepare_projects(upstream_by_project)
         # If specified, perform initial Overleaf sync. A stale pipeline is
         # expected here -- fixing it is what this command is about to do --
         # so the usual refusal to sync from one doesn't apply until
@@ -5005,6 +5013,26 @@ def run(
             except Exception as e:
                 os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
                 raise_error(f"Pipeline compilation failed: {e}")
+            # What's upstream was read from the pipeline as last compiled,
+            # which can miss some, e.g., a subproject added since, whose
+            # notebooks a stage then waits on
+            if upstream_by_project is not None and targets:
+                upstream_now = calkit.pipeline.get_upstream_stages_by_project(
+                    targets, ck_info=ck_info
+                )
+                if upstream_now != upstream_by_project:
+                    prepare_projects(upstream_now)
+                    step("Compiling DVC pipeline", "🔀")
+                    try:
+                        dvc_stages = calkit.pipeline.to_dvc(
+                            ck_info=ck_info,
+                            write=True,
+                            for_run=True,
+                            preprocess_stages=True,
+                        )
+                    except Exception as e:
+                        os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                        raise_error(f"Pipeline compilation failed: {e}")
             _warn_rewritten_line_endings()
         # Initialize DVC repo if necessary
         from dvc.exceptions import NotDvcRepoError
@@ -5308,7 +5336,7 @@ def run(
     # passed --all-pipelines.
     inline_subprojects = [
         sp
-        for sp in subprojects
+        for sp in ck_info.get("subprojects", [])
         if isinstance(sp, dict)
         and sp.get("path")
         and not os.path.isdir(os.path.join(sp["path"], ".dvc"))

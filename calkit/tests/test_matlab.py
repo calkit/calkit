@@ -121,6 +121,12 @@ end
             ]
         stdout = "[Warning: startup]\n"
         assert get_deps_from_matlab("scripts/both.m", "box") == []
+        # Static analysis finds too little to stand in for a stage's
+        # inputs, so finding those can fail instead
+        with pytest.raises(RuntimeError, match="Failed to run MATLAB"):
+            calkit.matlab.get_deps_from_matlab_files(
+                ["scripts/both.m"], "box", fallback=False
+            )
     assert calls[0][:8] == [
         "calkit",
         "xenv",

@@ -519,11 +519,13 @@ def get_deps_from_matlab_files(
     environment: str = "_system",
     matlab_path: list[str] | None = None,
     env_add_path: str = "merge",
+    fallback: bool = True,
 ) -> dict[str, list[str]]:
     """Get the dependencies of each of several MATLAB files, by path, with
     MATLAB started once.
 
-    Falls back to static analysis if MATLAB can't be run.
+    Falls back to static analysis if MATLAB can't be run, which finds far
+    fewer, or with ``fallback`` off, raises ``RuntimeError`` saying why.
     """
     import calkit
 
@@ -607,9 +609,14 @@ def get_deps_from_matlab_files(
             text=True,
             timeout=60 + 60 * len(filepaths),
         )
-    except (subprocess.TimeoutExpired, Exception):
+    except (subprocess.TimeoutExpired, Exception) as e:
+        if not fallback:
+            raise RuntimeError(f"Failed to run MATLAB: {e}")
         return get_static()
     if result.returncode != 0 or marker not in result.stdout:
+        if not fallback:
+            output = (result.stderr.strip() or result.stdout.strip())[-2000:]
+            raise RuntimeError(f"Failed to run MATLAB: {output}")
         return get_static()
     found: dict[str, list[str]] = {}
     current = None

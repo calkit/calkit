@@ -178,13 +178,22 @@ def detect_stage_inputs(
             )
             if kind == "matlab-script" and path not in paths:
                 paths.append(path)
-    matlab_deps: dict[tuple, dict[str, list[str]]] = {
-        options: calkit.matlab.get_deps_from_matlab_files(
-            paths, options[0], list(options[1]), options[2]
-        )
-        for options, paths in to_find.items()
-        if paths
-    }
+    # What static analysis finds instead is too little to count as the
+    # stage's inputs, so MATLAB not running fails this, as it would the stage
+    try:
+        matlab_deps: dict[tuple, dict[str, list[str]]] = {
+            options: calkit.matlab.get_deps_from_matlab_files(
+                paths,
+                options[0],
+                list(options[1]),
+                options[2],
+                fallback=False,
+            )
+            for options, paths in to_find.items()
+            if paths
+        }
+    except RuntimeError as e:
+        raise_error(f"Can't find inputs of stage '{stage_name}': {e}")
     n_found = 0
     for json_path, unit in units.items():
         options = calkit.detect.get_matlab_options(unit)

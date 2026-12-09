@@ -121,6 +121,13 @@ def check_image(
         raise_error(
             "Lock file output path must be provided if input Dockerfile is not"
         )
+    # An input not pulled yet would otherwise fail as a traceback from hashing
+    for dep in deps:
+        if not os.path.exists(dep):
+            raise_error(
+                f"Missing input: {dep}; if it's stored with DVC, "
+                "run 'calkit pull'"
+            )
     try:
         ck_docker.ensure_ready(interactive=is_tty())
     except ck_docker.DockerNotReadyError as e:

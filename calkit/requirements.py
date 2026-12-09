@@ -455,6 +455,94 @@ def check_aws_credentials_req(
     )
 
 
+def check_font_req(
+    req: dict[str, Any],
+    *,
+    interactive: bool | None = None,
+    wdir: str | None = None,
+    report: Callable[[str], None] | None = None,
+) -> bool:
+    """Check a ``kind: font`` requirement, installing its fonts for the user
+    if they're not installed and it's agreed to.
+
+    A font is installed if a file of the same name is in one of the
+    machine's font folders. ``path`` is the project's files, folders, or
+    glob patterns, from which what's missing is installed.
+    """
+    import glob
+
+    from calkit import fonts
+    from calkit.core import confirm, is_tty
+
+    name = req["name"]
+    patterns = req.get("path") or []
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    # Each font file by name, with where it is in the project, if it's there
+    files: dict[str, str | None] = {}
+    not_pulled = []
+    for pattern in patterns:
+        matches = sorted(glob.glob(os.path.join(wdir or ".", pattern)))
+        if not matches:
+            if any(c in pattern for c in "*?[") or pattern.endswith("/"):
+                not_pulled.append(pattern)
+            else:
+                files.setdefault(os.path.basename(pattern), None)
+        for match in matches:
+            if not os.path.isdir(match):
+                files[os.path.basename(match)] = match
+                continue
+            found = sorted(
+                os.path.join(root, fname)
+                for root, _, fnames in os.walk(match)
+                for fname in fnames
+                if fname.lower().endswith(fonts.EXTENSIONS)
+            )
+            # One with no fonts hasn't had them pulled
+            if not found:
+                not_pulled.append(pattern)
+            for path in found:
+                files[os.path.basename(path)] = path
+    not_installed = [f for f in files if fonts.find(f) is None]
+    if not not_installed and not not_pulled:
+        if report is not None:
+            report(f"{name}: installed")
+        return True
+    print(f"Font '{name}' is not installed")
+    not_pulled += [f for f in not_installed if files[f] is None]
+    if not_pulled:
+        print(
+            f"  Missing font file: {', '.join(not_pulled)}; if it's stored "
+            "with DVC, run 'calkit pull'"
+        )
+        return False
+    folder = fonts.get_user_dir()
+    if interactive is None:
+        interactive = is_tty()
+    if not interactive:
+        print("  To install, run:  calkit check reqs --install")
+        return False
+    if not confirm(f"Install {', '.join(not_installed)} in {folder}?"):
+        return False
+    from calkit.install import record_install
+
+    to_install = [p for f in not_installed if (p := files[f]) is not None]
+    fonts.install(to_install)
+    record_install(
+        f"font:{name}",
+        {
+            "script": f"Copied {', '.join(not_installed)} into {folder}",
+            "path_add": [],
+        },
+    )
+    if any(fonts.find(f) is None for f in not_installed):
+        print(f"  Copied into {folder}, but still not found there")
+        return False
+    if report is not None:
+        report(f"{name}: installed now")
+    return True
+
+
 def prompt_and_store_env_var(
     name: str,
     *,
@@ -516,13 +604,9 @@ def prompt_for_env_var_req(req: dict[str, Any]) -> str | None:
 
 def _offer_setup_command(setup_command: str, purpose: str) -> None:
     """Ask to run a requirement's ``setup_command``, and run it if agreed."""
-    try:
-        answer = (
-            input(f"Run {setup_command!r} {purpose}? [Y/n] ").strip().lower()
-        )
-    except EOFError:
-        answer = "n"
-    if answer in ("", "y", "yes"):
+    from calkit.core import confirm
+
+    if confirm(f"Run {setup_command!r} {purpose}?"):
         result = _run_shell(setup_command, capture=False)
         if result.returncode != 0:
             print(f"  {setup_command!r} exited {result.returncode}.")
@@ -821,6 +905,8 @@ def _probe_or_set_up(
     later inside the pipeline. A successful probe populates the cache so
     we don't immediately re-probe on the next ``calkit run``.
     """
+    from calkit.core import confirm
+
     failure_reason = probe()
     if failure_reason is None:
         if ttl_seconds > 0:
@@ -839,20 +925,25 @@ def _probe_or_set_up(
             "re-run."
         )
         return False
+    # A multi-line command goes on lines of its own, under the message
+    lines = setup_command.strip().splitlines()
+    shown = (
+        f"  {lines[0]}"
+        if len(lines) == 1
+        else "\n" + "\n".join(f"    {line}" for line in lines)
+    )
     if not interactive:
-        print(f"  To satisfy, run:  {setup_command}")
+        print(f"  To satisfy, run:{shown}")
         return False
-    try:
-        answer = (
-            input(f"Run setup now ({setup_command!r})? [Y/n] ").strip().lower()
-        )
-    except EOFError:
-        answer = "n"
-    if answer not in ("", "y", "yes"):
-        print(f"  Skipped. To satisfy, run:  {setup_command}")
+    print(f"  Setup command:{shown}")
+    if not confirm("Run setup now?"):
+        print(f"  Skipped. To satisfy, run:{shown}")
         return False
     # capture=False so interactive setup tools (e.g., the browser-based
-    # ``gh auth login`` flow) can talk to the terminal directly.
+    # ``gh auth login`` flow) can talk to the terminal directly. A failing
+    # line stops it, as in CI, rather than going on as if it worked.
+    if os.name != "nt":
+        setup_command = "set -e\n" + setup_command
     result = _run_shell(setup_command, capture=False)
     if result.returncode != 0:
         print(f"  Setup command exited {result.returncode}.")

@@ -16,6 +16,7 @@ import pytest
 import calkit
 import calkit.conda
 import calkit.environments
+import calkit.fonts
 
 
 def engine_records_build_digests() -> bool:
@@ -589,6 +590,32 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code != 0
     assert "environment 'script.py': app 'uv' not found" in result.output
     assert result.output.count("App 'uv' is not installed") == 1
+    # With --install, what's missing is installed without asking, e.g., a
+    # font, for the user
+    if sys.platform == "win32":
+        return
+    monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, str(tmp_dir / "me"))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    # Registered so it's removed afterwards, since --install sets it
+    monkeypatch.setenv(calkit.core.INSTALL_REQS_ENV_VAR, "0")
+    monkeypatch.setattr(
+        "calkit.install.get_install_log_path",
+        lambda: str(tmp_dir / "installed.json"),
+    )
+    os.makedirs("fonts")
+    (tmp_dir / "fonts" / "CkTest.ttf").write_bytes(b"font")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {"requirements": [{"kind": "font", "path": "fonts/CkTest.ttf"}]},
+            f,
+        )
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "calkit check reqs --install" in result.output
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "--install"])
+    assert result.exit_code == 0, result.output
+    assert "fonts/CkTest.ttf: installed now" in result.output
+    assert calkit.fonts.find("CkTest.ttf") is not None
 
 
 @pytest.mark.skipif(

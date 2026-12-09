@@ -2417,8 +2417,9 @@ def _new_js_env(
     from calkit.environments import javascript
     from calkit.install import add_installed_to_path, prompt_and_install
 
-    if path is not None and not path.endswith("package.json"):
-        raise_error("Environment path must end with 'package.json'")
+    # The package manager reads the one by that name in its folder
+    if path is not None and os.path.basename(path) != "package.json":
+        raise_error("Environment path must be a 'package.json'")
     ck_info = calkit.load_calkit_info()
     envs = ck_info.get("environments", {})
     if name in envs:
@@ -3965,11 +3966,14 @@ def _save_stage(
         raise_error(
             f"Stage '{name}' already exists; consider using --overwrite"
         )
-    # Check environment exists
+    # Check its environments exist, each of a composed one, e.g., 'box:py'
     if not no_check:
         env_names = ck_info.get("environments", {})
-        if stage.environment not in env_names:
-            raise_error(f"Environment {stage.environment} does not exist")
+        for env_name in dict.fromkeys(
+            [stage.outer_environment, stage.inner_environment]
+        ):
+            if env_name not in env_names:
+                raise_error(f"Environment {env_name} does not exist")
     stages[name] = stage.to_ck_dict()
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)

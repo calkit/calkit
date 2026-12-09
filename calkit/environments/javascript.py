@@ -55,6 +55,16 @@ def get_install_args(kind: str) -> list[str]:
     return ["--no-audit", "--no-fund"] if kind == "npm" else []
 
 
+def ignore_modules(env: dict) -> None:
+    """Make an environment's ``node_modules``, ignored by Git, as uv does for
+    a virtual environment, so the project doesn't have to ignore it."""
+    os.makedirs(get_modules_dir(env), exist_ok=True)
+    gitignore_fpath = os.path.join(get_modules_dir(env), ".gitignore")
+    if not os.path.isfile(gitignore_fpath):
+        with open(gitignore_fpath, "w", newline="\n") as f:
+            f.write("*\n")
+
+
 def create_spec(path: str, name: str) -> None:
     """Write a package.json with no dependencies."""
     # npm wants a lowercase name without spaces
@@ -81,6 +91,7 @@ def add_packages(env: dict, packages: list[str]) -> None:
     )
     if subprocess.run(run_cmd, cwd=get_env_dir(env)).returncode != 0:
         raise RuntimeError(f"Failed to add packages: {' '.join(packages)}")
+    ignore_modules(env)
 
 
 def check(env_name: str, env: dict, verbose: bool = False) -> None:
@@ -101,14 +112,8 @@ def check(env_name: str, env: dict, verbose: bool = False) -> None:
         print(f"Running command: {cmd}", file=sys.stderr)
     if subprocess.run(cmd, cwd=env_dir).returncode != 0:
         raise RuntimeError(f"Failed to install environment '{env_name}'")
-    # npm makes none without packages, but it's what says it's installed.
-    # As uv does for a virtual environment, it's ignored, so Git skips it
-    # without the project having to ignore it
-    os.makedirs(get_modules_dir(env), exist_ok=True)
-    gitignore_fpath = os.path.join(get_modules_dir(env), ".gitignore")
-    if not os.path.isfile(gitignore_fpath):
-        with open(gitignore_fpath, "w", newline="\n") as f:
-            f.write("*\n")
+    # npm makes none without packages, but it's what says it's installed
+    ignore_modules(env)
 
 
 def get_bin_dirs(env: dict) -> list[str]:

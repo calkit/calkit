@@ -121,6 +121,17 @@ def quote_literal_arg(arg: str) -> str:
     return '"' + body + "\\" * 2 * (len(arg) - len(body)) + '"'
 
 
+def quote_path_arg(path: str) -> str:
+    """A path as one word, the same on every platform where it can be, as
+    for :func:`quote_literal_arg`, otherwise quoted for sh alone, e.g., one
+    with a '$' in it, which cmd.exe can't be given unchanged.
+    """
+    try:
+        return quote_literal_arg(path)
+    except ValueError:
+        return shlex.quote(path)
+
+
 def check_path_relative_and_child_of_cwd(s: str) -> str:
     # An empty or blank path is Path('.'), which passes every check below and
     # silently means the project root. Callers act on what they're given, so
@@ -3750,8 +3761,8 @@ class InkscapeExportStage(AppExportStage):
     @property
     def dvc_cmd(self) -> str:
         cmd = (
-            f"calkit export inkscape {quote_literal_arg(self.source_path)} "
-            f"-o {quote_literal_arg(self.output_path)}"
+            f"calkit export inkscape {quote_path_arg(self.source_path)} "
+            f"-o {quote_path_arg(self.output_path)}"
         )
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
@@ -3776,8 +3787,8 @@ class GimpExportStage(AppExportStage):
     @property
     def dvc_cmd(self) -> str:
         return (
-            f"calkit export gimp {quote_literal_arg(self.source_path)} "
-            f"-o {quote_literal_arg(self.output_path)}"
+            f"calkit export gimp {quote_path_arg(self.source_path)} "
+            f"-o {quote_path_arg(self.output_path)}"
         )
 
 
@@ -3860,20 +3871,20 @@ class PptxExportStage(AppExportStage):
                 )
             cmd = self.xenv_cmd + " "
         # Quoted for cmd.exe too, which DVC runs commands with on Windows
-        cmd += f"calkit export pptx {quote_literal_arg(self.source_path)}"
+        cmd += f"calkit export pptx {quote_path_arg(self.source_path)}"
         for slides, path in self.slide_outputs:
             spec = (
                 path
                 if slides is None
                 else f"{','.join(map(str, slides))}={path}"
             )
-            cmd += f" -o {quote_literal_arg(spec)}"
+            cmd += f" -o {quote_path_arg(spec)}"
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
         if self.trim is not None:
             cmd += " --trim" if self.trim else " --no-trim"
         if self.environment != "_system":
-            cmd += f" --env {quote_literal_arg(self.environment)}"
+            cmd += f" --env {quote_path_arg(self.environment)}"
         return cmd
 
     def get_app_versions(self) -> dict[str, str | None]:
@@ -3947,7 +3958,7 @@ class MermaidExportStage(AppExportStage):
             args += ["--config", self.config_path]
         # Quoted for cmd.exe too, which DVC runs commands with on Windows
         cmd = "calkit export mermaid " + " ".join(
-            quote_literal_arg(a) for a in args
+            quote_path_arg(a) for a in args
         )
         return f"{prefix} {cmd}".strip()
 

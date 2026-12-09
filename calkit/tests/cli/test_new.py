@@ -537,9 +537,17 @@ def test_new_js_env(tmp_dir, monkeypatch):
         )
         assert res.returncode == 0, res.stderr
     assert "install" not in res.stdout + res.stderr
+    # Packages added without a check are left out of Git too
+    subprocess.check_call(
+        ["calkit", "new", "npm-env", "-n", "nc", "--path", "nc/package.json"]
+        + ["--no-check", "semver@7.6.3"]
+    )
+    assert os.path.isfile("nc/node_modules/.gitignore")
+    assert not repo.is_dirty(untracked_files=True)
     # Only a package.json, and one no other environment uses
     for args, msg in [
-        (["-n", "x", "--path", "x/requirements.txt"], "must end with"),
+        (["-n", "x", "--path", "x/requirements.txt"], "must be a"),
+        (["-n", "x", "--path", "x/my-package.json"], "must be a"),
         (["-n", "x", "--path", "package.json"], "already uses"),
         (["-n", "js"], "already exists"),
     ]:

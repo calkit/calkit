@@ -424,6 +424,9 @@ def test_appexportstage():
     )
     s = InkscapeExportStage(source_path="a b.svg", outputs=["a b.pdf"])
     assert s.dvc_cmd == 'calkit export inkscape "a b.svg" -o "a b.pdf"'
+    # One cmd.exe can't be given unchanged is still quoted for sh
+    s = InkscapeExportStage(source_path="cost-$5.svg", outputs=["c.pdf"])
+    assert s.dvc_cmd == "calkit export inkscape 'cost-$5.svg' -o c.pdf"
     slide = PptxExportStage.model_validate(
         dict(
             source_path="figures/src/lab setup.pptx",

@@ -345,18 +345,23 @@ def test_export_mermaid(tmp_path, monkeypatch):
     ck_info["environments"]["box"] = {"kind": "system", "host": "b.invalid"}
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
-    for env_name, ok in [("box:mermaid", True), ("box", False)]:
+    # Each of a composed one has to exist
+    for env_name, error in [
+        ("box:mermaid", None),
+        ("nowhere:mermaid", "Environment nowhere does not exist"),
+        ("box", "isn't an npm or Bun one"),
+    ]:
         res = subprocess.run(
             ["calkit", "new", "mermaid-stage", "-n", f"on-{env_name}"]
             + ["--source", "figures/flow.mmd", "-o", "figures/b.pdf"]
-            + ["-e", env_name, "--no-commit", "--no-check"],
+            + ["-e", env_name, "--no-commit"],
             capture_output=True,
             text=True,
         )
-        assert (res.returncode == 0) == ok, res.stderr
+        assert (res.returncode == 0) == (error is None), res.stderr
+        assert error is None or error in res.stderr
     ck_info = calkit.load_calkit_info()
     assert set(ck_info["environments"]) == {"mermaid", "box"}
-    assert "isn't an npm or Bun one" in res.stderr
     del ck_info["environments"]["box"]
     del ck_info["pipeline"]["stages"]["on-box:mermaid"]
     with open("calkit.yaml", "w") as f:

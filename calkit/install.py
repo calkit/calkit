@@ -136,7 +136,8 @@ _R_INSTALLER: dict[Platform, Installer] = {
 
 # Each platform's usual way, which puts it where shells look; on Linux nvm,
 # as nodejs.org recommends, since distributions' packages are often old,
-# and its installer adds it to the shell's startup file
+# and its installer adds it to the shell's startup file. nvm installs into
+# NVM_DIR, or under XDG_CONFIG_HOME, before ~/.nvm.
 _NODE_INSTALLER: dict[Platform, Installer] = {
     "mac": {
         "script": "brew install node",
@@ -147,9 +148,15 @@ _NODE_INSTALLER: dict[Platform, Installer] = {
         "script": (
             "curl -fsSL "
             "https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh"
-            " | bash && bash -c '. \"$HOME/.nvm/nvm.sh\" && nvm install --lts'"
+            " | bash && bash -c '"
+            'export NVM_DIR="${NVM_DIR:-${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/nvm}}"; '
+            '. "${NVM_DIR:=$HOME/.nvm}/nvm.sh" && nvm install --lts\''
         ),
-        "path_add": "~/.nvm/versions/node/*/bin",
+        "path_add": [
+            "$NVM_DIR/versions/node/*/bin",
+            "$XDG_CONFIG_HOME/nvm/versions/node/*/bin",
+            "~/.nvm/versions/node/*/bin",
+        ],
     },
     "windows": {
         "script": _WINGET + "OpenJS.NodeJS.LTS --source winget",
@@ -710,7 +717,8 @@ def _add_to_path(entry: Installer) -> None:
     paths = entry["path_add"]
     if isinstance(paths, str):
         paths = [paths]
-    for path in paths:
+    # Last to first, so the first listed ends up first, as find looks
+    for path in reversed(paths):
         path_add = _expand_path(path)
         if not os.path.isdir(path_add):
             continue

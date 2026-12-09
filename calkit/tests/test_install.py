@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -583,6 +584,30 @@ def test_platform_entries_prerequisites_and_record(
         with mock.patch("calkit.install.sys.platform", platform):
             node = install.get_installer("node")
         assert node is not None and needle in node["script"]
+    # nvm's Node is found wherever nvm was installed, its newest version
+    # first, and NVM_DIR before the default
+    for name, version in [
+        ("nvm", "v22.9.0"),
+        ("nvm", "v22.10.1"),
+        (".nvm", "v24.0.0"),
+    ]:
+        bin_dir = tmp_dir / name / "versions" / "node" / version / "bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "node").write_text("#!/bin/sh\n")
+        (bin_dir / "node").chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_dir))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("NVM_DIR", raising=False)
+    with mock.patch("calkit.install.sys.platform", "linux"):
+        assert install.find("node") == str(
+            tmp_dir / ".nvm/versions/node/v24.0.0/bin/node"
+        )
+        monkeypatch.setenv("NVM_DIR", str(tmp_dir / "nvm"))
+        found = str(tmp_dir / "nvm/versions/node/v22.10.1/bin/node")
+        assert install.find("node") == found
+        assert install.add_installed_to_path("node")
+        assert shutil.which("node") == found
     # Without pixi, gh on Linux asks about pixi first, and declining installs
     # neither
     with (

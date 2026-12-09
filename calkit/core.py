@@ -3206,6 +3206,11 @@ def set_env_vars(ck_info: dict, cli: bool = True) -> None:
         os.environ[str(k)] = str(v)
     if os.path.expanduser("~") != home:
         os.environ.setdefault(USER_HOME_ENV_VAR, home)
+        # Docker keeps its contexts, e.g., Docker Desktop's, and credentials
+        # there too, so without them it can't find a running daemon
+        docker_config = os.path.join(home, ".docker")
+        if os.path.isdir(docker_config):
+            os.environ.setdefault("DOCKER_CONFIG", docker_config)
 
 
 def normalize_orcid(orcid: str) -> str:

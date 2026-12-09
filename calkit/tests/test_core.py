@@ -25,11 +25,12 @@ def test_set_env_vars_keeps_user_home(monkeypatch, tmp_path):
     # Registered so they're restored afterwards, since set_env_vars writes
     # to os.environ directly
     monkeypatch.delenv(calkit.config.USER_HOME_ENV_VAR, raising=False)
+    monkeypatch.delenv("DOCKER_CONFIG", raising=False)
     monkeypatch.setenv("HOME", os.environ.get("HOME", user_home))
     monkeypatch.setenv("USERPROFILE", os.environ.get("USERPROFILE", user_home))
     monkeypatch.setenv("CALKIT_TEST_OTHER", "0")
     # A project pointing the home directory elsewhere doesn't move Calkit's
-    # own config with it
+    # own config with it, or Docker's
     calkit.set_env_vars(
         {"env_vars": {"HOME": project_home, "USERPROFILE": project_home}}
     )
@@ -38,8 +39,34 @@ def test_set_env_vars_keeps_user_home(monkeypatch, tmp_path):
     assert calkit.config.get_config_yaml_fpath().startswith(user_home)
     # Env vars that leave the home directory alone don't set it
     monkeypatch.delenv(calkit.config.USER_HOME_ENV_VAR)
+    monkeypatch.delenv("DOCKER_CONFIG", raising=False)
+    monkeypatch.setenv("HOME", user_home)
+    monkeypatch.setenv("USERPROFILE", user_home)
     calkit.set_env_vars({"env_vars": {"CALKIT_TEST_OTHER": "1"}})
     assert calkit.config.USER_HOME_ENV_VAR not in os.environ
+    assert "DOCKER_CONFIG" not in os.environ
+    # Docker's config stays with the user too, if they have one and haven't
+    # pointed Docker elsewhere
+    for name, has_docker, preset in [
+        ("a", False, None),
+        ("b", True, None),
+        ("c", True, "/elsewhere"),
+    ]:
+        fake_home = str(tmp_path / name)
+        docker_config = os.path.join(fake_home, ".docker")
+        os.makedirs(docker_config if has_docker else fake_home)
+        monkeypatch.setenv("HOME", fake_home)
+        monkeypatch.setenv("USERPROFILE", fake_home)
+        monkeypatch.delenv(calkit.config.USER_HOME_ENV_VAR, raising=False)
+        if preset is None:
+            monkeypatch.delenv("DOCKER_CONFIG", raising=False)
+        else:
+            monkeypatch.setenv("DOCKER_CONFIG", preset)
+        calkit.set_env_vars(
+            {"env_vars": {"HOME": project_home, "USERPROFILE": project_home}}
+        )
+        expected = preset or (docker_config if has_docker else None)
+        assert os.environ.get("DOCKER_CONFIG") == expected
 
 
 def test_find_project_dirs():

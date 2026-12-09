@@ -610,6 +610,8 @@ def default_base_ref(repo: git.Repo) -> str:
 # Extensions tried, in order, when a reference omits one. LaTeX resolves
 # \includegraphics{fig} against the graphics extension list, and
 # \input{sec}/\bibliography{refs} against .tex/.bib.
+# A table is TeX a stage wrote, or a CSV or TSV, which calkit.sty lays out
+_TABLE_EXTS = [".tex", ".csv", ".tsv"]
 _GRAPHICS_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".eps", ".ps", ".gif"]
 # Commands that name a local file, mapped to the extensions to try. Each
 # takes a comma-separated list in its final braces group.
@@ -792,11 +794,17 @@ VALUES_FNAME = "values.tex"
 STYLE_FNAME = "calkit.sty"
 # What Calkit writes in _calkit itself, which no component can replace
 _CALKIT_OWN_FILES = (".gitignore", "README.md", VALUES_FNAME)
+# Balanced braces, nested as deep as anyone writes them, for an option, e.g.,
+# headers={Case, {$\bar{x}$ [m]}}, which Python's re can't match at any depth
+_BRACED = r"\{[^{}]*\}"
+for _ in range(5):
+    _BRACED = r"\{(?:[^{}]|" + _BRACED + r")*\}"
 # calkit.sty's commands, each with an optional [...] and its {...} args, of
 # which only \ckvalue has two, so a brace group after another is left alone
 _CK_COMMAND_RE = re.compile(
     r"\\ck(?P<kind>(?P<value>v)alue|figure|table|include)"
-    r"\s*(?:\[(?P<option>[^\]]*)\])?\s*\{(?P<first>[^}]*)\}"
+    rf"\s*(?:\[(?P<option>(?:[^\]{{}}]|{_BRACED})*)\])?"
+    r"\s*\{(?P<first>[^}]*)\}"
     r"(?(value)\s*\{(?P<second>[^}]*)\})"
 )
 # \ckrefval[format]{citation key}{name}, a value quoted from a reference,
@@ -1048,7 +1056,9 @@ def component_candidates(
     if ".." in raw.split("/"):
         return [], f"{component.path} can't include '..'"
     if component.kind != "value":
-        exts = _GRAPHICS_EXTS if component.kind == "figure" else [".tex"]
+        exts = {"figure": _GRAPHICS_EXTS, "table": _TABLE_EXTS}.get(
+            component.kind, [".tex"]
+        )
         if posixpath.splitext(rel)[1].lower() not in exts:
             return [rel + ext for ext in exts] + [rel], None
     # A value cited from a notebook is one its cells make, which the
@@ -1236,6 +1246,116 @@ def tex_value(value: Any) -> tuple[str, str]:
     return "n", repr(value)
 
 
+def _split_table(
+    rows: list[list[str]],
+) -> tuple[str, list[str], list[list[tuple[str, str]]]]:
+    """A CSV's column spec, with numbers to the right, its escaped
+    headings, and its rows' cells, the first being the headings', each
+    ``n`` for a number, as written, or ``t`` for escaped text.
+    """
+
+    def is_number(cell: str) -> bool:
+        # Stricter than float(), which takes, e.g., 2024_01, inf, and nan
+        return bool(
+            re.fullmatch(
+                r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", cell.strip()
+            )
+        )
+
+    # A quoted cell can break across lines, which TeX would end a row at
+    rows = [[" ".join(c.split()) for c in r] for r in rows]
+    header, *body = rows or [[]]
+    width = max([len(header)] + [len(r) for r in body])
+    body = [r + [""] * (width - len(r)) for r in [header] + body]
+    cells = [
+        [("n", c.strip()) if is_number(c) else ("t", escape_tex(c)) for c in r]
+        for r in body
+    ]
+    # Judged without the first row, which is usually headings
+    numeric = [
+        any(r[i][0] == "n" for r in cells[1:])
+        and all(
+            r[i][0] == "n" or not body[j][i].strip()
+            for j, r in enumerate(cells[1:], start=1)
+        )
+        for i in range(width)
+    ]
+    spec = "".join("r" if n else "l" for n in numeric)
+    headings = [escape_tex(h) for h in header + [""] * (width - len(header))]
+    return spec, headings, cells
+
+
+def tex_table(name: str, rows: list[list[str]]) -> str:
+    """A CSV or TSV table's line in ``_calkit/values.tex``, with its cells
+    for calkit.sty to lay out, as the document's options say.
+    """
+    spec, headings, cells = _split_table(rows)
+    first, *body = [
+        "&".join(
+            f"\\ck@cell{{{i + 1}}}{{{text}}}" if kind == "n" else text
+            for i, (kind, text) in enumerate(row)
+        )
+        + "\\\\"
+        for row in cells
+    ]
+    heads = "".join(f"{{{h}}}" for h in headings)
+    return (
+        f"\\cksettable{{{name}}}{{{spec}}}{{{heads}}}{{{first}}}"
+        f"{{{''.join(body)}}}\n"
+    )
+
+
+def render_table(rows: list[list[str]], option: str = "") -> str:
+    """A CSV or TSV table as a ``tabular``, as calkit.sty lays it out with
+    ``\\cktable``'s options, so latexdiff can mark changed cells.
+    """
+
+    def strip_braces(value: str) -> str:
+        if value.startswith("{") and value.endswith("}"):
+            return value[1:-1]
+        return value
+
+    def get_items(value: str) -> list[str]:
+        return [strip_braces(v.strip()) for v in split_options(value)]
+
+    def get_format(i: int) -> str:
+        return (formats[i] if i < len(formats) else "") or options.get(
+            "format", ""
+        )
+
+    spec, headings, cells = _split_table(rows)
+    options: dict[str, str] = {}
+    for part in split_options(option):
+        key, _, value = part.partition("=")
+        options[key.strip()] = strip_braces(value.strip())
+    spec = options.get("colspec") or spec
+    formats = get_items(options.get("formats", ""))
+    # A file without headings has its first row in the body
+    has_header = options.get("header", "true").strip().lower() != "false"
+    if not has_header:
+        headings = [""] * len(headings)
+    else:
+        cells = cells[1:]
+    given = get_items(options.get("headers", ""))
+    for i, heading in enumerate(given):
+        if heading and i < len(headings):
+            headings[i] = heading
+    rule = "\\ifdefined\\{0}rule\\{0}rule\\else\\hline\\fi\n"
+    lines = [f"\\begin{{tabular}}{{{spec}}}\n", rule.format("top")]
+    if has_header or any(given):
+        lines.append(" & ".join(headings) + " \\\\\n" + rule.format("mid"))
+    for row in cells:
+        lines.append(
+            " & ".join(
+                f"\\cknum[{get_format(i)}]{{{text}}}" if kind == "n" else text
+                for i, (kind, text) in enumerate(row)
+            )
+            + " \\\\\n"
+        )
+    lines.append(rule.format("bottom") + "\\end{tabular}")
+    return "".join(lines)
+
+
 def _write_if_changed(path: str, content: str | bytes) -> None:
     """Write a file only if its content differs, so latexmk, which goes by
     content and timestamps, doesn't rebuild for nothing.
@@ -1320,7 +1440,7 @@ class CkMapping:
 def plan_ck_components(
     components: list[CkComponent],
     is_file: Callable[[str], bool],
-    read_data: Callable[[str], Any],
+    read_text: Callable[[str], str],
     is_tracked: Callable[[str], bool] | None = None,
     is_outside: Callable[[str], bool] | None = None,
     previous_values: str = "",
@@ -1330,13 +1450,14 @@ def plan_ck_components(
     project only through the functions given, so it works wherever its
     files are, e.g., in the hub's copy of a repo.
 
-    ``is_file`` says whether a project path is there, ``read_data`` reads a
-    results file's data, and ``is_outside`` whether a path is reached
+    ``is_file`` says whether a project path is there, ``read_text`` reads a
+    results file or table's text, and ``is_outside`` whether a path is reached
     through a link out of the project. ``is_tracked`` and
     ``previous_values`` are as for ``map_ck_components``. ``link_base`` is
     the project's URL on its hub, which components link to in the PDF.
     """
-    from calkit.questions import resolve_key
+    import calkit.tables
+    from calkit.questions import parse_evidence_text, resolve_key
 
     def find(c: CkComponent) -> tuple[str | None, str | None, bool]:
         """Where a component is, what's wrong with it, and whether it's
@@ -1365,6 +1486,33 @@ def plan_ck_components(
         rel, problem, here = find(c)
         if rel is None:
             problems.append(str(problem))
+            continue
+        # A CSV or TSV table's cells are written for calkit.sty to lay out,
+        # rather than the file being copied
+        if c.kind == "table" and posixpath.splitext(rel)[1].lower() in (
+            ".csv",
+            ".tsv",
+        ):
+            start = f"\\cksettable{{{c.path}}}{{"
+            if not here:
+                kept_line = next(
+                    (
+                        line + "\n"
+                        for line in previous_values.splitlines()
+                        if line.startswith(start)
+                    ),
+                    None,
+                )
+                if kept_line is None:
+                    problems.append(f"{rel} is stored with DVC and not pulled")
+                else:
+                    lines.append(kept_line)
+                continue
+            try:
+                rows = calkit.tables.read_rows(read_text(rel), rel)
+                lines.append(tex_table(c.path, rows))
+            except Exception as e:
+                problems.append(f"{rel}: {e}")
             continue
         files[rel] = files.get(rel, False) or here
         # Where TeX finds one named without an extension, and nothing for one
@@ -1408,7 +1556,7 @@ def plan_ck_components(
             continue
         try:
             if rel not in loaded:
-                loaded[rel] = read_data(rel)
+                loaded[rel] = parse_evidence_text(read_text(rel), rel)
             kind, text = tex_value(resolve_key(loaded[rel], c.key or ""))
         except KeyError:
             problems.append(
@@ -1521,7 +1669,10 @@ def map_ck_components(
     # GitPython alone is a noticeable part of a build's startup
     import calkit.git
     import calkit.resources
-    from calkit.questions import read_evidence_file
+
+    def read_text(rel: str) -> str:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            return f.read()
 
     # Component paths are relative to the project, wherever the document is
     root = os.path.abspath(folder or ".")
@@ -1560,7 +1711,7 @@ def map_ck_components(
     plan = plan_ck_components(
         components,
         is_file=lambda rel: os.path.isfile(os.path.join(root, rel)),
-        read_data=lambda rel: read_evidence_file(os.path.join(root, rel)),
+        read_text=read_text,
         is_tracked=is_tracked,
         is_outside=lambda rel: (
             not _within_project(os.path.join(root, rel), root)
@@ -1649,6 +1800,7 @@ def expand_ck_components(
     component can't be found is left alone, to print as ``??``.
     """
     import calkit.google
+    import calkit.tables
     from calkit.questions import read_evidence_file, resolve_key
 
     doc_dir = os.path.dirname(document)
@@ -1681,6 +1833,16 @@ def expand_ck_components(
                 if part.partition("=")[0].strip() not in own_options
             )
             return f"\\includegraphics[{option}]{{{name}}}"
+        if kind == "table" and posixpath.splitext(rel)[1].lower() in (
+            ".csv",
+            ".tsv",
+        ):
+            try:
+                with open(os.path.join(data_root, rel), encoding="utf-8") as f:
+                    rows = calkit.tables.read_rows(f.read(), rel)
+            except Exception:
+                return match.group(0)
+            return render_table(rows, option or "")
         if kind in ("table", "include"):
             return _read_leniently(os.path.join(data_root, rel)) or ""
         try:

@@ -18,6 +18,7 @@ from calkit.models.iteration import expand_project_parameters
 from calkit.models.pipeline import (
     InputsFromStageOutputs,
     LatexStage,
+    MatlabStage,
     PathOutput,
     Pipeline,
     ShellCommandStage,
@@ -1088,8 +1089,8 @@ def get_stage_requirements(
 def get_unmet_run_requirements(
     ck_info: dict, stage_runs: dict | None = None
 ) -> dict[str, list[str]]:
-    """Stages whose last run had an app version their requirements no
-    longer allow, with what it had and what's needed, e.g.,
+    """Stages whose last run had an app version or MATLAB release their
+    requirements no longer allow, with what it had and what's needed, e.g.,
     ``pandoc 3.1 (needs >=3.8)``, keyed by the names their runs are
     recorded under.
 
@@ -1134,7 +1135,23 @@ def get_unmet_run_requirements(
                 picks = {str(recorded_env.get("name")): switch}
         problems = []
         apps = found.get("apps") or {}
+        ran_release = (found.get("matlab") or {}).get("release")
         for req in get_stage_requirements(item, envs, picks):
+            if req["kind"] == "matlab" and req.get("release") and ran_release:
+                # An invalid one is reported when requirements are checked
+                try:
+                    if not calkit.matlab.release_matches(
+                        ran_release, req["release"]
+                    ):
+                        needed = calkit.matlab.format_release_spec(
+                            req["release"]
+                        )
+                        problems.append(
+                            f"MATLAB {ran_release} (needs {needed})"
+                        )
+                except ValueError:
+                    pass
+                continue
             spec = req.get("version_spec")
             # Calkit's own is what every run records
             version = (
@@ -1162,6 +1179,58 @@ def get_unmet_run_requirements(
 
 # Where to go for requirements a stage needs that this machine doesn't meet
 REQUIREMENTS_FIX_HINT = "see 'calkit check reqs'"
+
+
+def get_implied_font_requirements(stage: dict, declared: list) -> list:
+    """Get a requirement for the font a stage draws in, if what it draws
+    names one, e.g., a Mermaid diagram in its frontmatter, and the stage
+    doesn't already require it.
+
+    One of the project's ``declared`` requirements with the font's name is
+    used, e.g., one with the files to install it from, and otherwise the
+    font is found by its family name.
+    """
+    from calkit.core import _normalize_requirement
+    from calkit.export import get_mermaid_font_family
+
+    def get_font_reqs(reqs: list) -> list[dict]:
+        """Get the font requirements of a list, normalized."""
+        normalized = []
+        for req in reqs:
+            try:
+                req = _normalize_requirement(req)
+            except ValueError:
+                continue
+            if req["kind"] == "font":
+                normalized.append(req)
+        return normalized
+
+    if stage.get("kind") != "mermaid-export":
+        return []
+    stage_dir = stage.get("wdir") or ""
+    source_path = stage.get("source_path")
+    config_path = stage.get("config_path")
+    # An iterated stage's are only known per item
+    if (
+        not isinstance(source_path, str)
+        or "{" in f"{source_path}{config_path}"
+    ):
+        return []
+    family = get_mermaid_font_family(
+        os.path.join(stage_dir, source_path),
+        os.path.join(stage_dir, config_path) if config_path else None,
+    )
+    if family is None:
+        return []
+    if any(
+        req["name"].casefold() == family.casefold()
+        for req in get_font_reqs(stage.get("requirements") or [])
+    ):
+        return []
+    for req in get_font_reqs(declared):
+        if req["name"].casefold() == family.casefold():
+            return [req]
+    return [{"kind": "font", "name": family}]
 
 
 def get_gated_stages(
@@ -1525,6 +1594,11 @@ def get_gated_stages(
             requirements = list(stage.get("requirements") or [])
             for _, env in resolved:
                 requirements += machine_requirements(env)
+            # Fonts are only checked here
+            if machine_name is None:
+                requirements += get_implied_font_requirements(
+                    stage, project_requirements
+                )
             reason, is_error = check(
                 ["requirements", machine_name, requirements],
                 lambda: requirements_problem(
@@ -3948,6 +4022,46 @@ def to_dvc(
     output_gitignores: list[str] = []
     for stage_name, stage in pipeline.stages.items():
         _warn_on_system_env(stage_name, stage)
+        # MATLAB code runs with 'calkit matlab' in a MATLAB environment, or
+        # else with the MATLAB found by name, which has no folders of its own
+        if isinstance(stage, MatlabStage) and not stage.runs_in_shell:
+            # Every one it may run in, i.e., each item's, and what a switch
+            # may pick, since they share a command
+            env_names = []
+            for env_name in stage._item_environments or [
+                stage.inner_environment
+            ]:
+                env = get_env(env_name, environments) or {}
+                if env.get("kind") == SWITCH_KIND:
+                    env_names += get_switch_options(env_name, environments)
+                else:
+                    env_names.append(env_name)
+            in_matlab_env = {
+                (get_env(env_name, environments) or {}).get("kind")
+                in ("matlab", "matlab-docker", "octave")
+                for env_name in env_names
+            }
+            if len(in_matlab_env) > 1:
+                raise ValueError(
+                    f"Stage '{stage_name}' may run in MATLAB environments "
+                    "and others, whose commands differ: "
+                    + ", ".join(env_names)
+                )
+            stage._in_matlab_env = in_matlab_env.pop()
+            stage._in_matlab_docker_env = any(
+                (get_env(env_name, environments) or {}).get("kind")
+                == "matlab-docker"
+                for env_name in env_names
+            )
+        if (
+            isinstance(stage, MatlabStage)
+            and stage.finds_matlab
+            and stage.env_add_path != "merge"
+        ):
+            raise ValueError(
+                f"Stage '{stage_name}' sets 'env_add_path', but has no "
+                "MATLAB environment"
+            )
         # If this stage is a Jupyter notebook stage, we need to update its
         # parameters if any reference project-level parameters
         if stage.kind == "jupyter-notebook":

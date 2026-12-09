@@ -55,7 +55,7 @@ from calkit.cli.check import (
     check_app,
     check_conda_env,
     check_environment,
-    check_matlab_env,
+    check_matlab_docker_env,
     check_venv,
 )
 from calkit.cli.config import config_app
@@ -74,6 +74,7 @@ from calkit.cli.hub import hub_app
 from calkit.cli.import_ import import_app
 from calkit.cli.latex import latex_app
 from calkit.cli.list import list_app
+from calkit.cli.matlab import run_matlab
 from calkit.cli.myst import myst_app
 from calkit.cli.new import new_app
 from calkit.cli.notebooks import notebooks_app
@@ -121,8 +122,9 @@ app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
 app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
-# What Quarto and MyST stages run, rather than something for people to use;
-# see docs/dev/cli.md
+# What MATLAB, Quarto, and MyST stages run, rather than something for people
+# to use; see docs/dev/cli.md
+app.command(name="matlab", hidden=True)(run_matlab)
 app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
 app.add_typer(myst_app, name="myst", help="Work with MyST.", hidden=True)
 app.add_typer(overleaf_app, name="overleaf|ol", help="Interact with Overleaf.")
@@ -2136,7 +2138,6 @@ def commit(
     ] = False,
 ) -> bool:
     """Commit a change to the repo."""
-    import posixpath
 
     from git.exc import GitCommandError
 
@@ -6639,6 +6640,35 @@ def run_in_env(
         except subprocess.CalledProcessError as e:
             warn_app_control(returncode=e.returncode)
             raise_error("Failed to run in uv environment")
+    elif env["kind"] in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        if not no_check:
+            with checking():
+                try:
+                    javascript.check(env_name, env, verbose=verbose)
+                except RuntimeError as e:
+                    raise_error(str(e))
+                save_env_check_cache()
+        run_env_vars = javascript.get_run_env_vars(env, env_vars=run_env_vars)
+        # Windows looks programs up on this process's PATH, and only runs a
+        # package's .cmd by its full name
+        if exe := shutil.which(cmd[0], path=run_env_vars["PATH"]):
+            cmd = [exe] + cmd[1:]
+        if verbose:
+            typer.echo(f"Running command: {cmd}")
+        try:
+            if cmd[0].lower().endswith((".cmd", ".bat")):
+                subprocess.check_call(
+                    javascript.get_cmd_exe_line(cmd),
+                    cwd=wdir,
+                    env=run_env_vars,
+                )
+            else:
+                subprocess.check_call(cmd, cwd=wdir, env=run_env_vars)
+        except subprocess.CalledProcessError as e:
+            warn_app_control(returncode=e.returncode)
+            raise_error(f"Failed to run in {env['kind']} environment")
     elif (kind := env["kind"]) in ["uv-venv", "venv"]:
         if "path" not in env:
             raise_error("venv environments require a path")
@@ -6930,10 +6960,42 @@ def run_in_env(
                 "Failed to run in TeX Live environment: command exited "
                 f"with status {status}"
             )
-    elif env["kind"] == "matlab":
+    elif env["kind"] in ("matlab", "octave"):
+        from calkit.environments import matlab as env_matlab
+        from calkit.environments import octave as env_octave
+
+        env_module = env_matlab if env["kind"] == "matlab" else env_octave
+        # Checked even with --no-check, since that's what finds the runtime
+        # and the packages, and it only reads the lock when the env is ready
+        try:
+            found = env_module.check(
+                env_name,
+                env,
+                verbose=verbose,
+                # Not offered in the middle of a pipeline
+                interactive=calkit.core.is_tty()
+                and not os.getenv("DVC_STAGE"),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+        save_env_check_cache()
+        # As for Julia, the command is the runtime's own command line, which
+        # it may start with
+        names = (
+            ["matlab"] if env["kind"] == "matlab" else ["octave", "octave-cli"]
+        )
+        if cmd and os.path.basename(cmd[0]).removesuffix(".exe") in names:
+            cmd = cmd[1:]
+        status = env_module.run_cli(found, cmd, wdir=wdir, verbose=verbose)
+        if status:
+            raise_error(
+                f"Failed to run in environment '{env_name}': exited with "
+                f"status {status}"
+            )
+    elif env["kind"] == "matlab-docker":
         if not no_check:
             with checking():
-                check_matlab_env(
+                check_matlab_docker_env(
                     env_name=env_name,
                     output_fpath=get_env_lock_fpath(
                         env=env, env_name=env_name, as_posix=False
@@ -6944,49 +7006,18 @@ def run_in_env(
             ck_info=ck_info,
             env_name=env_name,
         )
-        license_server = os.getenv("MATLAB_LICENSE_SERVER")
-        if license_server is None:
-            raise_error(
-                "MATLAB_LICENSE_SERVER environment variable must be set"
+        if cmd and os.path.basename(cmd[0]).removesuffix(".exe") == "matlab":
+            cmd = cmd[1:]
+        try:
+            docker_cmd = calkit.matlab.get_docker_run_cmd(
+                image_name, cmd, wdir=wdir
             )
-        # The project's mounted, so MATLAB starts in the command's directory
-        # inside it
-        matlab_wdir = (
-            posixpath.join("/work", Path(wdir).as_posix()) if wdir else "/work"
-        )
-        docker_cmd = [
-            "docker",
-            "run",
-            "--platform",
-            "linux/amd64",  # Ensure compatibility with MATLAB
-            # A pipeline stage is nobody's terminal session: asking for a
-            # TTY there puts the user's terminal into raw mode for the
-            # duration, and the container's own line discipline stops
-            # translating newlines, so everything the stage prints
-            # staircases down the screen. DVC sets DVC_STAGE for the
-            # commands it runs, which is how a stage is told apart from
-            # someone running 'calkit xenv' themselves
-            "-it"
-            if calkit.core.is_tty() and not os.getenv("DVC_STAGE")
-            else "-i",
-            "--rm",
-            "-w",
-            matlab_wdir,
-            "-v",
-            f"{os.getcwd()}:/work",
-            "-e",
-            f"MLM_LICENSE_FILE={license_server}",
-            image_name,
-            "-sd",
-            matlab_wdir,
-            "-noFigureWindows",
-            "-batch",
-            " ".join(cmd),
-        ]
+        except ValueError as e:
+            raise_error(str(e))
         if verbose:
             typer.echo(f"Running command: {docker_cmd}")
         try:
-            subprocess.check_call(docker_cmd, cwd=wdir)
+            subprocess.check_call(docker_cmd)
         except subprocess.CalledProcessError:
             raise_error("Failed to run in MATLAB environment")
     elif env["kind"] == "system":

@@ -168,3 +168,41 @@ def test_get_local_slide_environment(monkeypatch) -> None:
         calkit.export.get_local_slide_environment({"environments": envs})[0]
         == "powerpoint-2"
     )
+
+
+def test_get_mermaid_font_family(tmp_path) -> None:
+    diagram = tmp_path / "flow.mmd"
+    config = tmp_path / "mermaid.json"
+    get = calkit.export.get_mermaid_font_family
+    # The first family the diagram's frontmatter lists, unless it lets the
+    # browser pick
+    for front, family in [
+        (
+            "themeVariables:\n    fontFamily: '\"Charis SIL\", serif'",
+            "Charis SIL",
+        ),
+        ("fontFamily: Charis SIL, serif", "Charis SIL"),
+        ("fontFamily: \"'Libertinus Serif'\"", "Libertinus Serif"),
+        ("fontFamily: serif", None),
+        ("theme: base", None),
+    ]:
+        diagram.write_text(
+            f"---\nconfig:\n  {front}\n---\nflowchart LR\n  A --> B\n"
+        )
+        assert get(str(diagram)) == family
+    # Or else its config file's
+    config.write_text('{"themeVariables": {"fontFamily": "Charis SIL"}}')
+    assert get(str(diagram), str(config)) == "Charis SIL"
+    diagram.write_text(
+        "---\nconfig:\n  fontFamily: Gentium\n---\nflowchart LR\n"
+    )
+    assert get(str(diagram), str(config)) == "Gentium"
+    diagram.write_text("flowchart LR\n  A --> B\n")
+    assert get(str(diagram), str(config)) == "Charis SIL"
+    # Nothing it can't read names one
+    assert get(str(diagram)) is None
+    assert get(str(tmp_path / "missing.mmd")) is None
+    config.write_text("{not json")
+    assert get(str(diagram), str(config)) is None
+    diagram.write_text("---\nconfig: [\n---\nflowchart LR\n")
+    assert get(str(diagram)) is None

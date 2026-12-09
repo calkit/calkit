@@ -8,7 +8,7 @@ import zlib
 
 import pytest
 
-TOOLS = ["docker", "juliaup", "chrome"]
+TOOLS = ["docker", "juliaup", "chrome", "npm", "bun"]
 
 
 def get_shard(name: str, n_shards: int) -> int:
@@ -69,9 +69,9 @@ def get_missing_reason(tool: str) -> str | None:
             stderr = res.stderr.decode(errors="replace").strip()
             return "Docker is not usable: " + stderr
         return None
-    if tool == "juliaup":
-        if shutil.which("juliaup") is None:
-            return "Juliaup is not installed"
+    if tool in ("juliaup", "npm", "bun"):
+        if shutil.which(tool) is None:
+            return f"{tool} is not installed"
         return None
     if tool == "chrome":
         # Where Kaleido looks for it

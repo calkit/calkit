@@ -97,6 +97,7 @@ def get_found_values(
     value itself, or ``{"sha256": ...}``. A variable declared more than
     once keeps the most, but a hash over the value, since a hash is asked
     for to keep it secret. ``setup`` lists the setup steps that passed.
+    ``matlab`` has the MATLAB release found and the products needed.
     Machine properties are the run's ``system``.
     """
     from calkit.core import extract_version, system_property_requirement_kinds
@@ -107,6 +108,8 @@ def get_found_values(
     apps: dict[str, str] = {}
     env_var_modes: dict[str, bool | str] = {}
     setup: list[str] = []
+    matlab: dict[str, Any] = {}
+    matlab_reqs: list[dict] = []
     for req in requirements:
         name = req["name"]
         kind = req["kind"]
@@ -116,12 +119,31 @@ def get_found_values(
                 continue
             raw = app_versions.get(f"{binary.lower()}_version")
             apps[name] = (extract_version(raw) if raw else None) or "found"
+        elif kind == "matlab":
+            matlab_reqs.append(req)
         elif kind in ("env-var", "env-var-path"):
             mode = req.get("record") or False
             if env_var_modes.get(name) != "hash":
                 env_var_modes[name] = mode or env_var_modes.get(name, False)
         elif kind not in system_property_requirement_kinds():
             setup.append(name)
+    # The release on the PATH, which a stage runs with, and every one's
+    # products
+    if matlab_reqs:
+        import calkit.matlab
+
+        root = calkit.matlab.get_path_root()
+        if root is not None:
+            matlab["release"] = calkit.matlab.get_release(root)
+            matlab["products"] = sorted(
+                {
+                    p
+                    for r in matlab_reqs
+                    for p in calkit.matlab.normalize_products(
+                        r.get("products")
+                    )
+                }
+            )
     env_vars: dict[str, Any] = {}
     for name, mode in sorted(env_var_modes.items()):
         value = environ.get(name)
@@ -139,6 +161,8 @@ def get_found_values(
         found["env_vars"] = env_vars
     if setup:
         found["setup"] = sorted(set(setup))
+    if matlab:
+        found["matlab"] = matlab
     return found
 
 
@@ -467,14 +491,33 @@ def check_font_req(
 
     A font is installed if a file of the same name is in one of the
     machine's font folders. ``path`` is the project's files, folders, or
-    glob patterns, from which what's missing is installed.
+    glob patterns, from which what's missing is installed. Without one, the
+    font is installed if one with its family ``name`` is, as apps find
+    fonts, which can't be installed.
     """
     import glob
 
     from calkit import fonts
     from calkit.core import confirm, is_tty
 
+    def squash(family: str) -> str:
+        """Lowercase without spaces, hyphens, or underscores, so a family's
+        name written as its file or PostScript name, e.g., 'CharisSIL',
+        matches it."""
+        return re.sub(r"[\s_-]", "", family).casefold()
+
     name = req["name"]
+    if not req.get("path"):
+        installed = fonts.get_installed_families()
+        if name.casefold() in {family.casefold() for family in installed}:
+            if report is not None:
+                report(f"{name}: installed")
+            return True
+        print(f"Font '{name}' is not installed")
+        similar = sorted(f for f in installed if squash(f) == squash(name))
+        if similar:
+            print(f"  Did you mean '{similar[0]}'? Fonts go by family name")
+        return False
     patterns = req.get("path") or []
     if isinstance(patterns, str):
         patterns = [patterns]

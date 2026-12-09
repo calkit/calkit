@@ -266,10 +266,32 @@ def test_check_font_req(tmp_dir, monkeypatch, capsys):
     assert fonts.find("CkNested.otf") == os.path.join(
         fonts.get_user_dir(), "CkNested.otf"
     )
-    # Only a font has a path, and a font has one
-    for bad in [{"kind": "font", "name": "f"}, {"name": "git", "path": "x"}]:
-        with pytest.raises(ValueError, match="'path'"):
-            _normalize_requirement(bad)
+    # Without a path, it's found by its family name, whatever the case, and
+    # one only its spaces differ from is suggested
+    monkeypatch.setattr(
+        fonts, "get_installed_families", lambda: {"Ck Test", "Other"}
+    )
+    capsys.readouterr()
+    for name, ok in [("Ck Test", True), ("ck test", True), ("CkTest", False)]:
+        req = _normalize_requirement({"kind": "font", "name": name})
+        assert reqs.check_font_req(req, interactive=True) == ok
+    assert "Did you mean 'Ck Test'?" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="font 'Nope' is not installed"):
+        calkit.check_requirements(
+            requirements=[{"kind": "font", "name": "Nope"}]
+        )
+    # Only a font has a path, and one without needs a name
+    with pytest.raises(ValueError, match="'path'"):
+        _normalize_requirement({"name": "git", "path": "x"})
+    with pytest.raises(ValueError, match="'name'"):
+        _normalize_requirement({"kind": "font"})
+    from calkit.models.requirements import FontRequirement, Requirement
+
+    assert FontRequirement(name="Ck Test").path is None
+    with pytest.raises(ValueError, match="'name'"):
+        FontRequirement()
+    with pytest.raises(ValueError, match="'path'"):
+        Requirement(name="git", path="x")
 
 
 def test_prompt_and_store_env_var(tmp_dir, monkeypatch):
@@ -872,7 +894,22 @@ def test_check_aws_credentials_req(tmp_dir, monkeypatch):
         reqs.check_aws_credentials_req(req, interactive=False)
 
 
-def test_get_found_values():
+def test_get_found_values(tmp_path, monkeypatch):
+    import calkit.matlab
+
+    root = tmp_path / "MATLAB_R2025b"
+    root.mkdir()
+    (root / "VersionInfo.xml").write_text("<x><release>R2025b</release></x>")
+    # The one on the PATH, which stages run, rather than a newer one
+    newer = tmp_path / "MATLAB_R2026a"
+    newer.mkdir()
+    (newer / "VersionInfo.xml").write_text("<x><release>R2026a</release></x>")
+    monkeypatch.setattr(
+        calkit.matlab,
+        "find_installs",
+        lambda: {"R2026a": str(newer), "R2025b": str(root)},
+    )
+    monkeypatch.setattr(calkit.matlab, "get_path_root", lambda: str(root))
     found = reqs.get_found_values(
         [
             {"kind": "app", "name": "pandoc", "version_spec": ">=3.8"},
@@ -894,6 +931,10 @@ def test_get_found_values():
             {"kind": "setup", "name": "logged in", "check_command": "true"},
             # The machine's properties are the run's system
             {"kind": "memory-gb", "name": "memory-gb", "min": 8},
+            # MATLAB's release found for the one naming it, which is what
+            # the stage runs with, with the products needed by any
+            {"kind": "matlab", "name": "matlab", "release": "R2025b"},
+            {"kind": "matlab", "name": "matlab", "products": ["Simulink"]},
         ],
         app_versions={
             "pandoc_version": "pandoc 3.14\nFeatures: +server",
@@ -919,6 +960,7 @@ def test_get_found_values():
             "pandoc": None,
         },
         "setup": ["logged in"],
+        "matlab": {"release": "R2025b", "products": ["Simulink"]},
     }
     assert reqs.get_found_values([], app_versions={}) == {}
     # Only an env var's value can be recorded, as true, false, or a hash

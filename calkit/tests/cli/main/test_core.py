@@ -1977,7 +1977,8 @@ def test_status_with_edited_env_spec(tmp_dir):
     subprocess.check_call(["calkit", "save", "-am", "Run"])
     # A fresh clone, e.g., in CI, has no record of checking the env, but the
     # spec it was locked from is committed
-    clone_path = os.path.abspath(os.path.join("..", "clone"))
+    # Beside this test's folder, since its parent is shared with others
+    clone_path = os.path.abspath(os.getcwd() + "-clone")
     subprocess.check_call(["git", "clone", "-q", ".", clone_path])
     status = get_pipeline_status("--no-env-check", cwd=clone_path)
     assert not status["is_stale"], status["stale_stages"]
@@ -2017,6 +2018,93 @@ def test_status_with_edited_env_spec(tmp_dir):
     subprocess.check_call(["calkit", "run"])
     assert not get_pipeline_status("--no-env-check")["is_stale"]
     assert not get_pipeline_status()["is_stale"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes MATLAB with a shell script"
+)
+def test_run_requires_matlab_on_path(tmp_dir, monkeypatch):
+    # A release only in Calkit's store, so none on this machine shadows it
+    home = os.path.join(os.getcwd(), "home")
+    root = os.path.join(home, ".calkit", "matlab", "releases", "R2019a")
+    os.makedirs(os.path.join(root, "bin"))
+    os.makedirs(os.path.join(root, "appdata", "products"))
+    with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+        f.write("<x><release>R2019a</release></x>\n")
+    exe_path = os.path.join(root, "bin", "matlab")
+    with open(exe_path, "w") as f:
+        f.write('#!/bin/sh\necho "fake R2019a $*"\n')
+    os.chmod(exe_path, 0o755)
+    monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, home)
+    os.makedirs("proj")
+    os.chdir("proj")
+    subprocess.check_call(["calkit", "init"])
+    ck_info = {
+        "requirements": [{"kind": "matlab", "release": "R2019a"}],
+        "pipeline": {
+            "stages": {
+                "sim": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch sim > out.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                },
+                "own": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch own > own.txt",
+                    "environment": "_system",
+                    "requirements": [{"kind": "matlab", "release": "r2019A"}],
+                    "outputs": [{"path": "own.txt", "storage": "git"}],
+                },
+                "newer": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch newer > newer.txt",
+                    "environment": "_system",
+                    "requirements": [{"kind": "matlab", "release": "R2019b"}],
+                    "outputs": [{"path": "newer.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # A stage running 'matlab' itself gets the one on the PATH, so one
+    # installed elsewhere doesn't count
+    path = os.environ["PATH"]
+    monkeypatch.setenv(
+        "PATH",
+        os.pathsep.join(
+            d
+            for d in path.split(os.pathsep)
+            if not os.path.isfile(os.path.join(d, "matlab"))
+        ),
+    )
+    result = subprocess.run(
+        ["calkit", "check", "reqs"], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "MATLAB isn't on the PATH; add " + os.path.join(root, "bin") in (
+        result.stdout + result.stderr
+    )
+    # On it, it runs, with its release recorded, and a stage needing
+    # another release says so
+    monkeypatch.setenv(
+        "PATH", os.path.join(root, "bin") + os.pathsep + os.environ["PATH"]
+    )
+    result = subprocess.run(["calkit", "run"], capture_output=True, text=True)
+    out = result.stdout + result.stderr
+    assert "MATLAB on the PATH is R2019a, not R2019b" in out
+    with open("out.txt") as f:
+        assert f.read() == "fake R2019a -batch sim\n"
+    with open("own.txt") as f:
+        assert f.read() == "fake R2019a -batch own\n"
+    assert not os.path.exists("newer.txt")
+    with open(os.path.join(".calkit", "stage-runs.json")) as f:
+        records = json.load(f)
+    assert records["own"]["requirements"]["matlab"] == {
+        "release": "R2019a",
+        "products": [],
+    }
 
 
 def test_run_records_requirements(tmp_dir, monkeypatch):
@@ -2119,7 +2207,8 @@ def test_run_records_requirements(tmp_dir, monkeypatch):
     set_recorded_git(["write", "items@a", "doc/one"], "1.9")
     subprocess.check_call(["calkit", "save", "-am", "Run"])
     # A fresh clone, e.g., in CI, judges it from the committed record
-    clone_path = os.path.abspath(os.path.join("..", "clone"))
+    # Beside this test's folder, since its parent is shared with others
+    clone_path = os.path.abspath(os.getcwd() + "-clone")
     subprocess.check_call(["git", "clone", "-q", ".", clone_path])
     status = get_pipeline_status(cwd=clone_path)
     assert status["is_stale"]
@@ -5076,6 +5165,95 @@ def test_xenv_env_var(tmp_dir):
     assert "KEY=VALUE" in proc.stderr
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes MATLAB with a shell script"
+)
+def test_xenv_matlab(tmp_dir, monkeypatch):
+    from typer.testing import CliRunner
+
+    from calkit.environments import octave as env_octave
+
+    root = os.path.join(os.getcwd(), "MATLAB", "R2019b")
+    os.makedirs(os.path.join(root, "bin"))
+    os.makedirs(os.path.join(root, "appdata", "products"))
+    with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+        f.write("<x><release>R2019b</release></x>\n")
+    exe_path = os.path.join(root, "bin", "matlab")
+    open(exe_path, "w").close()
+    monkeypatch.setattr(
+        calkit.matlab, "find_installs", lambda: {"R2019b": root}
+    )
+    monkeypatch.delenv("MATLABPATH", raising=False)
+    os.makedirs("proj/src")
+    os.chdir("proj")
+    subprocess.check_call(["calkit", "init"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {
+        "ml": {"kind": "matlab", "release": "R2019b", "add_path": "src"},
+        "oct": {"kind": "octave"},
+        "dock": {"kind": "matlab-docker", "version": "R2024b"},
+    }
+    calkit.save_calkit_info(ck_info)
+    calls: list = []
+    monkeypatch.setattr(
+        subprocess,
+        "call",
+        lambda cmd, **kwargs: (
+            calls.append((cmd, (kwargs.get("env") or {}).get("MATLABPATH")))
+            or 0
+        ),
+    )
+
+    def xenv(env_name: str, *args: str) -> None:
+        result = CliRunner().invoke(
+            calkit_app,
+            ["xenv", "-n", env_name, "--no-check", "--", *args],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0, result.output
+
+    # As for Julia, the runtime's own command line, which it may start with,
+    # with the environment's release and path
+    src_dir = os.path.join(os.getcwd(), "src")
+    xenv("ml", "matlab", "-batch", "disp(1)")
+    assert calls == [([exe_path, "-batch", "disp(1)"], src_dir)]
+    calls.clear()
+    xenv("ml", "-batch", "disp(1)")
+    assert calls[0][0] == [exe_path, "-batch", "disp(1)"]
+    # Its name alone opens it
+    calls.clear()
+    xenv("ml", "matlab")
+    assert calls[0][0] == [exe_path]
+    # Octave's the same
+    monkeypatch.setattr(
+        env_octave,
+        "check",
+        lambda *args, **kwargs: {
+            "exe": "octave",
+            "prelude": "",
+            "matlab_path": [],
+        },
+    )
+    calls.clear()
+    xenv("oct", "octave", "--eval", "disp(1)")
+    assert calls[0][0] == ["octave", "--eval", "disp(1)"]
+    # So's MATLAB in Docker, started in the project, which is mounted
+    monkeypatch.setenv("MATLAB_LICENSE_SERVER", "27000@license")
+    run_cmds = []
+    monkeypatch.setattr(
+        subprocess, "check_call", lambda cmd, **kwargs: run_cmds.append(cmd)
+    )
+    xenv("dock", "matlab", "-batch", "disp(1)")
+    assert run_cmds[0][:2] == ["docker", "run"]
+    assert run_cmds[0][-5:] == [
+        calkit.matlab.get_docker_image_name(ck_info, "dock"),
+        "-sd",
+        "/work",
+        "-batch",
+        "disp(1)",
+    ]
+
+
 @pytest.mark.xdist_group("texlive")
 def test_xenv_composed_env(tmp_dir, texlive_user_home, monkeypatch):
     from calkit.cli.main import run_in_env
@@ -6931,6 +7109,48 @@ def test_xenv_conda_env_first_on_path(tmp_dir, monkeypatch):
             [calkit.conda.find_conda_exe() or "conda", "env", "remove"]
             + ["-y", "-n", conda_name]
         )
+
+
+@pytest.mark.needs("npm", "bun")
+def test_xenv_js_envs(tmp_dir):
+    def xenv(kind: str, *cmd: str) -> str:
+        out = subprocess.check_output(
+            ["calkit", "xenv", "-n", kind, "--", *cmd], text=True
+        )
+        return out.strip().splitlines()[-1]
+
+    subprocess.check_call(["calkit", "init"])
+    envs = {}
+    for kind in ("npm", "bun"):
+        os.makedirs(kind)
+        with open(os.path.join(kind, "package.json"), "w") as f:
+            json.dump({"dependencies": {"semver": "7.6.3"}}, f)
+        envs[kind] = {"kind": kind, "path": f"{kind}/package.json"}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"environments": envs}, f)
+    with open("esm.mjs", "w") as f:
+        f.write("import s from 'semver';\nconsole.log(s.valid('2.0.0'));\n")
+    for kind in ("npm", "bun"):
+        # Installed and locked the first time, and its programs come first
+        assert xenv(kind, "semver", "1.2.3", "-r", ">=1") == "1.2.3"
+        assert os.path.isfile(
+            os.path.join(
+                kind, "package-lock.json" if kind == "npm" else "bun.lock"
+            )
+        )
+        # Its packages can be imported from outside its folder, in a
+        # CommonJS or ES module, and only its packages
+        script = "console.log(require('semver').valid('2.0.0'))"
+        assert xenv(kind, "node", "-e", script) == "2.0.0"
+        assert xenv(kind, "node", "esm.mjs") == "2.0.0"
+        script = "import('left-pad').then(() => 1, () => console.log('no'))"
+        assert xenv(kind, "node", "-e", script) == "no"
+        # Reinstalled if deleted, even though it was checked just now
+        shutil.rmtree(os.path.join(kind, "node_modules"))
+        assert xenv(kind, "semver", "3.0.0") == "3.0.0"
+    # Bun runs what's written for Node
+    assert xenv("bun", "node", "-e", "console.log(typeof Bun)") == "object"
+    assert xenv("npm", "node", "-e", "console.log(typeof Bun)") == "undefined"
 
 
 def test_run_jupyter(tmp_dir):

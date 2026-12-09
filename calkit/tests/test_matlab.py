@@ -1,10 +1,14 @@
 """Tests for the ``calkit.matlab`` module."""
 
+import datetime
 import os
 import shutil
+from unittest import mock
 
 import pytest
 
+import calkit
+import calkit.matlab
 from calkit.matlab import (
     _detect_matlab_io_static,
     detect_matlab_command_io,
@@ -34,6 +38,70 @@ end
     # Should include only the child (not the script itself)
     assert "matlab_parent.m" not in deps
     assert "matlab_child.m" in deps
+    # One in a subfolder, calling a function in another
+    os.makedirs("scripts")
+    os.makedirs("src")
+    os.rename("matlab_child.m", os.path.join("src", "matlab_child.m"))
+    os.rename("matlab_parent.m", os.path.join("scripts", "matlab_parent.m"))
+    assert get_deps_from_matlab("scripts/matlab_parent.m") == [
+        "src/matlab_child.m"
+    ]
+    # In a MATLAB environment, with only its folders, not the whole project
+    with open("calkit.yaml", "w") as f:
+        f.write(
+            "environments:\n  ml:\n    kind: matlab\n    add_path: [src]\n"
+        )
+    os.makedirs("old")
+    shutil.copy(os.path.join("src", "matlab_child.m"), "old")
+    assert get_deps_from_matlab("scripts/matlab_parent.m", "ml") == [
+        "src/matlab_child.m"
+    ]
+    # With a stage's folders too, which can be instead of the environment's
+    os.makedirs(os.path.join("tests", "sub"))
+    with open(os.path.join("tests", "sub", "helper.m"), "w") as f:
+        f.write("function helper()\nend\n")
+    with open(os.path.join("scripts", "both.m"), "w") as f:
+        f.write("matlab_child()\nhelper()\n")
+    assert sorted(get_deps_from_matlab("scripts/both.m", "ml", ["tests"])) == [
+        "src/matlab_child.m",
+        "tests/sub/helper.m",
+    ]
+    assert get_deps_from_matlab(
+        "scripts/both.m", "ml", ["tests"], "ignore"
+    ) == ["tests/sub/helper.m"]
+    # Another kind of environment starts MATLAB in the project where that
+    # is, and only files are kept of what it prints, e.g., not a warning
+    with open("calkit.yaml", "a") as f:
+        f.write("  box:\n    kind: docker\n    image: matlab\n")
+    calls = []
+    stdout = (
+        "[Warning: startup]\n"
+        + os.path.abspath("src/matlab_child.m")
+        + "\nscripts/both.m\n"
+    )
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return calkit.matlab.subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    with mock.patch.object(calkit.matlab.subprocess, "run", side_effect=run):
+        for environment in ["box", "_system"]:
+            assert get_deps_from_matlab("scripts/both.m", environment) == [
+                "src/matlab_child.m"
+            ]
+        stdout = "[Warning: startup]\n"
+        assert get_deps_from_matlab("scripts/both.m", "box") == []
+    assert calls[0][:8] == [
+        "calkit",
+        "xenv",
+        "-n",
+        "box",
+        "--no-check",
+        "--",
+        "matlab",
+        "-batch",
+    ]
+    assert calls[1][:4] == ["matlab", "-sd", os.getcwd(), "-batch"]
 
 
 @pytest.mark.skipif(
@@ -96,6 +164,13 @@ def test_get_deps_from_matlab_fallback(tmp_dir):
     deps = get_deps_from_matlab("script.m", environment="nonexistent-env")
     # Should fall back to static analysis (no dependencies)
     assert deps == []
+    # Octave, which can't, isn't asked
+    with open("calkit.yaml", "w") as f:
+        f.write("environments:\n  oct:\n    kind: octave\n")
+    with mock.patch.object(
+        calkit.matlab.subprocess, "run", side_effect=AssertionError
+    ):
+        assert get_deps_from_matlab("script.m", environment="oct") == []
 
 
 def test_detect_matlab_script_io_fallback(tmp_dir):
@@ -217,3 +292,318 @@ def test_detect_matlab_script_io_static_fallback(tmp_dir):
     assert "script.m" not in result["inputs"]
     assert "input.mat" in result["inputs"]
     assert "output.mat" in result["outputs"]
+
+
+def test_find_installs(tmp_dir, monkeypatch):
+    monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, os.getcwd())
+    real_glob = calkit.matlab.glob.glob
+    releases_dir = os.path.join(calkit.matlab.get_store_dir(), "releases")
+    for release in ["R2024b", "R2025b"]:
+        root = os.path.join(releases_dir, release)
+        os.makedirs(os.path.join(root, "appdata", "products"))
+        with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+            f.write(f"<x>\n  <release>{release}</release>\n</x>\n")
+    for fname in [
+        "MATLAB 25.2 common.xml",
+        "Optimization Toolbox 25.2 common.xml",
+        "Optimization Toolbox 25.2 maca64.xml",
+        "Statistics and Machine Learning Toolbox 25.2 common.xml",
+        "notes.txt",
+    ]:
+        open(
+            os.path.join(releases_dir, "R2025b", "appdata", "products", fname),
+            "w",
+        ).close()
+    monkeypatch.setattr(
+        calkit.matlab.glob,
+        "glob",
+        lambda p: real_glob(p) if p.startswith(releases_dir) else [],
+    )
+    monkeypatch.setattr(calkit.matlab.shutil, "which", lambda name: None)
+    installs = calkit.matlab.find_installs()
+    assert installs == {
+        "R2025b": os.path.join(releases_dir, "R2025b"),
+        "R2024b": os.path.join(releases_dir, "R2024b"),
+    }
+    assert calkit.matlab.find_root() == installs["R2025b"]
+    assert calkit.matlab.find_root("R2024b") == installs["R2024b"]
+    assert calkit.matlab.get_installed_products(installs["R2025b"]) == {
+        "MATLAB",
+        "Optimization_Toolbox",
+        "Statistics_and_Machine_Learning_Toolbox",
+    }
+    with pytest.raises(ValueError, match="MATLAB R2023a isn't installed") as e:
+        calkit.matlab.find_root("R2023a", ["Simulink"])
+    # A release goes into Calkit's store, where it's looked for
+    release_dir = os.path.join(releases_dir, "R2023a")
+    assert (
+        f'mpm install --release=R2023a --destination="{release_dir}" '
+        "--products MATLAB Simulink"
+    ) in str(e.value)
+    assert calkit.matlab.get_mpm_args("R2023a", ["Simulink"], None) == [
+        "install",
+        "--release=R2023a",
+        f"--destination={release_dir}",
+        "--products",
+        "MATLAB",
+        "Simulink",
+    ]
+    # One on the PATH comes first
+    bin_dir = os.path.join(installs["R2024b"], "bin")
+    os.makedirs(bin_dir)
+    monkeypatch.setattr(
+        calkit.matlab.shutil,
+        "which",
+        lambda name: os.path.join(bin_dir, name) if name == "matlab" else None,
+    )
+    assert calkit.matlab.find_root() == installs["R2024b"]
+    assert calkit.matlab.get_path_root() == installs["R2024b"]
+    assert calkit.matlab.get_version(installs["R2024b"]) is None
+    # Run with a licensing launcher only where it's beside MATLAB
+    monkeypatch.delenv("MLM_LICENSE_TOKEN", raising=False)
+    cmd = calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)", wdir="sub")
+    assert cmd == [
+        calkit.matlab.get_exe_path(installs["R2024b"]),
+        "-sd",
+        os.path.abspath("sub"),
+        "-noFigureWindows",
+        "-batch",
+        "disp(1)",
+    ]
+    monkeypatch.setattr(
+        calkit.matlab.shutil, "which", lambda name: os.path.join(bin_dir, name)
+    )
+    # MathWorks' run actions' launcher licenses a public project, and
+    # matlab-batch needs a batch licensing token
+    assert calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)") == [
+        os.path.join(bin_dir, "run-matlab-command"),
+        "disp(1)",
+    ]
+    monkeypatch.setenv("MLM_LICENSE_TOKEN", "token")
+    assert calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)") == [
+        os.path.join(bin_dir, "matlab-batch"),
+        "disp(1)",
+    ]
+    monkeypatch.setattr(
+        calkit.matlab.shutil,
+        "which",
+        lambda name: (
+            None if name == "matlab-batch" else os.path.join(bin_dir, name)
+        ),
+    )
+    assert calkit.matlab.get_run_cmd(installs["R2024b"], "disp(1)")[0] == (
+        calkit.matlab.get_exe_path(installs["R2024b"])
+    )
+    monkeypatch.setattr(
+        calkit.matlab.shutil, "which", lambda name: os.path.join(bin_dir, name)
+    )
+    assert calkit.matlab.get_run_cmd(installs["R2025b"], "disp(1)")[0] == (
+        calkit.matlab.get_exe_path(installs["R2025b"])
+    )
+    # Newest first across places, not within each, after the one on the PATH
+    other_root = os.path.join(os.getcwd(), "elsewhere", "R2026a")
+    os.makedirs(other_root)
+    with open(os.path.join(other_root, "VersionInfo.xml"), "w") as f:
+        f.write("<x>\n  <release>R2026a</release>\n</x>\n")
+    calls = []
+    monkeypatch.setattr(
+        calkit.matlab.glob,
+        "glob",
+        lambda p: (
+            real_glob(p)
+            if p.startswith(releases_dir)
+            else ([other_root] if not calls and not calls.append(p) else [])
+        ),
+    )
+    assert list(calkit.matlab.find_installs()) == [
+        "R2024b",
+        "R2026a",
+        "R2025b",
+    ]
+    monkeypatch.setattr(calkit.matlab.shutil, "which", lambda name: None)
+    calls.clear()
+    assert list(calkit.matlab.find_installs()) == [
+        "R2026a",
+        "R2025b",
+        "R2024b",
+    ]
+    # One that has to be asked its release, e.g., a wrapper script, is
+    # asked once, until it changes or the cache isn't to be used
+    wrapper = os.path.join(os.getcwd(), "wrapper", "bin", "matlab")
+    os.makedirs(os.path.dirname(wrapper))
+    with open(wrapper, "w") as f:
+        f.write("#!/bin/sh\n")
+    asked = []
+    stdout = "2024b\n"
+
+    def run(cmd, **kwargs):
+        asked.append(cmd)
+        return calkit.matlab.subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    monkeypatch.setattr(calkit.matlab.subprocess, "run", run)
+    assert calkit.matlab.ask_release(wrapper) == "R2024b"
+    assert calkit.matlab.ask_release(wrapper) == "R2024b"
+    assert len(asked) == 1
+    assert asked[0][0] == wrapper
+    stdout = "2025a\n"
+    assert calkit.matlab.ask_release(wrapper) == "R2024b"
+    assert calkit.matlab.ask_release(wrapper, use_cache=False) == "R2025a"
+    assert calkit.matlab.ask_release(wrapper) == "R2025a"
+    assert len(asked) == 2
+    with open(wrapper, "a") as f:
+        f.write("exec /opt/matlab/bin/matlab\n")
+    stdout = "2025b\n"
+    assert calkit.matlab.ask_release(wrapper) == "R2025b"
+    assert len(asked) == 3
+    # No answer isn't kept, e.g., with no license right now
+    stdout = "License checkout failed\n"
+    assert calkit.matlab.ask_release(wrapper, use_cache=False) is None
+    stdout = "2025b\n"
+    assert calkit.matlab.ask_release(wrapper) == "R2025b"
+    assert len(asked) == 4
+
+
+def test_release_specs(tmp_dir, monkeypatch):
+    m = calkit.matlab
+    # Written as MathWorks writes releases
+    assert m.normalize_release_spec("r2025B") == "R2025b"
+    assert m.normalize_release_spec(" >= r2023b , <R2026A") == (
+        ">=R2023b,<R2026a"
+    )
+    assert m.normalize_release_spec(["==R2024b", ">R2025a"]) == [
+        "R2024b",
+        ">R2025a",
+    ]
+    assert m.format_release_spec(["R2024b", ">=R2025b"]) == (
+        "R2024b or >=R2025b"
+    )
+    for bad in ["2025", ">=R2025c", "R2025b;", "=>R2025b", []]:
+        with pytest.raises(ValueError):
+            m.normalize_release_spec(bad)
+    # Which releases are allowed
+    cases = [
+        ("R2025b", "R2025b", True),
+        ("R2025a", "R2025b", False),
+        ("R2025b", ">=R2023b,<R2026a", True),
+        ("R2026a", ">=R2023b,<R2026a", False),
+        ("R2023a", ">=R2023b,<R2026a", False),
+        ("R2024b", "!=R2024b", False),
+        ("R2019a", ["R2019a", ">R2025a"], True),
+        ("R2025a", ["R2019a", ">R2025a"], False),
+        ("r2025B", "<=R2025b", True),
+    ]
+    for release, spec, allowed in cases:
+        assert m.release_matches(release, spec) is allowed, (release, spec)
+    assert m.get_exact_release("==r2024b") == "R2024b"
+    assert m.get_exact_release(["R2024b"]) == "R2024b"
+    assert m.get_exact_release(">=R2024b") is None
+    assert m.get_exact_release(["R2024b", "R2025a"]) is None
+    releases = ["R2023b", "R2025a", "R2024b"]
+    assert m.select_release(">=R2024a", releases) == "R2025a"
+    assert m.select_release("<R2025a", releases) == "R2024b"
+    assert m.select_release(">R2025a", releases) is None
+    # Those mpm can install, each out once its month comes
+    known = m.get_known_releases(datetime.date(2026, 9, 30))
+    assert known[:3] == ["R2026a", "R2025b", "R2025a"]
+    assert known[-1] == "R2017b"
+    assert m.get_known_releases(datetime.date(2026, 10, 1))[0] == "R2026b"
+    assert m.get_known_releases(datetime.date(2026, 3, 1))[0] == "R2025b"
+    # The newest installed is found, and one is offered where none is
+    monkeypatch.setattr(
+        m, "get_known_releases", lambda: ["R2026a", "R2025b", "R2025a"]
+    )
+    roots = {}
+    for release in ["R2024b", "R2023b"]:
+        roots[release] = os.path.join(os.getcwd(), release)
+        os.makedirs(os.path.join(roots[release], "appdata", "products"))
+        open(
+            os.path.join(
+                roots[release], "appdata", "products", "MATLAB 1 common.xml"
+            ),
+            "w",
+        ).close()
+    monkeypatch.setattr(m, "find_installs", lambda: dict(roots))
+    monkeypatch.setattr(m, "get_release", lambda root: os.path.basename(root))
+    monkeypatch.setattr(m, "get_product_names", lambda release: None)
+    assert m.find_root(">=R2023b") == roots["R2024b"]
+    assert m.find_root(["R2023b", ">R2025a"]) == roots["R2023b"]
+    with pytest.raises(ValueError) as e:
+        m.find_root(">=R2025a,<R2026a", ["Simulink"])
+    release_dir = os.path.join(m.get_store_dir(), "releases", "R2025b")
+    assert str(e.value).startswith(
+        "No MATLAB >=R2025a,<R2026a is installed; install one with "
+        f'\'mpm install --release=R2025b --destination="{release_dir}" '
+        "--products MATLAB Simulink'"
+    )
+    with pytest.raises(ValueError, match="No MATLAB release is >R2030a"):
+        m.find_root(">R2030a")
+    assert m.check_install("<R2025a", []) == roots["R2024b"]
+    offered = []
+    monkeypatch.setattr(
+        m,
+        "install_with_mpm",
+        lambda release, products, root: bool(offered.append(release)),
+    )
+    with pytest.raises(ValueError, match="No MATLAB >=R2025a is installed"):
+        m.check_install(">=R2025a", [], interactive=True)
+    assert offered == ["R2026a"]
+
+
+def test_check_products(tmp_dir, monkeypatch):
+    monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, os.getcwd())
+    requested = []
+
+    class Response:
+        text = (
+            "# Products\n#product.MATLAB\n#product.Optimization_Toolbox\n"
+            "#product.Statistics_and_Machine_Learning_Toolbox\n"
+        )
+
+        def raise_for_status(self):
+            pass
+
+    def get(url, timeout):
+        requested.append(url)
+        return Response()
+
+    monkeypatch.setattr("requests.get", get)
+    # Downloaded once, from MathWorks' list for the release
+    assert calkit.matlab.get_product_names("R2025b") == {
+        "MATLAB",
+        "Optimization_Toolbox",
+        "Statistics_and_Machine_Learning_Toolbox",
+    }
+    calkit.matlab.get_product_names("R2025b")
+    assert requested == [
+        "https://raw.githubusercontent.com/mathworks-ref-arch/"
+        "matlab-dockerfile/main/mpm-input-files/R2025b/mpm-input-r2025b.txt"
+    ]
+    # Written as MathWorks does, in any case, with spaces or underscores
+    products = calkit.matlab.normalize_products(
+        ["optimization toolbox", "Statistics_and_Machine_Learning_Toolbox"]
+    )
+    assert calkit.matlab.check_products(products, "R2025b") == [
+        "Optimization_Toolbox",
+        "Statistics_and_Machine_Learning_Toolbox",
+    ]
+    # One the release doesn't have is said, with what it's closest to
+    with pytest.raises(ValueError) as e:
+        calkit.matlab.check_products(["Optimisation_Toolbox"], "R2025b")
+    assert str(e.value) == (
+        "'Optimisation Toolbox' isn't a MATLAB R2025b product; did you mean "
+        "'Optimization Toolbox'?"
+    )
+    # Not checked without a release or a list, e.g., offline
+    assert calkit.matlab.check_products(["Nope"], None) == ["Nope"]
+
+    def fail(url, timeout):
+        import requests
+
+        raise requests.ConnectionError()
+
+    monkeypatch.setattr("requests.get", fail)
+    assert calkit.matlab.get_product_names("R2024b") is None
+    assert calkit.matlab.check_products(["Nope"], "R2024b") == ["Nope"]
+    # And not fetched when there are none to check
+    monkeypatch.setattr("requests.get", lambda *args, **kwargs: 1 / 0)
+    assert calkit.matlab.check_products([], "R2023a") == []

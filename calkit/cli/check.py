@@ -767,6 +767,14 @@ def check_environment(
         except subprocess.CalledProcessError:
             warn_app_control(maybe=True)
             raise_error("Failed to check uv environment")
+    elif env["kind"] in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        try:
+            javascript.check(env_name, env, verbose=verbose)
+        except RuntimeError as e:
+            warn_app_control(maybe=True)
+            raise_error(str(e))
     elif (kind := env["kind"]) in ["uv-venv", "venv"]:
         if "path" not in env:
             raise_error("venv environments require a path")
@@ -801,7 +809,33 @@ def check_environment(
             raise_error("renv environments require a path to DESCRIPTION")
         check_renv(env_path=env_path, verbose=verbose, r_version=env.get("r"))
     elif env["kind"] == "matlab":
-        check_matlab_env(
+        from calkit.environments import matlab as env_matlab
+
+        try:
+            env_matlab.check(
+                env_name,
+                env,
+                rebuild=rebuild,
+                verbose=verbose,
+                interactive=calkit.core.is_tty(),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+    elif env["kind"] == "octave":
+        from calkit.environments import octave as env_octave
+
+        try:
+            env_octave.check(
+                env_name,
+                env,
+                rebuild=rebuild,
+                verbose=verbose,
+                interactive=calkit.core.is_tty(),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+    elif env["kind"] == "matlab-docker":
+        check_matlab_docker_env(
             env_name=env_name,
             output_fpath=get_env_lock_fpath(
                 env=env, env_name=env_name, as_posix=False
@@ -1905,8 +1939,8 @@ def check_venv(
                 raise_error(f"Failed to check {kind} from input file {path}")
 
 
-@check_app.command(name="matlab-env")
-def check_matlab_env(
+@check_app.command(name="matlab-docker-env")
+def check_matlab_docker_env(
     env_name: Annotated[
         str,
         typer.Option("--name", "-n", help="Environment name in calkit.yaml."),
@@ -1917,8 +1951,8 @@ def check_matlab_env(
         typer.Option("--rebuild", help="Rebuild the image from scratch."),
     ] = False,
 ) -> None:
-    """Check a MATLAB environment matches its spec and export a JSON lock
-    file.
+    """Check a MATLAB Docker environment matches its spec and export a JSON
+    lock file.
     """
     ck_info = calkit.load_calkit_info()
     environments = ck_info.get("environments", {})
@@ -1926,8 +1960,10 @@ def check_matlab_env(
     if found is None:
         raise_error(f"Environment '{env_name}' not found in calkit.yaml")
     env = found
-    if env.get("kind") != "matlab":
-        raise_error(f"Environment '{env_name}' is not a MATLAB environment")
+    if env.get("kind") != "matlab-docker":
+        raise_error(
+            f"Environment '{env_name}' is not a MATLAB Docker environment"
+        )
     if "version" not in env:
         raise_error("A MATLAB version must be specified")
     typer.echo(f"Checking MATLAB environment '{env_name}'")
@@ -1948,11 +1984,14 @@ def check_matlab_env(
     )
     from calkit.environments import docker as env_docker
 
+    # Kept on this machine, with no registry to push to, nor archived with a
+    # release, since a MATLAB image isn't ours to redistribute. MathWorks'
+    # images are only for linux/amd64, so there's one lock.
     env_docker.check_image(
         tag=tag,
         fpath=dockerfile_fpath,
         lock_fpath=output_fpath,
-        platform="linux/amd64",  # Only one available for now
+        platform="linux/amd64",
         rebuild=rebuild,
         env_name=env_name,
     )
@@ -2025,6 +2064,7 @@ def check_project_requirements(
 
     import calkit.environments as envs_mod
     import calkit.markdown
+    import calkit.pipeline
 
     def check(where: str, **kwargs: Any) -> None:
         """Check some requirements, listing how each is met, and what isn't
@@ -2240,6 +2280,12 @@ def check_project_requirements(
                 stage_reqs = list(stages[name].get("requirements") or [])
                 if name in stage_apps:
                     stage_reqs.append(stage_apps[name])
+                if elsewhere is None:
+                    stage_reqs += (
+                        calkit.pipeline.get_implied_font_requirements(
+                            stages[name], project_requirements
+                        )
+                    )
                 if not stage_reqs:
                     continue
                 where = f"stage '{calkit.qualify_with_project(wdir, name)}'"

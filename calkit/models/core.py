@@ -34,6 +34,7 @@ from calkit.models.requirements import (  # noqa: F401
     Dependency,
     DependencyAttrs,
     FontRequirement,
+    MatlabRequirement,
     Requirement,
     RequirementAttrs,
     RequirementType,
@@ -777,7 +778,9 @@ class Environment(Model):
         "docker",
         "julia",
         "matlab",
+        "matlab-docker",
         "nix",
+        "octave",
         "pbs",
         "slurm",
         "system",
@@ -788,10 +791,12 @@ class Environment(Model):
         "renv",
         "switch",
         "texlive",
+        "npm",
+        "bun",
     ] = Field(description="What kind of environment this is.")
     # Note: ``path`` is declared on the specific subclasses that need it (most
     # of them, required; optional for Docker) rather than here, so subclasses
-    # without a spec file (e.g. Matlab/Slurm/PBS) don't carry an unused field
+    # without a spec file (e.g. MATLAB in Docker/Slurm/PBS) don't carry an unused field
     # and a required ``path`` doesn't conflict with the base's optional one.
     description: str | None = Field(
         default=None, description="A description of the environment."
@@ -1045,6 +1050,23 @@ class PixiEnvironment(ComposableEnvironment):
     )
 
 
+class NpmEnvironment(ComposableEnvironment):
+    kind: Literal["npm"] = "npm"
+    path: str = Field(
+        description="Path to the package.json. Packages are installed in "
+        "node_modules beside it, and locked in package-lock.json."
+    )
+
+
+class BunEnvironment(ComposableEnvironment):
+    kind: Literal["bun"] = "bun"
+    path: str = Field(
+        description="Path to the package.json. Packages are installed in "
+        "node_modules beside it, and locked in bun.lock. Commands run "
+        "JavaScript with Bun, including those written for Node."
+    )
+
+
 class NixEnvironment(Environment):
     kind: Literal["nix"] = "nix"
     path: str = Field(
@@ -1245,8 +1267,77 @@ class JuliaEnvironment(ComposableEnvironment):
     julia: str = Field(description="Julia version to use.")
 
 
+class MatlabPath(Model):
+    path: str = Field(description="Directory, relative to the project.")
+    recursive: bool = Field(
+        default=True,
+        description="Whether its subdirectories go on the path too, as "
+        "MATLAB's genpath adds them.",
+    )
+    exclude: list[str] | None = Field(
+        default=None,
+        description="Subdirectories of a recursive one to leave off.",
+    )
+
+
 class MatlabEnvironment(Environment):
     kind: Literal["matlab"] = "matlab"
+    release: str | list[str] | None = Field(
+        default=None,
+        description="MATLAB release to run with, e.g., 'R2025b', or those "
+        "allowed, e.g., '>=R2024b,<R2026a' or a list of either, which is "
+        "locked to one: the one locked before while it's allowed, else the "
+        "newest installed, else the newest. Defaults to the one on the "
+        "PATH, which isn't locked.",
+    )
+    products: list[str] | None = Field(
+        default=None,
+        description="MATLAB products, e.g., toolboxes, needed, as MathWorks "
+        "names them, e.g., 'Optimization Toolbox'.",
+    )
+    add_path: str | list[str | MatlabPath] | None = Field(
+        default=None,
+        description="The project's own directories to put on MATLAB's "
+        "path, e.g., its code or a Git submodule, each with its "
+        "subdirectories unless it says 'recursive: false'.",
+    )
+    packages: list[str] | None = Field(
+        default=None,
+        description="Packages to install, e.g., 'chebfun', 'cvx@2.2.2', "
+        "'owner/repo' for a GitHub repository's, or one pinned to a commit "
+        "with '@' and its full hash. Calkit locks them, so stages rerun "
+        "only when what's installed changes.",
+    )
+    channels: list[str] | None = Field(
+        default=None,
+        description="mip channels to find packages in after mip-org/core, "
+        "e.g., 'mip-org/labs'.",
+    )
+
+
+class OctaveEnvironment(Environment):
+    kind: Literal["octave"] = "octave"
+    octave: str | None = Field(
+        default=None,
+        description="Octave version to run with, e.g., '10.3.0'. Defaults "
+        "to the one on the PATH, which isn't locked.",
+    )
+    add_path: str | list[str | MatlabPath] | None = Field(
+        default=None,
+        description="The project's own directories to put on Octave's "
+        "path, each with its subdirectories unless it says 'recursive: "
+        "false'.",
+    )
+    packages: list[str] | None = Field(
+        default=None,
+        description="Packages from Octave's package index, e.g., 'signal' "
+        "or 'signal@1.4.9'. Calkit locks them, so stages rerun only when "
+        "what's installed changes.",
+    )
+
+
+class MatlabDockerEnvironment(Environment):
+    kind: Literal["matlab-docker"] = "matlab-docker"
     version: str | None = Field(
         default=None, description="MATLAB version to use."
     )
@@ -1567,6 +1658,8 @@ InlineEnvironment = Annotated[
     | DockerEnvironment
     | JuliaEnvironment
     | MatlabEnvironment
+    | MatlabDockerEnvironment
+    | OctaveEnvironment
     | PixiEnvironment
     | REnvironment
     | SlurmEnvironment
@@ -1574,6 +1667,8 @@ InlineEnvironment = Annotated[
     | VenvEnvironment
     | UvEnvironment
     | UvVenvEnvironment
+    | NpmEnvironment
+    | BunEnvironment
     | NixEnvironment
     | TexLiveEnvironment
     | SystemEnvironment,
@@ -2546,6 +2641,8 @@ class ProjectInfo(Model):
             | DockerEnvironment
             | JuliaEnvironment
             | MatlabEnvironment
+            | MatlabDockerEnvironment
+            | OctaveEnvironment
             | PixiEnvironment
             | REnvironment
             | SlurmEnvironment
@@ -2553,6 +2650,8 @@ class ProjectInfo(Model):
             | VenvEnvironment
             | UvEnvironment
             | UvVenvEnvironment
+            | NpmEnvironment
+            | BunEnvironment
             | NixEnvironment
             | TexLiveEnvironment
             | SystemEnvironment

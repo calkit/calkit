@@ -1077,7 +1077,12 @@ def test_get_figure_stages(tmp_path: Path) -> None:
         ValueError, match="Stage 'talk': .* different source by stage 'paper'"
     ):
         gs.get_figure_stages(ck_info, wdir=str(tmp_path))
-    (tmp_path / "talk" / "main.tex").write_text(talk)
+    # Restored to the same size, it's only seen as changed if its time is,
+    # which on Windows can be within the clock's resolution
+    talk_path = tmp_path / "talk" / "main.tex"
+    talk_path.write_text(talk)
+    stat = talk_path.stat()
+    os.utime(talk_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
     # What's wrong with one is said where it's written
     main = (tmp_path / "paper" / "main.tex").read_text()
     for option, match in [

@@ -7022,8 +7022,8 @@ def test_get_unmet_run_requirements():
     assert status.stale_stage_names == ["export"]
 
 
-def test_expand_detect_inputs(tmp_dir):
-    expand = calkit.pipeline.expand_detect_inputs
+def test_expand_found_paths(tmp_dir):
+    expand = calkit.pipeline.expand_found_paths
     ck_info = {
         "environments": {"ml": {"kind": "matlab", "release": "R2025b"}},
         "pipeline": {
@@ -7062,8 +7062,17 @@ def test_expand_detect_inputs(tmp_dir):
     assert expand(expanded) == expanded
     # What was detected last time is depended on by both, each once
     os.makedirs(".calkit/detected-inputs")
+    os.makedirs("src")
+    for fname in ["a.m", "b.m", "gone.m", "a.py", "b.py"]:
+        with open(os.path.join("src", fname), "w") as f:
+            f.write("")
+    with open("lib.py", "w") as f:
+        f.write("")
     with open(".calkit/detected-inputs/sim.json", "w") as f:
-        json.dump({"inputs": ["src/a.m", "src/b.m"]}, f)
+        json.dump({"inputs": ["src/a.m", "src/b.m", "src/gone.m"]}, f)
+    # One that's gone is left out, so detection isn't stuck waiting for it,
+    # unless a stage makes it, which may not have run yet
+    os.remove("src/gone.m")
     expanded = expand(ck_info)
     stages = expanded["pipeline"]["stages"]
     assert list(stages) == ["sim/detect-inputs", "sim"]
@@ -7077,22 +7086,70 @@ def test_expand_detect_inputs(tmp_dir):
         "src/b.m",
     ]
     assert expand(expanded) == expanded
-    # Detection reruns when what it runs changes
-    changed = expand(
+    made = json.loads(json.dumps(ck_info))
+    made["pipeline"]["stages"]["gen"] = {
+        "kind": "command",
+        "command": "make-gone",
+        "outputs": ["src/gone.m"],
+    }
+    made_stages = expand(made)["pipeline"]["stages"]
+    assert made_stages["sim/detect-inputs"]["inputs"][-1] == "src/gone.m"
+    assert made_stages["sim"]["inputs"][-1] == "src/gone.m"
+    # Detection reruns when what it runs changes, or the paths it runs with
+    for change in [
+        {"command": "run_sim(2)"},
+        {"matlab_path": "lib"},
+        {"env_add_path": "ignore"},
+    ]:
+        changed = expand(
+            {
+                "environments": ck_info["environments"],
+                "pipeline": {
+                    "stages": {
+                        "sim": ck_info["pipeline"]["stages"]["sim"] | change
+                    }
+                },
+            }
+        )
+        assert (
+            changed["pipeline"]["stages"]["sim/detect-inputs"]["command"]
+            != stages["sim/detect-inputs"]["command"]
+        )
+    # A stage's paths are relative to its folder, which detection runs in
+    # too, with what it found written there
+    os.makedirs("analysis/.calkit/detected-inputs")
+    with open("analysis/helper.py", "w") as f:
+        f.write("")
+    with open("analysis/.calkit/detected-inputs/run.json", "w") as f:
+        json.dump({"inputs": ["helper.py", "../lib.py", "nope.py"]}, f)
+    in_wdir = expand(
         {
             "environments": ck_info["environments"],
             "pipeline": {
                 "stages": {
-                    "sim": ck_info["pipeline"]["stages"]["sim"]
-                    | {"command": "run_sim(2)"}
+                    "run": {
+                        "kind": "matlab-script",
+                        "script_path": "run.m",
+                        "wdir": "analysis",
+                        "environment": "ml",
+                        "detect_inputs": True,
+                    }
                 }
             },
         }
-    )
-    assert (
-        changed["pipeline"]["stages"]["sim/detect-inputs"]["command"]
-        != stages["sim/detect-inputs"]["command"]
-    )
+    )["pipeline"]["stages"]
+    assert in_wdir["run/detect-inputs"]["wdir"] == "analysis"
+    assert in_wdir["run/detect-inputs"]["inputs"] == [
+        "run.m",
+        "../.calkit/env-locks/ml.json",
+        "helper.py",
+        "../lib.py",
+    ]
+    assert in_wdir["run"]["inputs"] == [
+        ".calkit/detected-inputs/run.json",
+        "helper.py",
+        "../lib.py",
+    ]
     # Or from a file named, which detection depends on, and reruns for
     from_file = expand(
         {
@@ -7167,6 +7224,116 @@ def test_expand_detect_inputs(tmp_dir):
         ".calkit/detected-inputs/fit/{model}-{seed}.json",
     ]
     assert expand(iterated) == iterated
+    # Inputs and outputs listed in files are the stage's own, with the
+    # files, written as they would be in the stage
+    os.makedirs("cases/a")
+    os.makedirs("cases/b")
+    with open("cases/a/inputs.json", "w") as f:
+        json.dump(["data-a.csv", {"path": "shared.csv"}], f)
+    with open("cases/b/inputs.json", "w") as f:
+        json.dump(["data-b.csv"], f)
+    with open("cases/a/outputs.yaml", "w") as f:
+        f.write("- figs/a.png\n- path: tables/a.csv\n  storage: git\n")
+    with open("cases/b/outputs.yaml", "w") as f:
+        f.write("")
+    listed = expand(
+        {
+            "pipeline": {
+                "stages": {
+                    "one": {
+                        "kind": "command",
+                        "command": "run a",
+                        "inputs": ["data-a.csv"],
+                        "inputs_from_file": "cases/a/inputs.json",
+                        "outputs": ["results/a.json"],
+                        "outputs_from_file": ["cases/a/outputs.yaml"],
+                    }
+                }
+            }
+        }
+    )
+    assert list(listed["pipeline"]["stages"]) == ["one"]
+    assert listed["pipeline"]["stages"]["one"]["inputs"] == [
+        "data-a.csv",
+        "cases/a/inputs.json",
+        "cases/a/outputs.yaml",
+        "shared.csv",
+    ]
+    assert listed["pipeline"]["stages"]["one"]["outputs"] == [
+        "results/a.json",
+        "figs/a.png",
+        {"path": "tables/a.csv", "storage": "git"},
+    ]
+    assert expand(listed) == listed
+    # An iterated stage's items can have different ones, which a DVC matrix
+    # can't give them: their inputs are found by a stage before, without
+    # detecting any, and their outputs recorded by a stage after each
+    each = {
+        "kind": "command",
+        "command": "run {case}",
+        "iterate_over": [{"arg_name": "case", "values": ["a", "b"]}],
+        "inputs_from_file": "cases/{case}/inputs.json",
+        "outputs": ["results/{case}.json"],
+        "outputs_from_file": "cases/{case}/outputs.yaml",
+    }
+    listed = expand({"pipeline": {"stages": {"each": each}}})
+    listed_stages = listed["pipeline"]["stages"]
+    assert list(listed_stages) == [
+        "each/detect-inputs",
+        "each",
+        "each/outputs/a",
+    ]
+    assert listed_stages["each/detect-inputs"]["inputs"] == [
+        "cases/a/inputs.json",
+        "cases/b/inputs.json",
+    ]
+    assert listed_stages["each"]["inputs"] == [
+        ".calkit/detected-inputs/each/{case}.json",
+        "cases/{case}/outputs.yaml",
+    ]
+    assert listed_stages["each/outputs/a"] == {
+        "kind": "command",
+        "command": "calkit detect stage-outputs each --item a",
+        "environment": "_system",
+        "inputs": ["cases/a/outputs.yaml", "results/a.json"],
+        "outputs": [
+            {"path": "figs/a.png", "delete_before_run": False},
+            {
+                "path": "tables/a.csv",
+                "storage": "git",
+                "delete_before_run": False,
+            },
+        ],
+        "description": "Records the outputs listed for item 'a' of stage "
+        "'each'.",
+    }
+    assert expand(listed) == listed
+    # What a file lists another stage can read before it's made
+    assert "figs/a.png" in calkit.pipeline.get_made_paths(
+        {"pipeline": {"stages": {"each": each}}}
+    )
+    # A list that isn't one, or isn't there, is said, as is an iterated
+    # stage with nothing of its own to record its items' outputs after
+    with open("cases/bad.json", "w") as f:
+        json.dump({"inputs": ["x"]}, f)
+    for stage, message in [
+        ({"inputs_from_file": "cases/bad.json"}, "must hold a list of paths"),
+        ({"outputs_from_file": "cases/none.json"}, "which doesn't exist"),
+        (
+            {k: v for k, v in each.items() if k != "outputs"},
+            "at least one of its own 'outputs'",
+        ),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            expand(
+                {
+                    "pipeline": {
+                        "stages": {
+                            "s": {"kind": "command", "command": "x"} | stage
+                        }
+                    }
+                }
+            )
     # What can't be is said
     for stage, message in [
         ({"kind": "latex", "target_path": "p.tex"}, "kind isn't one of"),

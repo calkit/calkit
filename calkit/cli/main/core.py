@@ -5519,6 +5519,104 @@ def run(
             ),
         }
     )
+
+    def iter_pipeline_files() -> Iterator[tuple[str, str]]:
+        # Each dvc.yaml this run's DVC reads, with its project's folder:
+        # this project's and its inline subprojects', which share its DVC
+        # repo, unlike those with their own, which their own runs cover
+        isolated: list[str] = []
+        for project_wdir, _ in calkit.iter_projects(ck_info=ck_info):
+            folder = Path(project_wdir).as_posix()
+            if any(folder.startswith(i + "/") for i in isolated):
+                continue
+            if folder != "." and os.path.isdir(
+                os.path.join(project_wdir, ".dvc")
+            ):
+                isolated.append(folder)
+                continue
+            yield folder, os.path.join(project_wdir, "dvc.yaml")
+
+    def read_pipeline_files() -> dict[str, str]:
+        texts = {}
+        for _, path in iter_pipeline_files():
+            try:
+                with open(path, encoding="utf-8") as f:
+                    texts[path] = f.read()
+            except OSError:
+                pass
+        return texts
+
+    def compile_pipeline() -> dict:
+        return calkit.pipeline.to_dvc(
+            ck_info=ck_info, write=True, for_run=True, preprocess_stages=True
+        )
+
+    def get_stages_run_since(log_pos: int) -> tuple[set[str], int]:
+        # The stages that completed after a place in the log, and its end
+        with open(log_fpath, encoding="utf-8", errors="replace") as f:
+            log_text = f.read()
+        info = _stage_run_info_from_log_content(
+            log_text[log_pos:], run_finished=True
+        )
+        return (
+            {n for n, i in info.items() if i.get("status") == "completed"},
+            len(log_text),
+        )
+
+    def get_find_targets() -> list[str]:
+        # This project's stages finding inputs that this run can reach,
+        # whose own inputs are all there, so they can run alone. A
+        # subproject's run in the pipeline's order instead, since DVC can't
+        # be given one in another folder by a name with a slash in it.
+        suffix = calkit.pipeline.DETECT_INPUTS_SUFFIX
+        reached = (
+            calkit.pipeline.get_stages_to_gate(list(targets))
+            if targets and not single_item
+            else None
+        )
+        find_targets = []
+        try:
+            with open("dvc.yaml", encoding="utf-8") as f:
+                stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+        except OSError:
+            return []
+        for name, stage in stages.items():
+            if not name.endswith(suffix):
+                continue
+            if targets and (
+                (
+                    single_item
+                    and name.removesuffix(suffix)
+                    not in {t.split("@")[0] for t in targets}
+                )
+                or (reached is not None and name not in reached)
+            ):
+                continue
+            if all(
+                os.path.exists(os.path.join(stage.get("wdir") or ".", dep))
+                for dep in stage.get("deps") or []
+                if isinstance(dep, str)
+            ):
+                find_targets.append(name)
+        return find_targets
+
+    # Whether a stage can change the pipeline as it runs, by finding paths
+    finds_paths = False
+    for _, project_info in calkit.iter_projects(ck_info=markdown.ck_info):
+        project_stages = (project_info.get("pipeline") or {}).get("stages")
+        finds_paths = finds_paths or any(
+            isinstance(stage, dict)
+            and (
+                stage.get("detect_inputs")
+                or stage.get("inputs_from_file")
+                or stage.get("outputs_from_file")
+            )
+            for stage in (
+                project_stages.values()
+                if isinstance(project_stages, dict)
+                else []
+            )
+        )
     try:
         # Wait generously for the repo lock instead of failing after DVC's 3s
         # default. Brief contention is common and benign: a background
@@ -5533,45 +5631,58 @@ def run(
             calkit.dvc.thaw_stages(thawed, force_only=force_only_thawed),
             calkit.dvc.force_stages(set(unmet_run_requirements)),
         ):
-            res = _run_dvc_repro(["repro"] + args)
-            # A stage detecting inputs changes the pipeline, so it's
-            # compiled and run again until it doesn't
-            suffix = calkit.pipeline.DETECT_INPUTS_SUFFIX
-            n_passes = 1
+            # Stages finding inputs that can run now do so first, alone, so
+            # everything else runs in a pipeline compiled with what they
+            # found. One waiting on what another stage makes runs in its
+            # place, as does every one when forced.
+            res: int | None = 0
             pass_start = 0
-            while not dry and res in (0, None) and dvc_stages:
-                with open(log_fpath, encoding="utf-8", errors="replace") as f:
-                    log_text = f.read()
-                completed = {
-                    n
-                    for n, info in _stage_run_info_from_log_content(
-                        log_text, run_finished=True
-                    ).items()
-                    if info.get("status") == "completed"
-                }
-                # Only what ran in this pass can have changed the pipeline
-                ran_now = set(
-                    _stage_run_info_from_log_content(
-                        log_text[pass_start:], run_finished=True
-                    )
-                )
-                pass_start = len(log_text)
-                if not any(
-                    n in completed and n.endswith(suffix) for n in ran_now
-                ):
+            find_targets = [] if dry or force else get_find_targets()
+            if find_targets:
+                step("Finding stage inputs", "🔎")
+                files_before = read_pipeline_files()
+                res = _run_dvc_repro(["repro", "--single-item"] + find_targets)
+                ran_now, pass_start = get_stages_run_since(pass_start)
+                if res in (0, None) and ran_now:
+                    try:
+                        dvc_stages = compile_pipeline()
+                    except Exception as e:
+                        typer.echo(
+                            f"Pipeline compilation failed: {e}", err=True
+                        )
+                        res = 1
+                    # What they found is now among their inputs, which is
+                    # recorded rather than found again
+                    to_commit = [
+                        t for t in get_find_targets() if t in find_targets
+                    ]
+                    if (
+                        res != 1
+                        and to_commit
+                        and read_pipeline_files() != files_before
+                        and calkit.dvc.run_dvc_command(
+                            ["commit", "--force", "--quiet"] + to_commit
+                        )
+                    ):
+                        warn("Failed to record found inputs in dvc.lock")
+            if res in (0, None):
+                files_before = read_pipeline_files() if finds_paths else {}
+                res = _run_dvc_repro(["repro"] + args)
+            # A stage can still change the pipeline as it runs, e.g., one
+            # finding inputs after another makes what it reads, so it's
+            # compiled and run again until it doesn't
+            n_passes = 1
+            while finds_paths and not dry and res in (0, None):
+                ran_now, pass_start = get_stages_run_since(pass_start)
+                if not ran_now:
                     break
                 try:
-                    recompiled = calkit.pipeline.to_dvc(
-                        ck_info=ck_info,
-                        write=True,
-                        for_run=True,
-                        preprocess_stages=True,
-                    )
+                    dvc_stages = compile_pipeline()
                 except Exception as e:
                     typer.echo(f"Pipeline compilation failed: {e}", err=True)
                     failed = True
                     break
-                if recompiled == dvc_stages:
+                if read_pipeline_files() == files_before:
                     break
                 if n_passes >= MAX_RUN_PASSES:
                     warn(
@@ -5579,31 +5690,13 @@ def run(
                         "run it again"
                     )
                     break
-                # A stage runs after the one detecting its inputs, so it ran
-                # with what was detected, which is recorded rather than run
-                to_commit = []
-                for name in sorted(completed):
-                    if not name.endswith(suffix):
-                        continue
-                    for n in (name, name.removesuffix(suffix)):
-                        old, new = dvc_stages.get(n), recompiled.get(n)
-                        if (
-                            n in completed
-                            and old
-                            and new
-                            and {k: v for k, v in old.items() if k != "deps"}
-                            == {k: v for k, v in new.items() if k != "deps"}
-                            and all(d in new["deps"] for d in old["deps"])
-                        ):
-                            to_commit.append(n)
-                if to_commit and calkit.dvc.run_dvc_command(
-                    ["commit", "--force", "--quiet"] + to_commit
-                ):
-                    warn("Failed to record detected inputs in dvc.lock")
-                dvc_stages = recompiled
                 n_passes += 1
                 step("Running updated pipeline", "🔁")
-                res = _run_dvc_repro(["repro"] + args)
+                files_before = read_pipeline_files()
+                # Forcing was for one run of each stage, which they've had
+                res = _run_dvc_repro(
+                    ["repro"] + [a for a in args if a != "--force"]
+                )
     finally:
         os.environ.pop("CALKIT_FORCE", None)
         os.environ.pop(RUN_INFO_ENV_VAR, None)

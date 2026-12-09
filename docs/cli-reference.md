@@ -5399,17 +5399,18 @@ Options:
 
 Detect what stages use.
 
-| Command                                           | Description                     |
-| ------------------------------------------------- | ------------------------------- |
-| [`stage-inputs`](#subcommand-detect-stage-inputs) | Detect the files a stage reads. |
+| Command                                             | Description                                           |
+| --------------------------------------------------- | ----------------------------------------------------- |
+| [`stage-inputs`](#subcommand-detect-stage-inputs)   | Find the files a stage reads.                         |
+| [`stage-outputs`](#subcommand-detect-stage-outputs) | Find the outputs listed for an iterated stage's item. |
 
 <a id="subcommand-detect-stage-inputs"></a>
 
 #### `calkit detect stage-inputs`
 
-Detect the files a stage reads.
+Find the files a stage reads.
 
-They're written where compiling the pipeline reads them, for a stage with 'detect_inputs'.
+Those it detects, and those listed for it, are written where compiling the pipeline reads them, for a stage with 'detect_inputs', or an iterated one with 'inputs_from_file'.
 
 Usage:
 
@@ -5428,6 +5429,32 @@ Options:
 | Option  | Type | Required | Default | Description                                                              |
 | ------- | ---- | -------- | ------- | ------------------------------------------------------------------------ |
 | `--key` | str  | no       |         | What the stage runs, by content, which reruns detection when it changes. |
+
+<a id="subcommand-detect-stage-outputs"></a>
+
+#### `calkit detect stage-outputs`
+
+Find the outputs listed for an iterated stage's item.
+
+The stage running this records them, since the item's own can't differ from the other items', so it fails if the item didn't make one.
+
+Usage:
+
+```text
+calkit detect stage-outputs [OPTIONS] STAGE-NAME
+```
+
+Arguments:
+
+| Argument     | Type | Required | Default | Description     |
+| ------------ | ---- | -------- | ------- | --------------- |
+| `stage_name` | str  | yes      |         | Iterated stage. |
+
+Options:
+
+| Option   | Type | Required | Default | Description                 |
+| -------- | ---- | -------- | ------- | --------------------------- |
+| `--item` | str  | yes      |         | Item whose outputs to find. |
 
 <a id="command-group-overleaf-ol"></a>
 

@@ -207,6 +207,52 @@ and written to `.calkit/detected-inputs/<stage>/<values>.json`
 with a hash of each file,
 so an item reruns only when something it reads changes.
 
+### Inputs and outputs listed in files
+
+<!-- TODO: needs human review -->
+
+A stage can also take more of its inputs and outputs from files,
+e.g., ones its own code writes,
+with `inputs_from_file` and `outputs_from_file`.
+Each file holds a JSON or YAML list,
+written as `inputs` or `outputs` would be in the stage:
+
+```yaml
+pipeline:
+  stages:
+    postprocess:
+      kind: matlab-command
+      command: obj={case}; obj.postprocess();
+      environment: matlab
+      iterate_over:
+        - arg_name: case
+          values: [Baseline, Sensitivity]
+      inputs_from_file: analysis/{case}/inputs.json
+      outputs:
+        - results/{case}/summary.json
+      outputs_from_file: analysis/{case}/outputs.json
+```
+
+Here `analysis/Baseline/outputs.json` could hold:
+
+```json
+[
+  "figures/baseline_power.pdf",
+  { "path": "tables/baseline.csv", "storage": "git" }
+]
+```
+
+This is how an iterated stage's items get inputs and outputs of their own,
+which they otherwise share.
+Each item's listed inputs are found by the stage that detects inputs,
+here `postprocess/detect-inputs`,
+and the item reruns only when one of its own changes.
+Its listed outputs are recorded by a stage that runs after it,
+here `postprocess/outputs/Baseline`,
+so other stages can take them as inputs,
+and they're stored like any other output.
+For that, an iterated stage needs at least one output under `outputs`.
+
 ## Stage types and unique attributes
 
 All stage declarations require a `kind` and an `environment`,
@@ -614,6 +660,8 @@ Common stage parameters:
 | `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| PathInput \| InputsFromStageOutputs]                                                                                                                              | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.                  |
 | `outputs`           | list[str \| PathOutput]                                                                                                                                                                                       | no       |           | Paths this stage produces.                                                                                                                                                                                                                                                                                            |
 | `detect_inputs`     | bool \| str \| list[str]                                                                                                                                                                                      | no       | False     | Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.                          |
+| `inputs_from_file`  | str \| list[str] \| None                                                                                                                                                                                      | no       | null      | Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.                                                                            |
+| `outputs_from_file` | str \| list[str] \| None                                                                                                                                                                                      | no       | null      | Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.                                                    |
 | `always_run`        | bool                                                                                                                                                                                                          | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                           |
 | `iterate_over`      | list[StageIteration] \| None                                                                                                                                                                                  | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                |
 | `description`       | str \| None                                                                                                                                                                                                   | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                |

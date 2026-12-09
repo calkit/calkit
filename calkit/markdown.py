@@ -1538,10 +1538,14 @@ def expand_ck_info(
     from copy import deepcopy
 
     import calkit.google
-    from calkit.pipeline import expand_detect_inputs
+    from calkit.pipeline import expand_found_paths
 
-    # Stages detecting inputs are ordinary stages to everything after this
-    ck_info = expand_detect_inputs(ck_info, wdir=wdir)
+    def finish(result: MarkdownExpansion) -> MarkdownExpansion:
+        # Stages finding their paths, including those Markdown declares, are
+        # ordinary stages to everything after this
+        result.ck_info = expand_found_paths(result.ck_info, wdir=wdir)
+        return result
+
     stages = ck_info.get("pipeline", {}).get("stages", {})
     if not isinstance(stages, dict):
         return MarkdownExpansion(ck_info=ck_info)
@@ -1552,7 +1556,7 @@ def expand_ck_info(
     ]
     figure_stages = calkit.google.get_figure_stages(ck_info, wdir=wdir)
     if not md_stage_names and not figure_stages:
-        return MarkdownExpansion(ck_info=ck_info)
+        return finish(MarkdownExpansion(ck_info=ck_info))
     out = deepcopy(ck_info)
     out_stages = out["pipeline"]["stages"]
     for name, stage in figure_stages.items():
@@ -1758,7 +1762,7 @@ def expand_ck_info(
                 if md_cfg.get(key) is not None:
                     sub[key] = md_cfg[key]
             out_stages[pdf_name] = sub
-    return result
+    return finish(result)
 
 
 # Languages whose dependencies Calkit can read out of the code itself.

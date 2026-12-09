@@ -555,6 +555,22 @@ class Stage(Model):
         "in place of what the stage runs. Detection reruns when the stage "
         "or what it last detected changes.",
     )
+    inputs_from_file: str | list[str] | None = Field(
+        default=None,
+        description="Files listing more of this stage's inputs, each a JSON "
+        "or YAML list of paths, e.g., ones only the code knows. An iterated "
+        "stage can name a file for each item, e.g., "
+        "'analysis/{case}/inputs.json', so its items can read different "
+        "files.",
+    )
+    outputs_from_file: str | list[str] | None = Field(
+        default=None,
+        description="Files listing more of this stage's outputs, each a "
+        "JSON or YAML list written as 'outputs' is. An iterated stage can "
+        "name a file for each item, e.g., 'analysis/{case}/outputs.json', "
+        "so its items can make different files, which a stage after each "
+        "item records.",
+    )
     always_run: bool = Field(
         default=False,
         description="Run this stage every time the pipeline is run, even if "

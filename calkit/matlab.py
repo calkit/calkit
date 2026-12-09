@@ -532,7 +532,13 @@ def get_deps_from_matlab_files(
 
     kind = None
     if environment != "_system":
-        envs = calkit.load_calkit_info().get("environments") or {}
+        # Found from a stage's folder too, which its paths are relative to
+        envs = (
+            calkit.load_calkit_info(wdir=calkit.find_project_dir()).get(
+                "environments"
+            )
+            or {}
+        )
         kind = (envs.get(environment) or {}).get("kind")
         # What a switch picks here, which is what the stage runs in
         if kind == calkit.environments.SWITCH_KIND:

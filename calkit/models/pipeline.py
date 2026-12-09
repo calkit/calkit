@@ -121,6 +121,17 @@ def quote_literal_arg(arg: str) -> str:
     return '"' + body + "\\" * 2 * (len(arg) - len(body)) + '"'
 
 
+def quote_path_arg(path: str) -> str:
+    """A path as one word, the same on every platform where it can be, as
+    for :func:`quote_literal_arg`, otherwise quoted for sh alone, e.g., one
+    with a '$' in it, which cmd.exe can't be given unchanged.
+    """
+    try:
+        return quote_literal_arg(path)
+    except ValueError:
+        return shlex.quote(path)
+
+
 def check_path_relative_and_child_of_cwd(s: str) -> str:
     # An empty or blank path is Path('.'), which passes every check below and
     # silently means the project root. Callers act on what they're given, so
@@ -493,6 +504,7 @@ class Stage(Model):
         "inkscape-export",
         "gimp-export",
         "pptx-export",
+        "mermaid-export",
         "google-slides-export",
         "google-drawings-export",
         "google-docs-export",
@@ -542,6 +554,22 @@ class Stage(Model):
         "they needn't be listed in 'inputs'. Paths detect from those files "
         "in place of what the stage runs. Detection reruns when the stage "
         "or what it last detected changes.",
+    )
+    inputs_from_file: str | list[str] | None = Field(
+        default=None,
+        description="Files listing more of this stage's inputs, each a JSON "
+        "or YAML list of paths, e.g., ones only the code knows. An iterated "
+        "stage can name a file for each item, e.g., "
+        "'analysis/{case}/inputs.json', so its items can read different "
+        "files.",
+    )
+    outputs_from_file: str | list[str] | None = Field(
+        default=None,
+        description="Files listing more of this stage's outputs, each a "
+        "JSON or YAML list written as 'outputs' is. An iterated stage can "
+        "name a file for each item, e.g., 'analysis/{case}/outputs.json', "
+        "so its items can make different files, which a stage after each "
+        "item records.",
     )
     always_run: bool = Field(
         default=False,
@@ -3757,8 +3785,8 @@ class InkscapeExportStage(AppExportStage):
     @property
     def dvc_cmd(self) -> str:
         cmd = (
-            f"calkit export inkscape {shlex.quote(self.source_path)} "
-            f"-o {shlex.quote(self.output_path)}"
+            f"calkit export inkscape {quote_path_arg(self.source_path)} "
+            f"-o {quote_path_arg(self.output_path)}"
         )
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
@@ -3783,8 +3811,8 @@ class GimpExportStage(AppExportStage):
     @property
     def dvc_cmd(self) -> str:
         return (
-            f"calkit export gimp {shlex.quote(self.source_path)} "
-            f"-o {shlex.quote(self.output_path)}"
+            f"calkit export gimp {quote_path_arg(self.source_path)} "
+            f"-o {quote_path_arg(self.output_path)}"
         )
 
 
@@ -3866,20 +3894,21 @@ class PptxExportStage(AppExportStage):
                     f"provides, not '{self.environment}'"
                 )
             cmd = self.xenv_cmd + " "
-        cmd += f"calkit export pptx {shlex.quote(self.source_path)}"
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd += f"calkit export pptx {quote_path_arg(self.source_path)}"
         for slides, path in self.slide_outputs:
             spec = (
                 path
                 if slides is None
                 else f"{','.join(map(str, slides))}={path}"
             )
-            cmd += f" -o {shlex.quote(spec)}"
+            cmd += f" -o {quote_path_arg(spec)}"
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
         if self.trim is not None:
             cmd += " --trim" if self.trim else " --no-trim"
         if self.environment != "_system":
-            cmd += f" --env {shlex.quote(self.environment)}"
+            cmd += f" --env {quote_path_arg(self.environment)}"
         return cmd
 
     def get_app_versions(self) -> dict[str, str | None]:
@@ -3899,6 +3928,67 @@ class PptxExportStage(AppExportStage):
         return {
             exporter.name: get_slide_exporter_version(exporter, docker_env)
         }
+
+
+class MermaidExportStage(AppExportStage):
+    """A diagram the Mermaid CLI draws from its text, e.g., a PDF for a
+    paper.
+
+    The CLI comes from its environment, an npm or Bun one with
+    ``@mermaid-js/mermaid-cli`` in its package.json, so its version is
+    locked with the project.
+    """
+
+    kind: Literal["mermaid-export"] = "mermaid-export"
+    source_path: RelativeChildPathString = Field(
+        description="The Mermaid file to draw, e.g., 'figures/setup.mmd'."
+    )
+    environment: str = Field(
+        description="Name of the npm or Bun environment with the Mermaid "
+        "CLI, i.e., '@mermaid-js/mermaid-cli'."
+    )
+    config_path: RelativeChildPathString | None = Field(
+        default=None,
+        description="Mermaid configuration JSON file, e.g., for its theme.",
+    )
+
+    @model_validator(mode="after")
+    def _check_paths(self) -> "MermaidExportStage":
+        from calkit.export import check_mermaid_paths
+
+        check_mermaid_paths(self.source_path, self.output_path)
+        return self
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = super().dvc_deps
+        if self.config_path and self.config_path not in deps:
+            deps.append(self.config_path)
+        return deps
+
+    @property
+    def dvc_cmd(self) -> str:
+        # Dispatched to a job scheduler or another machine as other stages
+        # are, with the export taking the place of the inner xenv
+        inner_xenv = f"calkit xenv -n {self.inner_environment} --no-check --"
+        prefix = self.xenv_cmd
+        if prefix == inner_xenv:
+            prefix = ""
+        elif prefix.endswith(inner_xenv):
+            prefix = prefix[: -len(inner_xenv)].strip()
+        args = [self.source_path, "-o", self.output_path]
+        args += ["--env", self.inner_environment]
+        if self.config_path:
+            args += ["--config", self.config_path]
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd = "calkit export mermaid " + " ".join(
+            quote_path_arg(a) for a in args
+        )
+        return f"{prefix} {cmd}".strip()
+
+    def get_app_versions(self) -> dict[str, str | None]:
+        # The CLI's version is in its environment's lock
+        return {}
 
 
 class GoogleExportStage(Stage):
@@ -4619,6 +4709,7 @@ class Pipeline(Model):
                 | InkscapeExportStage
                 | GimpExportStage
                 | PptxExportStage
+                | MermaidExportStage
                 | GoogleSlidesExportStage
                 | GoogleDrawingsExportStage
                 | GoogleDocsExportStage

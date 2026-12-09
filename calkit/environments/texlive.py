@@ -360,8 +360,17 @@ def resolve_packages(
     """
     unknown = [n for n in names if n not in tlpdb]
     if unknown:
+        # Names are case-sensitive, but CTAN shows some capitalized, e.g.,
+        # CharisSIL for charissil
+        by_lower = {n.lower(): n for n in tlpdb}
+        hints = [
+            f"'{by_lower[n.lower()]}' for '{n}'"
+            for n in sorted(unknown)
+            if n.lower() in by_lower
+        ]
         raise ValueError(
             f"Unknown TeX Live package(s): {', '.join(sorted(unknown))}"
+            + (f"; did you mean {', '.join(hints)}?" if hints else "")
         )
     resolved: set[str] = set()
     queue = list(names)

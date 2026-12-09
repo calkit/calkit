@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 from pathlib import Path
 from typing import Annotated
 
@@ -25,10 +26,11 @@ def detect_stage_inputs(
         ),
     ] = None,
 ) -> None:
-    """Detect the files a stage reads.
+    """Find the files a stage reads.
 
-    They're written where compiling the pipeline reads them, for a stage
-    with 'detect_inputs'.
+    Those it detects, and those listed for it, are written where compiling
+    the pipeline reads them, for a stage with 'detect_inputs', or an
+    iterated one with 'inputs_from_file'.
     """
     import hashlib
     import json
@@ -39,6 +41,8 @@ def detect_stage_inputs(
     import calkit.pipeline
 
     def get_scripts(stage: dict) -> list[tuple[str, str]]:
+        if not stage.get("detect_inputs"):
+            return []
         # Files named are detected from in place of what the stage runs, by
         # the kind their extension says
         detect_from = calkit.pipeline.get_detect_from_paths(stage)
@@ -57,7 +61,10 @@ def detect_stage_inputs(
             scripts.append((kind, path))
         return scripts
 
-    def detect(
+    def get_project_path(path: str) -> str:
+        return posixpath.normpath(posixpath.join(stage_wdir, path))
+
+    def find(
         stage: dict, json_path: str, matlab_deps: dict[str, list[str]]
     ) -> set[str]:
         # What it runs and makes are already accounted for
@@ -69,29 +76,64 @@ def detect_stage_inputs(
             skip.add(
                 Path(out if isinstance(out, str) else out["path"]).as_posix()
             )
-        # Files named are inputs themselves
         inputs = set()
         found = []
         if calkit.pipeline.get_detect_from_paths(stage):
+            # Files named are inputs themselves
             for kind, path in get_scripts(stage):
                 inputs.add(Path(path).as_posix())
-                found += calkit.detect.detect_io(
+                detected = calkit.detect.detect_io(
                     stage | {"kind": kind, "script_path": path},
                     matlab_deps=matlab_deps,
-                )["inputs"]
-        else:
-            found = calkit.detect.detect_io(stage, matlab_deps=matlab_deps)[
-                "inputs"
-            ]
+                )
+                found += detected["inputs"]
+                found += detected.get("external_inputs") or []
+        elif stage.get("detect_inputs"):
+            detected = calkit.detect.detect_io(stage, matlab_deps=matlab_deps)
+            found += detected["inputs"]
+            found += detected.get("external_inputs") or []
         for path in found:
             rel = Path(os.path.relpath(path) if os.path.isabs(path) else path)
             posix = rel.as_posix()
-            if posix.startswith("../") or posix in skip or not rel.exists():
+            project_path = get_project_path(posix)
+            # One that isn't there yet may be made by a stage that hasn't
+            # run, which this then runs after
+            if (
+                project_path.startswith("../")
+                or posix in skip
+                or not (
+                    rel.exists()
+                    or any(
+                        project_path == m
+                        or project_path.startswith(m.rstrip("/") + "/")
+                        for m in made
+                    )
+                )
+            ):
                 continue
             inputs.add(posix)
-        return inputs
+        # Those listed are inputs whatever was detected
+        for list_path in calkit.pipeline.get_list_file_paths(
+            stage, "inputs_from_file"
+        ):
+            listed = calkit.pipeline.read_listed_paths(list_path)
+            if listed is None:
+                raise_error(
+                    f"Stage '{stage_name}' lists inputs in '{list_path}', "
+                    "which doesn't exist"
+                )
+            for entry in listed or []:
+                inputs.add(
+                    Path(
+                        entry if isinstance(entry, str) else entry["path"]
+                    ).as_posix()
+                )
+        return inputs - skip
 
-    def get_md5(path: str) -> str:
+    def get_md5(path: str) -> str | None:
+        # One a stage hasn't made yet is found again once it has
+        if not os.path.exists(path):
+            return None
         md5 = hashlib.md5()
         paths = [path]
         if os.path.isdir(path):
@@ -107,18 +149,24 @@ def detect_stage_inputs(
                     md5.update(chunk)
         return md5.hexdigest()
 
-    ck_info = calkit.load_calkit_info()
-    stages = (
-        calkit.markdown.expand_ck_info(ck_info)
-        .ck_info.get("pipeline", {})
-        .get("stages", {})
-    )
-    stage = stages.get(stage_name)
-    if not isinstance(stage, dict) or not stage.get("detect_inputs"):
-        raise_error(f"No stage named '{stage_name}' detects its inputs")
-    units = calkit.pipeline.get_detect_units(
-        stage_name, stage, params=ck_info.get("parameters")
-    )
+    project_dir = calkit.find_project_dir()
+    ck_info = calkit.load_calkit_info(wdir=project_dir)
+    expanded = calkit.markdown.expand_ck_info(
+        ck_info, wdir=project_dir
+    ).ck_info
+    stage = expanded.get("pipeline", {}).get("stages", {}).get(stage_name)
+    if not calkit.pipeline.stage_finds_inputs(stage):
+        raise_error(f"No stage named '{stage_name}' finds its inputs")
+    made = calkit.pipeline.get_made_paths(expanded, wdir=project_dir)
+    # A stage's paths are relative to its folder, so they're found from it
+    stage_wdir = Path(stage.get("wdir") or ".").as_posix()
+    os.chdir(os.path.join(project_dir, stage_wdir))
+    units = {
+        json_path: {k: v for k, v in unit.items() if k != "wdir"}
+        for json_path, unit in calkit.pipeline.get_detect_units(
+            stage_name, stage, params=ck_info.get("parameters")
+        ).items()
+    }
     # MATLAB is started once for all the scripts it reads that run with the
     # same options, which for many items is most of the time it takes
     to_find: dict[tuple, list[str]] = {}
@@ -130,18 +178,27 @@ def detect_stage_inputs(
             )
             if kind == "matlab-script" and path not in paths:
                 paths.append(path)
-    matlab_deps: dict[tuple, dict[str, list[str]]] = {
-        options: calkit.matlab.get_deps_from_matlab_files(
-            paths, options[0], list(options[1]), options[2]
-        )
-        for options, paths in to_find.items()
-        if paths
-    }
+    # What static analysis finds instead is too little to count as the
+    # stage's inputs, so MATLAB not running fails this, as it would the stage
+    try:
+        matlab_deps: dict[tuple, dict[str, list[str]]] = {
+            options: calkit.matlab.get_deps_from_matlab_files(
+                paths,
+                options[0],
+                list(options[1]),
+                options[2],
+                fallback=False,
+            )
+            for options, paths in to_find.items()
+            if paths
+        }
+    except RuntimeError as e:
+        raise_error(f"Can't find inputs of stage '{stage_name}': {e}")
     n_found = 0
     for json_path, unit in units.items():
         options = calkit.detect.get_matlab_options(unit)
         inputs = sorted(
-            detect(
+            find(
                 unit,
                 json_path,
                 matlab_deps.get(
@@ -150,12 +207,74 @@ def detect_stage_inputs(
             )
         )
         n_found += len(inputs)
-        detected: dict = {"inputs": inputs}
+        found: dict = {"inputs": inputs}
         # An item depends on this file alone, so it holds their hashes
         if stage.get("iterate_over"):
-            detected["md5"] = {p: get_md5(p) for p in inputs}
+            found["md5"] = {p: get_md5(p) for p in inputs}
         os.makedirs(os.path.dirname(json_path), exist_ok=True)
         with open(json_path, "w", encoding="utf-8") as f:
-            json.dump(detected, f, indent=2)
+            json.dump(found, f, indent=2)
             f.write("\n")
-    typer.echo(f"Detected {n_found} input(s) of stage '{stage_name}'")
+    typer.echo(f"Found {n_found} input(s) of stage '{stage_name}'")
+
+
+@detect_app.command(name="stage-outputs")
+def detect_stage_outputs(
+    stage_name: Annotated[str, typer.Argument(help="Iterated stage.")],
+    item_name: Annotated[
+        str, typer.Option("--item", help="Item whose outputs to find.")
+    ],
+) -> None:
+    """Find the outputs listed for an iterated stage's item.
+
+    The stage running this records them, since the item's own can't differ
+    from the other items', so it fails if the item didn't make one.
+    """
+    import calkit.markdown
+    import calkit.pipeline
+
+    project_dir = calkit.find_project_dir()
+    ck_info = calkit.load_calkit_info(wdir=project_dir)
+    stage = (
+        calkit.markdown.expand_ck_info(ck_info, wdir=project_dir)
+        .ck_info.get("pipeline", {})
+        .get("stages", {})
+        .get(stage_name)
+    )
+    if not isinstance(stage, dict) or not stage.get("outputs_from_file"):
+        raise_error(f"No stage named '{stage_name}' lists outputs in a file")
+    items = calkit.pipeline.get_iteration_items(
+        stage, params=ck_info.get("parameters")
+    )
+    if item_name not in items:
+        raise_error(f"Stage '{stage_name}' has no item '{item_name}'")
+    # A stage's paths are relative to its folder
+    os.chdir(os.path.join(project_dir, stage.get("wdir") or "."))
+    n_found = 0
+    missing = []
+    for template in calkit.pipeline.get_list_file_paths(
+        stage, "outputs_from_file"
+    ):
+        list_path = calkit.pipeline.fill_item_values(
+            template, items[item_name]
+        )
+        listed = calkit.pipeline.read_listed_paths(list_path)
+        if listed is None:
+            raise_error(
+                f"Stage '{stage_name}' lists outputs in '{list_path}', which "
+                "doesn't exist"
+            )
+        for entry in listed or []:
+            path = entry if isinstance(entry, str) else entry["path"]
+            n_found += 1
+            if not os.path.exists(path):
+                missing.append(path)
+    if missing:
+        raise_error(
+            f"Item '{item_name}' of stage '{stage_name}' didn't make "
+            f"{', '.join(missing)}"
+        )
+    typer.echo(
+        f"Found {n_found} output(s) of item '{item_name}' of stage "
+        f"'{stage_name}'"
+    )

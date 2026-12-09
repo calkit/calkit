@@ -29,6 +29,7 @@ from calkit.models.pipeline import (
     MarkdownStage,
     MatlabCommandStage,
     MatlabScriptStage,
+    MermaidExportStage,
     MystStage,
     NotebookCellOutput,
     Pipeline,
@@ -414,6 +415,18 @@ def test_appexportstage():
     assert s.to_dvc()["cmd"] == (
         "calkit export gimp figures/src/photo.xcf -o paper/photo.tif"
     )
+    # Quoted for cmd.exe too, which DVC runs commands with on Windows
+    gimp_stage = GimpExportStage(
+        source_path="my photo.xcf", outputs=["my photo.png"]
+    )
+    assert gimp_stage.dvc_cmd == (
+        'calkit export gimp "my photo.xcf" -o "my photo.png"'
+    )
+    s = InkscapeExportStage(source_path="a b.svg", outputs=["a b.pdf"])
+    assert s.dvc_cmd == 'calkit export inkscape "a b.svg" -o "a b.pdf"'
+    # One cmd.exe can't be given unchanged is still quoted for sh
+    s = InkscapeExportStage(source_path="cost-$5.svg", outputs=["c.pdf"])
+    assert s.dvc_cmd == "calkit export inkscape 'cost-$5.svg' -o c.pdf"
     slide = PptxExportStage.model_validate(
         dict(
             source_path="figures/src/lab setup.pptx",
@@ -421,7 +434,7 @@ def test_appexportstage():
         )
     )
     assert slide.to_dvc()["cmd"] == (
-        "calkit export pptx 'figures/src/lab setup.pptx' -o 2=paper/setup.pdf"
+        'calkit export pptx "figures/src/lab setup.pptx" -o 2=paper/setup.pdf'
     )
     # A file per slide, each its own output, a PDF of several, and the
     # environment that says which app exports them
@@ -440,7 +453,7 @@ def test_appexportstage():
     )
     sd = slides.to_dvc()
     assert sd["cmd"] == (
-        "calkit export pptx setup.pptx -o '5=figs/panel a.png' "
+        'calkit export pptx setup.pptx -o "5=figs/panel a.png" '
         "-o 3=figs/b.png -o 7,3=figs/both.pdf --dpi 150 --no-trim "
         "--env libreoffice"
     )
@@ -452,6 +465,44 @@ def test_appexportstage():
     # Every slide into one PDF
     deck = PptxExportStage(source_path="talk.pptx", outputs=["talk.pdf"])
     assert deck.to_dvc()["cmd"] == "calkit export pptx talk.pptx -o talk.pdf"
+    # A diagram is drawn in its environment, which with its config is an
+    # input
+    diagram = MermaidExportStage(
+        source_path="figs/flow.mmd",
+        outputs=["figs/flow.pdf"],
+        environment="mermaid",
+        config_path="figs/mermaid.json",
+    )
+    sd = diagram.to_dvc()
+    assert sd["cmd"] == (
+        "calkit export mermaid figs/flow.mmd -o figs/flow.pdf --env mermaid "
+        "--config figs/mermaid.json"
+    )
+    assert sd["deps"] == ["figs/flow.mmd", "figs/mermaid.json"]
+    # Quoted for cmd.exe too, and dispatched to another machine, where it
+    # draws in the inner environment
+    remote = Pipeline.model_validate(
+        {
+            "stages": {
+                "diagram": {
+                    "kind": "mermaid-export",
+                    "source_path": "figs/my flow.mmd",
+                    "outputs": ["figs/flow.png"],
+                    "environment": "cluster:mermaid",
+                }
+            }
+        }
+    )
+    remote.set_stage_scheduler_options(
+        {
+            "cluster": {"kind": "system", "host": "box.example.org"},
+            "mermaid": {"kind": "npm", "path": "package.json"},
+        }
+    )
+    assert remote.stages["diagram"].dvc_cmd == (
+        "calkit xenv -n cluster --no-check -- calkit export mermaid "
+        '"figs/my flow.mmd" -o figs/flow.png --env mermaid'
+    )
     # What an app doesn't export from, or to, is refused, as is a stage
     # with other than one output
     for model, bad, error in [
@@ -459,6 +510,16 @@ def test_appexportstage():
         (InkscapeExportStage, dict(outputs=["a.jpg"]), "not 'a.jpg'"),
         (InkscapeExportStage, dict(outputs=[]), "exactly one output"),
         (GimpExportStage, dict(source_path="a.svg"), "from an XCF"),
+        (
+            MermaidExportStage,
+            dict(source_path="a.svg", environment="m"),
+            "from a .mmd",
+        ),
+        (
+            MermaidExportStage,
+            dict(source_path="a.mmd", outputs=["a.jpg"], environment="m"),
+            "not 'a.jpg'",
+        ),
         (GimpExportStage, dict(source_path="a.xcf", dpi=72), "dpi"),
         (PptxExportStage, dict(source_path="a.key"), "PowerPoint file"),
         (

@@ -305,6 +305,17 @@ def test_run_targets_skip_unrelated_subproject_preparation(tmp_dir):
     assert "sub2:sub2-env:" in out
     assert "unused-env:" not in out
     assert "Checking environments for subproject: sub1" not in out
+    # What's upstream is read from the pipeline as last compiled, which
+    # says too little once a stage reads from a subproject it didn't, so
+    # it's read again after compiling
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"]["stages"]["use-a"]["inputs"].append(
+        "sub1/subproject.txt"
+    )
+    write_ck_info("calkit.yaml", ck_info)
+    out = run_verbose("use-a")
+    assert "sub1:sub-env:" in out
+    assert "Checking environments for subproject: sub2" not in out
 
 
 def init_isolated_subproject(path, stages):
@@ -364,11 +375,12 @@ def test_isolated_subproject(tmp_dir):
     assert wrapper["cmd"] == "calkit dvc repro"
     assert wrapper["wdir"] == "sub2"
     # It depends on the subproject's pipeline, a part of its calkit.yaml
-    # kept with this project's parts, not all of it
-    part = ".calkit/local/file-parts/sub2%2Fcalkit.yaml/pipeline.json"
-    assert f"../{part}" in wrapper["deps"]
+    # kept with its own parts, not all of it
+    part = ".calkit/local/file-parts/calkit.yaml/pipeline.json"
+    assert part in wrapper["deps"]
     assert "calkit.yaml" not in wrapper["deps"]
-    with open(part) as f:
+    assert not os.path.exists(".calkit/local/file-parts")
+    with open(f"sub2/{part}") as f:
         assert set(json.load(f)["stages"]) == {"make-file", "derive"}
     # out.txt must appear in wrapper outs (as cache:false, persist:true)
     wrapper_out_paths = [
@@ -393,6 +405,9 @@ def test_isolated_subproject(tmp_dir):
     assert os.path.isfile("parent.txt")
     with open("parent.txt") as f:
         assert "hello from sub2" in f.read()
+    # Compiling the subproject on its own keeps the part its wrapper reads
+    calkit.pipeline.to_dvc(wdir="sub2", write=True, manage_gitignore=False)
+    assert os.path.isfile(f"sub2/{part}")
     # --- after full run, pipeline is up to date ---
     status = calkit.pipeline.get_status(
         check_environments=False, compile_to_dvc=False

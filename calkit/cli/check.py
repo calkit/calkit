@@ -767,6 +767,14 @@ def check_environment(
         except subprocess.CalledProcessError:
             warn_app_control(maybe=True)
             raise_error("Failed to check uv environment")
+    elif env["kind"] in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        try:
+            javascript.check(env_name, env, verbose=verbose)
+        except RuntimeError as e:
+            warn_app_control(maybe=True)
+            raise_error(str(e))
     elif (kind := env["kind"]) in ["uv-venv", "venv"]:
         if "path" not in env:
             raise_error("venv environments require a path")
@@ -2030,6 +2038,16 @@ def check_project_requirements(
             ),
         ),
     ] = False,
+    install: Annotated[
+        bool,
+        typer.Option(
+            "--install",
+            help=(
+                "Install or set up what's missing without asking, e.g., in "
+                "CI: apps Calkit can install, fonts, and setup commands."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Check that this machine meets the project's requirements.
 
@@ -2037,7 +2055,8 @@ def check_project_requirements(
     including the app each environment is built with, e.g., Conda, and the
     one a stage's kind runs, e.g., Word, so this says whether the whole
     project can run here. Subprojects' are checked too. On a terminal,
-    what's missing is offered, as by 'calkit run'. Those of an environment
+    what's missing is offered, as by 'calkit run', and with '--install' it's
+    installed or set up without asking. Those of an environment
     on another machine are checked there, by 'calkit run'.
     """
     import contextlib
@@ -2045,6 +2064,7 @@ def check_project_requirements(
 
     import calkit.environments as envs_mod
     import calkit.markdown
+    import calkit.pipeline
 
     def check(where: str, **kwargs: Any) -> None:
         """Check some requirements, listing how each is met, and what isn't
@@ -2082,6 +2102,8 @@ def check_project_requirements(
         return used
 
     dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
+    if install:
+        os.environ[calkit.core.INSTALL_REQS_ENV_VAR] = "1"
     if no_cache:
         calkit.requirements.cache_clear()
     # Each requirement is checked once, however many declare it
@@ -2258,6 +2280,12 @@ def check_project_requirements(
                 stage_reqs = list(stages[name].get("requirements") or [])
                 if name in stage_apps:
                     stage_reqs.append(stage_apps[name])
+                if elsewhere is None:
+                    stage_reqs += (
+                        calkit.pipeline.get_implied_font_requirements(
+                            stages[name], project_requirements
+                        )
+                    )
                 if not stage_reqs:
                     continue
                 where = f"stage '{calkit.qualify_with_project(wdir, name)}'"

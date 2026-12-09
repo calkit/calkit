@@ -598,7 +598,7 @@ AUTO_IGNORE_PREFIXES = [
 ]
 # Directories ignored wherever they are in the project, e.g., the
 # checkpoints Jupyter writes next to each notebook
-AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__"]
+AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__", "node_modules"]
 
 
 def get_auto_ignore_path(path: str) -> str | None:
@@ -1456,6 +1456,29 @@ def is_tty() -> bool:
         return False
 
 
+# Set by 'calkit check reqs --install', so what's missing is installed or set
+# up without asking, e.g., in CI
+INSTALL_REQS_ENV_VAR = "CALKIT_INSTALL_REQS"
+
+
+def install_agreed() -> bool:
+    """Whether installing what's missing was agreed to ahead of time."""
+    return os.environ.get(INSTALL_REQS_ENV_VAR) == "1"
+
+
+def confirm(question: str) -> bool:
+    """Ask a yes-or-no question that defaults to yes, or answer yes without
+    asking when installing requirements was asked for."""
+    if install_agreed():
+        print(f"{question} [Y/n] y")
+        return True
+    try:
+        answer = input(f"{question} [Y/n] ").strip().lower()
+    except EOFError:
+        return False
+    return answer in ("", "y", "yes")
+
+
 def is_wsl() -> bool:
     """Whether this is Linux running under the Windows Subsystem for Linux."""
     if not sys.platform.startswith("linux"):
@@ -1721,6 +1744,11 @@ def _normalize_requirement(req) -> dict:
                 f"Malformed requirement {req!r}; only a 'matlab' one can "
                 "have 'release' or 'products'"
             )
+        if out.get("path") is not None and out["kind"] != "font":
+            raise ValueError(
+                f"Malformed requirement {req!r}; only a 'font' can have "
+                "'path', since it's what gives its files in the project"
+            )
         if out.get("record") and out["kind"] not in (
             "env-var",
             "env-var-path",
@@ -1768,6 +1796,11 @@ def _normalize_requirement(req) -> dict:
                 out["name"] = f"setup-{short}"
             elif kind == "matlab":
                 out["name"] = "matlab"
+            elif kind == "font" and out.get("path"):
+                path = out["path"]
+                out["name"] = (
+                    path if isinstance(path, str) else ", ".join(path)
+                )
             elif kind == "aws-credentials":
                 out["name"] = "-".join(
                     ["aws-credentials"]
@@ -2122,7 +2155,12 @@ def get_requirement_key(req: Any, wdir: str | None = None) -> str:
     project's directory too.
     """
     normalized = _normalize_requirement(req)
-    if normalized["kind"] in ("setup", "aws-credentials", "env-var-path"):
+    if normalized["kind"] in (
+        "setup",
+        "aws-credentials",
+        "env-var-path",
+        "font",
+    ):
         normalized = normalized | {"_wdir": os.path.abspath(wdir or ".")}
     return json.dumps(normalized, sort_keys=True, default=str)
 
@@ -2235,8 +2273,12 @@ def check_requirements(
             reqs.append("git")
     # Resolve TTY interactivity once so a single per-call answer drives
     # every prompt (env-var, app installer, setup step).
+    # Unless a caller says whether to ask, installing can be agreed to ahead
+    # of time, e.g., in CI, where a value can't be typed
+    auto = interactive is None
     if interactive is None:
         interactive = is_tty()
+    can_install = interactive or (auto and install_agreed())
     # Process in dependency order: machine properties first, since a
     # machine that is too small to run the project at all should say so
     # before we start installing things on it, then env-vars (some
@@ -2253,6 +2295,7 @@ def check_requirements(
         "env-var-path": [],
         "app": [],
         "matlab": [],
+        "font": [],
         "setup": [],
         "aws-credentials": [],
     }
@@ -2279,6 +2322,7 @@ def check_requirements(
             "app",
             "_other",
             "matlab",
+            "font",
             "setup",
             "aws-credentials",
         ):
@@ -2290,7 +2334,7 @@ def check_requirements(
                         check_requirements(
                             wdir=wdir,
                             system_info=system_info,
-                            interactive=interactive,
+                            interactive=None if auto else interactive,
                             use_cache=use_cache,
                             requirements=[req],
                             described_as=described_as,
@@ -2428,7 +2472,7 @@ def check_requirements(
             if description and interactive:
                 print(f"  {description}")
             if _install.prompt_and_install(
-                req_name, interactive=interactive, entry=override
+                req_name, interactive=can_install, entry=override
             ) and check_dep_exists(req_name, "app", system_info=system_info):
                 version = None
                 if spec:
@@ -2478,12 +2522,19 @@ def check_requirements(
                     else ""
                 )
             )
+    for req in buckets["font"]:
+        from calkit.requirements import check_font_req
+
+        if not check_font_req(
+            req, interactive=can_install, wdir=wdir, report=report
+        ):
+            raise ValueError(f"font '{req['name']}' is not installed")
     for req in buckets["setup"]:
         from calkit.requirements import check_setup_dep
 
         ok = check_setup_dep(
             req,
-            interactive=interactive,
+            interactive=can_install,
             use_cache=use_cache,
             wdir=wdir,
             report=report,
@@ -2497,7 +2548,7 @@ def check_requirements(
 
         ok = check_aws_credentials_req(
             req,
-            interactive=interactive,
+            interactive=can_install,
             use_cache=use_cache,
             wdir=wdir,
             report=report,
@@ -3244,6 +3295,11 @@ def set_env_vars(ck_info: dict, cli: bool = True) -> None:
         os.environ[str(k)] = str(v)
     if os.path.expanduser("~") != home:
         os.environ.setdefault(USER_HOME_ENV_VAR, home)
+        # Docker keeps its contexts, e.g., Docker Desktop's, and credentials
+        # there too, so without them it can't find a running daemon
+        docker_config = os.path.join(home, ".docker")
+        if os.path.isdir(docker_config):
+            os.environ.setdefault("DOCKER_CONFIG", docker_config)
 
 
 def normalize_orcid(orcid: str) -> str:

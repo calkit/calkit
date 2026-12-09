@@ -122,6 +122,25 @@
           "default": null,
           "title": "Notes"
         },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
+        },
         "products": {
           "anyOf": [
             {
@@ -233,6 +252,71 @@
       "title": "AwsCredentialsRequirement",
       "type": "object"
     },
+    "BunEnvironment": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "bun",
+          "default": "bun",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the package.json. Packages are installed in node_modules beside it, and locked in bun.lock. Commands run JavaScript with Bun, including those written for Node.",
+          "title": "Path",
+          "type": "string"
+        },
+        "with": {
+          "default": [],
+          "description": "Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.",
+          "items": {
+            "type": "string"
+          },
+          "title": "With",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "BunEnvironment",
+      "type": "object"
+    },
     "CommandStage": {
       "additionalProperties": false,
       "properties": {
@@ -333,6 +417,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -391,6 +494,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -407,6 +529,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -1004,6 +1129,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -1061,6 +1205,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -1077,6 +1240,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -1825,6 +1991,233 @@
       "title": "FileEvidence",
       "type": "object"
     },
+    "FontRequirement": {
+      "description": "A ``font`` requirement, whose ``name`` may be omitted if it has a\n``path``, in which case it's named after that.",
+      "properties": {
+        "account_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.",
+          "title": "Account Id"
+        },
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Ttl"
+        },
+        "check_command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Check Command"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "kind": {
+          "const": "font",
+          "default": "font",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
+        },
+        "products": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.",
+          "title": "Products"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "AWS profile 'aws-credentials' are checked with, if not the default.",
+          "title": "Profile"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "hash",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "description": "What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.",
+          "title": "Record"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.",
+          "title": "Release"
+        },
+        "search_paths": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.",
+          "title": "Search Paths"
+        },
+        "setup_command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Command that sets the requirement up, offered on a terminal and printed as the fix otherwise. For an 'app', it installs it, e.g., 'brew install colima', in place of any installer Calkit has for it. For an 'env-var', it's run before the value is asked for, e.g., 'claude setup-token'. For an 'env-var-path', it's offered when the search finds nothing.",
+          "title": "Setup Command"
+        },
+        "version_spec": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version specifier an 'app' must satisfy, e.g., '>=2.40'. A string requirement like 'git>=2.40' is shorthand for this.",
+          "title": "Version Spec"
+        }
+      },
+      "title": "FontRequirement",
+      "type": "object"
+    },
     "Formula": {
       "properties": {
         "description": {
@@ -2006,6 +2399,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -2064,6 +2476,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -2080,6 +2511,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -2270,6 +2704,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -2321,6 +2774,25 @@
           "title": "Outputs",
           "type": "array"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -2337,6 +2809,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -2527,6 +3002,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -2578,6 +3072,25 @@
           "title": "Outputs",
           "type": "array"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -2594,6 +3107,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -2784,6 +3300,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -2835,6 +3370,25 @@
           "title": "Outputs",
           "type": "array"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -2851,6 +3405,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -3110,6 +3667,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -3161,6 +3737,25 @@
           "title": "Outputs",
           "type": "array"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -3177,6 +3772,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -3490,6 +4088,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -3548,6 +4165,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -3564,6 +4200,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -3861,6 +4500,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -3928,6 +4586,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -3944,6 +4621,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -4130,6 +4810,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -4188,6 +4887,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -4204,6 +4922,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -4469,6 +5190,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -4527,6 +5267,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -4543,6 +5302,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -4794,6 +5556,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -4875,6 +5656,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "parameters": {
           "additionalProperties": true,
           "default": {},
@@ -4898,6 +5698,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -5150,6 +5953,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -5258,6 +6080,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "pdf_storage": {
           "anyOf": [
             {
@@ -5291,6 +6132,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -5749,6 +6593,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -5824,6 +6687,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -5840,6 +6722,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -6024,6 +6909,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -6082,6 +6986,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "paths": {
           "description": "Copy operations to perform.",
           "items": {
@@ -6128,6 +7051,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -6322,6 +7248,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -6430,6 +7375,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -6446,6 +7410,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -6716,6 +7683,25 @@
           "description": "Paths every stage declared in the file depends on, in addition to any a block declares for itself.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "default": null,
           "description": "Not supported; markdown stages can't iterate.",
@@ -6747,6 +7733,25 @@
           "title": "Outputs",
           "type": "null"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "pdf": {
           "anyOf": [
             {
@@ -6775,6 +7780,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -6973,6 +7981,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -7050,6 +8077,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -7066,6 +8112,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -7507,6 +8556,25 @@
           "default": null,
           "title": "Notes"
         },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
+        },
         "products": {
           "anyOf": [
             {
@@ -7724,6 +8792,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -7800,6 +8887,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -7816,6 +8922,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -7910,6 +9019,325 @@
         "script_path"
       ],
       "title": "MatlabScriptStage",
+      "type": "object"
+    },
+    "MermaidExportStage": {
+      "additionalProperties": false,
+      "description": "A diagram the Mermaid CLI draws from its text, e.g., a PDF for a\npaper.\n\nThe CLI comes from its environment, an npm or Bun one with\n``@mermaid-js/mermaid-cli`` in its package.json, so its version is\nlocked with the project.",
+      "properties": {
+        "always_run": {
+          "default": false,
+          "description": "Run this stage every time the pipeline is run, even if nothing has changed.",
+          "title": "Always Run",
+          "type": "boolean"
+        },
+        "config_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Mermaid configuration JSON file, e.g., for its theme.",
+          "title": "Config Path"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of what this stage does.",
+          "title": "Description"
+        },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
+        "env_default_setup": {
+          "default": "replace",
+          "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
+          "enum": [
+            "ignore",
+            "replace",
+            "merge"
+          ],
+          "title": "Env Default Setup",
+          "type": "string"
+        },
+        "environment": {
+          "description": "Name of the npm or Bun environment with the Mermaid CLI, i.e., '@mermaid-js/mermaid-cli'.",
+          "title": "Environment",
+          "type": "string"
+        },
+        "frozen": {
+          "default": false,
+          "description": "Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.",
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/PathInput"
+                  },
+                  {
+                    "$ref": "#/$defs/InputsFromStageOutputs"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "title": "Inputs"
+        },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
+        "iterate_over": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/StageIteration"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Arguments over which to run this stage multiple times.",
+          "title": "Iterate Over"
+        },
+        "kind": {
+          "const": "mermaid-export",
+          "default": "mermaid-export",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's name, which must match its key if set.",
+          "title": "Name"
+        },
+        "outputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/PathOutput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [],
+          "description": "Paths this stage produces.",
+          "title": "Outputs"
+        },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "scheduler": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "title": "Setup"
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StageSchedulerOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "deprecated": true,
+          "description": "Deprecated name for 'scheduler'; set 'scheduler' instead."
+        },
+        "source_path": {
+          "description": "The Mermaid file to draw, e.g., 'figures/setup.mmd'.",
+          "title": "Source Path",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.",
+          "title": "Wdir"
+        }
+      },
+      "required": [
+        "environment",
+        "source_path"
+      ],
+      "title": "MermaidExportStage",
       "type": "object"
     },
     "MiscArtifact": {
@@ -8132,6 +9560,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -8207,6 +9654,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -8223,6 +9689,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -8563,6 +10032,71 @@
         "kind"
       ],
       "title": "NotebookCellOutput",
+      "type": "object"
+    },
+    "NpmEnvironment": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "npm",
+          "default": "npm",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the package.json. Packages are installed in node_modules beside it, and locked in package-lock.json.",
+          "title": "Path",
+          "type": "string"
+        },
+        "with": {
+          "default": [],
+          "description": "Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.",
+          "items": {
+            "type": "string"
+          },
+          "title": "With",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "NpmEnvironment",
       "type": "object"
     },
     "OctaveEnvironment": {
@@ -8916,6 +10450,9 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
@@ -9058,6 +10595,7 @@
                 "markdown": "#/$defs/MarkdownStage",
                 "matlab-command": "#/$defs/MatlabCommandStage",
                 "matlab-script": "#/$defs/MatlabScriptStage",
+                "mermaid-export": "#/$defs/MermaidExportStage",
                 "myst": "#/$defs/MystStage",
                 "pptx-export": "#/$defs/PptxExportStage",
                 "procedure": "#/$defs/ProcedureStage",
@@ -9130,6 +10668,9 @@
               },
               {
                 "$ref": "#/$defs/PptxExportStage"
+              },
+              {
+                "$ref": "#/$defs/MermaidExportStage"
               },
               {
                 "$ref": "#/$defs/GoogleSlidesExportStage"
@@ -9364,6 +10905,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -9415,6 +10975,25 @@
           "title": "Outputs",
           "type": "array"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -9431,6 +11010,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -9825,6 +11407,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -9889,6 +11490,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "procedure_name": {
           "description": "Name of the procedure to carry out, as it is keyed under 'procedures' in calkit.yaml.",
           "title": "Procedure Name",
@@ -9910,6 +11530,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -10438,6 +12061,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -10496,6 +12138,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -10512,6 +12173,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -10711,6 +12375,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -10769,6 +12452,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -10785,6 +12487,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -11148,6 +12853,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -11206,6 +12930,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -11222,6 +12965,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -11496,6 +13242,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -11553,6 +13318,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -11569,6 +13353,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -11937,6 +13724,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -12001,6 +13807,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -12017,6 +13842,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -12262,7 +14090,7 @@
       "type": "object"
     },
     "Requirement": {
-      "description": "Something that must be true of a machine before the project runs.\n\nSeven kinds are supported:\n\n- ``app``: an executable that must be on ``PATH``, optionally\n  satisfying a ``version_spec``. ``setup_command`` says how to install\n  it, and is offered in place of any installer Calkit has for it.\n- ``env-var``: an environmental variable that must be defined.\n  ``setup_command`` says how to get a value, e.g., a login flow that\n  prints a token, and is offered before the value is asked for.\n- ``env-var-path``: an environmental variable holding a path that must\n  exist, e.g., to a licensed app that can't be installed for the user.\n  ``search_paths`` lists where it's usually found, to suggest.\n  ``setup_command`` is offered when the search finds nothing.\n- ``setup``: a per-machine precondition that isn't a file---e.g.,\n  the user must have authenticated a CLI like ``gh auth login``.\n  A ``setup`` requirement declares ``check_command`` (a shell command\n  whose exit code determines whether it is satisfied) and\n  ``setup_command`` (run on a TTY when the user agrees, or printed\n  as a fix-it command otherwise). To run either inside a project\n  environment, prefix it with ``calkit xenv -n <env> --``.\n  ``cache_ttl`` skips re-probing slow checks.\n- ``aws-credentials``: valid AWS credentials, optionally for a given\n  ``account_id`` and ``profile``, checked with\n  ``aws sts get-caller-identity``.\n- ``calkit-config``: a value that must be set in the user's Calkit\n  configuration.\n- ``matlab``: MATLAB, optionally of a ``release`` and with\n  ``products``, e.g., toolboxes, which are offered with ``mpm`` when\n  missing.\n\nThese name a thing that must be present, so each has a ``name``. The\nproperties of a machine that can't be installed, e.g., how many CPUs\nit has or what OS it runs, are constrained by giving the property as\nthe ``kind`` instead, e.g., ``kind: cpu-count`` with a ``min``.",
+      "description": "Something that must be true of a machine before the project runs.\n\nSeven kinds are supported:\n\n- ``app``: an executable that must be on ``PATH``, optionally\n  satisfying a ``version_spec``. ``setup_command`` says how to install\n  it, and is offered in place of any installer Calkit has for it.\n- ``env-var``: an environmental variable that must be defined.\n  ``setup_command`` says how to get a value, e.g., a login flow that\n  prints a token, and is offered before the value is asked for.\n- ``env-var-path``: an environmental variable holding a path that must\n  exist, e.g., to a licensed app that can't be installed for the user.\n  ``search_paths`` lists where it's usually found, to suggest.\n  ``setup_command`` is offered when the search finds nothing.\n- ``setup``: a per-machine precondition that isn't a file---e.g.,\n  the user must have authenticated a CLI like ``gh auth login``.\n  A ``setup`` requirement declares ``check_command`` (a shell command\n  whose exit code determines whether it is satisfied) and\n  ``setup_command`` (run on a TTY when the user agrees, or printed\n  as a fix-it command otherwise). To run either inside a project\n  environment, prefix it with ``calkit xenv -n <env> --``.\n  ``cache_ttl`` skips re-probing slow checks.\n- ``aws-credentials``: valid AWS credentials, optionally for a given\n  ``account_id`` and ``profile``, checked with\n  ``aws sts get-caller-identity``.\n- ``calkit-config``: a value that must be set in the user's Calkit\n  configuration.\n- ``matlab``: MATLAB, optionally of a ``release`` and with\n  ``products``, e.g., toolboxes, which are offered with ``mpm`` when\n  missing.\n- ``font``: a font that must be installed. With a ``path``, it's font\n  files in the project, found by file name in the machine's font\n  folders, and what's missing is offered to be installed for the\n  user. Without one, it's found by its family ``name``, e.g.,\n  'Charis SIL', and can't be installed.\n\nThese name a thing that must be present, so each has a ``name``. The\nproperties of a machine that can't be installed, e.g., how many CPUs\nit has or what OS it runs, are constrained by giving the property as\nthe ``kind`` instead, e.g., ``kind: cpu-count`` with a ``min``.",
       "properties": {
         "account_id": {
           "anyOf": [
@@ -12337,7 +14165,8 @@
             "setup",
             "aws-credentials",
             "calkit-config",
-            "matlab"
+            "matlab",
+            "font"
           ],
           "title": "Kind",
           "type": "string"
@@ -12357,6 +14186,25 @@
           ],
           "default": null,
           "title": "Notes"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
         },
         "products": {
           "anyOf": [
@@ -12547,7 +14395,8 @@
             "setup",
             "aws-credentials",
             "calkit-config",
-            "matlab"
+            "matlab",
+            "font"
           ],
           "title": "Kind",
           "type": "string"
@@ -12563,6 +14412,24 @@
           ],
           "default": null,
           "title": "Notes"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
         },
         "products": {
           "anyOf": [
@@ -12933,6 +14800,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -13021,6 +14907,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -13037,6 +14942,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -13267,6 +15175,25 @@
           "default": null,
           "title": "Notes"
         },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.",
+          "title": "Path"
+        },
         "products": {
           "anyOf": [
             {
@@ -13478,6 +15405,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -13535,6 +15481,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -13551,6 +15516,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -13757,6 +15725,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -13814,6 +15801,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -13830,6 +15836,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -14286,6 +16295,9 @@
                 "$ref": "#/$defs/SetupRequirement"
               },
               {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
               },
               {
@@ -14709,12 +16721,14 @@
             {
               "discriminator": {
                 "mapping": {
+                  "bun": "#/$defs/BunEnvironment",
                   "conda": "#/$defs/CondaEnvironment",
                   "docker": "#/$defs/DockerEnvironment",
                   "julia": "#/$defs/JuliaEnvironment",
                   "matlab": "#/$defs/MatlabEnvironment",
                   "matlab-docker": "#/$defs/MatlabDockerEnvironment",
                   "nix": "#/$defs/NixEnvironment",
+                  "npm": "#/$defs/NpmEnvironment",
                   "octave": "#/$defs/OctaveEnvironment",
                   "pbs": "#/$defs/PBSEnvironment",
                   "pixi": "#/$defs/PixiEnvironment",
@@ -14767,6 +16781,12 @@
                 },
                 {
                   "$ref": "#/$defs/UvVenvEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/NpmEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/BunEnvironment"
                 },
                 {
                   "$ref": "#/$defs/NixEnvironment"
@@ -14985,6 +17005,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -15893,6 +17916,25 @@
           "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
           "title": "Inputs"
         },
+        "inputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
+          "title": "Inputs From File"
+        },
         "iterate_over": {
           "anyOf": [
             {
@@ -15951,6 +17993,25 @@
           "description": "Paths this stage produces.",
           "title": "Outputs"
         },
+        "outputs_from_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
+          "title": "Outputs From File"
+        },
         "requirements": {
           "default": [],
           "description": "What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.",
@@ -15967,6 +18028,9 @@
               },
               {
                 "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
               },
               {
                 "$ref": "#/$defs/AwsCredentialsRequirement"
@@ -16500,6 +18564,9 @@
             "$ref": "#/$defs/SetupRequirement"
           },
           {
+            "$ref": "#/$defs/FontRequirement"
+          },
+          {
             "$ref": "#/$defs/AwsCredentialsRequirement"
           },
           {
@@ -16564,12 +18631,14 @@
       "additionalProperties": {
         "discriminator": {
           "mapping": {
+            "bun": "#/$defs/BunEnvironment",
             "conda": "#/$defs/CondaEnvironment",
             "docker": "#/$defs/DockerEnvironment",
             "julia": "#/$defs/JuliaEnvironment",
             "matlab": "#/$defs/MatlabEnvironment",
             "matlab-docker": "#/$defs/MatlabDockerEnvironment",
             "nix": "#/$defs/NixEnvironment",
+            "npm": "#/$defs/NpmEnvironment",
             "octave": "#/$defs/OctaveEnvironment",
             "pbs": "#/$defs/PBSEnvironment",
             "pixi": "#/$defs/PixiEnvironment",
@@ -16623,6 +18692,12 @@
           },
           {
             "$ref": "#/$defs/UvVenvEnvironment"
+          },
+          {
+            "$ref": "#/$defs/NpmEnvironment"
+          },
+          {
+            "$ref": "#/$defs/BunEnvironment"
           },
           {
             "$ref": "#/$defs/NixEnvironment"
@@ -16872,6 +18947,9 @@
           },
           {
             "$ref": "#/$defs/SetupRequirement"
+          },
+          {
+            "$ref": "#/$defs/FontRequirement"
           },
           {
             "$ref": "#/$defs/AwsCredentialsRequirement"

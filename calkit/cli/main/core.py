@@ -326,6 +326,10 @@ def _exec_with_version(version_spec: str) -> None:
         _format_uvx_from(version_spec),
         "calkit",
     ] + cleaned
+    # Building from Git needs Node for the JupyterLab extension, which the
+    # CLI doesn't use
+    if shutil.which("node") is None:
+        os.environ["SKIP_JUPYTER_BUILDER"] = "1"
     os.execvp(cmd[0], cmd)
 
 
@@ -4623,6 +4627,92 @@ def run(
                 )
             warn(message)
 
+    def prepare_projects(
+        upstream_by_project: dict[str, set[str] | None] | None,
+    ) -> None:
+        """Check environments and clean notebooks, in this project and its
+        subprojects, for the stages upstream of the run's targets, or for
+        all of them if that's not known."""
+        # Check the pipeline's environments (with caching)
+        # If any failed, warn the user that we might have problems running
+        step("Checking environments", "📦")
+        try:
+            if upstream_by_project is None:
+                check_envs(
+                    ck_info, targets=targets, skip_stages=list(gated_stages)
+                )
+            elif upstream_by_project.get("."):
+                check_envs(
+                    ck_info,
+                    targets=sorted(upstream_by_project["."] or []),
+                    skip_stages=list(gated_stages),
+                )
+        except calkit.docker.DockerNotReadyError as e:
+            os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+            raise_error(str(e))
+        # Clean all notebooks in the pipeline
+        try:
+            step("Cleaning notebooks", "📓")
+            calkit.notebooks.clean_all_in_pipeline(ck_info=ck_info)
+        except Exception as e:
+            raise_error(
+                f"Failed to clean notebooks: {e.__class__.__name__}: {e}"
+            )
+        # Check environments and clean notebooks for each subproject, nested
+        # ones included
+        subprojects = ck_info.get("subprojects", [])
+        if subprojects:
+            prev_cwd = os.getcwd()
+            for sp_wdir, _ in calkit.iter_projects(ck_info=ck_info):
+                if sp_wdir == ".":
+                    continue
+                sp = Path(sp_wdir).as_posix()
+                if single_item:
+                    sp_selected, sp_targets = _get_subproject_targets_for_run(
+                        subproject_path=sp,
+                        targets=targets,
+                        include_dvc_yaml_targets=not os.path.isdir(
+                            os.path.join(sp, ".dvc")
+                        ),
+                    )
+                    if not sp_selected:
+                        continue
+                elif upstream_by_project is not None:
+                    # One in a subproject wholly upstream is too
+                    parts = sp.split("/")
+                    if any(
+                        upstream_by_project.get(d, set()) is None
+                        for d in (
+                            "/".join(parts[:i])
+                            for i in range(1, len(parts) + 1)
+                        )
+                    ):
+                        sp_targets = None
+                    elif upstream_by_project.get(sp):
+                        sp_targets = sorted(upstream_by_project[sp] or [])
+                    else:
+                        continue
+                else:
+                    sp_targets = None
+                os.chdir(sp)
+                try:
+                    sp_ck_info = calkit.load_calkit_info()
+                    step(f"Checking environments for subproject: {sp}", "📦")
+                    check_envs(sp_ck_info, targets=sp_targets, sp=sp)
+                    step(f"Cleaning notebooks for subproject: {sp}", "📓")
+                    calkit.notebooks.clean_all_in_pipeline(ck_info=sp_ck_info)
+                except calkit.docker.DockerNotReadyError as e:
+                    os.chdir(prev_cwd)
+                    os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                    raise_error(str(e))
+                except Exception as e:
+                    warn(
+                        f"Failed to prepare subproject '{sp}': "
+                        f"{e.__class__.__name__}: {e}"
+                    )
+                finally:
+                    os.chdir(prev_cwd)
+
     def gate_failed_envs() -> None:
         """Skip the stages that use an environment that failed its check,
         and those that need what they haven't made, as for a machine that
@@ -4839,12 +4929,18 @@ def run(
         for req_wdir, req_info in calkit.iter_projects(ck_info=ck_info):
             try:
                 with calkit.in_project(req_wdir):
+                    # Quiet when an unmet one is asked about below, so it
+                    # isn't reported twice
+                    hide_unmet = bool(spinner) and can_ask
                     try:
-                        calkit.check_requirements(
-                            ck_info=req_info,
-                            system_info=system_info,
-                            interactive=False if spinner else None,
-                        )
+                        with contextlib.redirect_stdout(
+                            io.StringIO() if hide_unmet else sys.stdout
+                        ):
+                            calkit.check_requirements(
+                                ck_info=req_info,
+                                system_info=system_info,
+                                interactive=False if spinner else None,
+                            )
                     except Exception:
                         # An unmet one may be one to ask about or install
                         if not spinner or not can_ask:
@@ -4886,85 +4982,7 @@ def run(
                     targets, ck_info=ck_info
                 )
             )
-        # Check the pipeline's environments (with caching)
-        # If any failed, warn the user that we might have problems running
-        step("Checking environments", "📦")
-        try:
-            if upstream_by_project is None:
-                check_envs(
-                    ck_info, targets=targets, skip_stages=list(gated_stages)
-                )
-            elif upstream_by_project.get("."):
-                check_envs(
-                    ck_info,
-                    targets=sorted(upstream_by_project["."] or []),
-                    skip_stages=list(gated_stages),
-                )
-        except calkit.docker.DockerNotReadyError as e:
-            os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
-            raise_error(str(e))
-        # Clean all notebooks in the pipeline
-        try:
-            step("Cleaning notebooks", "📓")
-            calkit.notebooks.clean_all_in_pipeline(ck_info=ck_info)
-        except Exception as e:
-            raise_error(
-                f"Failed to clean notebooks: {e.__class__.__name__}: {e}"
-            )
-        # Check environments and clean notebooks for each subproject, nested
-        # ones included
-        subprojects = ck_info.get("subprojects", [])
-        if subprojects:
-            prev_cwd = os.getcwd()
-            for sp_wdir, _ in calkit.iter_projects(ck_info=ck_info):
-                if sp_wdir == ".":
-                    continue
-                sp = Path(sp_wdir).as_posix()
-                if single_item:
-                    sp_selected, sp_targets = _get_subproject_targets_for_run(
-                        subproject_path=sp,
-                        targets=targets,
-                        include_dvc_yaml_targets=not os.path.isdir(
-                            os.path.join(sp, ".dvc")
-                        ),
-                    )
-                    if not sp_selected:
-                        continue
-                elif upstream_by_project is not None:
-                    # One in a subproject wholly upstream is too
-                    parts = sp.split("/")
-                    if any(
-                        upstream_by_project.get(d, set()) is None
-                        for d in (
-                            "/".join(parts[:i])
-                            for i in range(1, len(parts) + 1)
-                        )
-                    ):
-                        sp_targets = None
-                    elif upstream_by_project.get(sp):
-                        sp_targets = sorted(upstream_by_project[sp] or [])
-                    else:
-                        continue
-                else:
-                    sp_targets = None
-                os.chdir(sp)
-                try:
-                    sp_ck_info = calkit.load_calkit_info()
-                    step(f"Checking environments for subproject: {sp}", "📦")
-                    check_envs(sp_ck_info, targets=sp_targets, sp=sp)
-                    step(f"Cleaning notebooks for subproject: {sp}", "📓")
-                    calkit.notebooks.clean_all_in_pipeline(ck_info=sp_ck_info)
-                except calkit.docker.DockerNotReadyError as e:
-                    os.chdir(prev_cwd)
-                    os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
-                    raise_error(str(e))
-                except Exception as e:
-                    warn(
-                        f"Failed to prepare subproject '{sp}': "
-                        f"{e.__class__.__name__}: {e}"
-                    )
-                finally:
-                    os.chdir(prev_cwd)
+        prepare_projects(upstream_by_project)
         # If specified, perform initial Overleaf sync. A stale pipeline is
         # expected here -- fixing it is what this command is about to do --
         # so the usual refusal to sync from one doesn't apply until
@@ -5004,6 +5022,26 @@ def run(
             except Exception as e:
                 os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
                 raise_error(f"Pipeline compilation failed: {e}")
+            # What's upstream was read from the pipeline as last compiled,
+            # which can miss some, e.g., a subproject added since, whose
+            # notebooks a stage then waits on
+            if upstream_by_project is not None and targets:
+                upstream_now = calkit.pipeline.get_upstream_stages_by_project(
+                    targets, ck_info=ck_info
+                )
+                if upstream_now != upstream_by_project:
+                    prepare_projects(upstream_now)
+                    step("Compiling DVC pipeline", "🔀")
+                    try:
+                        dvc_stages = calkit.pipeline.to_dvc(
+                            ck_info=ck_info,
+                            write=True,
+                            for_run=True,
+                            preprocess_stages=True,
+                        )
+                    except Exception as e:
+                        os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                        raise_error(f"Pipeline compilation failed: {e}")
             _warn_rewritten_line_endings()
         # Initialize DVC repo if necessary
         from dvc.exceptions import NotDvcRepoError
@@ -5087,7 +5125,10 @@ def run(
         # Those whose requirements are now met, which run once nothing they
         # wait on is still skipped
         reqs_met: set[str] = set()
-        while offered and can_ask and not dry and not nothing_for_dvc:
+        # Without a terminal, only what was agreed to ahead of time is
+        # installed, and no value is asked for
+        can_offer = can_ask or calkit.core.install_agreed()
+        while offered and can_offer and not dry and not nothing_for_dvc:
             try:
                 would_run = calkit.pipeline.get_stages_that_would_run(
                     offered, force=force, single_item=single_item
@@ -5124,7 +5165,7 @@ def run(
                         calkit.check_requirements(
                             requirements=reqs,
                             system_info=system_info,
-                            interactive=True,
+                            interactive=True if can_ask else None,
                             checked=asked,
                         )
                     except ValueError:
@@ -5304,7 +5345,7 @@ def run(
     # passed --all-pipelines.
     inline_subprojects = [
         sp
-        for sp in subprojects
+        for sp in ck_info.get("subprojects", [])
         if isinstance(sp, dict)
         and sp.get("path")
         and not os.path.isdir(os.path.join(sp["path"], ".dvc"))
@@ -5515,6 +5556,104 @@ def run(
             ),
         }
     )
+
+    def iter_pipeline_files() -> Iterator[tuple[str, str]]:
+        # Each dvc.yaml this run's DVC reads, with its project's folder:
+        # this project's and its inline subprojects', which share its DVC
+        # repo, unlike those with their own, which their own runs cover
+        isolated: list[str] = []
+        for project_wdir, _ in calkit.iter_projects(ck_info=ck_info):
+            folder = Path(project_wdir).as_posix()
+            if any(folder.startswith(i + "/") for i in isolated):
+                continue
+            if folder != "." and os.path.isdir(
+                os.path.join(project_wdir, ".dvc")
+            ):
+                isolated.append(folder)
+                continue
+            yield folder, os.path.join(project_wdir, "dvc.yaml")
+
+    def read_pipeline_files() -> dict[str, str]:
+        texts = {}
+        for _, path in iter_pipeline_files():
+            try:
+                with open(path, encoding="utf-8") as f:
+                    texts[path] = f.read()
+            except OSError:
+                pass
+        return texts
+
+    def compile_pipeline() -> dict:
+        return calkit.pipeline.to_dvc(
+            ck_info=ck_info, write=True, for_run=True, preprocess_stages=True
+        )
+
+    def get_stages_run_since(log_pos: int) -> tuple[set[str], int]:
+        # The stages that completed after a place in the log, and its end
+        with open(log_fpath, encoding="utf-8", errors="replace") as f:
+            log_text = f.read()
+        info = _stage_run_info_from_log_content(
+            log_text[log_pos:], run_finished=True
+        )
+        return (
+            {n for n, i in info.items() if i.get("status") == "completed"},
+            len(log_text),
+        )
+
+    def get_find_targets() -> list[str]:
+        # This project's stages finding inputs that this run can reach,
+        # whose own inputs are all there, so they can run alone. A
+        # subproject's run in the pipeline's order instead, since DVC can't
+        # be given one in another folder by a name with a slash in it.
+        suffix = calkit.pipeline.DETECT_INPUTS_SUFFIX
+        reached = (
+            calkit.pipeline.get_stages_to_gate(list(targets))
+            if targets and not single_item
+            else None
+        )
+        find_targets = []
+        try:
+            with open("dvc.yaml", encoding="utf-8") as f:
+                stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+        except OSError:
+            return []
+        for name, stage in stages.items():
+            if not name.endswith(suffix):
+                continue
+            if targets and (
+                (
+                    single_item
+                    and name.removesuffix(suffix)
+                    not in {t.split("@")[0] for t in targets}
+                )
+                or (reached is not None and name not in reached)
+            ):
+                continue
+            if all(
+                os.path.exists(os.path.join(stage.get("wdir") or ".", dep))
+                for dep in stage.get("deps") or []
+                if isinstance(dep, str)
+            ):
+                find_targets.append(name)
+        return find_targets
+
+    # Whether a stage can change the pipeline as it runs, by finding paths
+    finds_paths = False
+    for _, project_info in calkit.iter_projects(ck_info=markdown.ck_info):
+        project_stages = (project_info.get("pipeline") or {}).get("stages")
+        finds_paths = finds_paths or any(
+            isinstance(stage, dict)
+            and (
+                stage.get("detect_inputs")
+                or stage.get("inputs_from_file")
+                or stage.get("outputs_from_file")
+            )
+            for stage in (
+                project_stages.values()
+                if isinstance(project_stages, dict)
+                else []
+            )
+        )
     try:
         # Wait generously for the repo lock instead of failing after DVC's 3s
         # default. Brief contention is common and benign: a background
@@ -5529,45 +5668,58 @@ def run(
             calkit.dvc.thaw_stages(thawed, force_only=force_only_thawed),
             calkit.dvc.force_stages(set(unmet_run_requirements)),
         ):
-            res = _run_dvc_repro(["repro"] + args)
-            # A stage detecting inputs changes the pipeline, so it's
-            # compiled and run again until it doesn't
-            suffix = calkit.pipeline.DETECT_INPUTS_SUFFIX
-            n_passes = 1
+            # Stages finding inputs that can run now do so first, alone, so
+            # everything else runs in a pipeline compiled with what they
+            # found. One waiting on what another stage makes runs in its
+            # place, as does every one when forced.
+            res: int | None = 0
             pass_start = 0
-            while not dry and res in (0, None) and dvc_stages:
-                with open(log_fpath, encoding="utf-8", errors="replace") as f:
-                    log_text = f.read()
-                completed = {
-                    n
-                    for n, info in _stage_run_info_from_log_content(
-                        log_text, run_finished=True
-                    ).items()
-                    if info.get("status") == "completed"
-                }
-                # Only what ran in this pass can have changed the pipeline
-                ran_now = set(
-                    _stage_run_info_from_log_content(
-                        log_text[pass_start:], run_finished=True
-                    )
-                )
-                pass_start = len(log_text)
-                if not any(
-                    n in completed and n.endswith(suffix) for n in ran_now
-                ):
+            find_targets = [] if dry or force else get_find_targets()
+            if find_targets:
+                step("Finding stage inputs", "🔎")
+                files_before = read_pipeline_files()
+                res = _run_dvc_repro(["repro", "--single-item"] + find_targets)
+                ran_now, pass_start = get_stages_run_since(pass_start)
+                if res in (0, None) and ran_now:
+                    try:
+                        dvc_stages = compile_pipeline()
+                    except Exception as e:
+                        typer.echo(
+                            f"Pipeline compilation failed: {e}", err=True
+                        )
+                        res = 1
+                    # What they found is now among their inputs, which is
+                    # recorded rather than found again
+                    to_commit = [
+                        t for t in get_find_targets() if t in find_targets
+                    ]
+                    if (
+                        res != 1
+                        and to_commit
+                        and read_pipeline_files() != files_before
+                        and calkit.dvc.run_dvc_command(
+                            ["commit", "--force", "--quiet"] + to_commit
+                        )
+                    ):
+                        warn("Failed to record found inputs in dvc.lock")
+            if res in (0, None):
+                files_before = read_pipeline_files() if finds_paths else {}
+                res = _run_dvc_repro(["repro"] + args)
+            # A stage can still change the pipeline as it runs, e.g., one
+            # finding inputs after another makes what it reads, so it's
+            # compiled and run again until it doesn't
+            n_passes = 1
+            while finds_paths and not dry and res in (0, None):
+                ran_now, pass_start = get_stages_run_since(pass_start)
+                if not ran_now:
                     break
                 try:
-                    recompiled = calkit.pipeline.to_dvc(
-                        ck_info=ck_info,
-                        write=True,
-                        for_run=True,
-                        preprocess_stages=True,
-                    )
+                    dvc_stages = compile_pipeline()
                 except Exception as e:
                     typer.echo(f"Pipeline compilation failed: {e}", err=True)
                     failed = True
                     break
-                if recompiled == dvc_stages:
+                if read_pipeline_files() == files_before:
                     break
                 if n_passes >= MAX_RUN_PASSES:
                     warn(
@@ -5575,31 +5727,13 @@ def run(
                         "run it again"
                     )
                     break
-                # A stage runs after the one detecting its inputs, so it ran
-                # with what was detected, which is recorded rather than run
-                to_commit = []
-                for name in sorted(completed):
-                    if not name.endswith(suffix):
-                        continue
-                    for n in (name, name.removesuffix(suffix)):
-                        old, new = dvc_stages.get(n), recompiled.get(n)
-                        if (
-                            n in completed
-                            and old
-                            and new
-                            and {k: v for k, v in old.items() if k != "deps"}
-                            == {k: v for k, v in new.items() if k != "deps"}
-                            and all(d in new["deps"] for d in old["deps"])
-                        ):
-                            to_commit.append(n)
-                if to_commit and calkit.dvc.run_dvc_command(
-                    ["commit", "--force", "--quiet"] + to_commit
-                ):
-                    warn("Failed to record detected inputs in dvc.lock")
-                dvc_stages = recompiled
                 n_passes += 1
                 step("Running updated pipeline", "🔁")
-                res = _run_dvc_repro(["repro"] + args)
+                files_before = read_pipeline_files()
+                # Forcing was for one run of each stage, which they've had
+                res = _run_dvc_repro(
+                    ["repro"] + [a for a in args if a != "--force"]
+                )
     finally:
         os.environ.pop("CALKIT_FORCE", None)
         os.environ.pop(RUN_INFO_ENV_VAR, None)
@@ -6720,6 +6854,35 @@ def run_in_env(
         except subprocess.CalledProcessError as e:
             warn_app_control(returncode=e.returncode)
             raise_error("Failed to run in uv environment")
+    elif env["kind"] in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        if not no_check:
+            with checking():
+                try:
+                    javascript.check(env_name, env, verbose=verbose)
+                except RuntimeError as e:
+                    raise_error(str(e))
+                save_env_check_cache()
+        run_env_vars = javascript.get_run_env_vars(env, env_vars=run_env_vars)
+        # Windows looks programs up on this process's PATH, and only runs a
+        # package's .cmd by its full name
+        if exe := shutil.which(cmd[0], path=run_env_vars["PATH"]):
+            cmd = [exe] + cmd[1:]
+        if verbose:
+            typer.echo(f"Running command: {cmd}")
+        try:
+            if cmd[0].lower().endswith((".cmd", ".bat")):
+                subprocess.check_call(
+                    javascript.get_cmd_exe_line(cmd),
+                    cwd=wdir,
+                    env=run_env_vars,
+                )
+            else:
+                subprocess.check_call(cmd, cwd=wdir, env=run_env_vars)
+        except subprocess.CalledProcessError as e:
+            warn_app_control(returncode=e.returncode)
+            raise_error(f"Failed to run in {env['kind']} environment")
     elif (kind := env["kind"]) in ["uv-venv", "venv"]:
         if "path" not in env:
             raise_error("venv environments require a path")
@@ -7307,6 +7470,12 @@ def install_app(
 
     name = _install.NAME_ALIASES.get(name, name)
     is_agent = name in _install.AGENT_PLUGIN_CMDS
+    # Installing puts the installer's folder on PATH only for this process
+    shell_path = [
+        os.path.normcase(os.path.normpath(p))
+        for p in os.environ.get("PATH", "").split(os.pathsep)
+        if p
+    ]
     # An agent that's already installed only needs Calkit's plugin
     binary_path = _install.find(name) if is_agent else None
     if binary_path is None:
@@ -7334,6 +7503,20 @@ def install_app(
         if not ok:
             raise_error(f"Failed to install '{name}'")
         calkit.echo(f"✅ Installed '{name}'")
+        entry = _install.get_installer(name)
+        found = shutil.which(entry.get("binary", name) if entry else name)
+        folder = os.path.dirname(found) if found else None
+        if folder and os.path.normcase(folder) not in shell_path:
+            how = (
+                "add it to PATH"
+                if sys.platform == "win32"
+                else f"add 'export PATH=\"{folder}:$PATH\"' to your shell's "
+                "startup file"
+            )
+            warn(
+                f"'{name}' is in {folder}, which isn't on PATH; "
+                f"restart your shell, or if it's still missing, {how}"
+            )
     if not is_agent:
         return
     binary_path = _install.find(name)

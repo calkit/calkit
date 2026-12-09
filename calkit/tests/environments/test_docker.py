@@ -5,6 +5,7 @@ import pytest
 import calkit
 from calkit.environments.docker import (
     build_lock,
+    check_image,
     get_image_name,
     get_lock_archs,
     get_lock_digest_refs,
@@ -216,3 +217,11 @@ def test_lock_digest_refs_stay_with_their_repo() -> None:
     assert get_lock_digest_refs(
         {"RepoDigests": ["sha256:abc", "foo/bar@sha256:def"]}, None
     ) == ["foo/bar@sha256:def"]
+
+
+def test_check_image_missing_input(tmp_dir, capsys):
+    import typer
+
+    with pytest.raises(typer.Exit):
+        check_image(tag="x", lock_fpath="lock.json", deps=["fonts/a.ttf"])
+    assert "Missing input: fonts/a.ttf" in capsys.readouterr().err

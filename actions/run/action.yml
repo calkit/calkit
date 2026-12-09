@@ -40,6 +40,13 @@ inputs:
       "packages: write" permission.
     required: false
     default: "true"
+  install_requirements:
+    description: >-
+      Whether 'calkit run' installs what the project and the stages it runs
+      need without asking, e.g., fonts, apps Calkit has an installer for, and
+      setup commands.
+    required: false
+    default: "false"
 outputs:
   calkit_token:
     description: >-
@@ -489,6 +496,9 @@ runs:
       env:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
+        # The run installs what its own stages need, which a separate check
+        # can't know, e.g., with targets or --force in run_args
+        CALKIT_INSTALL_REQS: ${{ inputs.install_requirements == 'true' && '1' || '' }}
 
     - run: calkit save -am "Run pipeline"
       if: ${{ inputs.save == 'true' }}

@@ -33,6 +33,7 @@ from calkit.models.requirements import (  # noqa: F401
     AwsCredentialsRequirement,
     Dependency,
     DependencyAttrs,
+    FontRequirement,
     Requirement,
     RequirementAttrs,
     RequirementType,

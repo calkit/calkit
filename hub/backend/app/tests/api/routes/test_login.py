@@ -1178,7 +1178,14 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     assert r.json()["current_user_access"] == "write"
     r = client.get(f"/projects/{org_name}/proj~notes", headers=headers)
     assert r.status_code == 200, r.text
-    # But not for anything else, even what the writer owns
+    # But not for anything else, even other routes for the same project,
+    # some of which reach beyond it, nor what the writer owns
+    r = client.get(f"/projects/{org_name}/proj/pipeline", headers=headers)
+    assert r.status_code == 403
+    r = client.post(
+        f"/projects/{org_name}/proj/misc", headers=headers, json={}
+    )
+    assert r.status_code == 403
     r = client.get("/user", headers=headers)
     assert r.status_code == 403
     assert repository in r.json()["detail"]

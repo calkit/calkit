@@ -144,27 +144,47 @@ def refuse_machine_session_token(token: TokenDep) -> None:
 NoMachineSessionToken = Depends(refuse_machine_session_token)
 
 
+# What a pipeline run in CI needs from a project: reading it, pulling and
+# pushing its DVC objects, and reporting the push. Each only touches the
+# project it names, unlike others, e.g., importing from another project or
+# using the user's own Google account.
+_DVC_FILE_ROUTE = (
+    "/projects/{owner_name}/{project_name}/dvc/files/md5/{idx}/{md5}"
+)
+REPO_BOUND_TOKEN_ROUTES = {
+    ("GET", "/projects/{owner_name}/{project_name}"),
+    ("POST", "/projects/{owner_name}/{project_name}/events/push"),
+    ("POST", "/projects/{owner_name}/{project_name}/fs/ops"),
+    ("POST", "/projects/{owner_name}/{project_name}/fs/ops/batch"),
+    ("GET", _DVC_FILE_ROUTE),
+    ("POST", _DVC_FILE_ROUTE),
+}
+
+
 def check_repo_bound_token(
     session: Session, request: Request | None, github_repo: str
 ) -> None:
     """Refuse a token bound to a GitHub repo, e.g., one a CI run got for a
-    collaborator who isn't in the repo owner's org, anywhere but the
-    projects in that repo, or where there's no request to say which
-    project it's for.
+    collaborator who isn't in the repo owner's org, anywhere but the routes
+    a pipeline run needs, for projects in that repo.
     """
     from app.github import parse_github_repo
     from app.projects import find_project
 
     refused = HTTPException(
-        403, f"Token only works for projects in {github_repo}"
+        403,
+        f"Token only works for pulling and pushing projects in {github_repo}",
     )
     if request is None:
         raise refused
-    owner_name = request.path_params.get("owner_name")
-    project_name = request.path_params.get("project_name")
-    if not owner_name or not project_name:
+    route_path = getattr(request.scope.get("route"), "path", None)
+    if (request.method, route_path) not in REPO_BOUND_TOKEN_ROUTES:
         raise refused
-    project = find_project(session, owner_name, project_name)
+    project = find_project(
+        session,
+        request.path_params["owner_name"],
+        request.path_params["project_name"],
+    )
     if project is None or (
         parse_github_repo(project.git_repo_url or "") != github_repo
     ):

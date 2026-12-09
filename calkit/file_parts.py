@@ -17,7 +17,8 @@ so they live under the Git-ignored ``.calkit/local``, at
 ``<DIR>/<source>/<section>/<item>.json`` for one item of it. The source,
 section, and item are each percent-encoded into one path component, so a
 source in a folder, or an item name with a slash, can't be read as another
-part. A part several stages read is one file.
+part. A part several stages read is one file. A subproject's parts live under
+its own ``<DIR>``, like any project's.
 
 The parts of ``calkit.yaml`` are:
 
@@ -28,7 +29,9 @@ The parts of ``calkit.yaml`` are:
 - ``reference-values/<citation key>``: the values recorded for one
   reference, by name, which documents read when they're built.
 - ``reference-collections``: the paths of the declared collections.
-- Any top-level key, e.g., ``owner`` or ``pipeline``, as a whole section.
+- Any top-level key, e.g., ``owner``, as a whole section.
+- ``pipeline``: the whole pipeline, which a parent project's wrapper stage
+  for a subproject reads.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ from typing import Any
 DIR = ".calkit/local/file-parts"
 CALKIT_YAML = "calkit.yaml"
 REFERENCE_VALUES = "reference-values"
+PIPELINE = "pipeline"
 
 
 def get_path(source: str, section: str, item: str | None = None) -> str:
@@ -156,10 +160,14 @@ def describe(paths: list[str]) -> list[str]:
 def remove_unused(kept: set[str], wdir: str | None = None) -> None:
     """Remove parts other than ``kept``, e.g., ones a renamed stage read,
     leaving the values quoted from references, which are written with the
-    files documents read rather than for stages."""
+    files documents read rather than for stages, and the pipeline, which a
+    parent project writes for its wrapper stage when this is a subproject."""
     root = os.path.join(wdir or ".", DIR)
     values_dir = os.path.join(root, CALKIT_YAML, REFERENCE_VALUES)
-    kept_paths = {os.path.normpath(os.path.join(wdir or ".", p)) for p in kept}
+    kept_paths = {
+        os.path.normpath(os.path.join(wdir or ".", p))
+        for p in kept | {get_path(CALKIT_YAML, PIPELINE)}
+    }
     for dirpath, dirnames, filenames in os.walk(root, topdown=False):
         if os.path.normpath(dirpath) == os.path.normpath(values_dir):
             continue

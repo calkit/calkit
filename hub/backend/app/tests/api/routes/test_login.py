@@ -1,7 +1,7 @@
 import uuid
 from datetime import timedelta
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import jwt
 import pytest
@@ -1076,7 +1076,13 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         def json(self) -> dict[str, list[dict[str, Any]]]:
             return {"keys": [jwk]}
 
-    def login_from(actor: str, repository: str) -> Response:
+    def get_jwks(url: str, *args: Any, **kwargs: Any) -> Jwks:
+        assert url.endswith("/.well-known/jwks"), url
+        return Jwks()
+
+    def login_from(
+        actor: str, repository: str, event_name: str = "pull_request"
+    ) -> Response:
         claims = {
             "iss": "https://token.actions.githubusercontent.com",
             "aud": settings.DOMAIN,
@@ -1084,12 +1090,13 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
             "repository": repository,
             "repository_owner": repository.split("/")[0],
             "actor": actor,
+            "event_name": event_name,
             "workflow": "Run pipeline",
         }
         oidc_token = jwt.encode(
             claims, key, algorithm="RS256", headers={"kid": "test-key"}
         )
-        with patch("app.api.routes.login.requests.get", return_value=Jwks()):
+        with patch("app.api.routes.login.requests.get", side_effect=get_jwks):
             return client.post(
                 "/login/github-oidc",
                 headers={"Authorization": f"Bearer {oidc_token}"},
@@ -1106,6 +1113,18 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
             ),
         )
 
+    def add_project(owner: Account, **kwargs: Any) -> Project:
+        project = Project(
+            title="Project",
+            owner_account_id=owner.id,
+            is_public=False,
+            **kwargs,
+        )
+        db.add(project)
+        db.commit()
+        db.refresh(project)
+        return project
+
     # An org's private project, in a repo whose URL is cased differently
     # from the token's claim, with a subproject in the same repo
     suffix = uuid.uuid4().hex[:8]
@@ -1117,28 +1136,17 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     )
     db.add(org)
     db.commit()
-    project = Project(
-        name="proj",
-        title="Project",
-        git_repo_url=f"https://github.com/Org{suffix}/proj",
-        owner_account_id=org.account.id,
-        owner_account=org.account,
-        is_public=False,
-    )
-    db.add(project)
-    db.commit()
-    db.add(
-        Project(
-            subproject_name="notes",
-            title="Notes",
-            git_repo_url=project.git_repo_url,
-            path="notes",
-            owner_account_id=org.account.id,
-            superproject_id=project.id,
-        )
+    repo_url = f"https://github.com/Org{suffix}/proj"
+    project = add_project(org.account, name="proj", git_repo_url=repo_url)
+    add_project(
+        org.account,
+        subproject_name="notes",
+        git_repo_url=repo_url,
+        path="notes",
+        superproject_id=project.id,
     )
     # Collaborators on GitHub who aren't in the org on the hub, one who
-    # can write and one who can only read, and the writer's own project
+    # can write and one who can only read
     writer = make_user("writer")
     reader = make_user("reader")
     for user, level in ((writer, "write"), (reader, "read")):
@@ -1147,15 +1155,30 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
                 user_id=user.id, project_id=project.id, github_access=level
             )
         )
-    own = Project(
+    db.commit()
+    # The writer's own projects: one in another repo, which has the org's
+    # repo as a submodule, and one in a folder of the org's repo
+    own = add_project(
+        writer.account,
         name="mine",
-        title="Mine",
         git_repo_url=f"https://github.com/writer{suffix}/mine",
-        owner_account_id=writer.account.id,
-        owner_account=writer.account,
-        is_public=False,
     )
-    db.add(own)
+    add_project(
+        writer.account,
+        subproject_name="data",
+        git_repo_url=repo_url,
+        superproject_id=own.id,
+    )
+    add_project(
+        writer.account, name="analysis", git_repo_url=repo_url, path="analysis"
+    )
+    # And someone else's public project
+    other = make_user("other")
+    add_project(
+        other.account,
+        name="public",
+        git_repo_url=f"https://github.com/other{suffix}/public",
+    ).is_public = True
     db.commit()
     repository = f"org{suffix}/proj"
     # Someone with no account gets nothing
@@ -1165,40 +1188,72 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     r = login_from(f"reader{suffix}", repository)
     assert r.status_code == 403
     assert "needs write access" in r.json()["detail"]
-    # A writer gets a token bound to the repo
+    # Nor a writer whose run is of code someone else wrote
+    for event_name in ("issue_comment", "pull_request_target", "workflow_run"):
+        r = login_from(f"writer{suffix}", repository, event_name)
+        assert r.status_code == 403, event_name
+    # But a writer's own run gets a token bound to the org's project
     r = login_from(f"writer{suffix}", repository)
     assert r.status_code == 200, r.text
     token = r.json()["access_token"]
     payload = jwt.decode(token, options={"verify_signature": False})
     assert payload["github_repo"] == repository
+    assert payload["project_ids"] == [str(project.id)]
     headers = {"Authorization": f"Bearer {token}"}
-    # Which works for the repo's projects
+    # Which reads it and its subproject in the same repo
     r = client.get(f"/projects/{org_name}/proj", headers=headers)
     assert r.status_code == 200, r.text
     assert r.json()["current_user_access"] == "write"
     r = client.get(f"/projects/{org_name}/proj~notes", headers=headers)
     assert r.status_code == 200, r.text
-    # But not for anything else, even other routes for the same project,
-    # some of which reach beyond it, nor what the writer owns
-    r = client.get(f"/projects/{org_name}/proj/pipeline", headers=headers)
-    assert r.status_code == 403
+    # Pulls and pushes its DVC objects, here finding none
+    fs = MagicMock()
+    fs.exists.return_value = False
+    with patch("app.api.routes.projects.dvc.get_object_fs", return_value=fs):
+        r = client.get(
+            f"/projects/{org_name}/proj/dvc/files/md5/ab/{'c' * 30}",
+            headers=headers,
+        )
+    assert r.status_code == 404, r.text
+    # And reports a push
     r = client.post(
-        f"/projects/{org_name}/proj/misc", headers=headers, json={}
-    )
-    assert r.status_code == 403
-    r = client.get("/user", headers=headers)
-    assert r.status_code == 403
-    assert repository in r.json()["detail"]
-    r = client.get(f"/projects/writer{suffix}/mine", headers=headers)
-    assert r.status_code == 403
-    r = client.post(
-        "/user/tokens",
+        f"/projects/{org_name}/proj/events/push",
         headers=headers,
-        json={"expires_days": 7, "scope": "dvc", "description": "test"},
+        json={"targets": ["dvc"]},
     )
-    assert r.status_code == 403
+    assert r.status_code == 200, r.text
+    # But it works for nothing else, e.g., other routes for the project,
+    # some of which reach beyond it, or anything that isn't a project
+    refused = [
+        client.post(
+            f"/projects/{org_name}/proj/misc", headers=headers, json={}
+        ),
+        client.get("/user", headers=headers),
+        client.post(
+            "/user/tokens",
+            headers=headers,
+            json={"expires_days": 7, "scope": "dvc", "description": "test"},
+        ),
+    ]
+    for r in refused:
+        assert r.status_code == 403, r.url
+        assert repository in r.json()["detail"], r.url
+    # Where signing in is optional, it's as if there were no token, so private
+    # projects are refused, including the writer's own, even in the same
+    # repo, and a public one isn't
+    for path in (
+        f"{org_name}/proj/pipeline",
+        f"writer{suffix}/mine",
+        f"writer{suffix}/mine~data",
+        f"writer{suffix}/analysis",
+    ):
+        r = client.get(f"/projects/{path}", headers=headers)
+        assert r.status_code == 403, path
+    r = client.get(f"/projects/other{suffix}/public", headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["current_user_access"] == "read"
     # A run in the writer's own repo still gets a token for everything
-    r = login_from(f"writer{suffix}", f"writer{suffix}/mine")
+    r = login_from(f"writer{suffix}", f"writer{suffix}/mine", "issue_comment")
     assert r.status_code == 200, r.text
     token = r.json()["access_token"]
     assert "github_repo" not in jwt.decode(

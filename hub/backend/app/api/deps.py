@@ -145,9 +145,7 @@ NoMachineSessionToken = Depends(refuse_machine_session_token)
 
 
 # What a pipeline run in CI needs from a project: reading it, pulling and
-# pushing its DVC objects, and reporting the push. Each only touches the
-# project it names, unlike others, e.g., importing from another project or
-# using the user's own Google account.
+# pushing its DVC objects, and reporting the push
 _DVC_FILE_ROUTE = (
     "/projects/{owner_name}/{project_name}/dvc/files/md5/{idx}/{md5}"
 )
@@ -161,19 +159,26 @@ REPO_BOUND_TOKEN_ROUTES = {
 }
 
 
-def check_repo_bound_token(
-    session: Session, request: Request | None, github_repo: str
-) -> None:
-    """Refuse a token bound to a GitHub repo, e.g., one a CI run got for a
-    collaborator who isn't in the repo owner's org, anywhere but the routes
-    a pipeline run needs, for projects in that repo.
+class RepoBoundTokenRefused(HTTPException):
+    """A token bound to a repo's projects, used for something else, which a
+    route that works without signing in treats as no token at all.
     """
-    from app.github import parse_github_repo
+
+
+def check_repo_bound_token(
+    session: Session, request: Request | None, payload: dict[str, Any]
+) -> None:
+    """Refuse a token bound to a repo's projects, e.g., one a CI run got for
+    a collaborator who isn't in the repo owner's org, anywhere but the
+    routes a pipeline run needs, for the projects it names and their
+    subprojects in the same repo.
+    """
     from app.projects import find_project
 
-    refused = HTTPException(
+    refused = RepoBoundTokenRefused(
         403,
-        f"Token only works for pulling and pushing projects in {github_repo}",
+        "Token only works for pulling and pushing projects in "
+        f"{payload['github_repo']}",
     )
     if request is None:
         raise refused
@@ -185,9 +190,15 @@ def check_repo_bound_token(
         request.path_params["owner_name"],
         request.path_params["project_name"],
     )
-    if project is None or (
-        parse_github_repo(project.git_repo_url or "") != github_repo
-    ):
+    if project is None:
+        raise refused
+    # Up to the top-level project, through none that's a submodule, which is
+    # a repo of its own, maybe someone else's
+    while project.superproject is not None:
+        if project.path is None:
+            raise refused
+        project = project.superproject
+    if str(project.id) not in payload.get("project_ids", []):
         raise refused
 
 
@@ -237,9 +248,7 @@ def get_user_for_token(
             if "purpose" in payload:
                 raise HTTPException(403, "Invalid token")
             if "github_repo" in payload:
-                check_repo_bound_token(
-                    session, request, str(payload["github_repo"])
-                )
+                check_repo_bound_token(session, request, payload)
             if "token_id" in payload:
                 token_id = payload["token_id"]
                 token_in_db = session.get(UserToken, token_id)
@@ -372,9 +381,7 @@ def get_current_user_with_token_scope(
             if "purpose" in payload:
                 raise HTTPException(403, "Invalid token")
             if "github_repo" in payload:
-                check_repo_bound_token(
-                    session, request, str(payload["github_repo"])
-                )
+                check_repo_bound_token(session, request, payload)
             if "token_id" in payload:
                 token_id = payload["token_id"]
                 token_in_db = session.get(UserToken, token_id)
@@ -421,7 +428,10 @@ def get_current_user_optional(
 ) -> User | None:
     if token is None:
         return
-    return get_current_user(session=session, token=token, request=request)
+    try:
+        return get_current_user(session=session, token=token, request=request)
+    except RepoBoundTokenRefused:
+        return None
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
@@ -497,9 +507,12 @@ def get_current_user_optional_dvc_scope(
 ) -> User | None:
     if token is None:
         return None
-    return get_current_user_dvc_scope(
-        session=session, token=token, request=request
-    )
+    try:
+        return get_current_user_dvc_scope(
+            session=session, token=token, request=request
+        )
+    except RepoBoundTokenRefused:
+        return None
 
 
 CurrentUserDvcScope = Annotated[User, Depends(get_current_user_dvc_scope)]

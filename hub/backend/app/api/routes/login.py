@@ -701,6 +701,14 @@ def login_with_google(req: OAuthCodeExchange, session: SessionDep) -> Token:
     )
 
 
+# Triggers whose runs are of code from the branch the actor pushed or
+# started, unlike, e.g., issue_comment or pull_request_target. Labeling or
+# requesting review on a pull request also counts as pull_request, which
+# GitHub's token doesn't tell apart, but whoever could open it can already
+# write to the repo.
+BOUND_TOKEN_EVENTS = {"push", "pull_request", "workflow_dispatch"}
+
+
 @router.post("/login/github-oidc")
 def login_with_github_oidc(
     session: SessionDep,
@@ -830,29 +838,44 @@ def login_with_github_oidc(
             org_github_name = membership.org.account.github_name
             if org_github_name:
                 allowed_owners.add(org_github_name.lower())
-        # Anyone else with write access to a project in the repo, e.g., a
-        # collaborator on GitHub who isn't in the owner's org on the hub,
-        # gets a token that only works for the repo's projects
-        bound_repo = None
-        if owner not in allowed_owners:
+        # Anyone else with write access to the repo owner's projects in it,
+        # e.g., a collaborator on GitHub who isn't in the owner's org on the
+        # hub, gets a token that only works for those, and only from runs
+        # of code the actor pushed or started, rather than, e.g., a comment
+        # or review that runs someone else's
+        bound_project_ids: list[str] = []
+        if (
+            owner not in allowed_owners
+            and not is_codespace
+            and claims.get("event_name") in BOUND_TOKEN_EVENTS
+        ):
             for project in projects.get_repo_projects(
                 session, f"https://github.com/{repository}"
             ):
-                if project.superproject_id is not None:
+                if (
+                    project.superproject_id is not None
+                    or (project.owner_account.github_name or "").lower()
+                    != owner
+                ):
                     continue
                 try:
                     projects.get_project(
                         session=session,
                         owner_name=project.owner_account.name,
-                        project_name=project.name,
+                        project_name=project.address,
                         current_user=user,
                         min_access_level="write",
                     )
                 except HTTPException:
                     continue
-                bound_repo = repository.lower()
-                break
-        if owner not in allowed_owners and bound_repo is None:
+                except Exception:
+                    logger.exception(
+                        f"Failed to check {github_username}'s access to "
+                        f"{project.owner_account.name}/{project.name}"
+                    )
+                    continue
+                bound_project_ids.append(str(project.id))
+        if owner not in allowed_owners and not bound_project_ids:
             logger.warning(
                 f"OIDC actor {github_username} is not authorized for "
                 f"repository {repository}"
@@ -886,7 +909,12 @@ def login_with_github_oidc(
                 subject=user.id,
                 expires_delta=access_token_expires,
                 add_payload=(
-                    None if bound_repo is None else {"github_repo": bound_repo}
+                    {
+                        "github_repo": repository.lower(),
+                        "project_ids": bound_project_ids,
+                    }
+                    if bound_project_ids
+                    else None
                 ),
             )
         )

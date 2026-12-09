@@ -7111,6 +7111,48 @@ def test_xenv_conda_env_first_on_path(tmp_dir, monkeypatch):
         )
 
 
+@pytest.mark.needs("npm", "bun")
+def test_xenv_js_envs(tmp_dir):
+    def xenv(kind: str, *cmd: str) -> str:
+        out = subprocess.check_output(
+            ["calkit", "xenv", "-n", kind, "--", *cmd], text=True
+        )
+        return out.strip().splitlines()[-1]
+
+    subprocess.check_call(["calkit", "init"])
+    envs = {}
+    for kind in ("npm", "bun"):
+        os.makedirs(kind)
+        with open(os.path.join(kind, "package.json"), "w") as f:
+            json.dump({"dependencies": {"semver": "7.6.3"}}, f)
+        envs[kind] = {"kind": kind, "path": f"{kind}/package.json"}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"environments": envs}, f)
+    with open("esm.mjs", "w") as f:
+        f.write("import s from 'semver';\nconsole.log(s.valid('2.0.0'));\n")
+    for kind in ("npm", "bun"):
+        # Installed and locked the first time, and its programs come first
+        assert xenv(kind, "semver", "1.2.3", "-r", ">=1") == "1.2.3"
+        assert os.path.isfile(
+            os.path.join(
+                kind, "package-lock.json" if kind == "npm" else "bun.lock"
+            )
+        )
+        # Its packages can be imported from outside its folder, in a
+        # CommonJS or ES module, and only its packages
+        script = "console.log(require('semver').valid('2.0.0'))"
+        assert xenv(kind, "node", "-e", script) == "2.0.0"
+        assert xenv(kind, "node", "esm.mjs") == "2.0.0"
+        script = "import('left-pad').then(() => 1, () => console.log('no'))"
+        assert xenv(kind, "node", "-e", script) == "no"
+        # Reinstalled if deleted, even though it was checked just now
+        shutil.rmtree(os.path.join(kind, "node_modules"))
+        assert xenv(kind, "semver", "3.0.0") == "3.0.0"
+    # Bun runs what's written for Node
+    assert xenv("bun", "node", "-e", "console.log(typeof Bun)") == "object"
+    assert xenv("npm", "node", "-e", "console.log(typeof Bun)") == "undefined"
+
+
 def test_run_jupyter(tmp_dir):
     # Another Jupyter first on PATH, without Calkit's extensions, isn't run
     os.makedirs("other")

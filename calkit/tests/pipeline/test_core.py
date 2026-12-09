@@ -363,6 +363,12 @@ def test_to_dvc_calkit_commands_exist(
             "source_path": "deck.pptx",
             "outputs": ["deck.pdf"],
         },
+        "mermaid": {
+            "kind": "mermaid-export",
+            "environment": "js",
+            "source_path": "flow.mmd",
+            "outputs": ["flow.pdf"],
+        },
         "marimo": {
             "kind": "marimo-html-wasm",
             "environment": "py",
@@ -411,6 +417,7 @@ def test_to_dvc_calkit_commands_exist(
         "environments": {
             "tex": {"kind": "texlive"},
             "py": {"kind": "uv-venv", "path": "requirements.txt"},
+            "js": {"kind": "npm", "path": "package.json"},
             "ml": {"kind": "matlab"},
         },
         "procedures": {"prep": {"title": "Prep", "steps": [{"summary": "x"}]}},
@@ -5820,6 +5827,54 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
         failed_environments={os.path.join("sub", "plot.py"): "failed"},
     )
     assert gated == {"inline-wdir": "failed"}
+    # A Mermaid diagram needs the font it names, found by its family, or
+    # as declared, from where it can be installed
+    import calkit.fonts
+    from calkit.core import _normalize_requirement
+
+    monkeypatch.setattr(
+        calkit.fonts, "get_installed_families", lambda: {"Ck Sans"}
+    )
+    os.makedirs("figs", exist_ok=True)
+    for name, family in [("a", "Ck Serif"), ("b", "Ck Sans"), ("c", None)]:
+        with open(f"figs/{name}.mmd", "w") as f:
+            if family is not None:
+                f.write(f"---\nconfig:\n  fontFamily: {family}\n---\n")
+            f.write("flowchart LR\n  A --> B\n")
+    stages = {
+        name: {
+            "kind": "mermaid-export",
+            "environment": "mermaid",
+            "source_path": f"figs/{name}.mmd",
+            "outputs": [f"figs/{name}.pdf"],
+        }
+        for name in "abc"
+    }
+    mermaid_info: dict[str, Any] = {
+        "environments": {"mermaid": {"kind": "npm", "path": "package.json"}},
+        "pipeline": {"stages": stages},
+    }
+    by_requirements = {}
+    gated, _ = calkit.pipeline.get_gated_stages(
+        mermaid_info, interactive=False, requirements_by_stage=by_requirements
+    )
+    assert set(gated) == {"a"}
+    assert "font 'Ck Serif' is not installed" in gated["a"]
+    assert {"kind": "font", "name": "Ck Serif"} in by_requirements["a"]
+    font_req = {"kind": "font", "name": "ck serif", "path": "fonts/*.ttf"}
+    mermaid_info["requirements"] = [font_req]
+    by_requirements = {}
+    gated, _ = calkit.pipeline.get_gated_stages(
+        mermaid_info, interactive=False, requirements_by_stage=by_requirements
+    )
+    assert set(gated) == {"a"}
+    assert _normalize_requirement(font_req) in by_requirements["a"]
+    # Not again if the stage requires it, nor for an item's diagram, which
+    # isn't known yet
+    get = calkit.pipeline.get_implied_font_requirements
+    assert get(stages["a"] | {"requirements": [font_req]}, []) == []
+    assert get(stages["a"] | {"source_path": "figs/{name}.mmd"}, []) == []
+    assert get(stages["a"] | {"kind": "inkscape-export"}, []) == []
 
 
 def test_get_gated_stages_for_apps_environments_are_built_with(

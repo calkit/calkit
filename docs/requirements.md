@@ -852,7 +852,17 @@ requirements:
 a file, a folder, a glob pattern, or a list of them.
 The files may be stored with DVC;
 if they haven't been pulled, Calkit says so.
-`name` is optional, and defaults to the `path`.
+`name` is optional when there's a `path`, and defaults to it.
+
+<!-- TODO: needs human review -->
+
+Without a `path`, a `font` requirement is a font's family name,
+e.g., `name: Charis SIL`,
+which is met if a font of that family is installed,
+but can't be installed by Calkit.
+A [`mermaid-export` stage](pipeline/index.md#mermaid-export) requires the
+font its diagram names this way,
+unless the project declares one by that name.
 
 A font is installed if a file of the same name is in one of the machine's
 font folders.

@@ -6640,6 +6640,35 @@ def run_in_env(
         except subprocess.CalledProcessError as e:
             warn_app_control(returncode=e.returncode)
             raise_error("Failed to run in uv environment")
+    elif env["kind"] in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        if not no_check:
+            with checking():
+                try:
+                    javascript.check(env_name, env, verbose=verbose)
+                except RuntimeError as e:
+                    raise_error(str(e))
+                save_env_check_cache()
+        run_env_vars = javascript.get_run_env_vars(env, env_vars=run_env_vars)
+        # Windows looks programs up on this process's PATH, and only runs a
+        # package's .cmd by its full name
+        if exe := shutil.which(cmd[0], path=run_env_vars["PATH"]):
+            cmd = [exe] + cmd[1:]
+        if verbose:
+            typer.echo(f"Running command: {cmd}")
+        try:
+            if cmd[0].lower().endswith((".cmd", ".bat")):
+                subprocess.check_call(
+                    javascript.get_cmd_exe_line(cmd),
+                    cwd=wdir,
+                    env=run_env_vars,
+                )
+            else:
+                subprocess.check_call(cmd, cwd=wdir, env=run_env_vars)
+        except subprocess.CalledProcessError as e:
+            warn_app_control(returncode=e.returncode)
+            raise_error(f"Failed to run in {env['kind']} environment")
     elif (kind := env["kind"]) in ["uv-venv", "venv"]:
         if "path" not in env:
             raise_error("venv environments require a path")

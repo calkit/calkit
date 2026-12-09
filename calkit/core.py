@@ -598,7 +598,7 @@ AUTO_IGNORE_PREFIXES = [
 ]
 # Directories ignored wherever they are in the project, e.g., the
 # checkpoints Jupyter writes next to each notebook
-AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__"]
+AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__", "node_modules"]
 
 
 def get_auto_ignore_path(path: str) -> str | None:
@@ -1744,10 +1744,10 @@ def _normalize_requirement(req) -> dict:
                 f"Malformed requirement {req!r}; only a 'matlab' one can "
                 "have 'release' or 'products'"
             )
-        if (out.get("path") is not None) != (out["kind"] == "font"):
+        if out.get("path") is not None and out["kind"] != "font":
             raise ValueError(
-                f"Malformed requirement {req!r}; a 'font' gives the 'path' "
-                "of its files in the project, and only a 'font' has one"
+                f"Malformed requirement {req!r}; only a 'font' can have "
+                "'path', since it's what gives its files in the project"
             )
         if out.get("record") and out["kind"] not in (
             "env-var",

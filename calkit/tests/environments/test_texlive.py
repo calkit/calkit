@@ -100,6 +100,9 @@ def test_parse_and_resolve(tmp_path, monkeypatch):
     ]
     with pytest.raises(ValueError, match="Unknown TeX Live package"):
         texlive.resolve_packages(tlpdb, ["nope"], ["windows"])
+    # Named as CTAN capitalizes it
+    with pytest.raises(ValueError, match="did you mean 'latex' for 'LaTeX'"):
+        texlive.resolve_packages(tlpdb, ["LaTeX"], ["windows"])
     # A program a package runs comes with it, e.g., biblatex's Biber
     assert "tools" not in texlive.resolve_packages(tlpdb, ["latex"], [])
     with monkeypatch.context() as m:

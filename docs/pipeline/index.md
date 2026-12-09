@@ -209,6 +209,62 @@ For more details, see `calkit.models.pipeline`.
 
 - `command`
 
+<!-- TODO: needs human review -->
+
+### `mermaid-export`
+
+- `source_path`, e.g., `figures/setup.mmd`
+- `outputs`, one PDF, SVG, or PNG
+- `config_path` (optional, a Mermaid configuration JSON, e.g., for its theme)
+
+Draws a [Mermaid](https://mermaid.js.org) diagram, e.g., a PDF to include
+in a paper.
+The Mermaid CLI comes from the stage's `environment`,
+an [npm or Bun environment](../environments.md#javascript-npm-and-bun)
+with `@mermaid-js/mermaid-cli`,
+so its version is locked with the project and no Docker is needed.
+Add one with, e.g.:
+
+```sh
+calkit new mermaid-stage -n setup-diagram \
+  --source figures/setup.mmd -o figures/setup.pdf
+```
+
+which creates an npm environment named `mermaid` for it,
+unless one by that name exists.
+
+<!-- TODO: needs human review -->
+
+To draw in a paper's font, set it in the diagram, e.g., in its frontmatter,
+or in the stage's `config_path`:
+
+```yaml
+# figures/setup.mmd
+---
+config:
+  themeVariables:
+    fontFamily: '"Charis SIL", serif'
+---
+```
+
+The stage then needs that font installed,
+so where it isn't, the stage is skipped,
+rather than drawing the diagram in another font.
+To have Calkit install it, e.g., on CI,
+give the project a [font requirement](../requirements.md#fonts)
+with the same name and the font's files:
+
+```yaml
+# calkit.yaml
+requirements:
+  - kind: font
+    name: Charis SIL
+    path: fonts/CharisSIL-*.ttf
+```
+
+Use the font's family name, as a font viewer shows it,
+e.g., `Charis SIL` rather than `CharisSIL`.
+
 ### `markdown`
 
 - `target_path`
@@ -799,6 +855,22 @@ Model class: `MatlabScriptStage`
 | `env_add_path`          | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
 | `script_path`           | str                                   | yes      |         | Path to the MATLAB script to run.                                                                                                                                                                                                                    |
 
+### `mermaid-export`
+
+Model class: `MermaidExportStage`
+
+A diagram the Mermaid CLI draws from its text, e.g., a PDF for a
+paper.
+
+The CLI comes from its environment, an npm or Bun one with
+`@mermaid-js/mermaid-cli` in its package.json, so its version is
+locked with the project.
+
+| Kind-specific parameter | Type        | Required | Default | Description                                           |
+| ----------------------- | ----------- | -------- | ------- | ----------------------------------------------------- |
+| `source_path`           | str         | yes      |         | The Mermaid file to draw, e.g., 'figures/setup.mmd'.  |
+| `config_path`           | str \| None | no       | null    | Mermaid configuration JSON file, e.g., for its theme. |
+
 ### `myst`
 
 Model class: `MystStage`
@@ -1181,7 +1253,7 @@ Without a `name`, Calkit derives a stable `setup-<hash>` one from
 | `account_id`    | str \| None              | no       | null    | AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.                                                                                                                                                                                                                                                                   |
 | `profile`       | str \| None              | no       | null    | AWS profile 'aws-credentials' are checked with, if not the default.                                                                                                                                                                                                                                                                                            |
 | `search_paths`  | str \| list[str] \| None | no       | null    | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
-| `path`          | str \| list[str] \| None | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
+| `path`          | str \| list[str] \| None | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.                                                                                                                 |
 | `record`        | bool \| Literal['hash']  | no       | False   | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
 | `release`       | str \| list[str] \| None | no       | null    | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
 | `products`      | list[str] \| None        | no       | null    | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |
@@ -1189,8 +1261,8 @@ Without a `name`, Calkit derives a stable `setup-<hash>` one from
 
 #### `FontRequirement`
 
-A `font` requirement, whose `name` may be omitted, in which case
-it's named after its `path`.
+A `font` requirement, whose `name` may be omitted if it has a
+`path`, in which case it's named after that.
 
 | Parameter       | Type                     | Required | Default | Description                                                                                                                                                                                                                                                                                                                                                    |
 | --------------- | ------------------------ | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1205,7 +1277,7 @@ it's named after its `path`.
 | `account_id`    | str \| None              | no       | null    | AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.                                                                                                                                                                                                                                                                   |
 | `profile`       | str \| None              | no       | null    | AWS profile 'aws-credentials' are checked with, if not the default.                                                                                                                                                                                                                                                                                            |
 | `search_paths`  | str \| list[str] \| None | no       | null    | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
-| `path`          | str \| list[str] \| None | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
+| `path`          | str \| list[str] \| None | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.                                                                                                                 |
 | `record`        | bool \| Literal['hash']  | no       | False   | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
 | `release`       | str \| list[str] \| None | no       | null    | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
 | `products`      | list[str] \| None        | no       | null    | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |
@@ -1228,7 +1300,7 @@ An `aws-credentials` requirement, whose `name` may be omitted.
 | `account_id`    | str \| None                | no       | null              | AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.                                                                                                                                                                                                                                                                   |
 | `profile`       | str \| None                | no       | null              | AWS profile 'aws-credentials' are checked with, if not the default.                                                                                                                                                                                                                                                                                            |
 | `search_paths`  | str \| list[str] \| None   | no       | null              | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
-| `path`          | str \| list[str] \| None   | no       | null              | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
+| `path`          | str \| list[str] \| None   | no       | null              | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.                                                                                                                 |
 | `record`        | bool \| Literal['hash']    | no       | False             | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
 | `release`       | str \| list[str] \| None   | no       | null              | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
 | `products`      | list[str] \| None          | no       | null              | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |
@@ -1251,7 +1323,7 @@ A `matlab` requirement, whose `name` may be omitted.
 | `account_id`    | str \| None              | no       | null     | AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.                                                                                                                                                                                                                                                                   |
 | `profile`       | str \| None              | no       | null     | AWS profile 'aws-credentials' are checked with, if not the default.                                                                                                                                                                                                                                                                                            |
 | `search_paths`  | str \| list[str] \| None | no       | null     | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
-| `path`          | str \| list[str] \| None | no       | null     | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
+| `path`          | str \| list[str] \| None | no       | null     | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.                                                                                                                 |
 | `record`        | bool \| Literal['hash']  | no       | False    | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
 | `release`       | str \| list[str] \| None | no       | null     | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
 | `products`      | list[str] \| None        | no       | null     | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |
@@ -1289,10 +1361,11 @@ Seven kinds are supported:
 - `matlab`: MATLAB, optionally of a `release` and with
   `products`, e.g., toolboxes, which are offered with `mpm` when
   missing.
-- `font`: font files, given by their `path` in the project, that
-  must be installed, which they're found to be by name in the
-  machine's font folders. What's missing is offered to be installed
-  for the user.
+- `font`: a font that must be installed. With a `path`, it's font
+  files in the project, found by file name in the machine's font
+  folders, and what's missing is offered to be installed for the
+  user. Without one, it's found by its family `name`, e.g.,
+  'Charis SIL', and can't be installed.
 
 These name a thing that must be present, so each has a `name`. The
 properties of a machine that can't be installed, e.g., how many CPUs
@@ -1312,7 +1385,7 @@ the `kind` instead, e.g., `kind: cpu-count` with a `min`.
 | `account_id`    | str \| None                                                                                              | no       | null    | AWS account ID that 'aws-credentials' must be for. Quote it so YAML keeps any leading zeros.                                                                                                                                                                                                                                                                   |
 | `profile`       | str \| None                                                                                              | no       | null    | AWS profile 'aws-credentials' are checked with, if not the default.                                                                                                                                                                                                                                                                                            |
 | `search_paths`  | str \| list[str] \| None                                                                                 | no       | null    | Glob patterns for where an 'env-var-path' is usually found, which may use `~` and environmental variables, e.g., `~/apps/MyApp_*/MyApp.exe`. Matches are suggested, and the version that sorts highest in a pattern comes first.                                                                                                                               |
-| `path`          | str \| list[str] \| None                                                                                 | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`.                                                                                                                                                                                                                      |
+| `path`          | str \| list[str] \| None                                                                                 | no       | null    | Font files a 'font' needs installed, by their paths in the project, which may be folders or glob patterns, e.g., `fonts/CharisSIL-*.ttf`, so they can be installed where they're missing. Without one, the font is found by its family 'name'.                                                                                                                 |
 | `record`        | bool \| Literal['hash']                                                                                  | no       | False   | What a run records of an 'env-var' or 'env-var-path' value, which is never used to decide whether a stage is out of date: false (default) only that it was set, true the value, or 'hash' its SHA-256, which a short or guessable value can be recovered from. Declare a value that changes outputs as an input instead.                                       |
 | `release`       | str \| list[str] \| None                                                                                 | no       | null    | MATLAB release a 'matlab' requirement needs, e.g., 'R2024b', or those it allows, e.g., '>=R2024b,<R2026a' or a list of either, the newest installed of which is used.                                                                                                                                                                                          |
 | `products`      | list[str] \| None                                                                                        | no       | null    | MATLAB products, e.g., toolboxes, a 'matlab' requirement needs, as MathWorks names them, e.g., 'Parallel Computing Toolbox'.                                                                                                                                                                                                                                   |

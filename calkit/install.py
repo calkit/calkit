@@ -407,6 +407,19 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
     "conda": _MINIFORGE_INSTALLER,
     "R": _R_INSTALLER,
     "node": _NODE_INSTALLER,
+    "bun": {
+        "unix": {
+            "script": "curl -fsSL https://bun.com/install | bash",
+            "path_add": "~/.bun/bin",
+        },
+        "windows": {
+            "script": (
+                'powershell -ExecutionPolicy ByPass -c "irm bun.sh/install.ps1'
+                ' | iex"'
+            ),
+            "path_add": "~\\.bun\\bin",
+        },
+    },
     # Converts LaTeX documents to Word without Word, with its Math
     # component, which Linux distributions package separately and without
     # which equations come out empty

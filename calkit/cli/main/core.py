@@ -4821,10 +4821,10 @@ def run(
                 with calkit.in_project(req_wdir):
                     # Quiet when an unmet one is asked about below, so it
                     # isn't reported twice
-                    quiet = bool(spinner) and can_ask
+                    hide_unmet = bool(spinner) and can_ask
                     try:
                         with contextlib.redirect_stdout(
-                            io.StringIO() if quiet else sys.stdout
+                            io.StringIO() if hide_unmet else sys.stdout
                         ):
                             calkit.check_requirements(
                                 ck_info=req_info,

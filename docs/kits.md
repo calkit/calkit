@@ -87,6 +87,8 @@ is already fixed.
 `calkit describe file` works on files in a project without a kit too,
 saying what kind of artifact it is, which stage makes it,
 whether that's up to date, and where its inputs came from.
+`calkit describe kit` says the same about a file with a kit,
+and fails if it has none, e.g., to check for one in a script.
 
 ## Opening and rerunning one
 

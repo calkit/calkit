@@ -17,11 +17,11 @@ Starting from one gives the user a project of their own to build on.
 ## Step 1: Check the file has a kit
 
 ```sh
-calkit describe file FILE
+calkit describe kit FILE
 ```
 
 This says what the artifact is, which project and commit it came from,
-and what the kit holds. If it has no kit, say so and stop.
+and what the kit holds. It fails if the file has no kit, so say so and stop.
 
 ## Step 2: Create the project
 

@@ -2907,6 +2907,7 @@ Describe things.
 | [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                            |
 | [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                             |
 | [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                  |
+| [`kit`](#subcommand-describe-desc-kit)                              | Describe the kit embedded in a file.                               |
 | [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.      |
 
 <a id="subcommand-describe-desc-system"></a>
@@ -3039,6 +3040,32 @@ Usage:
 ```text
 calkit describe|desc connections [OPTIONS]
 ```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-kit"></a>
+
+#### `calkit describe|desc kit`
+
+Describe the kit embedded in a file.
+
+Says which project and commit the file came from, which stage made it, whether the file is unchanged since, and what the kit holds. Fails if the file has no kit, so this also checks for one.
+
+Usage:
+
+```text
+calkit describe|desc kit [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                |
+| -------- | ---- | -------- | ------- | -------------------------- |
+| `path`   | str  | yes      |         | Path of a file with a kit. |
 
 Options:
 

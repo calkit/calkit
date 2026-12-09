@@ -151,7 +151,7 @@ function OAuthAuthorize() {
       <UnorderedList spacing={1} pl={2}>
         <ListItem>List and read the projects you can access</ListItem>
         <ListItem>Commit files to projects you can write to</ListItem>
-        <ListItem>Create projects, including from calkits</ListItem>
+        <ListItem>Create projects</ListItem>
       </UnorderedList>
       <Text fontSize="sm" color="gray.600">
         You'll be sent back to <Code>{redirectHost}</Code>. To revoke access,

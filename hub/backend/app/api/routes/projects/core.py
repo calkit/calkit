@@ -765,27 +765,33 @@ def _find_kit_source_project(
     return source, owned
 
 
-def create_project_from_kit(
-    session: Session,
-    current_user: User,
-    kit_bytes: bytes,
-    filename: str,
-    name: str | None = None,
-    title: str | None = None,
-    description: str | None = None,
-    is_public: bool = False,
+@router.post(
+    "/projects/from-kit", dependencies=[Depends(_valid_project_upload_size)]
+)
+def post_project_from_kit(
+    *,
+    session: SessionDep,
+    current_user: CurrentUser,
+    file: Annotated[UploadFile, File()],
+    name: Annotated[str | None, Form()] = None,
+    title: Annotated[str | None, Form()] = None,
+    description: Annotated[str | None, Form()] = None,
+    is_public: Annotated[bool, Form()] = False,
 ) -> ProjectPublic:
-    """Create a project from a file with an embedded kit.
+    """Create a project from a figure, PDF, or page with an embedded kit.
 
     The kit is unpacked and checked before anything is created, so a bad
     one leaves no project or repo behind. The project is created and
     scaffolded like an empty one, and the kit's files are committed on top
-    of it, with what DVC tracks copied into the project's storage. Unless
-    the kit came from one of the user's own projects, ``derived_from`` in
-    calkit.yaml says which project, commit, and artifact it started from.
+    of it, with what DVC tracks copied into the project's storage. The name
+    and title default to those of the project the kit came from. Unless
+    that's one of the user's own projects, ``derived_from`` in calkit.yaml
+    says which project, commit, and artifact the new one started from.
     """
     import configparser
 
+    kit_bytes = file.file.read(MAX_KIT_UPLOAD_BYTES + 1)
+    filename = file.filename or "kit"
     if len(kit_bytes) > MAX_KIT_UPLOAD_BYTES:
         raise HTTPException(
             413,
@@ -793,7 +799,7 @@ def create_project_from_kit(
         )
     # Only the extension matters, for telling the format apart, and the
     # rest of the name is the uploader's, so it's never a path here
-    ext = os.path.splitext(os.path.basename(filename or ""))[1].lower()
+    ext = os.path.splitext(os.path.basename(filename))[1].lower()
     if not re.fullmatch(r"\.[a-z0-9]{1,8}", ext):
         ext = ""
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -899,7 +905,7 @@ def create_project_from_kit(
             }
             if not owned:
                 ck_info["derived_from"] = calkit.kits.get_derived_from(
-                    kit, filename or kit_path
+                    kit, filename
                 )
             ryaml.dump(ck_info, Path(repo_dir, "calkit.yaml"))
             n_objects = _push_dvc_cache_to_storage(
@@ -944,37 +950,6 @@ def create_project_from_kit(
             project_name=project.address,
             current_user=current_user,
         )
-    )
-
-
-@router.post(
-    "/projects/from-kit", dependencies=[Depends(_valid_project_upload_size)]
-)
-def post_project_from_kit(
-    *,
-    session: SessionDep,
-    current_user: CurrentUser,
-    file: Annotated[UploadFile, File()],
-    name: Annotated[str | None, Form()] = None,
-    title: Annotated[str | None, Form()] = None,
-    description: Annotated[str | None, Form()] = None,
-    is_public: Annotated[bool, Form()] = False,
-) -> ProjectPublic:
-    """Create a project from a figure, PDF, or page with an embedded kit.
-
-    The name and title default to those of the project the kit came from.
-    Unless that's one of the user's own projects, the new one records it
-    in ``derived_from``.
-    """
-    return create_project_from_kit(
-        session=session,
-        current_user=current_user,
-        kit_bytes=file.file.read(MAX_KIT_UPLOAD_BYTES + 1),
-        filename=file.filename or "kit",
-        name=name,
-        title=title,
-        description=description,
-        is_public=is_public,
     )
 
 

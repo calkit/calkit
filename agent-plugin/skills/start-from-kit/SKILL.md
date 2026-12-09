@@ -34,8 +34,8 @@ calkit new project PATH --from FILE
 Add `--hub` to also create it on calkit.io, with a GitHub repo, and push.
 The title defaults to the source project's.
 
-Without a local checkout, use the Calkit MCP server's
-`create_project_from_kit` tool, passing the file's bytes base64-encoded.
+Without the CLI, the user can upload the file on calkit.io instead:
+when creating a project, "A figure, PDF, or page with a calkit".
 
 Either way, unless the kit came from one of the user's own projects,
 calkit.yaml gets a `derived_from` entry naming the source project,

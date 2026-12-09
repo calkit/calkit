@@ -9,9 +9,9 @@ Signing in follows the MCP authorization spec: the client finds this hub's
 OAuth metadata, registers itself, and sends the user to ``/oauth/authorize``,
 which hands off to a page in the web app where they approve it. Client
 registrations and authorization codes are signed rather than stored, so no
-table is needed for either, and tokens are the same access and refresh pair
-the CLI's device login gets, ended like those by signing out of other
-sessions.
+table is needed for either. Tokens are an access and refresh pair like the
+CLI's device login gets, ended like those by signing out of other sessions,
+but scoped, so they only work here and not for the rest of the API.
 """
 
 import base64
@@ -27,7 +27,6 @@ from typing import Annotated, Any, Callable
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import jwt
-import yaml
 from fastapi import APIRouter, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -38,7 +37,11 @@ from sqlmodel import Session
 import calkit.config
 import calkit.hub
 from app import cache, security
-from app.api.deps import SessionDep, SessionUser, get_current_user
+from app.api.deps import (
+    SessionDep,
+    SessionUser,
+    get_current_user_with_token_scope,
+)
 from app.api.routes import login
 from app.api.routes.projects import core as projects_core
 from app.config import settings
@@ -54,6 +57,7 @@ MCP_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 OAUTH_CODE_TTL_SECONDS = 300
 OAUTH_CLIENT_PURPOSE = "oauth-client"
 OAUTH_CODE_PURPOSE = "oauth-code"
+MCP_TOKEN_SCOPE = "mcp"
 
 
 def get_api_url() -> str:
@@ -420,7 +424,9 @@ def post_oauth_token(
     if user is None or not user.is_active:
         return _oauth_error("invalid_grant", "User is not active")
     access_token, raw_refresh, refresh_db = login._make_tokens(
-        user.id, description=f"{payload.get('client_name')} (MCP)"
+        user.id,
+        description=f"{payload.get('client_name')} (MCP)",
+        scope=MCP_TOKEN_SCOPE,
     )
     session.add(refresh_db)
     session.commit()
@@ -626,61 +632,12 @@ def _tool_create_project(
     return _project_summary(project)
 
 
-def _tool_create_project_from_kit(
-    session: Session,
-    user: User,
-    kit_base64: str,
-    filename: str,
-    name: str | None = None,
-    title: str | None = None,
-    description: str | None = None,
-    is_public: bool = False,
-) -> dict[str, Any]:
-    try:
-        kit_bytes = base64.b64decode(kit_base64, validate=True)
-    except (binascii.Error, ValueError):
-        raise ToolError("kit_base64 isn't valid base64")
-    project = projects_core.create_project_from_kit(
-        session=session,
-        current_user=user,
-        kit_bytes=kit_bytes,
-        filename=filename,
-        name=name or None,
-        title=title or None,
-        description=description,
-        is_public=bool(is_public),
-    )
-    summary = _project_summary(project)
-    try:
-        ck_text = _tool_read_file(
-            session,
-            user,
-            owner=project.owner_account_name,
-            name=project.name,
-            path="calkit.yaml",
-        ).get("content")
-        ck_info = yaml.safe_load(ck_text or "") or {}
-    except Exception:
-        ck_info = {}
-    if isinstance(ck_info, dict) and ck_info.get("derived_from"):
-        summary["derived_from"] = ck_info["derived_from"]
-    return summary
-
-
 OWNER_NAME_PROPS = {
     "owner": {
         "type": "string",
         "description": "Account name of the project's owner.",
     },
     "name": {"type": "string", "description": "The project's name."},
-}
-NEW_PROJECT_PROPS = {
-    "description": {"type": "string"},
-    "is_public": {
-        "type": "boolean",
-        "description": "Whether anyone can see it. Defaults to false.",
-        "default": False,
-    },
 }
 
 TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
@@ -838,60 +795,28 @@ TOOLS: dict[str, tuple[dict[str, Any], Callable[..., dict[str, Any]]]] = {
                         ),
                     },
                     "title": {"type": "string"},
-                }
-                | NEW_PROJECT_PROPS,
+                    "description": {"type": "string"},
+                    "is_public": {
+                        "type": "boolean",
+                        "description": (
+                            "Whether anyone can see it. Defaults to false."
+                        ),
+                        "default": False,
+                    },
+                },
                 "required": ["name", "title"],
             },
         },
         _tool_create_project,
-    ),
-    "create_project_from_kit": (
-        {
-            "title": "Create project from kit",
-            "annotations": {"readOnlyHint": False, "destructiveHint": False},
-            "description": (
-                "Create a new Calkit project from a figure, PDF, SVG, or "
-                "HTML page with an embedded calkit (kit), so its pipeline, "
-                "code, and data can be built on. Unless the kit came from "
-                "one of the user's own projects, the new project records "
-                "where it came from in calkit.yaml's derived_from."
-            ),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "kit_base64": {
-                        "type": "string",
-                        "description": "The file's bytes, base64-encoded.",
-                    },
-                    "filename": {
-                        "type": "string",
-                        "description": "The file's name, e.g., 'fig.png'.",
-                    },
-                    "name": {
-                        "type": "string",
-                        "description": (
-                            "Name for the new project. Defaults to the "
-                            "source project's."
-                        ),
-                    },
-                    "title": {"type": "string"},
-                }
-                | NEW_PROJECT_PROPS,
-                "required": ["kit_base64", "filename"],
-            },
-        },
-        _tool_create_project_from_kit,
     ),
 }
 
 MCP_INSTRUCTIONS = (
     "Calkit hosts reproducible research projects: a Git repo with a "
     "calkit.yaml that declares the pipeline, datasets, figures, and "
-    "publications, with large files in DVC. Figures and pages can embed a "
-    "calkit (kit) holding the code and data that made them; use "
-    "create_project_from_kit to start a project from one. A publication "
-    "can be linked to an Overleaf project; to edit one, call sync_overleaf, "
-    "edit its files with write_file, then call sync_overleaf again."
+    "publications, with large files in DVC. A publication can be linked to "
+    "an Overleaf project; to edit one, call sync_overleaf, edit its files "
+    "with write_file, then call sync_overleaf again."
 )
 
 
@@ -1025,7 +950,9 @@ def _unauthorized(detail: str) -> JSONResponse:
 
 def _handle_body(session: Session, token: str, body: Any) -> Response:
     try:
-        user = get_current_user(session=session, token=token)
+        user = get_current_user_with_token_scope(
+            session=session, token=token, scope=MCP_TOKEN_SCOPE
+        )
     except HTTPException as e:
         return _unauthorized(str(e.detail))
     if isinstance(body, list):

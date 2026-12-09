@@ -136,7 +136,7 @@ project.
 
 The plugin also connects Claude Code to [calkit.io](https://calkit.io)
 through its MCP server, so Claude can list, read, and create projects there,
-commit files to them, and start projects from kits.
+and commit files to them.
 The first time Claude uses it, you'll be asked to sign in to calkit.io in your
 browser and approve access.
 
@@ -213,9 +213,10 @@ For command details, see the
 calkit.io has an [MCP](https://modelcontextprotocol.io) server at
 `https://api.calkit.io/mcp`, so an agent can work with your projects there
 without a local checkout.
-Its tools list, read, and create projects, commit text files to them,
-and create a project from a file with a [kit](kits.md).
-Signing in uses OAuth: the first time, you'll approve access in your browser.
+Its tools list, read, and create projects, and commit text files to them.
+Signing in uses OAuth: the first time, you'll approve access in your browser,
+and what the agent gets only works with these tools,
+not the rest of your account.
 
 The Claude Code plugin above sets it up.
 To add it on its own in Claude Code:

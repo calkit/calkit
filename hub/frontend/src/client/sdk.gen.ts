@@ -3947,9 +3947,13 @@ export class ProjectsService {
    *
    * Create a project from a figure, PDF, or page with an embedded kit.
    *
-   * The name and title default to those of the project the kit came from.
-   * Unless that's one of the user's own projects, the new one records it
-   * in ``derived_from``.
+   * The kit is unpacked and checked before anything is created, so a bad
+   * one leaves no project or repo behind. The project is created and
+   * scaffolded like an empty one, and the kit's files are committed on top
+   * of it, with what DVC tracks copied into the project's storage. The name
+   * and title default to those of the project the kit came from. Unless
+   * that's one of the user's own projects, ``derived_from`` in calkit.yaml
+   * says which project, commit, and artifact the new one started from.
    */
   public static postProjectFromKit<ThrowOnError extends boolean = true>(
     parameters: {

@@ -162,14 +162,19 @@ def test_oauth_flow(client: TestClient, db: Session) -> None:
     # Once only
     resp = client.post("/oauth/token", data=token_req)
     assert resp.json()["error"] == "invalid_grant"
-    # The token works for the API, but not where signing in is required
+    # The token works at the MCP server, and nowhere else in the API
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
     mcp_headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    resp = client.post("/mcp", headers=mcp_headers, json=ping)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["result"] == {}
     resp = client.post("/login/test-token", headers=mcp_headers)
-    assert resp.status_code == 200
-    assert resp.json()["email"] == user.email
-    assert resp.json()["account_name"] == f"mcp{suffix}"
+    assert resp.status_code == 403
+    assert client.get("/user/projects", headers=mcp_headers).status_code == 403
     resp = client.post("/oauth/approve", headers=mcp_headers, json=approval)
     assert resp.status_code == 403
+    resp = client.post("/login/test-token", headers=headers)
+    assert resp.json()["account_name"] == f"mcp{suffix}"
     # Refreshing
     resp = client.post(
         "/oauth/token",
@@ -179,7 +184,31 @@ def test_oauth_flow(client: TestClient, db: Session) -> None:
         },
     )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["access_token"]
+    # Still only for the MCP server, however it's refreshed
+    refreshed = resp.json()
+    for route, data in [
+        ("/oauth/token", {"grant_type": "refresh_token"}),
+        ("/login/refresh", None),
+    ]:
+        mcp_headers = {"Authorization": f"Bearer {refreshed['access_token']}"}
+        resp = client.post("/mcp", headers=mcp_headers, json=ping)
+        assert resp.status_code == 200, resp.text
+        resp = client.post("/login/test-token", headers=mcp_headers)
+        assert resp.status_code == 403
+        body = {"refresh_token": refreshed["refresh_token"]}
+        resp = (
+            client.post(route, data=data | body)
+            if data is not None
+            else client.post(route, json=body)
+        )
+        assert resp.status_code == 200, resp.text
+        refreshed = resp.json()
+    mcp_headers = {"Authorization": f"Bearer {refreshed['access_token']}"}
+    assert (
+        client.post("/mcp", headers=mcp_headers, json=ping).status_code == 200
+    )
+    resp = client.post("/login/test-token", headers=mcp_headers)
+    assert resp.status_code == 403
     resp = client.post(
         "/oauth/token",
         data={"grant_type": "refresh_token", "refresh_token": "nope"},
@@ -251,8 +280,8 @@ def test_mcp(client: TestClient, db: Session) -> None:
         "read_file",
         "write_file",
         "create_project",
-        "create_project_from_kit",
-    } <= set(tools)
+        "sync_overleaf",
+    } == set(tools)
     assert all("inputSchema" in t for t in tools.values())
     # What Claude's connector directory asks of every tool
     for tool in tools.values():
@@ -301,37 +330,8 @@ def test_mcp(client: TestClient, db: Session) -> None:
     result = resp.json()["result"]
     assert result["isError"] is True
     assert "secret detail" not in result["content"][0]["text"]
-    resp = rpc(
-        "tools/call",
-        {
-            "name": "create_project_from_kit",
-            "arguments": {"kit_base64": "%%%", "filename": "fig.png"},
-        },
-    )
-    assert "base64" in resp.json()["result"]["content"][0]["text"]
     resp = rpc("tools/call", {"name": "nope", "arguments": {}})
     assert resp.json()["error"]["code"] == -32602
-    # Creating from a kit goes through the same path as the web
-    with patch(
-        "app.api.routes.mcp.projects_core.create_project_from_kit"
-    ) as create:
-        create.side_effect = HTTPException(400, "Can't use that kit")
-        resp = rpc(
-            "tools/call",
-            {
-                "name": "create_project_from_kit",
-                "arguments": {
-                    "kit_base64": base64.b64encode(b"not a kit").decode(),
-                    "filename": "fig.png",
-                    "name": "from-kit",
-                },
-            },
-        )
-    assert create.call_args.kwargs["kit_bytes"] == b"not a kit"
-    assert create.call_args.kwargs["name"] == "from-kit"
-    result = resp.json()["result"]
-    assert result["isError"] is True
-    assert "Can't use that kit" in result["content"][0]["text"]
     # Overleaf syncs go through the web app's route, conflicts included
     from app.api.routes.projects.core import OverleafSyncResponse
 
@@ -368,7 +368,6 @@ def test_mcp(client: TestClient, db: Session) -> None:
         result = resp.json()["result"]
         assert result["isError"] is True
         assert "409: Changed on Overleaf" in result["content"][0]["text"]
-    assert "sync_overleaf" in tools
     # Batches
     resp = client.post(
         "/mcp",

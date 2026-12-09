@@ -140,10 +140,7 @@ The title defaults to the original project's.
 Add `--hub` to create the project on the hub too, with its own GitHub repo,
 and push it there.
 On calkit.io, choose "A figure, PDF, or page with a calkit" when creating a
-project and upload the file,
-or have an agent do it with the
-[MCP server's](ai-tools.md#connecting-to-calkitio-with-mcp)
-`create_project_from_kit` tool.
+project and upload the file.
 
 Unless the kit came from one of your own projects,
 the new project's `calkit.yaml` says where it started:

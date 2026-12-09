@@ -142,9 +142,8 @@ function OAuthAuthorize() {
         Connect {clientName} to Calkit
       </Heading>
       <Text color="gray.600">
-        Signed in as <Code>{user.github_username || user.email}</Code>
+        Signed in as <Code>{user.account_name}</Code>
       </Text>
-      {/* TODO: needs human review */}
       <Text>
         <b>{clientName}</b> wants to use your Calkit account through MCP. It
         will be able to:

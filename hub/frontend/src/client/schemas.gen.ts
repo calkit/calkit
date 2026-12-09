@@ -14271,6 +14271,10 @@ export const UserAdminPublicSchema = {
       format: "date-time",
       title: "Created",
     },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
     github_username: {
       anyOf: [
         {
@@ -14327,6 +14331,7 @@ export const UserAdminPublicSchema = {
     "email",
     "id",
     "created",
+    "account_name",
     "github_username",
     "email_verified",
     "can_link_machines",
@@ -14442,6 +14447,10 @@ export const UserPublicSchema = {
       format: "date-time",
       title: "Created",
     },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
     github_username: {
       anyOf: [
         {
@@ -14488,6 +14497,7 @@ export const UserPublicSchema = {
     "email",
     "id",
     "created",
+    "account_name",
     "github_username",
     "email_verified",
     "can_link_machines",
@@ -16374,6 +16384,10 @@ export const UserAdminPublicWritableSchema = {
       format: "date-time",
       title: "Created",
     },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
     github_username: {
       anyOf: [
         {
@@ -16430,6 +16444,7 @@ export const UserAdminPublicWritableSchema = {
     "email",
     "id",
     "created",
+    "account_name",
     "github_username",
     "email_verified",
     "can_link_machines",
@@ -16479,6 +16494,10 @@ export const UserPublicWritableSchema = {
       format: "date-time",
       title: "Created",
     },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
     github_username: {
       anyOf: [
         {
@@ -16525,6 +16544,7 @@ export const UserPublicWritableSchema = {
     "email",
     "id",
     "created",
+    "account_name",
     "github_username",
     "email_verified",
     "can_link_machines",

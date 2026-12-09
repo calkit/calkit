@@ -167,6 +167,7 @@ def test_oauth_flow(client: TestClient, db: Session) -> None:
     resp = client.post("/login/test-token", headers=mcp_headers)
     assert resp.status_code == 200
     assert resp.json()["email"] == user.email
+    assert resp.json()["account_name"] == f"mcp{suffix}"
     resp = client.post("/oauth/approve", headers=mcp_headers, json=approval)
     assert resp.status_code == 403
     # Refreshing

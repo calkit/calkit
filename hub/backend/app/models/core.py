@@ -315,6 +315,11 @@ class User(UserBase, table=True):
 
     @computed_field
     @property
+    def account_name(self) -> str:
+        return self.account.name
+
+    @computed_field
+    @property
     def github_username(self) -> str | None:
         return self.account.github_name
 
@@ -335,6 +340,7 @@ class User(UserBase, table=True):
 class UserPublic(UserBase):
     id: uuid.UUID
     created: datetime
+    account_name: str
     github_username: str | None
     email_verified: bool
     can_link_machines: bool

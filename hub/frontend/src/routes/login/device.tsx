@@ -200,7 +200,7 @@ function CliAuth() {
             Authorize CLI Access
           </Heading>
           <Text color="gray.600">
-            Logged in as <Code>{user.github_username || user.email}</Code>
+            Logged in as <Code>{user.account_name}</Code>
           </Text>
           <Text color="gray.700">
             A Calkit CLI is requesting access to your account. Authorizing will

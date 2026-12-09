@@ -8260,6 +8260,10 @@ export type UserAdminPublic = {
    */
   created: string
   /**
+   * Account Name
+   */
+  account_name: string
+  /**
    * Github Username
    */
   github_username: string | null
@@ -8348,6 +8352,10 @@ export type UserPublic = {
    * Created
    */
   created: string
+  /**
+   * Account Name
+   */
+  account_name: string
   /**
    * Github Username
    */
@@ -9427,6 +9435,10 @@ export type UserAdminPublicWritable = {
    */
   created: string
   /**
+   * Account Name
+   */
+  account_name: string
+  /**
    * Github Username
    */
   github_username: string | null
@@ -9481,6 +9493,10 @@ export type UserPublicWritable = {
    * Created
    */
   created: string
+  /**
+   * Account Name
+   */
+  account_name: string
   /**
    * Github Username
    */

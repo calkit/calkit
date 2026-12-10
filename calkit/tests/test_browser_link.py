@@ -1961,6 +1961,32 @@ def test_drafts(tmp_path, monkeypatch):
         {"type": "draft.end", "project": "me/proj", "stage": "plot"}
     )
     assert reply["result"] == {}
+    # A new script is written only where there's none
+    reply = get_reply(
+        {
+            "type": "project.newScript",
+            "project": "me/proj",
+            "path": "scripts/new/fit.py",
+            "text": "print(1)\n",
+        }
+    )
+    assert reply["ok"], reply
+    assert (proj / "scripts" / "new" / "fit.py").read_text() == "print(1)\n"
+    for path, error in [
+        ("scripts/new/fit.py", "already exists"),
+        ("notes.txt", "has to end in"),
+        ("../fit.py", "isn't in the project"),
+    ]:
+        reply = get_reply(
+            {
+                "type": "project.newScript",
+                "project": "me/proj",
+                "path": path,
+                "text": "",
+            }
+        )
+        assert error in reply["error"]
+    assert (proj / "scripts" / "new" / "fit.py").read_text() == "print(1)\n"
     reply = get_reply(
         {"type": "draft.run", "project": "me/gone", "stage": "x"}
     )

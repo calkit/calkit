@@ -612,6 +612,13 @@ def get_result(msg: dict) -> Any:
         else:
             end_draft(paths[0], stage)
             result = {}
+    elif kind == "project.newScript":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        write_new_script(paths[0], msg.get("path"), msg.get("text"))
+        result = {}
     elif kind == "project.fileChunk":
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
@@ -1526,6 +1533,26 @@ def discard_draft(wdir: str, stage: Any) -> dict:
         shutil.rmtree(draft_dir)
     with open(script_path, encoding="utf-8", errors="replace") as f:
         return {"text": f.read()}
+
+
+def write_new_script(wdir: str, path: Any, text: Any) -> None:
+    """Write a script that isn't in a checkout yet, e.g., one started from
+    a figure the paper shows that nothing makes, never over one that is.
+    """
+    full_path = get_full_path(wdir, path)
+    if os.path.splitext(full_path)[1].lower() not in DRAFT_LANGUAGES:
+        raise ValueError(
+            "A new script's name has to end in "
+            + ", ".join(sorted(DRAFT_LANGUAGES))
+        )
+    if not isinstance(text, str) or len(text.encode()) > SOURCE_MAX_BYTES:
+        raise ValueError("A script's text must be a string")
+    os.makedirs(os.path.dirname(full_path), exist_ok=True)
+    try:
+        with open(full_path, "x", encoding="utf-8") as f:
+            f.write(text)
+    except FileExistsError:
+        raise ValueError(f"{path} already exists; select another name")
 
 
 def end_draft(wdir: str, stage: Any) -> None:

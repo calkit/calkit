@@ -373,6 +373,14 @@ export type Request =
       cell_id: string;
       variable_name: string;
     }
+  | {
+      /** Write a script that isn't in the project yet, never over one. */
+      type: "local.newScript";
+      /** As "owner/name". */
+      project: string;
+      path: string;
+      text: string;
+    }
   | { type: "local.openConnect" }
   /** Install the editor projects open in, i.e., VS Code. */
   | { type: "local.installEditor"; project: string }
@@ -465,6 +473,7 @@ export interface ResponseMap {
   };
   "local.createProject": { path: string; project: string };
   "local.createProgress": string | null;
+  "local.newScript": Record<string, never>;
   "local.openConnect": null;
   "local.installEditor": null;
   /**

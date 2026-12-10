@@ -66,6 +66,8 @@ const project = params.get("project") ?? "";
 const stage = params.get("stage") ?? "";
 const path = params.get("path") ?? "";
 const key = params.get("key");
+// New, so what it makes isn't there until it runs
+const runAtOnce = params.get("run") === "1";
 const shown = document.getElementById("shown") as HTMLElement;
 const log = document.getElementById("log") as HTMLElement;
 const status = document.getElementById("status") as HTMLElement;
@@ -264,7 +266,7 @@ async function start(): Promise<void> {
     return;
   }
   document.title = draft.script_path;
-  ranText = draft.text;
+  ranText = runAtOnce ? null : draft.text;
   view = new EditorView({
     doc: draft.text,
     parent: document.getElementById("editor") as HTMLElement,
@@ -301,6 +303,10 @@ async function start(): Promise<void> {
   save.disabled = false;
   discard.disabled = !draft.resumed;
   setStatus(draft.resumed ? "Unsaved changes" : "");
+  if (runAtOnce) {
+    await runDraft();
+    return;
+  }
   try {
     await showResult();
   } catch (e) {

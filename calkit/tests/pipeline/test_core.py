@@ -5097,6 +5097,58 @@ def test_table_iteration_names(tmp_dir):
     )
     names = subprocess.check_output(["dvc", "stage", "list", "--name-only"])
     assert "windows@B-2025-01-01-2025-01-15" in names.decode()
+    # Rows are named by their first values, which is what {site} is, and
+    # can give each item's date range its own bounds
+    ck_info["parameters"] = {
+        "sites": [
+            {"name": "A", "stop": "2025-02-01"},
+            {"name": "B", "stop": "2025-01-15"},
+        ]
+    }
+    windows["command"] = "echo {site.stop} > w{site}{start}.txt"
+    windows["iterate_over"][0]["values"] = [{"parameter": "sites"}]
+    windows["iterate_over"][1]["values"][0]["stop"] = "{site.stop}"
+    windows["iterate_over"][1]["exclude"] = [
+        {"site": "A", "start": "2025-01-15"}
+    ]
+    ck_info["pipeline"]["stages"]["collect-windows"] = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "cat w*.txt > w.txt",
+        "inputs": [{"from_stage_outputs": "windows"}],
+        "outputs": ["w.txt"],
+    }
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("dvc.yaml") as f:
+        written = calkit.ryaml.load(f)["stages"]
+    assert written["windows"]["foreach"] == {
+        "A-2025-01-01-2025-01-15": {
+            "site": {"name": "A", "stop": "2025-02-01"},
+            "start": "2025-01-01",
+            "end": "2025-01-15",
+        },
+        "B-2025-01-01-2025-01-15": {
+            "site": {"name": "B", "stop": "2025-01-15"},
+            "start": "2025-01-01",
+            "end": "2025-01-15",
+        },
+    }
+    assert written["windows"]["do"]["outs"] == [
+        "w${item.site.name}${item.start}.txt"
+    ]
+    assert "echo ${item.site.stop} >" in written["windows"]["do"]["cmd"]
+    assert written["collect-windows"]["deps"] == [
+        "wA2025-01-01.txt",
+        "wB2025-01-01.txt",
+    ]
+    assert list(
+        calkit.pipeline.get_iteration_items(windows, ck_info["parameters"])
+    ) == list(written["windows"]["foreach"])
+    # A key a row doesn't have is an error
+    windows["command"] = "echo {site.lat}"
+    with pytest.raises(ValueError, match="has no 'lat'"):
+        calkit.pipeline.to_dvc(ck_info=ck_info, write=False)
+    del ck_info["pipeline"]["stages"]["collect-windows"]
     del ck_info["pipeline"]["stages"]["windows"]
     # Rows that would share a name keep DVC's positional names
     ck_info["pipeline"]["stages"]["ev"] = stage([["a", ""], ["", "a"]])
@@ -5169,6 +5221,21 @@ def test_get_stage_items(tmp_dir):
         {"kind": "setup", "check_command": "awk '{print $1}' 1.txt"},
     ]
     assert by_item["rows@word-1-2"]["requirements"][0] == "word"
+    # A row is filled in as its first value, or another by key
+    engines = stages["plain"] | {
+        "iterate_over": [
+            {
+                "arg_name": "engine",
+                "values": [{"name": "word", "app": "Microsoft Word"}],
+            }
+        ],
+        "requirements": ["{engine}", "{engine.app}", "{engine.os}", "{x.y}"],
+    }
+    assert calkit.pipeline.get_stage_items("e", engines)["e@word"][
+        "requirements"
+    ] == ["word", "Microsoft Word", "{engine.os}", "{x.y}"]
+    engines["requirements"] = ["{engine.app}"]
+    assert list(calkit.pipeline.get_stage_items("e", engines)) == ["e@word"]
     # The rest of the stage is left as it is
     assert by_item["plain@libreoffice-1"]["command"] == "echo {engine}"
     # So is an environment, unless it uses the values too

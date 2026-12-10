@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, computed_field, field_validator
 
 import calkit
 import calkit.file_parts
-from calkit.models.iteration import expand_project_parameters
+from calkit.models.iteration import expand_project_parameters, fill_item_values
 from calkit.models.pipeline import (
     InputsFromStageOutputs,
     LatexStage,
@@ -607,7 +607,13 @@ def _name_table_items(
         for key, (i, value) in zip(keys, combination):
             if _is_table_key(key, matrix[key]):
                 old_fragments.append(f"{key}{i}")
-                row = [to_str(v) for v in value.values()]
+                # A mapping value, e.g., a site's, is named by its first
+                row = [
+                    to_str(next(iter(v.values()), ""))
+                    if isinstance(v, dict)
+                    else to_str(v)
+                    for v in value.values()
+                ]
                 new_fragments.append("-".join(v for v in row if v))
                 for col, v in value.items():
                     if col in item:
@@ -638,46 +644,110 @@ def _name_table_items(
     return {"foreach": items, "do": body}, renames
 
 
+class _MappingReference:
+    """How a stage refers to an item's mapping value in DVC, e.g., to a
+    site's first value as ``{site}`` and to its ``lat`` as ``{site.lat}``.
+    """
+
+    def __init__(self, path: str, keys: list[str]) -> None:
+        self._path = path
+        self._keys = keys
+
+    def __format__(self, spec: str) -> str:
+        first = f".{self._keys[0]}" if self._keys else ""
+        return f"${{item.{self._path}{first}}}"
+
+    def __getattr__(self, name: str) -> str:
+        if self._keys and name not in self._keys:
+            arg_name = self._path.rsplit(".", 1)[-1]
+            raise AttributeError(f"'{arg_name}' has no '{name}'")
+        return f"${{item.{self._path}.{name}}}"
+
+
 def get_iteration_matrix(
     iterations: list[StageIteration], params: dict | None = None
-) -> tuple[dict[str, list], dict[str, str]]:
-    """A stage's iterations as a DVC matrix, and where each arg name's value
-    is in an item, e.g., ``_arg1.start``.
+) -> tuple[dict[str, list], dict[str, Any]]:
+    """A stage's iterations as a DVC matrix, and how to refer to each arg
+    name's value in an item, to format the stage with, e.g.,
+    ``${item._arg1.start}``.
 
     Each iteration is a key of the matrix, which DVC crosses, unless some
-    items are left out, which DVC can't do. Then the matrix is one table,
-    ``_arg0``, of the items that are left, each named as it would be in the
-    crossed matrix, since naming joins a row's values the same way.
+    items are left out, an iteration's values are mappings, or its date
+    ranges depend on another's values, none of which DVC can do. Then the
+    matrix is one table, ``_arg0``, of the items, each named as it would be
+    in the crossed matrix, since naming joins a row's values the same way.
     ``params`` are the project's, with ranges expanded.
     """
+    params = params or {}
     matrix: dict[str, list] = {}
     paths: dict[str, str] = {}
+    mapping_keys: dict[str, list[str]] = {}
+    dependent = set()
+    tuple_keys = set()
     for n, iteration in enumerate(iterations):
         if isinstance(iteration.arg_name, list):
             key = f"_arg{n}"
+            tuple_keys.add(key)
             paths |= {name: f"{key}.{name}" for name in iteration.arg_name}
         else:
             key = iteration.arg_name
             paths[key] = key
-        matrix[key] = iteration.expand_values(params=params or {})
+        if iteration.used_arg_names:
+            dependent.add(key)
+            matrix[key] = []
+            continue
+        matrix[key] = iteration.expand_values(params=params)
+        values = matrix[key]
+        if key not in tuple_keys and values and isinstance(values[0], dict):
+            mapping_keys[key] = list(values[0])
     exclusions = [e for it in iterations for e in it.exclusions]
-    if not exclusions:
-        return matrix, paths
-    rows = []
-    for combination in itertools.product(*matrix.values()):
-        row: dict = {}
-        for key, value in zip(matrix, combination):
-            row |= value if isinstance(value, dict) else {key: value}
-        if not any(
-            all(
-                name in row
-                and (row[name] == value or str(row[name]) == str(value))
-                for name, value in exclusion.items()
+    if not exclusions and not mapping_keys and not dependent:
+        return matrix, {
+            name: f"${{item.{path}}}" for name, path in paths.items()
+        }
+    # Crossed one iteration at a time, for those using earlier values
+    rows: list[dict] = [{}]
+    for iteration, key in zip(iterations, list(matrix)):
+        crossed = []
+        for row in rows:
+            values = (
+                iteration.expand_values(params=params, item=row)
+                if key in dependent
+                else matrix[key]
             )
+            for value in values:
+                if key in tuple_keys and isinstance(value, dict):
+                    crossed.append(row | value)
+                else:
+                    crossed.append(row | {key: value})
+        rows = crossed
+
+    def has(row: dict, name: str, value: Any) -> bool:
+        if name not in row:
+            return False
+        own = row[name]
+        if isinstance(own, dict):
+            own = next(iter(own.values()), None)
+        return own == value or str(own) == str(value)
+
+    # Each with its own mappings, or YAML would write them as aliases
+    rows = [
+        {k: dict(v) if isinstance(v, dict) else v for k, v in row.items()}
+        for row in rows
+        if not any(
+            all(has(row, name, value) for name, value in exclusion.items())
             for exclusion in exclusions
-        ):
-            rows.append(row)
-    return {"_arg0": rows}, {name: f"_arg0.{name}" for name in paths}
+        )
+    ]
+    references: dict[str, Any] = {}
+    for name in paths:
+        if name in mapping_keys:
+            references[name] = _MappingReference(
+                f"_arg0.{name}", mapping_keys[name]
+            )
+        else:
+            references[name] = f"${{item._arg0.{name}}}"
+    return {"_arg0": rows}, references
 
 
 def get_iteration_items(
@@ -719,34 +789,6 @@ def get_iteration_items(
                 values[key] = value
         items["-".join(fragments)] = values
     return items
-
-
-def fill_item_values(obj: Any, values: dict) -> Any:
-    """Fill an item's values into strings, e.g., ``{engine}``, in ``obj``.
-
-    Only the item's own names are filled in, so other braces, e.g., awk's
-    or a shell's ``${HOME}``, stay as they are.
-    """
-    from dvc.parsing.interpolate import to_str
-
-    if isinstance(obj, str):
-        return re.sub(
-            r"\{(\w+)\}",
-            lambda m: (
-                to_str(values[m.group(1)])
-                if m.group(1) in values
-                else m.group(0)
-            ),
-            obj,
-        )
-    if isinstance(obj, list):
-        return [fill_item_values(o, values) for o in obj]
-    if isinstance(obj, dict):
-        return {
-            fill_item_values(k, values): fill_item_values(v, values)
-            for k, v in obj.items()
-        }
-    return obj
 
 
 def get_stage_items(
@@ -804,7 +846,7 @@ def get_stage_items(
     }
     for field, value in fields.items():
         check_quoted(value, field)
-    used = set(re.findall(r"\{(\w+)\}", json.dumps(fields, default=str)))
+    used = set(re.findall(r"\{(\w+)[.}]", json.dumps(fields, default=str)))
     if not used & arg_names:
         return {stage_name: stage}
     return {
@@ -856,19 +898,20 @@ def _expand_matrix(input_dict: dict[str, list]) -> list[dict]:
     # This handles cases where list-of-lists iterations produce dictionaries as
     # values, by concatenating parent and child keys (e.g., "parent.child")
     # so all permutations are represented as flat dictionaries
-    final_list = []
-    for item in list_of_dicts:
-        keys = list(item.keys())
-        vals = list(item.values())
-        vd = {}
-        for key, val in zip(keys, vals):
-            if isinstance(val, dict):
-                for k, v in val.items():
-                    vd[f"{key}.{k}"] = v
-            else:
-                vd[key] = val
-        final_list.append(vd)
-    return final_list
+    return [_flatten_item(item) for item in list_of_dicts]
+
+
+def _flatten_item(item: dict, prefix: str = "") -> dict:
+    """An item's values by their full names, e.g., ``_arg0.site.lat``, as a
+    stage refers to them as ``${item._arg0.site.lat}``.
+    """
+    flat: dict[str, Any] = {}
+    for key, value in item.items():
+        if isinstance(value, dict):
+            flat |= _flatten_item(value, prefix=f"{prefix}{key}.")
+        else:
+            flat[f"{prefix}{key}"] = value
+    return flat
 
 
 def _paths_overlap(a: str, b: str) -> bool:
@@ -975,6 +1018,7 @@ def collapse_dvc_stages(
             # A hand-written foreach over scalars has no named fields
             if not all(isinstance(r, dict) for r in replacements):
                 replacements = [{}]
+            replacements = [_flatten_item(r) for r in replacements]
             stage_cfg = stage_cfg.get("do", {})
         else:
             matrix = stage_cfg.get("matrix")
@@ -4122,12 +4166,9 @@ def to_dvc(
         if stage.iterate_over is not None:
             # Process a list of iterations into a DVC matrix stage, and
             # format the DVC stage to refer to its items' values
-            dvc_matrix, paths = get_iteration_matrix(
+            dvc_matrix, format_dict = get_iteration_matrix(
                 stage.iterate_over, params=project_params
             )
-            format_dict = {
-                name: f"${{item.{path}}}" for name, path in paths.items()
-            }
             try:
                 cmd = dvc_stage["cmd"]
                 cmd = cmd.format(**format_dict)

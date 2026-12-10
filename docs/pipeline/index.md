@@ -317,6 +317,55 @@ pipeline:
         - models/{var1}-{var2}.h5
 ```
 
+### Over rows of named values
+
+<!-- TODO: needs human review -->
+
+Values can also be rows of named values,
+e.g., to pass a site's location along with its name.
+A stage refers to a row's first value by the arg name alone,
+e.g., `{site}`, which also names the item,
+and to the others by name, e.g., `{site.lat}`.
+Each row needs the same names, starting with the same one,
+other than `kind` or `parameter`, which mark ranges and parameters.
+
+```yaml
+pipeline:
+  stages:
+    my-iter-stage:
+      kind: python-script
+      script_path: scripts/my-script.py
+      args:
+        - "--site={site}"
+        - "--lat={site.lat}"
+        - "--lon={site.lon}"
+      iterate_over:
+        - arg_name: site
+          values:
+            - { name: site-a, lat: 40.1, lon: -105.2 }
+            - { name: site-b, lat: 35.0, lon: -90.0 }
+      outputs:
+        - results/{site}.csv
+```
+
+Rows can also be kept in a project parameter,
+so stages can share them:
+
+```yaml
+parameters:
+  sites:
+    - { name: site-a, lat: 40.1, lon: -105.2 }
+    - { name: site-b, lat: 35.0, lon: -90.0 }
+pipeline:
+  stages:
+    my-iter-stage:
+      # ...
+      iterate_over:
+        - arg_name: site
+          values:
+            - parameter: sites
+```
+
 ### Over ranges of numbers
 
 ```yaml
@@ -484,6 +533,57 @@ iterate_over:
 
 For an iteration with a single arg name,
 an exclusion can be just a value, e.g., `exclude: [3]`.
+
+### Over date ranges for each item
+
+<!-- TODO: needs human review -->
+
+A date range's `start` and `stop` can use an earlier iteration's values,
+so each item gets its own range,
+e.g., for sites whose data spans different dates.
+This stage runs a script for each site's half-month windows,
+from December 2024 until each site's `stop`,
+except for one window whose data is missing:
+
+```yaml
+pipeline:
+  stages:
+    average-rotated:
+      kind: python-script
+      script_path: run_avgs.py
+      args:
+        - --sites
+        - "{site}"
+        - --window
+        - "{start}"
+        - "{end}"
+      iterate_over:
+        - arg_name: site
+          values:
+            - { name: NEW_MADRID, stop: 2026-08-01 }
+            - { name: INTERMOUNTAIN, stop: 2026-08-01 }
+            - { name: Laramie_River, stop: 2026-08-01 }
+            - { name: COLSTRIP, stop: 2026-08-01 }
+            - { name: FORT_MARTIN, stop: 2026-08-01 }
+            - { name: LABADIE, stop: 2026-08-01 }
+            - { name: SCHERER, stop: 2026-08-01 }
+            - { name: XAI_PP, stop: 2026-08-15 }
+        - arg_name: [start, end]
+          values:
+            - kind: date-range
+              start: 2024-12-01
+              stop: "{site.stop}"
+              step: half-month
+          exclude:
+            - site: Laramie_River
+              start: 2025-03-15
+      outputs:
+        - tempo_output/{site}_{start}_{end}_windrotated.nc
+```
+
+Its 320 items are the same as listing each as `[site, start, end]`,
+with the same names, e.g., `average-rotated@XAI_PP-2026-08-01-2026-08-15`,
+so a stage can be rewritten this way without rerunning them.
 
 ### In different environments
 
@@ -1210,11 +1310,16 @@ If `arg_name` is a list, `values` also must be a list of lists with
 each sublist the length of `arg_name`, or, when it names two, date
 ranges, whose periods' windows give its start and end.
 
-| Parameter  | Type                                                                                                                 | Required | Default | Description                                                                                                                                                                                                                                            |
-| ---------- | -------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `arg_name` | str \| list[str]                                                                                                     | yes      |         | Name(s) of the argument(s) to substitute into the stage's command and paths.                                                                                                                                                                           |
-| `values`   | list[int \| float \| str \| RangeIteration \| DateRangeIteration \| ParameterIteration \| list[int \| float \| str]] | yes      |         | Values over which to iterate.                                                                                                                                                                                                                          |
-| `exclude`  | list[int \| float \| str \| dict[str, int \| float \| str]] \| None                                                  | no       | null    | Items to leave out, each as the values an item has, by arg name, from this iteration or another of the stage's, e.g., {site: A, start: 2025-03-15}, or for a single 'arg_name', just its value. An item with all of an exclusion's values is left out. |
+Values can also be rows of a table, e.g., a site's name and location,
+each with the same keys. A stage refers to a row's first value as,
+e.g., `{site}`, which also names its items, and to the others by
+key, e.g., `{site.lat}`.
+
+| Parameter  | Type                                                                                                                                                   | Required | Default | Description                                                                                                                                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `arg_name` | str \| list[str]                                                                                                                                       | yes      |         | Name(s) of the argument(s) to substitute into the stage's command and paths.                                                                                                                                                                           |
+| `values`   | list[int \| float \| str \| RangeIteration \| DateRangeIteration \| ParameterIteration \| list[int \| float \| str] \| dict[str, int \| float \| str]] | yes      |         | Values over which to iterate.                                                                                                                                                                                                                          |
+| `exclude`  | list[int \| float \| str \| dict[str, int \| float \| str]] \| None                                                                                    | no       | null    | Items to leave out, each as the values an item has, by arg name, from this iteration or another of the stage's, e.g., {site: A, start: 2025-03-15}, or for a single 'arg_name', just its value. An item with all of an exclusion's values is left out. |
 
 #### `StageSchedulerOptions`
 
@@ -1602,7 +1707,7 @@ A file exported from slides, and which ones it shows.
 | Parameter       | Type                            | Required | Default   | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | --------------- | ------------------------------- | -------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `kind`          | Literal['date-range']           | yes      |           | A range of dates, iterated over one period at a time.                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `start`         | str \| int \| date              | yes      |           | When the range starts, either a day, e.g., '2024-03-22', or a period, e.g., '2024-03', '2024Q1', or 2024; the first item is the period containing it.                                                                                                                                                                                                                                                                                                            |
+| `start`         | str \| int \| date              | yes      |           | When the range starts, either a day, e.g., '2024-03-22', or a period, e.g., '2024-03', '2024Q1', or 2024; the first item is the period containing it. It can be an earlier iteration's value, e.g., '{site.start}', for a range per item.                                                                                                                                                                                                                        |
 | `stop`          | str \| int \| date              | no       | 'today'   | When the range stops, which is not included, written like 'start'. The default, 'today', runs to the last full day, so an item is added once a new period has one, as are items for a later date when it comes.                                                                                                                                                                                                                                                  |
 | `step`          | str                             | no       | '1 month' | The length of each period, e.g., '1 day', '1 week', 'half-month', '1 month', '1 quarter', or '1 year', which names it as it starts, e.g., '2026-11-10', '2026-W46', '2026-11-15', '2026-11', '2026Q4', or '2026'. Half-months start on the 1st and 15th. Multiples are counted from 1970, so '2 months' always start in an odd month.                                                                                                                            |
 | `timezone`      | str                             | no       | 'UTC'     | Time zone days start in, e.g., 'America/New_York'.                                                                                                                                                                                                                                                                                                                                                                                                               |

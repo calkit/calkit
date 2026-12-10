@@ -45,6 +45,7 @@ from calkit.models.iteration import (
     ParameterIteration,
     ParametersType,
     RangeIteration,
+    TableRow,
     format_dates,
     get_date_range_state_dir,
 )
@@ -213,6 +214,11 @@ class StageIteration(Model):
     If ``arg_name`` is a list, ``values`` also must be a list of lists with
     each sublist the length of ``arg_name``, or, when it names two, date
     ranges, whose periods' windows give its start and end.
+
+    Values can also be rows of a table, e.g., a site's name and location,
+    each with the same keys. A stage refers to a row's first value as,
+    e.g., ``{site}``, which also names its items, and to the others by
+    key, e.g., ``{site.lat}``.
     """
 
     arg_name: str | list[str] = Field(
@@ -227,6 +233,7 @@ class StageIteration(Model):
         | DateRangeIteration
         | ParameterIteration
         | list[int | float | str]
+        | TableRow
     ] = Field(description="Values over which to iterate.")
     exclude: list[int | float | str | dict[str, int | float | str]] | None = (
         Field(
@@ -303,7 +310,9 @@ class StageIteration(Model):
         # Each period is an item, so no two ranges can share one, nor can
         # days and half-months, which are named alike
         spans = [
-            v.span for v in self.values if isinstance(v, DateRangeIteration)
+            v.span
+            for v in self.values
+            if isinstance(v, DateRangeIteration) and not v.used_arg_names
         ]
         alike = {"day", "half-month"}
         for n, (unit, first, end) in enumerate(spans):
@@ -326,6 +335,18 @@ class StageIteration(Model):
                     "arg names to values, since it names more than one"
                 )
         return self
+
+    @property
+    def used_arg_names(self) -> set[str]:
+        """The names of other args whose values its date ranges' bounds
+        use.
+        """
+        return {
+            name
+            for v in self.values
+            if isinstance(v, DateRangeIteration)
+            for name in v.used_arg_names
+        }
 
     @property
     def exclusions(self) -> list[dict[str, int | float | str]]:
@@ -407,17 +428,26 @@ class StageIteration(Model):
         return state_dir
 
     def expand_values(
-        self, params: ParametersType | ExpandedParametersType
+        self,
+        params: ParametersType | ExpandedParametersType,
+        item: dict | None = None,
     ) -> list[int | float | str | dict[str, int | float | str]]:
+        """The values, with ranges and parameters expanded, as mappings by
+        arg name if there's more than one, and with ``item``, the values of
+        an item's other args, filled into date ranges' bounds.
+        """
         vals: list[int | float | str | dict[str, int | float | str]] = []
         if isinstance(self.arg_name, list):
             # Expand into a list of dictionaries, in which case the DVC arg
             # name must be auto-generated
             for vals_list in self.values:
                 if isinstance(vals_list, DateRangeIteration):
+                    date_range = (
+                        vals_list.fill(item) if item is not None else vals_list
+                    )
                     vals += [
                         dict(zip(self.arg_name, [p["start"], p["end"]]))
-                        for p in vals_list.periods
+                        for p in date_range.periods
                     ]
                     continue
                 if not isinstance(vals_list, list):
@@ -429,15 +459,31 @@ class StageIteration(Model):
                 for n, name in enumerate(self.arg_name):
                     v[name] = vals_list[n]
                 vals.append(v)
-        else:
-            # arg_name is a string
-            for vals_i in self.values:
-                if isinstance(vals_i, ParameterIteration):
-                    vals += vals_i.values_from_params(params)
-                elif isinstance(vals_i, (RangeIteration, DateRangeIteration)):
-                    vals += vals_i.values
-                else:
-                    vals.append(vals_i)
+            return vals
+        # arg_name is a string
+        for vals_i in self.values:
+            if isinstance(vals_i, ParameterIteration):
+                vals += vals_i.values_from_params(params)
+            elif isinstance(vals_i, DateRangeIteration):
+                date_range = vals_i.fill(item) if item is not None else vals_i
+                vals += date_range.values
+            elif isinstance(vals_i, RangeIteration):
+                vals += vals_i.values
+            else:
+                vals.append(vals_i)  # type: ignore[arg-type]
+        # Rows are named by their first value, and filled in by key
+        rows = [v for v in vals if isinstance(v, dict)]
+        if rows and (
+            len(rows) < len(vals)
+            or any(
+                list(row)[:1] != list(rows[0])[:1] or set(row) != set(rows[0])
+                for row in rows
+            )
+        ):
+            raise ValueError(
+                f"Values of '{self.arg_name}' must all be rows with the same "
+                "keys, starting with the same one, or none can be"
+            )
         return vals
 
 
@@ -698,7 +744,7 @@ class Stage(Model):
 
     @field_validator("iterate_over")
     @classmethod
-    def _known_exclusions(
+    def _known_arg_names(
         cls, value: list[StageIteration] | None
     ) -> list[StageIteration] | None:
         arg_names = set()
@@ -715,6 +761,19 @@ class Stage(Model):
                         f"Exclusion {exclusion} names {sorted(unknown)}, "
                         "which the stage doesn't iterate over"
                     )
+        # A date range can use the values of iterations before its own
+        earlier: set[str] = set()
+        for it in value or []:
+            unknown = it.used_arg_names - earlier
+            if unknown:
+                raise ValueError(
+                    f"Date ranges of '{it.arg_name}' use {sorted(unknown)}, "
+                    "which no iteration before them names"
+                )
+            names = (
+                it.arg_name if isinstance(it.arg_name, list) else [it.arg_name]
+            )
+            earlier |= set(names)
         return value
 
     @model_validator(mode="before")

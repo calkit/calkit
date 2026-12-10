@@ -413,6 +413,12 @@ describe("getShownValue", () => {
     expect(getShownValue(12345.678, ".2e")).toBe("1.23e+04");
     expect(getShownValue(41.6, "d")).toBe("42");
     expect(getShownValue(1234567, ",")).toBe("1,234,567");
+    // Significant figures without exponents, padded where they're zeros
+    expect(getShownValue(868.37, ".2r")).toBe("870");
+    expect(getShownValue(0.0123, ".2r")).toBe("0.012");
+    expect(getShownValue(9.96, ".2r")).toBe("10");
+    expect(getShownValue(1, ".2r")).toBe("1.0");
+    expect(getShownValue(1234567, ",.2r")).toBe("1,200,000");
   });
   test("falls back to six significant figures", () => {
     expect(getShownValue(0.4075738095238095, "")).toBe("0.407574");

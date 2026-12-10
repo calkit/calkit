@@ -321,8 +321,9 @@ In a project without a pipeline, e.g., one whose results are imported,
 `calkit update markdown` makes the same update.
 Keys can be dotted to reach into nested objects and lists, e.g.,
 `fit.coeffs.0`.
-The format is a Python format spec like `.2%`, or a whole replacement
-field like `{value:,}`, quoted if it holds spaces;
+The format is a Python format spec like `.2%`,
+or `.2r` for [significant figures in full](../latex.md#formatting-values),
+or a whole replacement field like `{value:,}`, quoted if it holds spaces;
 without one, numbers read exactly as the results file has them.
 Markers inside fenced code are examples and are left alone.
 

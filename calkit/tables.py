@@ -308,14 +308,17 @@ def read_table(
 
 def format_table_cell(value: Any, number_format: str | None = None) -> str:
     """A table cell's text, with a number that isn't whole formatted by
-    ``number_format``, e.g., ``.3f``, or else to six significant figures.
+    ``number_format``, e.g., ``.3f`` or ``.2r``, or else to six significant
+    figures.
     """
+    from calkit.results import format_with_spec
+
     if value is None:
         return ""
     if isinstance(value, (bool, int)):
         return str(value)
     if isinstance(value, float):
-        return format(value, number_format or "g")
+        return format_with_spec(value, number_format or "g")
     if isinstance(value, list):
         return ", ".join(format_table_cell(v, number_format) for v in value)
     return str(value)

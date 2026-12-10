@@ -71,6 +71,7 @@ const log = document.getElementById("log") as HTMLElement;
 const status = document.getElementById("status") as HTMLElement;
 const save = document.getElementById("save") as HTMLButtonElement;
 const discard = document.getElementById("discard") as HTMLButtonElement;
+const stop = document.getElementById("stop") as HTMLButtonElement;
 const languages: Record<string, () => Extension> = {
   python: () => python(),
   r: () => StreamLanguage.define(r),
@@ -79,10 +80,11 @@ const languages: Record<string, () => Extension> = {
   shell: () => StreamLanguage.define(shell),
 };
 let view: EditorView | null = null;
-// The text the last run had, and whether one's going and another's owed
-let ranText: string | null = null;
+// The text last sent to run, the latest run, which stops any before it,
+// and how many have been sent, so an older one's answer is ignored
+let sentText: string | null = null;
 let running: Promise<void> | null = null;
-let owed = false;
+let n_runs = 0;
 let pause: ReturnType<typeof setTimeout> | undefined;
 let objectUrl: string | null = null;
 // Saving or discarding, after which nothing's run or offered
@@ -179,44 +181,66 @@ async function showResult(): Promise<void> {
   objectUrl = url;
 }
 
-/** Run the draft as it is now, then any edit made meanwhile. */
+/**
+ * Run the draft as it is now, which stops one still running, since only
+ * the latest edit's result is wanted.
+ */
 function runDraft(): Promise<void> {
-  if (running) {
-    owed = true;
-    return running;
+  const text = view?.state.doc.toString() ?? "";
+  if (text === sentText) {
+    return running ?? Promise.resolve();
   }
+  sentText = text;
+  const n = ++n_runs;
+  setStatus("Running");
+  shown.classList.add("stale");
+  stop.hidden = false;
   running = (async () => {
-    do {
-      owed = false;
-      const text = view?.state.doc.toString() ?? "";
-      if (text === ranText) {
-        continue;
+    try {
+      const ran = await askLocal<{
+        ok: boolean;
+        log: string;
+        cancelled?: boolean;
+      }>({ type: "draft.run", project, stage, text }, RUN_TIMEOUT_MS);
+      if (n !== n_runs) {
+        return;
       }
-      setStatus("Running");
-      shown.classList.add("stale");
-      try {
-        const ran = await askLocal<{ ok: boolean; log: string }>(
-          { type: "draft.run", project, stage, text },
-          RUN_TIMEOUT_MS,
-        );
-        ranText = text;
-        discard.disabled = closing;
-        log.hidden = ran.ok;
-        log.textContent = ran.ok ? "" : ran.log || "Failed";
-        if (ran.ok) {
-          await showResult();
-          setStatus("Unsaved changes");
-        } else {
-          setStatus("Failed", true);
-        }
-      } catch (e) {
+      discard.disabled = closing;
+      if (ran.cancelled) {
+        setStatus("Stopped");
+        return;
+      }
+      log.hidden = ran.ok;
+      log.textContent = ran.ok ? "" : ran.log || "Failed";
+      if (ran.ok) {
+        await showResult();
+        setStatus("Unsaved changes");
+      } else {
+        setStatus("Failed", true);
+      }
+    } catch (e) {
+      if (n === n_runs) {
         setStatus(e instanceof Error ? e.message : String(e), true);
       }
-      shown.classList.remove("stale");
-    } while (owed);
-    running = null;
+    } finally {
+      if (n === n_runs) {
+        shown.classList.remove("stale");
+        stop.hidden = true;
+      }
+    }
   })();
   return running;
+}
+
+/** Stop the draft running, leaving the script as written. */
+async function stopDraft(): Promise<void> {
+  clearTimeout(pause);
+  try {
+    await askLocal({ type: "draft.cancel", project, stage });
+  } catch (e) {
+    setStatus(e instanceof Error ? e.message : String(e), true);
+  }
+  await running;
 }
 
 async function saveDraft(): Promise<void> {
@@ -242,7 +266,7 @@ async function discardDraft(): Promise<void> {
   closing = true;
   save.disabled = true;
   discard.disabled = true;
-  await running;
+  await stopDraft();
   try {
     await askLocal({ type: "draft.discard", project, stage });
     tell("discarded");
@@ -264,7 +288,7 @@ async function start(): Promise<void> {
     return;
   }
   document.title = draft.script_path;
-  ranText = draft.text;
+  sentText = draft.text;
   view = new EditorView({
     doc: draft.text,
     parent: document.getElementById("editor") as HTMLElement,
@@ -317,4 +341,5 @@ save.disabled = true;
 discard.disabled = true;
 save.addEventListener("click", () => void saveDraft());
 discard.addEventListener("click", () => void discardDraft());
+stop.addEventListener("click", () => void stopDraft());
 void start();

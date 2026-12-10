@@ -106,6 +106,9 @@ CONCURRENT_REQUEST_TYPES = (
     "publication.source",
     "project.originSuggestions",
     "project.printedNumbers",
+    "project.fileChunk",
+    "draft.run",
+    "draft.cancel",
     "folder.choose",
     "job.get",
     "job.log",
@@ -597,7 +600,13 @@ def get_result(msg: dict) -> Any:
             offset,
             synctex=kind == "publication.synctex",
         )
-    elif kind in ("draft.open", "draft.run", "draft.discard", "draft.end"):
+    elif kind in (
+        "draft.open",
+        "draft.run",
+        "draft.cancel",
+        "draft.discard",
+        "draft.end",
+    ):
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
         if not paths:
@@ -607,6 +616,8 @@ def get_result(msg: dict) -> Any:
             result = open_draft(paths[0], stage)
         elif kind == "draft.run":
             result = run_draft(paths[0], stage, msg.get("text"))
+        elif kind == "draft.cancel":
+            result = {"cancelled": cancel_draft(paths[0], stage)}
         elif kind == "draft.discard":
             result = discard_draft(paths[0], stage)
         else:
@@ -1436,7 +1447,19 @@ def run_draft(wdir: str, stage: Any, text: Any) -> dict:
     script_path = get_full_path(wdir, info["script_path"])
     if os.path.islink(script_path):
         raise ValueError(f"{info['script_path']} is a link to another file")
+    cancelled: dict = {"ok": False, "cancelled": True, "log": ""}
+    # The latest draft is the one wanted, so one still running stops
+    token = object()
+    with _draft_runs_lock:
+        _draft_runs[script_path] = (
+            token,
+            _draft_runs.get(script_path, (None, None))[1],
+        )
+    stop_draft_process(script_path)
     with get_draft_lock(script_path):
+        with _draft_runs_lock:
+            if _draft_runs[script_path][0] is not token:
+                return cancelled
         with open(script_path, encoding="utf-8", newline="") as f:
             current = f.read()
         if "\r\n" in current:
@@ -1466,26 +1489,87 @@ def run_draft(wdir: str, stage: Any, text: Any) -> dict:
                     shutil.copyfile(file_path, copy_path)
                     os.replace(copy_path, file_path)
                     os.chmod(file_path, 0o644)
-        try:
-            ran = subprocess.run(
+        # In a process group of its own, so stopping it stops what it
+        # starts, e.g., Python under 'calkit xenv'
+        group: dict[str, Any] = {"start_new_session": True}
+        if sys.platform == "win32":
+            group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        with _draft_runs_lock:
+            if _draft_runs[script_path][0] is not token:
+                return cancelled
+            proc = subprocess.Popen(
                 info["cmd"],
                 shell=True,
                 cwd=os.path.join(wdir, info["dir"]),
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 stdin=subprocess.DEVNULL,
                 env=get_login_shell_env(),
-                timeout=DRAFT_RUN_TIMEOUT_SECONDS,
+                **group,
             )
+            _draft_runs[script_path] = (token, proc)
+        timed_out = False
+        try:
+            out, _ = proc.communicate(timeout=DRAFT_RUN_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
-            return {
-                "ok": False,
-                "log": f"Stopped after {DRAFT_RUN_TIMEOUT_SECONDS // 60} minutes",
-            }
-    log = ANSI_ESCAPE_RE.sub("", (ran.stdout or "") + (ran.stderr or ""))
-    return {"ok": ran.returncode == 0, "log": log[-MAX_DRAFT_LOG_CHARS:]}
+            timed_out = True
+            stop_draft_process(script_path)
+            out, _ = proc.communicate()
+        with _draft_runs_lock:
+            if _draft_runs[script_path][0] is not token:
+                return cancelled
+            _draft_runs[script_path] = (token, None)
+    if timed_out:
+        return {
+            "ok": False,
+            "log": f"Stopped after {DRAFT_RUN_TIMEOUT_SECONDS // 60} minutes",
+        }
+    log = ANSI_ESCAPE_RE.sub("", out or "")
+    return {"ok": proc.returncode == 0, "log": log[-MAX_DRAFT_LOG_CHARS:]}
+
+
+# For each script, by its path here, the latest draft run asked for and the
+# process running a draft, if one is, so a newer draft, or cancelling, stops
+# it, and a run that isn't the latest knows it was cancelled
+_draft_runs: dict[str, tuple[object, subprocess.Popen | None]] = {}
+_draft_runs_lock = threading.Lock()
+
+
+def stop_draft_process(script_path: str) -> None:
+    """Stop the process running a draft of a script, and what it started."""
+    import signal
+
+    with _draft_runs_lock:
+        proc = _draft_runs.get(script_path, (None, None))[1]
+    if proc is None or proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+            capture_output=True,
+        )
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+
+def cancel_draft(wdir: str, stage: Any) -> bool:
+    """Stop a draft of a stage's script that's running, if one is, leaving
+    the script as written, and say whether one was.
+    """
+    info = get_draft_stage(wdir, stage)
+    script_path = get_full_path(wdir, info["script_path"])
+    with _draft_runs_lock:
+        proc = _draft_runs.get(script_path, (None, None))[1]
+        running = proc is not None and proc.poll() is None
+        _draft_runs[script_path] = (object(), proc)
+    stop_draft_process(script_path)
+    return running
 
 
 @functools.cache

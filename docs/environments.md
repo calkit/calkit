@@ -1546,6 +1546,14 @@ build is quicker.
 The environment only sees fonts from TeX Live packages, not those
 installed on your computer, so a document builds the same everywhere.
 
+<!-- TODO: needs human review -->
+
+The standard PostScript fonts, e.g., Helvetica from `\usepackage{helvet}`
+or Times from `\usepackage{mathptmx}`, are mapped to their URW outlines as
+a full TeX Live maps them, so the PDF embeds them rather than bitmaps.
+Their packages, e.g., `helvetic`, bring the map and encoding that needs,
+from `texlive-scripts` and `dvips`.
+
 A LaTeX stage or `calkit latex build` set up for XeLaTeX, e.g., with
 `-xelatex` in `latexmk_args` or `$pdf_mode = 5` in its latexmkrc, adds
 `xetex` to the lock.

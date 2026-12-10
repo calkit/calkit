@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 from unittest.mock import Mock
 
 import pytest
@@ -1838,8 +1839,11 @@ def test_choose_folder(tmp_path, monkeypatch):
 
 
 def test_drafts(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
     import calkit.browser_link
     from calkit.browser_link import (
+        cancel_draft,
         discard_draft,
         end_draft,
         get_draft_dir,
@@ -1906,6 +1910,31 @@ def test_drafts(tmp_path, monkeypatch):
     assert cache.read_text() == "one"
     assert not os.path.islink(proj / "figures" / "plot.txt")
     # A failing one says why
+    ran = run_draft(str(proj), "plot", "raise ValueError('nope')\n")
+    assert not ran["ok"] and "ValueError: nope" in ran["log"]
+    # A newer draft stops one still running, as cancelling does, and
+    # nothing's running to cancel after
+    slow = "import time\ntime.sleep(60)\n"
+    started = time.time()
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(run_draft, str(proj), "plot", slow)
+        while not script.read_bytes().startswith(b"import time"):
+            time.sleep(0.05)
+        time.sleep(0.5)
+        second = pool.submit(run_draft, str(proj), "plot", slow)
+        time.sleep(0.5)
+        assert cancel_draft(str(proj), "plot")
+        assert (
+            first.result()
+            == second.result()
+            == {
+                "ok": False,
+                "cancelled": True,
+                "log": "",
+            }
+        )
+    assert time.time() - started < 30
+    assert not cancel_draft(str(proj), "plot")
     ran = run_draft(str(proj), "plot", "raise ValueError('nope')\n")
     assert not ran["ok"] and "ValueError: nope" in ran["log"]
     # Opened again, it's the draft, still to save or discard

@@ -443,7 +443,8 @@ def _echo_retyped(findings: list[dict]) -> None:
         "rounds or reformats before typing, since it is compared as "
         "written; and anything in a results file the document doesn't "
         "read with \\ckvalue and no 'json-to-latex' stage reads, or a "
-        "value a 'json-to-latex' stage leaves out of the 'keys' it names."
+        "value a 'json-to-latex' stage leaves out of the 'keys' it names. "
+        "'calkit check publication' matches those in a LaTeX publication."
     )
 
 
@@ -2855,6 +2856,190 @@ def check_references(
     else:
         calkit.echo(format_check(check, verbose=verbose))
     if not check.ok:
+        raise typer.Exit(1)
+
+
+@check_app.command(name="publication|pub")
+def check_publication(
+    path: Annotated[
+        str | None,
+        typer.Argument(
+            help="Publication to check: its LaTeX source, or a PDF a "
+            "pipeline stage builds from one. Defaults to every publication "
+            "in calkit.yaml with a LaTeX source.",
+        ),
+    ] = None,
+    wdir: Annotated[
+        str, typer.Option("--wdir", help="Project working directory.")
+    ] = ".",
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output the report as JSON.")
+    ] = False,
+    strict: Annotated[
+        bool,
+        typer.Option(
+            "--strict",
+            help="Also fail for numbers typed out that match a pipeline "
+            "value, rather than read with \\ckvalue.",
+        ),
+    ] = False,
+    fix: Annotated[
+        bool,
+        typer.Option(
+            "--fix",
+            help="Replace each number that clearly matches one pipeline "
+            "value, i.e., is shown to within 1%, with the \\ckvalue "
+            "suggested.",
+        ),
+    ] = False,
+) -> None:
+    """Check the numbers typed into a publication against the pipeline.
+
+    Finds the numbers in a LaTeX document's text, and the files it inputs,
+    and matches each to the values \\ckvalue could read from the JSON,
+    YAML, and TOML files the pipeline writes, including the values
+    notebook stages save from their cells. A number matches a value that
+    rounds to it at the precision shown, and is reported with the
+    \\ckvalue that would show it. One a value only nearly rounds to, e.g.,
+    235 where the pipeline says 235.85, is a likely mismatch. The rest
+    have no source in the pipeline, which is fine for a number from a
+    reference or a setting, but not for a result.
+
+    Comments, the preamble but for an abstract, citations,
+    cross-references, options, years, days of a month, numbers naming,
+    e.g., a figure or section, and integers under 10 are skipped, as are
+    lines with a '% calkit: ignore' comment.
+
+    Exits with an error for any likely mismatch, and, with --strict, for
+    any number that matches a pipeline value.
+    """
+    from rich.console import Console
+    from rich.markup import escape
+    from rich.table import Table
+
+    from calkit.references.check import get_source_path
+    from calkit.reproducibility import (
+        check_publication as _check_publication,
+    )
+    from calkit.reproducibility import (
+        fix_publication,
+        get_publication_documents,
+    )
+
+    ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    if path is None:
+        documents = get_publication_documents(wdir, ck_info)
+        if not documents:
+            raise_error(
+                "No publications in calkit.yaml with LaTeX sources; give a "
+                "document's path"
+            )
+    else:
+        try:
+            document = get_source_path(path, wdir=wdir)
+        except FileNotFoundError as e:
+            raise_error(str(e))
+        if not document.lower().endswith(".tex"):
+            raise_error(f"Can only check LaTeX documents, not {document}")
+        if not os.path.isfile(os.path.join(wdir, document)):
+            raise_error(f"{document} doesn't exist")
+        documents = [document]
+    checks = [
+        _check_publication(d, wdir=wdir, ck_info=ck_info) for d in documents
+    ]
+    fixed: list[str] = []
+    if fix:
+        for check in checks:
+            fixed += fix_publication(check, wdir=wdir)
+        if fixed:
+            checks = [
+                _check_publication(d, wdir=wdir, ck_info=ck_info)
+                for d in documents
+            ]
+    numbers = [n for check in checks for n in check.numbers]
+    failed = any(n.status == "mismatch" for n in numbers) or (
+        strict and any(n.status == "matches" for n in numbers)
+    )
+    if json_output:
+        calkit.echo(
+            json.dumps([c.model_dump(mode="json") for c in checks], indent=2)
+        )
+        if failed:
+            raise typer.Exit(1)
+        return
+    if fixed:
+        calkit.echo(f"Replaced {len(fixed)} typed numbers with \\ckvalue:")
+        for line in fixed:
+            calkit.echo(f"  {line}")
+        calkit.echo("")
+    statuses = {
+        "mismatch": ("Mismatch", "red"),
+        "matches": ("Matches", "yellow"),
+        "no-source": ("No source", "dim"),
+    }
+    console = Console()
+    for check in checks:
+        if not check.numbers:
+            calkit.echo(f"{check.document}: no typed numbers")
+            continue
+        table = Table(
+            title=f"{check.document}: typed numbers ({len(check.numbers)})",
+            title_justify="left",
+            header_style="bold",
+        )
+        # file:line:column in one column, which most terminals make
+        # clickable
+        table.add_column("Where", style="cyan", no_wrap=True)
+        table.add_column("Typed", no_wrap=True)
+        table.add_column("Status", no_wrap=True)
+        table.add_column("Pipeline value")
+        table.add_column("Context")
+        for n in check.numbers:
+            label, style = statuses[n.status]
+            typed = n.text + ("%" if n.percent else "")
+            if n.candidates:
+                best = n.candidates[0]
+                value = f"{best.value:g} -> {n.shown}"
+                if n.status == "mismatch":
+                    value = f"{best.value:g}, which rounds to {n.shown}"
+                value += f"\n{n.suggestion}"
+                if len(n.candidates) > 1:
+                    value += f"\n(or {len(n.candidates) - 1} more)"
+            else:
+                value = "cites a reference" if n.cited else ""
+            table.add_row(
+                f"{n.file}:{n.line}:{n.column}",
+                escape(typed),
+                f"[{style}]{label}[/{style}]",
+                escape(value),
+                escape(n.context),
+            )
+        console.print(table)
+        if check.unbuilt:
+            calkit.echo(
+                "Not built yet, so not matched against: "
+                + ", ".join(check.unbuilt)
+            )
+    n_matches = sum(n.status == "matches" for n in numbers)
+    n_mismatches = sum(n.status == "mismatch" for n in numbers)
+    n_no_source = sum(n.status == "no-source" for n in numbers)
+    calkit.echo(
+        f"\n{n_mismatches} likely mismatches, {n_matches} matching pipeline "
+        f"values, and {n_no_source} with no source in the pipeline."
+    )
+    if n_mismatches:
+        calkit.echo(
+            "A mismatch is a number a pipeline value nearly rounds to, "
+            "e.g., a typo, a value truncated rather than rounded, or one "
+            "copied before the pipeline last ran. Check which is right."
+        )
+    if n_matches:
+        calkit.echo(
+            "Read each match with the \\ckvalue shown, so it follows the "
+            "pipeline, after checking it's the value meant, or run with "
+            "--fix to replace the clear ones."
+        )
+    if failed:
         raise typer.Exit(1)
 
 

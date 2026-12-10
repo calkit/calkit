@@ -4617,6 +4617,7 @@ Check things.
 | [`call`](#subcommand-check-call)                            | Check that a command succeeds and run an alternate if not.                                                   |
 | [`questions`](#subcommand-check-questions)                  | Check that answered questions are backed by current evidence.                                                |
 | [`references\|refs`](#subcommand-check-references-refs)     | Check that the references a document cites are real.                                                         |
+| [`publication\|pub`](#subcommand-check-publication-pub)     | Check the numbers typed into a publication against the pipeline.                                             |
 | [`kit`](#subcommand-check-kit)                              | Unpack the kit embedded in a file, rerun its pipeline, and check the file comes out the same.                |
 
 <a id="subcommand-check-repro"></a>
@@ -5053,6 +5054,39 @@ Options:
 | `--offline`       | boolean | no       | False   | Use only cached answers instead of calling out to Crossref, DataCite, OpenAlex, and arXiv.                                                   |
 | `--refresh`       | boolean | no       | False   | Ignore cached answers and ask the services again.                                                                                            |
 | `--responses`     | str     | no       |         | Reuse the services' responses from this file instead of the local cache, and record there the ones this check used, so it can be reproduced. |
+
+<a id="subcommand-check-publication-pub"></a>
+
+#### `calkit check publication|pub`
+
+Check the numbers typed into a publication against the pipeline.
+
+Finds the numbers in a LaTeX document's text, and the files it inputs, and matches each to the values \ckvalue could read from the JSON, YAML, and TOML files the pipeline writes, including the values notebook stages save from their cells. A number matches a value that rounds to it at the precision shown, and is reported with the \ckvalue that would show it. One a value only nearly rounds to, e.g., 235 where the pipeline says 235.85, is a likely mismatch. The rest have no source in the pipeline, which is fine for a number from a reference or a setting, but not for a result.
+
+Comments, the preamble but for an abstract, citations, cross-references, options, years, days of a month, numbers naming, e.g., a figure or section, and integers under 10 are skipped, as are lines with a '% calkit: ignore' comment.
+
+Exits with an error for any likely mismatch, and, with --strict, for any number that matches a pipeline value.
+
+Usage:
+
+```text
+calkit check publication|pub [OPTIONS] [PATH]
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                                                                                                          |
+| -------- | ---- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | no       |         | Publication to check: its LaTeX source, or a PDF a pipeline stage builds from one. Defaults to every publication in calkit.yaml with a LaTeX source. |
+
+Options:
+
+| Option     | Type    | Required | Default | Description                                                                                                            |
+| ---------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--wdir`   | str     | no       | .       | Project working directory.                                                                                             |
+| `--json`   | boolean | no       | False   | Output the report as JSON.                                                                                             |
+| `--strict` | boolean | no       | False   | Also fail for numbers typed out that match a pipeline value, rather than read with \ckvalue.                           |
+| `--fix`    | boolean | no       | False   | Replace each number that clearly matches one pipeline value, i.e., is shown to within 1%, with the \ckvalue suggested. |
 
 <a id="subcommand-check-kit"></a>
 

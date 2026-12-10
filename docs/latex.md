@@ -294,6 +294,55 @@ those read their argument as a number.
 For a value with units, write the unit after it, e.g.,
 `\ckvalue[.2f]{results/metrics.json}{speed}~\unit{\metre\per\second}`.
 
+### Checking typed numbers
+
+<!-- TODO: needs human review -->
+
+A number typed into a document, rather than read with `\ckvalue`,
+can be a typo, or go stale when the pipeline runs again.
+To find them, run:
+
+```sh
+calkit check publication paper/main.pdf
+```
+
+The path is a publication's LaTeX source,
+or a PDF a LaTeX stage builds from one.
+Without it, every publication in `calkit.yaml` with a LaTeX source is
+checked.
+The check reads the document's text, and the files it inputs,
+and matches each number to the values `\ckvalue` could read from what the
+pipeline writes, i.e., its JSON, YAML, and TOML outputs and the values
+notebook stages save from their cells.
+Each number is reported as one of:
+
+- **Matches**: a pipeline value rounds to it as shown,
+  e.g., 0.56 for 0.5609, with the `\ckvalue` that would show it,
+  e.g., `\ckvalue[.2f]{fit.ipynb}{slope}`.
+  A short number can match by chance, e.g., 20 for 19.6,
+  so check it's the value meant.
+- **Mismatch**: a pipeline value nearly rounds to it,
+  e.g., 235 where the pipeline says 235.85, which rounds to 236.
+  It's likely a typo, a value truncated rather than rounded,
+  or one copied before the pipeline last ran.
+- **No source**: nothing in the pipeline comes close.
+  That's fine for a number from a reference, which the report notes when
+  its sentence cites one, or a setting, e.g., a threshold,
+  but a result should come from the pipeline.
+
+Comments, the preamble other than an abstract, citations, cross-references,
+options, years, days of a month, numbers naming, e.g., a figure or section,
+and whole numbers under 10 are skipped,
+as are lines ending in a `% calkit: ignore` comment.
+
+The check fails if it finds a likely mismatch,
+or, with `--strict`, any number that matches a pipeline value.
+With `--fix`, each number matching one pipeline value,
+and shown to within 1%, e.g., 0.56 or 868 but not 41,
+is replaced with its `\ckvalue`,
+and the document loads the `calkit` package if it didn't.
+Add `--json` for the full report.
+
 ## Build dates
 
 pdfTeX writes the build time into the PDF,

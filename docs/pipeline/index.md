@@ -217,9 +217,10 @@ so an item waits only on the stages making what it reads.
 
 A stage can also take more of its inputs and outputs from files,
 e.g., ones its own code writes,
-with `inputs_from_file` and `outputs_from_file`.
-Each file holds a JSON or YAML list,
-written as `inputs` or `outputs` would be in the stage:
+with a `list-file` entry under `inputs` or `outputs`.
+A JSON or YAML file holds a list,
+written as `inputs` or `outputs` would be in the stage,
+and a `.txt` file holds a path per line:
 
 ```yaml
 pipeline:
@@ -231,10 +232,13 @@ pipeline:
       iterate_over:
         - arg_name: case
           values: [Baseline, Sensitivity]
-      inputs_from_file: analysis/{case}/inputs.json
+      inputs:
+        - kind: list-file
+          path: analysis/{case}/inputs.json
       outputs:
         - results/{case}/summary.json
-      outputs_from_file: analysis/{case}/outputs.json
+        - kind: list-file
+          path: analysis/{case}/outputs.json
 ```
 
 Here `analysis/Baseline/outputs.json` could hold:
@@ -245,6 +249,20 @@ Here `analysis/Baseline/outputs.json` could hold:
   { "path": "tables/baseline.csv", "storage": "git" }
 ]
 ```
+
+A list can also be under a `key` in a file holding more,
+which a TOML file needs, with nested keys joined by dots:
+
+```yaml
+outputs:
+  - kind: list-file
+    path: analysis/cases.toml
+    key: "{case}.outputs"
+```
+
+The stage then depends on that part of the file,
+so changing another case's list doesn't rerun it,
+unless another stage makes the file.
 
 This is how an iterated stage's items get inputs and outputs of their own,
 which they otherwise share.
@@ -660,24 +678,22 @@ Stage definitions belong in `pipeline.stages` in `calkit.yaml`.
 
 Common stage parameters:
 
-| Parameter           | Type                                                                                                                                                                                                          | Required | Default   | Description                                                                                                                                                                                                                                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`       | str                                                                                                                                                                                                           | yes      |           | Name of the environment in which to run this stage.                                                                                                                                                                                                                                                                   |
-| `wdir`              | str \| None                                                                                                                                                                                                   | no       | null      | Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.                                                                                                                                                                                         |
-| `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| PathInput \| InputsFromStageOutputs]                                                                                                                              | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.                  |
-| `outputs`           | list[str \| PathOutput]                                                                                                                                                                                       | no       |           | Paths this stage produces.                                                                                                                                                                                                                                                                                            |
-| `detect_inputs`     | bool \| str \| list[str]                                                                                                                                                                                      | no       | False     | Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.                          |
-| `inputs_from_file`  | str \| list[str] \| None                                                                                                                                                                                      | no       | null      | Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.                                                                            |
-| `outputs_from_file` | str \| list[str] \| None                                                                                                                                                                                      | no       | null      | Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.                                                    |
-| `always_run`        | bool                                                                                                                                                                                                          | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                           |
-| `iterate_over`      | list[StageIteration] \| None                                                                                                                                                                                  | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                |
-| `description`       | str \| None                                                                                                                                                                                                   | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                |
-| `frozen`            | bool                                                                                                                                                                                                          | no       | False     | Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.                                                                                                                                                                                                     |
-| `scheduler`         | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Options for running this stage on a job scheduler (SLURM or PBS).                                                                                                                                                                                                                                                     |
-| `setup`             | list[str] \| None                                                                                                                                                                                             | no       | null      | Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'. |
-| `env_default_setup` | Literal['ignore', 'replace', 'merge']                                                                                                                                                                         | no       | 'replace' | How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.                                                                   |
-| `requirements`      | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs \| None]] | no       |           | What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.                                                                                                                                               |
-| `slurm`             | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Deprecated name for 'scheduler'; set 'scheduler' instead.                                                                                                                                                                                                                                                             |
+| Parameter           | Type                                                                                                                                                                                                          | Required | Default   | Description                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`       | str                                                                                                                                                                                                           | yes      |           | Name of the environment in which to run this stage.                                                                                                                                                                                                                                                                                                         |
+| `wdir`              | str \| None                                                                                                                                                                                                   | no       | null      | Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.                                                                                                                                                                                                                               |
+| `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| ListFile \| PathInput \| InputsFromStageOutputs]                                                                                                                  | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them. |
+| `outputs`           | list[str \| PathOutput \| ListFile]                                                                                                                                                                           | no       |           | Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.                                                                                                                                                                                                               |
+| `detect_inputs`     | bool \| str \| list[str]                                                                                                                                                                                      | no       | False     | Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.                                                                |
+| `always_run`        | bool                                                                                                                                                                                                          | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                                                                 |
+| `iterate_over`      | list[StageIteration] \| None                                                                                                                                                                                  | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                                                      |
+| `description`       | str \| None                                                                                                                                                                                                   | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                                                      |
+| `frozen`            | bool                                                                                                                                                                                                          | no       | False     | Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.                                                                                                                                                                                                                                           |
+| `scheduler`         | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Options for running this stage on a job scheduler (SLURM or PBS).                                                                                                                                                                                                                                                                                           |
+| `setup`             | list[str] \| None                                                                                                                                                                                             | no       | null      | Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.                                       |
+| `env_default_setup` | Literal['ignore', 'replace', 'merge']                                                                                                                                                                         | no       | 'replace' | How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.                                                                                                         |
+| `requirements`      | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs \| None]] | no       |           | What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.                                                                                                                                                                                     |
+| `slurm`             | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Deprecated name for 'scheduler'; set 'scheduler' instead.                                                                                                                                                                                                                                                                                                   |
 
 Parameters whose type is a named object, like `PathOutput`, are described under [nested parameter types](#nested-parameter-types).
 
@@ -715,10 +731,11 @@ Model class: `GoogleDocsExportStage`
 A Google Docs document exported to the project, e.g., as a PDF,
 Word, or Markdown file.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
-| `url`                   | str  | yes      |            | URL of the document.                                |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                         |
+| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
+| `outputs`               | list[str \| PathOutput] | no       |            | Files to export it to, by extension, e.g., a PDF.   |
+| `url`                   | str                     | yes      |            | URL of the document.                                |
 
 ### `google-drawings-export`
 
@@ -727,10 +744,11 @@ Model class: `GoogleDrawingsExportStage`
 A Google Drawings file exported to the project as a figure, e.g., a
 PNG, SVG, or PDF.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
-| `url`                   | str  | yes      |            | URL of the drawing.                                 |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                         |
+| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
+| `outputs`               | list[str \| PathOutput] | no       |            | Files to export it to, by extension, e.g., a PDF.   |
+| `url`                   | str                     | yes      |            | URL of the drawing.                                 |
 
 ### `google-sheets-export`
 
@@ -739,10 +757,11 @@ Model class: `GoogleSheetsExportStage`
 A Google Sheets spreadsheet exported to the project, e.g., as an
 Excel file, or its first sheet as a CSV.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
-| `url`                   | str  | yes      |            | URL of the spreadsheet.                             |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                         |
+| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
+| `outputs`               | list[str \| PathOutput] | no       |            | Files to export it to, by extension, e.g., a PDF.   |
+| `url`                   | str                     | yes      |            | URL of the spreadsheet.                             |
 
 ### `google-slides-export`
 
@@ -1223,6 +1242,26 @@ were then, e.g., to redo a past day.
 | `kind`     | Literal['schedule'] | yes      |         | Always 'schedule'.                                                                                                                                                                                                                   |
 | `period`   | str                 | yes      |         | How often the stage runs, i.e., once per this period, e.g., '1 day', '1d', '6 hours', '2w', or 'monthly'. Units are minutes, hours, days, weeks (starting on Monday), months, quarters, and years; 'm' is a minute and 'mo' a month. |
 | `timezone` | str                 | no       | 'UTC'   | Time zone periods start in, e.g., 'America/New_York'.                                                                                                                                                                                |
+
+#### `ListFile`
+
+A file listing more of a stage's inputs or outputs, e.g., ones only
+the code knows.
+
+A JSON or YAML file holds a list, each entry written as it would be in
+the stage, a TOML file holds one under `key`, and a `.txt` file
+holds a path per line. An iterated stage can name a file, or a key, for
+each item, so its items can read and make different files, which a DVC
+matrix can't give them.
+
+With `key`, a stage depends on that part of the file, not all of it,
+unless another stage makes the file.
+
+| Parameter | Type                 | Required | Default | Description                                                                                                                                                                                           |
+| --------- | -------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`    | Literal['list-file'] | yes      |         | Always 'list-file'.                                                                                                                                                                                   |
+| `path`    | str                  | yes      |         | Path to the file, a JSON or YAML list, a TOML file with a list under 'key', or a '.txt' file with a path per line. An iterated stage can name one for each item, e.g., 'analysis/{case}/inputs.json'. |
+| `key`     | str \| None          | no       | null    | Where the list is in a file holding more, with nested keys joined by dots, e.g., 'cases.{case}.inputs'.                                                                                               |
 
 #### `PathInput`
 

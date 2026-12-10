@@ -32,6 +32,9 @@ The parts of ``calkit.yaml`` are:
 - Any top-level key, e.g., ``owner``, as a whole section.
 - ``pipeline``: the whole pipeline, which a parent project's wrapper stage
   for a subproject reads.
+
+A file listing a stage's inputs or outputs under a key is a source too,
+with the key as its section, e.g., ``cases.toml`` and ``Baseline.outputs``.
 """
 
 from __future__ import annotations

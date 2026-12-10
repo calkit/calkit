@@ -7236,6 +7236,12 @@ def test_expand_found_paths(tmp_dir):
         f.write("- figs/a.png\n- path: tables/a.csv\n  storage: git\n")
     with open("cases/b/outputs.yaml", "w") as f:
         f.write("")
+
+    def list_file(path: str, key: str | None = None) -> dict:
+        return {"kind": "list-file", "path": path} | (
+            {"key": key} if key else {}
+        )
+
     listed = expand(
         {
             "pipeline": {
@@ -7243,10 +7249,14 @@ def test_expand_found_paths(tmp_dir):
                     "one": {
                         "kind": "command",
                         "command": "run a",
-                        "inputs": ["data-a.csv"],
-                        "inputs_from_file": "cases/a/inputs.json",
-                        "outputs": ["results/a.json"],
-                        "outputs_from_file": ["cases/a/outputs.yaml"],
+                        "inputs": [
+                            "data-a.csv",
+                            list_file("cases/a/inputs.json"),
+                        ],
+                        "outputs": [
+                            "results/a.json",
+                            list_file("cases/a/outputs.yaml"),
+                        ],
                     }
                 }
             }
@@ -7255,12 +7265,14 @@ def test_expand_found_paths(tmp_dir):
     assert list(listed["pipeline"]["stages"]) == ["one"]
     assert listed["pipeline"]["stages"]["one"]["inputs"] == [
         "data-a.csv",
+        list_file("cases/a/inputs.json"),
         "cases/a/inputs.json",
         "cases/a/outputs.yaml",
         "shared.csv",
     ]
     assert listed["pipeline"]["stages"]["one"]["outputs"] == [
         "results/a.json",
+        list_file("cases/a/outputs.yaml"),
         "figs/a.png",
         {"path": "tables/a.csv", "storage": "git"},
     ]
@@ -7272,9 +7284,11 @@ def test_expand_found_paths(tmp_dir):
         "kind": "command",
         "command": "run {case}",
         "iterate_over": [{"arg_name": "case", "values": ["a", "b"]}],
-        "inputs_from_file": "cases/{case}/inputs.json",
-        "outputs": ["results/{case}.json"],
-        "outputs_from_file": "cases/{case}/outputs.yaml",
+        "inputs": [list_file("cases/{case}/inputs.json")],
+        "outputs": [
+            "results/{case}.json",
+            list_file("cases/{case}/outputs.yaml"),
+        ],
     }
     listed = expand({"pipeline": {"stages": {"each": each}}})
     listed_stages = listed["pipeline"]["stages"]
@@ -7288,6 +7302,7 @@ def test_expand_found_paths(tmp_dir):
         "cases/b/inputs.json",
     ]
     assert listed_stages["each"]["inputs"] == [
+        list_file("cases/{case}/inputs.json"),
         ".calkit/detected-inputs/each/{case}.json",
         "cases/{case}/outputs.yaml",
     ]
@@ -7353,11 +7368,88 @@ def test_expand_found_paths(tmp_dir):
         ".calkit/detected-inputs/each/b.json"
     ]
     assert made_stages["each"]["inputs"] == [
+        list_file("cases/{case}/inputs.json"),
         ".calkit/detected-inputs/each/{case}.json",
         ".calkit/made-inputs/each/{case}.json",
         "cases/{case}/outputs.yaml",
     ]
     assert expand(made) == made
+    # A list under a key in a file holding more is depended on as that part
+    # of the file, which compiling writes, as is a path per line of text
+    with open("cases/lists.toml", "w") as f:
+        f.write(
+            '[a]\ninputs = ["data-a.csv"]\noutputs = ["figs/a.png"]\n'
+            '[b]\ninputs = ["data-b.csv"]\noutputs = []\n'
+            '["c d"]\ninputs = []\noutputs = []\n'
+        )
+    with open("cases/more.txt", "w") as f:
+        f.write("shared.csv\n\ndata-b.csv\n")
+    keyed = each | {
+        "inputs": [
+            list_file("cases/lists.toml", "{case}.inputs"),
+            list_file("cases/more.txt"),
+        ],
+        "outputs": [
+            "results/{case}.json",
+            list_file("cases/lists.toml", "{case}.outputs"),
+        ],
+    }
+    keyed_info = {"pipeline": {"stages": {"each": keyed}}}
+    keyed_stages = expand(keyed_info)["pipeline"]["stages"]
+    parts_dir = ".calkit/local/file-parts/cases%2Flists.toml"
+    assert keyed_stages["each/detect-inputs"]["inputs"][:4] == [
+        f"{parts_dir}/a.inputs.json",
+        "cases/more.txt",
+        f"{parts_dir}/b.inputs.json",
+        "data-a.csv",
+    ]
+    assert keyed_stages["each"]["inputs"][-1] == (
+        f"{parts_dir}/{{case}}.outputs.json"
+    )
+    assert keyed_stages["each/outputs/a"]["inputs"] == [
+        f"{parts_dir}/a.outputs.json",
+        "results/a.json",
+    ]
+    assert calkit.pipeline.get_list_file_parts(keyed_info) == {
+        f"{parts_dir}/a.inputs.json": ["data-a.csv"],
+        f"{parts_dir}/a.outputs.json": ["figs/a.png"],
+        f"{parts_dir}/b.inputs.json": ["data-b.csv"],
+        f"{parts_dir}/b.outputs.json": [],
+    }
+    assert expand(expand(keyed_info)) == expand(keyed_info)
+    one = {
+        "kind": "command",
+        "command": "run",
+        "inputs": [list_file("more.txt")],
+        "outputs": [list_file("lists.toml", "a.outputs")],
+        "wdir": "cases",
+    }
+    one_stages = expand({"pipeline": {"stages": {"one": one}}})
+    assert one_stages["pipeline"]["stages"]["one"]["inputs"][1:] == [
+        "more.txt",
+        "../.calkit/local/file-parts/cases%2Flists.toml/a.outputs.json",
+        "shared.csv",
+        "data-b.csv",
+    ]
+    # Unless a value doesn't fill in to its name, or a stage makes the file,
+    # which each item then runs after
+    spaced = keyed | {
+        "iterate_over": [{"arg_name": "case", "values": ["a", "c d"]}]
+    }
+    spaced_stages = expand({"pipeline": {"stages": {"each": spaced}}})
+    assert spaced_stages["pipeline"]["stages"]["each"]["inputs"][-1] == (
+        "cases/lists.toml"
+    )
+    lists = {
+        "kind": "command",
+        "command": "list",
+        "outputs": ["cases/lists.toml"],
+    }
+    made_info = {"pipeline": {"stages": {"lists": lists, "each": keyed}}}
+    assert expand(made_info)["pipeline"]["stages"]["each"]["inputs"][-1] == (
+        "cases/lists.toml"
+    )
+    assert calkit.pipeline.get_list_file_parts(made_info) == {}
     # What a file lists another stage can read before it's made
     assert "figs/a.png" in calkit.pipeline.get_made_paths(
         {"pipeline": {"stages": {"each": each}}}
@@ -7367,10 +7459,28 @@ def test_expand_found_paths(tmp_dir):
     with open("cases/bad.json", "w") as f:
         json.dump({"inputs": ["x"]}, f)
     for stage, message in [
-        ({"inputs_from_file": "cases/bad.json"}, "must hold a list of paths"),
-        ({"outputs_from_file": "cases/none.json"}, "which doesn't exist"),
         (
-            {k: v for k, v in each.items() if k != "outputs"},
+            {"inputs": [list_file("cases/bad.json")]},
+            "must hold a list of paths.*or be read with a 'key'",
+        ),
+        (
+            {"inputs": [list_file("cases/bad.json", "outputs")]},
+            "'cases/bad.json' has no 'outputs'",
+        ),
+        (
+            {"inputs": [list_file("cases/more.txt", "a")]},
+            "lists a path per line, so has no keys",
+        ),
+        (
+            {"inputs": [list_file("cases/a/inputs.csv")]},
+            "since its extension isn't one of .json",
+        ),
+        (
+            {"outputs": [list_file("cases/none.json")]},
+            "which doesn't exist",
+        ),
+        (
+            each | {"outputs": [list_file("cases/{case}/outputs.yaml")]},
             "at least one of its own 'outputs'",
         ),
     ]:

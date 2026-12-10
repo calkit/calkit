@@ -38,7 +38,7 @@ def detect_stage_inputs(
 
     Those it detects, and those listed for it, are written where compiling
     the pipeline reads them, for a stage with 'detect_inputs', or an
-    iterated one with 'inputs_from_file'.
+    iterated one with a 'list-file' input.
 
     With an item, those already found for it that other stages make are
     hashed instead, by a stage that runs after them and before the item.
@@ -83,10 +83,8 @@ def detect_stage_inputs(
         for field in ("script_path", "notebook_path"):
             if stage.get(field):
                 skip.add(Path(stage[field]).as_posix())
-        for out in stage.get("outputs") or []:
-            skip.add(
-                Path(out if isinstance(out, str) else out["path"]).as_posix()
-            )
+        for out_path in calkit.pipeline.get_own_paths(stage, "outputs"):
+            skip.add(Path(out_path).as_posix())
         inputs = set()
         found = []
         if calkit.pipeline.get_detect_from_paths(stage):
@@ -120,10 +118,14 @@ def detect_stage_inputs(
                 continue
             inputs.add(posix)
         # Those listed are inputs whatever was detected
-        for list_path in calkit.pipeline.get_list_file_paths(
-            stage, "inputs_from_file"
-        ):
-            listed = calkit.pipeline.read_listed_paths(list_path)
+        for list_file in calkit.pipeline.get_list_files(stage, "inputs"):
+            list_path = list_file["path"]
+            try:
+                listed = calkit.pipeline.read_listed_paths(
+                    list_path, key=list_file.get("key")
+                )
+            except ValueError as e:
+                raise_error(str(e))
             if listed is None:
                 raise_error(
                     f"Stage '{stage_name}' lists inputs in '{list_path}', "
@@ -298,7 +300,9 @@ def detect_stage_outputs(
         .get("stages", {})
         .get(stage_name)
     )
-    if not isinstance(stage, dict) or not stage.get("outputs_from_file"):
+    if not isinstance(stage, dict) or not calkit.pipeline.get_list_files(
+        stage, "outputs"
+    ):
         raise_error(f"No stage named '{stage_name}' lists outputs in a file")
     items = calkit.pipeline.get_iteration_items(
         stage, params=ck_info.get("parameters")
@@ -309,13 +313,16 @@ def detect_stage_outputs(
     os.chdir(os.path.join(project_dir, stage.get("wdir") or "."))
     n_found = 0
     missing = []
-    for template in calkit.pipeline.get_list_file_paths(
-        stage, "outputs_from_file"
+    for list_file in calkit.pipeline.fill_item_values(
+        calkit.pipeline.get_list_files(stage, "outputs"), items[item_name]
     ):
-        list_path = calkit.pipeline.fill_item_values(
-            template, items[item_name]
-        )
-        listed = calkit.pipeline.read_listed_paths(list_path)
+        list_path = list_file["path"]
+        try:
+            listed = calkit.pipeline.read_listed_paths(
+                list_path, key=list_file.get("key")
+            )
+        except ValueError as e:
+            raise_error(str(e))
         if listed is None:
             raise_error(
                 f"Stage '{stage_name}' lists outputs in '{list_path}', which "

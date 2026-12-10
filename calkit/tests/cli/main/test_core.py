@@ -2394,8 +2394,8 @@ def test_run_lists_paths_from_files(tmp_dir):
             "    text = ''.join(open(p).read() for p in json.load(f))\n"
             "with open(f'results/{case}/end.txt', 'w') as f:\n"
             "    f.write(text)\n"
-            "with open(f'cases/{case}/outputs.json') as f:\n"
-            "    for out in json.load(f):\n"
+            "with open('cases/outputs.json') as f:\n"
+            "    for out in json.load(f)[case]:\n"
             "        path = out if isinstance(out, str) else out['path']\n"
             "        with open(path, 'w') as g:\n"
             "            g.write(case + text)\n"
@@ -2406,6 +2406,7 @@ def test_run_lists_paths_from_files(tmp_dir):
             "with open('results/a/fig.txt') as f:\n    text = f.read()\n"
             "with open('report.txt', 'w') as f:\n    f.write(text)\n"
         )
+    listed_outputs: dict = {}
     for case, inputs, outputs in [
         (
             "a",
@@ -2417,10 +2418,12 @@ def test_run_lists_paths_from_files(tmp_dir):
         os.makedirs(f"cases/{case}")
         with open(f"cases/{case}/inputs.json", "w") as f:
             json.dump(inputs, f)
-        with open(f"cases/{case}/outputs.json", "w") as f:
-            json.dump(outputs, f)
+        listed_outputs[case] = outputs
         with open(f"data-{case}.txt", "w") as f:
             f.write(case.upper())
+    # Their outputs are each under a key of one file
+    with open("cases/outputs.json", "w") as f:
+        json.dump(listed_outputs, f)
     with open(".gitignore", "a") as f:
         f.write("count.txt\n")
     ck_info = {
@@ -2442,10 +2445,19 @@ def test_run_lists_paths_from_files(tmp_dir):
                     "iterate_over": [
                         {"arg_name": "case", "values": ["a", "b"]}
                     ],
-                    "inputs_from_file": "cases/{case}/inputs.json",
-                    "outputs_from_file": "cases/{case}/outputs.json",
+                    "inputs": [
+                        {
+                            "kind": "list-file",
+                            "path": "cases/{case}/inputs.json",
+                        }
+                    ],
                     "outputs": [
-                        {"path": "results/{case}/end.txt", "storage": "git"}
+                        {"path": "results/{case}/end.txt", "storage": "git"},
+                        {
+                            "kind": "list-file",
+                            "path": "cases/outputs.json",
+                            "key": "{case}",
+                        },
                     ],
                 },
             }
@@ -2482,12 +2494,16 @@ def test_run_lists_paths_from_files(tmp_dir):
     with open("report.txt") as f:
         assert f.read() == "aA2"
     assert get_stale() == []
-    # Listing another output reruns the item, which is then recorded
-    with open("cases/b/outputs.json", "w") as f:
-        json.dump(["results/b/extra.txt"], f)
+    # Listing another output reruns the item, which is then recorded, and
+    # not the others listed in the file
+    os.remove("count.txt")
+    with open("cases/outputs.json", "w") as f:
+        json.dump(listed_outputs | {"b": ["results/b/extra.txt"]}, f)
     out = calkit_run()
     assert "Running stage 'post/outputs/b'" in out
     assert os.path.isfile("results/b/extra.txt")
+    with open("count.txt") as f:
+        assert f.read() == "b"
     assert get_stale() == []
     # One the item doesn't make fails the stage recording them
     res = subprocess.run(

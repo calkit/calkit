@@ -34,6 +34,7 @@ from calkit.models.io import (
     EnvVarInput,
     GoogleSlideOutput,
     InputsFromStageOutputs,
+    ListFile,
     PathInput,
     PathOutput,
     ScheduleInput,
@@ -55,8 +56,15 @@ INLINE_ENVIRONMENT_NAME = "_inline"
 
 # What a stage's 'inputs' can list
 StageInput = (
-    str | EnvVarInput | ScheduleInput | PathInput | InputsFromStageOutputs
+    str
+    | EnvVarInput
+    | ScheduleInput
+    | ListFile
+    | PathInput
+    | InputsFromStageOutputs
 )
+# What a stage's 'outputs' can list
+StageOutput = str | PathOutput | ListFile
 
 
 def is_flag_and_value(arg: str) -> bool:
@@ -537,14 +545,17 @@ class Stage(Model):
         description="Paths this stage depends on, which trigger a rerun when "
         "they change. Normally plain path strings; an object carrying a "
         "'path' is also accepted, an 'env-var' entry makes the stage "
-        "depend on an environment variable's value, and a 'schedule' entry "
-        "makes it run once per period, e.g., once a day.",
+        "depend on an environment variable's value, a 'schedule' entry "
+        "makes it run once per period, e.g., once a day, and a 'list-file' "
+        "entry names a file listing more of them.",
         json_schema_extra=_allow_null,
     )
     # TODO: Support database outputs
-    outputs: list[str | PathOutput] = Field(
+    outputs: list[StageOutput] = Field(
         default=[],
-        description="Paths this stage produces.",
+        description="Paths this stage produces. A 'list-file' entry names a "
+        "file listing more of them, which a stage after each item of an "
+        "iterated stage records.",
         json_schema_extra=_allow_null,
     )
     detect_inputs: bool | str | list[str] = Field(
@@ -554,22 +565,6 @@ class Stage(Model):
         "they needn't be listed in 'inputs'. Paths detect from those files "
         "in place of what the stage runs. Detection reruns when the stage "
         "or what it last detected changes.",
-    )
-    inputs_from_file: str | list[str] | None = Field(
-        default=None,
-        description="Files listing more of this stage's inputs, each a JSON "
-        "or YAML list of paths, e.g., ones only the code knows. An iterated "
-        "stage can name a file for each item, e.g., "
-        "'analysis/{case}/inputs.json', so its items can read different "
-        "files.",
-    )
-    outputs_from_file: str | list[str] | None = Field(
-        default=None,
-        description="Files listing more of this stage's outputs, each a "
-        "JSON or YAML list written as 'outputs' is. An iterated stage can "
-        "name a file for each item, e.g., 'analysis/{case}/outputs.json', "
-        "so its items can make different files, which a stage after each "
-        "item records.",
     )
     always_run: bool = Field(
         default=False,
@@ -901,8 +896,11 @@ class Stage(Model):
         """
         paths = []
         for i in self.inputs:
+            # What a list file lists, and the file or the part of it the
+            # stage depends on, are filled in as paths before compiling
             if isinstance(
-                i, (InputsFromStageOutputs, EnvVarInput, ScheduleInput)
+                i,
+                (InputsFromStageOutputs, EnvVarInput, ScheduleInput, ListFile),
             ):
                 continue
             path = i if isinstance(i, str) else i.path
@@ -3704,7 +3702,7 @@ class ManualStepStage(Stage):
         for out in self.outputs:
             if isinstance(out, str):
                 outs.append({out: dict(persist=True)})
-            else:
+            elif isinstance(out, PathOutput):
                 outs.append(
                     {out.path: dict(cache=out.storage == "dvc", persist=True)}
                 )
@@ -4003,7 +4001,7 @@ class GoogleExportStage(Stage):
     # The kind of Google file it exports, as in ``calkit.google.FILE_KINDS``
     file_kind: ClassVar[str]
     url: str = Field(description="URL of the file.")
-    outputs: list[str | PathOutput] = Field(
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
         default=[],
         description="Files to export it to, by extension, e.g., a PDF.",
     )

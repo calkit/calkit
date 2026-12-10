@@ -25,6 +25,8 @@ export interface PdfBox {
   text?: string;
   /** Boxed only to show it comes from the project, with nothing wrong. */
   component?: boolean;
+  /** Typed, rather than shown from the project, boxed like a component. */
+  typed?: boolean;
 }
 
 /**
@@ -142,6 +144,8 @@ export function placePdfBoxes(
         z-index: 5; }
       .calkit-pdf-box.calkit-pdf-component { border: 2px dashed #009688;
         background: rgba(0, 150, 136, 0.06); }
+      .calkit-pdf-box.calkit-pdf-component.calkit-pdf-typed {
+        border-color: #d97706; background: rgba(217, 119, 6, 0.08); }
       .calkit-pdf-tag { position: absolute; display: flex; align-items: center; gap: 4px;
         height: 16px; min-width: 16px; padding: 0 5px; box-sizing: border-box;
         border: none; border-radius: 8px; background: #e5484d; color: #fff;
@@ -167,9 +171,14 @@ export function placePdfBoxes(
     const texts = page.querySelector(".textLayer span") ? "t" : "";
     const signature = `${scale}|${texts}|${wanted
       .map((box) =>
-        [box.h, box.v, box.width, box.height, box.component ? "c" : ""].join(
-          ",",
-        ),
+        [
+          box.h,
+          box.v,
+          box.width,
+          box.height,
+          box.component ? "c" : "",
+          box.typed ? "t" : "",
+        ].join(","),
       )
       .join(";")}`;
     const existing = page.querySelectorAll(":scope > .calkit-pdf-box");
@@ -198,7 +207,9 @@ export function placePdfBoxes(
       const pad = box.text ? 2 : 0;
       const outline = el("div", {
         class: box.component
-          ? "calkit-pdf-box calkit-pdf-component"
+          ? `calkit-pdf-box calkit-pdf-component${
+              box.typed ? " calkit-pdf-typed" : ""
+            }`
           : "calkit-pdf-box",
       });
       const top = (placed.v - placed.height - pad) * scale;

@@ -32,6 +32,13 @@ test("components are boxed plainly and problems with a tag", () => {
   expect(outlines[0].classList.contains("calkit-pdf-component")).toBe(false);
   page.querySelector<HTMLElement>(".calkit-pdf-tag")?.click();
   expect(clicked).toEqual([problem]);
+  // Something typed is boxed as a gap, plainly, and redrawn as one
+  placePdfBoxes([{ ...box, typed: true }], (b) => clicked.push(b));
+  const [typed] = page.querySelectorAll<HTMLElement>(".calkit-pdf-box");
+  expect(typed.classList.contains("calkit-pdf-typed")).toBe(true);
+  expect(page.querySelector(".calkit-pdf-tag")).toBeNull();
+  placePdfBoxes([box], (b) => clicked.push(b));
+  expect(page.querySelector(".calkit-pdf-typed")).toBeNull();
   // Off again, nothing's left
   placePdfBoxes([], () => undefined);
   expect(

@@ -788,18 +788,26 @@ export function roundedLike(number: TypedNumber, value: number): string {
     : fixed;
 }
 
+// A typed number or table nothing in the project shows yet, which is a gap
+// until something makes it, or it's marked as not a result
+const NOT_LINKED: CitationProblem = {
+  severity: "warning",
+  kind: "typed",
+  message: "Typed; not linked to what makes it",
+  path: "",
+};
+
 /**
  * The result a typed number could be linked to, so it stays current, or
- * null if none matches, which isn't marked, since plenty of numbers in a
- * paper aren't the project's results.
+ * that it's not linked to anything.
  */
-export function getTypedNumberLink(
+export function getTypedNumberProblem(
   number: TypedNumber,
   values: ResultValue[],
-): CitationProblem | null {
+): CitationProblem {
   const [first] = typedNumberMatches(number, values).exact;
   if (!first) {
-    return null;
+    return NOT_LINKED;
   }
   return {
     severity: "link",
@@ -857,16 +865,16 @@ export function typedTableMatches(
 }
 
 /**
- * The table file a typed table could be linked to, or null if none
- * matches, as for a typed number.
+ * The table file a typed table could be linked to, or that it's not linked
+ * to anything, as for a typed number.
  */
-export function getTypedTableLink(
+export function getTypedTableProblem(
   table: Pick<TypedTable, "numbers">,
   files: TableFile[],
-): CitationProblem | null {
+): CitationProblem {
   const [best] = typedTableMatches(table, files);
   if (!best) {
-    return null;
+    return NOT_LINKED;
   }
   return {
     severity: "link",

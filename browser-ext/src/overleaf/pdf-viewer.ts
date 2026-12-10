@@ -217,12 +217,19 @@ export async function drawPdfBoxes(): Promise<void> {
   const boxes: PdfBox[] = [];
   for (const [index, item] of snapshot.items.entries()) {
     const error = problems.found[index]?.find((p) => p.severity === "error");
-    // Only what the project shows, not what's typed, has errors to box
-    if (!item.citation || (!error && !highlightOn)) {
+    // What's typed has no errors, but shows with components, as a gap
+    if (!highlightOn && (!item.citation || !error)) {
       continue;
     }
     const message = error?.message ?? "";
-    const found = await synctex(projectId, build, file, item.line, item.column);
+    const found = await synctex(
+      projectId,
+      build,
+      file,
+      // A table's last line lands on the whole table
+      item.table?.endLine ?? item.line,
+      item.column,
+    );
     // Overleaf repeats boxes, and puts the line's box around a figure's,
     // so only the innermost of each is kept
     const inside = (a: SynctexBox, b: SynctexBox) =>
@@ -245,13 +252,17 @@ export async function drawPdfBoxes(): Promise<void> {
     const { citation } = item;
     // The value as shown, which is somewhere in its line's box
     const provenance =
-      citation.kind === "value" && currentLink
+      citation?.kind === "value" && currentLink
         ? await citationProvenance(currentLink, citation).catch(() => null)
         : null;
-    const text =
-      provenance && !provenance.value_error && provenance.value !== undefined
-        ? getShownValue(provenance.value, citation.options)
-        : undefined;
+    const text = item.typed
+      ? item.typed.text
+      : citation &&
+        provenance &&
+        !provenance.value_error &&
+        provenance.value !== undefined
+      ? getShownValue(provenance.value, citation.options)
+      : undefined;
     for (const box of kept) {
       const same = boxes.find(
         (b) =>
@@ -273,7 +284,8 @@ export async function drawPdfBoxes(): Promise<void> {
         ...box,
         message,
         component: !error,
-        options: citation.kind === "figure" ? citation.options : undefined,
+        typed: !citation,
+        options: citation?.kind === "figure" ? citation.options : undefined,
         textLeft: Math.min(...found.map((b) => b.h)),
         text,
       });
@@ -394,6 +406,7 @@ export function watchPdf(): void {
     build: PdfBuild | NonNullable<typeof localPdf>;
     snapshot: NonNullable<typeof editorCitations>;
     file: string;
+    highlight: boolean;
     boxes: Promise<{ index: number; box: SynctexBox }[]>;
   } | null = null;
   const hide = () => {
@@ -416,7 +429,8 @@ export function watchPdf(): void {
     if (
       landed?.build !== build ||
       landed.snapshot !== snapshot ||
-      landed.file !== file
+      landed.file !== file ||
+      landed.highlight !== highlightOn
     ) {
       // One at a time, and cached by line, so an edit only asks again
       // about what moved
@@ -427,16 +441,20 @@ export function watchPdf(): void {
           : (line: number, column: number) =>
               synctex(projectId, build as PdfBuild, file, line, column);
         for (const [index, item] of snapshot.items.entries()) {
-          if (!item.citation) {
+          // What's typed has a card over the PDF once it's boxed
+          if (!item.citation && !highlightOn) {
             continue;
           }
-          for (const box of await boxesAt(item.line, item.column)) {
+          for (const box of await boxesAt(
+            item.table?.endLine ?? item.line,
+            item.column,
+          )) {
             found.push({ index, box });
           }
         }
         return found;
       })();
-      landed = { build, snapshot, file, boxes };
+      landed = { build, snapshot, file, highlight: highlightOn, boxes };
     }
     // The smallest box under the pointer, e.g., a figure's rather than the
     // line's around it; a box's v is its bottom
@@ -1749,9 +1767,10 @@ function mountCommentsToggle(): void {
 
 /**
  * A button in Overleaf's PDF toolbar that boxes every figure, table, and
- * value the open document shows from the project, so what's typed in
- * stands out, remembered per Overleaf project. Mounted again whenever
- * Overleaf redraws the toolbar.
+ * value the open document shows from the project, and, in another color,
+ * the numbers and tables typed in, which nothing keeps current, remembered
+ * per Overleaf project. Mounted again whenever Overleaf redraws the
+ * toolbar.
  */
 function mountHighlightToggle(): void {
   // Cut off, the button with its ID may be the next copy's

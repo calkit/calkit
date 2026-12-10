@@ -20,9 +20,9 @@ import {
   tableFile,
   typedNumberCitation,
   typedNumberMatches,
-  getTypedNumberLink,
+  getTypedNumberProblem,
   typedTableMatches,
-  getTypedTableLink,
+  getTypedTableProblem,
   typedNumbersIn,
   typedNumbersInDocument,
   isIgnored,
@@ -624,14 +624,19 @@ describe("typedTableMatches", () => {
     expect(typedTableMatches(typed, files)).toEqual([
       { path: "results/deficit_table.tex", matched: 5 },
     ]);
-    // A link to offer, not a problem, and nothing where nothing matches
-    expect(getTypedTableLink(typed, files)).toEqual({
+    // A link to offer, not a problem, and a gap where nothing matches
+    expect(getTypedTableProblem(typed, files)).toEqual({
       severity: "link",
       kind: "typed",
       message: `Matches results/deficit_table.tex, 5 of ${typed.numbers.length} numbers`,
       path: "results/deficit_table.tex",
     });
-    expect(getTypedTableLink(typed, [other!])).toBeNull();
+    expect(getTypedTableProblem(typed, [other!])).toEqual({
+      severity: "warning",
+      kind: "typed",
+      message: "Typed; not linked to what makes it",
+      path: "",
+    });
   });
 });
 
@@ -694,13 +699,15 @@ describe("typedNumberMatches", () => {
       ",.1f",
     );
     expect(typedNumberCitation(number("of 4.7e-1"), mean).options).toBe(".1e");
-    expect(getTypedNumberLink(number("was 0.47"), values)).toEqual({
+    expect(getTypedNumberProblem(number("was 0.47"), values)).toEqual({
       severity: "link",
       kind: "typed",
       message: "Matches mean_deficit in results/wake.json",
       path: "results/wake.json",
     });
-    expect(getTypedNumberLink(number("was 0.48"), values)).toBeNull();
+    expect(getTypedNumberProblem(number("was 0.48"), values).severity).toBe(
+      "warning",
+    );
     expect(roundedLike(number("was 0.48"), 0.5030064751108918)).toBe("0.50");
     expect(roundedLike(number("of 1,234.5"), 12345.67)).toBe("12,345.7");
     expect(roundedLike(number("of 4.7e-1"), 0.4687)).toBe("4.7e-1");

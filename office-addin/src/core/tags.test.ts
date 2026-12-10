@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  getComponent,
+  getFigureTag,
+  getMarker,
+  getTag,
+  getTagParts,
+  getValueTag,
+  normPath,
+  readTag,
+  setTagInDescription,
+} from "./tags";
+
+describe("tags", () => {
+  it("name a path, and for a value, its key and format", () => {
+    expect(getFigureTag("figures/./a.png")).toBe("calkit:figures/a.png");
+    const tag = getValueTag("results/wake.json", "mean_deficit", ".2f");
+    expect(tag).toBe("calkit:results/wake.json#mean_deficit:.2f");
+    expect(getTagParts(tag)).toEqual([
+      "results/wake.json",
+      "mean_deficit",
+      ".2f",
+    ]);
+    expect(getTagParts("calkit:results/wake.json#a.b")).toEqual([
+      "results/wake.json",
+      "a.b",
+      null,
+    ]);
+    expect(getTagParts("calkit:t.csv")).toEqual(["t.csv", null, null]);
+    expect(() => getTagParts("Photo of the tank")).toThrow();
+    expect(getMarker(tag)).toBe(
+      "{{calkit:results/wake.json#mean_deficit:.2f}}",
+    );
+  });
+
+  it("say what kind they are, and stay in the project", () => {
+    const tag = "calkit:results/wake.json#mean_deficit:.2f";
+    expect(getComponent(tag)).toEqual({
+      kind: "value",
+      path: "results/wake.json",
+      key: "mean_deficit",
+      format: ".2f",
+    });
+    expect(getTag(getComponent(tag))).toBe(tag);
+    expect(getComponent("calkit:./t.TSV")).toEqual({
+      kind: "table",
+      path: "t.TSV",
+      key: null,
+      format: null,
+    });
+    expect(getComponent("calkit:figures/a.png").kind).toBe("figure");
+    expect(getComponent("calkit:a/../b.png").path).toBe("b.png");
+    for (const bad of [
+      "calkit:",
+      "calkit:../secret.csv",
+      "calkit:a/../../b.png",
+      "calkit:/etc/passwd#x",
+      "calkit:C:/x.png",
+      "calkit:..",
+    ]) {
+      expect(() => getComponent(bad), bad).toThrow();
+    }
+    expect(normPath("a/./b/../c")).toBe("a/c");
+    expect(normPath("../a/../../b")).toBe("../../b");
+  });
+
+  it("are read from alt text and written in the description", () => {
+    expect(readTag("calkit:a.png", "calkit:b.png")).toBe("calkit:a.png");
+    expect(readTag("Title", " calkit:b.png\nA plot")).toBe("calkit:b.png");
+    expect(readTag("", "A plot\ncalkit:b.png")).toBeNull();
+    expect(readTag(null, null)).toBeNull();
+    expect(setTagInDescription("", "calkit:a.png")).toBe("calkit:a.png");
+    expect(setTagInDescription("A plot", "calkit:a.png")).toBe(
+      "calkit:a.png\nA plot",
+    );
+    expect(setTagInDescription("calkit:old.png\nA plot", "calkit:a.png")).toBe(
+      "calkit:a.png\nA plot",
+    );
+  });
+});

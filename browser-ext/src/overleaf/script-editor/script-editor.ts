@@ -4,13 +4,15 @@
  * makes, and saving runs the pipeline and syncs, so the paper catches up.
  */
 import "./script-editor.css";
+import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { python } from "@codemirror/lang-python";
 import { StreamLanguage } from "@codemirror/language";
 import { julia } from "@codemirror/legacy-modes/mode/julia";
 import { octave } from "@codemirror/legacy-modes/mode/octave";
 import { r } from "@codemirror/legacy-modes/mode/r";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
-import { type Extension } from "@codemirror/state";
+import { Compartment, type Extension } from "@codemirror/state";
+import { oneDark } from "@codemirror/theme-one-dark";
 import { keymap } from "@codemirror/view";
 import { EditorView, basicSetup } from "codemirror";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -74,6 +76,11 @@ const status = document.getElementById("status") as HTMLElement;
 const save = document.getElementById("save") as HTMLButtonElement;
 const discard = document.getElementById("discard") as HTMLButtonElement;
 const stop = document.getElementById("stop") as HTMLButtonElement;
+const undoButton = document.getElementById("undo") as HTMLButtonElement;
+const redoButton = document.getElementById("redo") as HTMLButtonElement;
+// Colors that read on the page's background, light or dark, as it changes
+const dark = window.matchMedia("(prefers-color-scheme: dark)");
+const theme = new Compartment();
 const languages: Record<string, () => Extension> = {
   python: () => python(),
   r: () => StreamLanguage.define(r),
@@ -250,6 +257,8 @@ async function saveDraft(): Promise<void> {
   closing = true;
   save.disabled = true;
   discard.disabled = true;
+  undoButton.disabled = true;
+  redoButton.disabled = true;
   // The pipeline runs the script as it's saved, so the last edit's written
   await runDraft();
   try {
@@ -268,6 +277,8 @@ async function discardDraft(): Promise<void> {
   closing = true;
   save.disabled = true;
   discard.disabled = true;
+  undoButton.disabled = true;
+  redoButton.disabled = true;
   await stopDraft();
   try {
     await askLocal({ type: "draft.discard", project, stage });
@@ -296,6 +307,7 @@ async function start(): Promise<void> {
     parent: document.getElementById("editor") as HTMLElement,
     extensions: [
       basicSetup,
+      theme.of(dark.matches ? oneDark : []),
       languages[draft.language]?.() ?? [],
       keymap.of([
         {
@@ -316,6 +328,8 @@ async function start(): Promise<void> {
         },
       ]),
       EditorView.updateListener.of((update) => {
+        undoButton.disabled = closing || !undoDepth(update.state);
+        redoButton.disabled = closing || !redoDepth(update.state);
         if (update.docChanged) {
           clearTimeout(pause);
           pause = setTimeout(() => void runDraft(), PAUSE_MS);
@@ -323,6 +337,13 @@ async function start(): Promise<void> {
       }),
     ],
   });
+  dark.addEventListener(
+    "change",
+    () =>
+      view?.dispatch({
+        effects: theme.reconfigure(dark.matches ? oneDark : []),
+      }),
+  );
   view.focus();
   save.disabled = false;
   discard.disabled = !draft.resumed;
@@ -348,4 +369,16 @@ discard.disabled = true;
 save.addEventListener("click", () => void saveDraft());
 discard.addEventListener("click", () => void discardDraft());
 stop.addEventListener("click", () => void stopDraft());
+// Each undo or redo reruns the script after the pause, as typing does
+for (const [button, command] of [
+  [undoButton, undo],
+  [redoButton, redo],
+] as const) {
+  button.addEventListener("click", () => {
+    if (view) {
+      command(view);
+      view.focus();
+    }
+  });
+}
 void start();

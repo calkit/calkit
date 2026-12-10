@@ -10,7 +10,8 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1e1e1e;
+    /* One Dark's, which the editor uses here */
+    --bg: #282c34;
     --fg: #e6edf3;
     --dim: #8b949e;
     --border: #30363d;

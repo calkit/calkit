@@ -3499,6 +3499,10 @@ DETECT_INPUTS_SUFFIX = "/detect-inputs"
 # What the stage recording an item's listed outputs is named, between the
 # iterated stage's name and the item's
 RECORD_OUTPUTS_INFIX = "/outputs/"
+# Where the hashes of an item's inputs that other stages make are written
+MADE_INPUTS_DIR = ".calkit/made-inputs"
+# What the stage hashing them is named, as for outputs
+HASH_INPUTS_INFIX = "/inputs/"
 # The kinds whose inputs Calkit can detect
 DETECTABLE_KINDS = (
     "jupyter-notebook",
@@ -3616,6 +3620,41 @@ def get_detect_units(
     }
 
 
+def made_by_stage(path: str, made: set[str]) -> bool:
+    """Whether a stage makes a path, or something in it, e.g., a folder
+    stages write files to, given the paths a project's stages make.
+    """
+    path = path.rstrip("/")
+    for made_path in made:
+        made_path = made_path.rstrip("/")
+        if (
+            path == made_path
+            or path.startswith(made_path + "/")
+            or made_path.startswith(path + "/")
+        ):
+            return True
+    return False
+
+
+def get_made_inputs(
+    paths: list[str], made: set[str], wdir: str | None = None
+) -> list[str]:
+    """Return those of the inputs a stage found that other stages make,
+    apart from code, which finding reads, so it needn't wait for the rest or
+    run again when they change.
+
+    ``wdir`` is the stage's folder, which its paths are relative to.
+    """
+    made_inputs = []
+    for path in paths:
+        rel = posixpath.normpath(posixpath.join(wdir or ".", path))
+        if posixpath.splitext(rel)[1].lower() in DETECT_FROM_KINDS:
+            continue
+        if made_by_stage(rel, made):
+            made_inputs.append(path)
+    return made_inputs
+
+
 def get_made_paths(ck_info: dict, wdir: str | None = None) -> set[str]:
     """Return the paths a project's stages make, relative to it, including
     those listed in files, so one that isn't there yet can be told from one
@@ -3662,8 +3701,9 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
     in: inputs they detect, and inputs and outputs listed in files.
 
     Finding a stage's inputs is a stage that runs first, which the stage
-    then depends on with what it found, and an iterated stage's item's
-    listed outputs are recorded by a stage that runs after it, since a DVC
+    then depends on with what it found. An iterated stage's item's inputs
+    that other stages make are hashed by a stage that runs before it, and
+    its listed outputs are recorded by one that runs after it, since a DVC
     matrix can't give its items different ones.
 
     What was found is read from the files it was last written to, which are
@@ -3697,8 +3737,8 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
         # A path that's gone is left out, so what found it finds again,
         # unless a stage makes it, which may not have run yet
         rel = posixpath.normpath(posixpath.join(stage_wdir or ".", path))
-        return os.path.exists(os.path.join(wdir or ".", rel)) or any(
-            rel == m or rel.startswith(m.rstrip("/") + "/") for m in made
+        return os.path.exists(os.path.join(wdir or ".", rel)) or made_by_stage(
+            rel, made
         )
 
     def read_listed(stage: dict, field: str, name: str) -> list:
@@ -3852,6 +3892,7 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
             found_inputs = []
             for found in found_by_path.values():
                 found_inputs += [p for p in found if p not in found_inputs]
+            made_inputs = get_made_inputs(found_inputs, made, stage_wdir)
             expanded[detect_name] = {
                 "kind": "command",
                 "command": (
@@ -3860,7 +3901,11 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
                 ),
                 "environment": "_system",
                 "inputs": detect_inputs
-                + [p for p in found_inputs if p not in detect_inputs],
+                + [
+                    p
+                    for p in found_inputs
+                    if p not in detect_inputs and p not in made_inputs
+                ],
                 "outputs": [{"path": p, "storage": "git"} for p in units],
                 "description": f"Finds the inputs of stage '{name}'.",
             }
@@ -3870,6 +3915,47 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
             # so it reruns when they change, since a DVC matrix can't give
             # its items different inputs
             new_inputs += [json_path] + ([] if iterated else found_inputs)
+            # Those another stage makes are hashed by a stage of the item's
+            # own, after that one, so no item waits on what another reads
+            if iterated and made_inputs:
+                hash_path = posixpath.join(
+                    MADE_INPUTS_DIR,
+                    name,
+                    get_item_name_template(stage) + ".json",
+                )
+                new_inputs.append(hash_path)
+                for (item_name, values), (unit_path, found) in zip(
+                    get_iteration_items(stage, params=params).items(),
+                    found_by_path.items(),
+                ):
+                    hash_name = (
+                        name
+                        + HASH_INPUTS_INFIX
+                        + re.sub(r"[^\w.-]", "-", item_name)
+                    )
+                    expanded[hash_name] = {
+                        "kind": "command",
+                        "command": (
+                            "calkit detect stage-inputs "
+                            f"{shlex.quote(name)} "
+                            f"--item {shlex.quote(item_name)}"
+                        ),
+                        "environment": "_system",
+                        "inputs": [unit_path]
+                        + get_made_inputs(found, made, stage_wdir),
+                        "outputs": [
+                            {
+                                "path": fill_item_values(hash_path, values),
+                                "storage": "git",
+                            }
+                        ],
+                        "description": (
+                            "Hashes the inputs other stages make for item "
+                            f"'{item_name}' of stage '{name}'."
+                        ),
+                    }
+                    if stage_wdir:
+                        expanded[hash_name]["wdir"] = stage_wdir
         # An item whose outputs are listed has a stage recording them
         # after it, and reruns when its list changes
         records: dict = {}

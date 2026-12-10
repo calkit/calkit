@@ -2368,9 +2368,12 @@ def test_run_detects_inputs(tmp_dir):
 
 
 def test_run_lists_paths_from_files(tmp_dir):
-    def calkit_run() -> str:
+    def calkit_run(*args: str, check: bool = True) -> str:
         out = subprocess.run(
-            ["calkit", "run"], capture_output=True, text=True, check=True
+            ["calkit", "run", *args],
+            capture_output=True,
+            text=True,
+            check=check,
         )
         return out.stdout
 
@@ -2501,6 +2504,68 @@ def test_run_lists_paths_from_files(tmp_dir):
     )
     assert res.returncode != 0
     assert "didn't make results/b/extra.txt" in res.stderr
+    with open("results/b/extra.txt", "w") as f:
+        f.write("bB2A2")
+    # An item reading what another stage makes waits on that stage alone,
+    # not on what makes another item's
+    with open("make.py", "w") as f:
+        f.write(
+            "import os\nimport sys\n\n"
+            "case = sys.argv[1]\n"
+            "if os.path.exists(f'fail-{case}.txt'):\n"
+            "    raise SystemExit(1)\n"
+            "with open(f'made-{case}.txt', 'w') as f:\n"
+            "    f.write(case)\n"
+        )
+    ck_info["environments"] = {"make-env": {"kind": "system"}}
+    ck_info["pipeline"]["stages"]["make"] = {
+        "kind": "python-script",
+        "script_path": "make.py",
+        "args": ["{case}"],
+        "environment": "make-env",
+        "iterate_over": [{"arg_name": "case", "values": ["a", "b"]}],
+        "outputs": [{"path": "made-{case}.txt", "storage": "git"}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    for case in ["a", "b"]:
+        with open(f"cases/{case}/inputs.json") as f:
+            inputs = json.load(f)
+        with open(f"cases/{case}/inputs.json", "w") as f:
+            json.dump(inputs + [f"made-{case}.txt"], f)
+    out = calkit_run("-v", "post@a")
+    assert (
+        out.index("Running stage 'make@a'")
+        < out.index("Running stage 'post/inputs/a'")
+        < out.index("Running stage 'post@a'")
+    )
+    # Finding them put that stage upstream, so its environment is checked
+    assert "make-env:" in out
+    assert "make@b" not in out
+    assert "post@b" not in out
+    with open(".calkit/detected-inputs/post/a.json") as f:
+        found = json.load(f)
+    assert "made-a.txt" in found["inputs"]
+    assert "made-a.txt" not in found["md5"]
+    with open(".calkit/made-inputs/post/a.json") as f:
+        assert list(json.load(f)["md5"]) == ["made-a.txt"]
+    calkit_run()
+    assert get_stale() == []
+    # Nor is it held up when that one fails
+    os.remove("count.txt")
+    with open("fail-b.txt", "w") as f:
+        f.write("")
+    with open("make.py", "a") as f:
+        f.write("    f.write('2')\n")
+    out = calkit_run("--keep-going", check=False)
+    assert "Running stage 'post@a'" in out
+    with open("count.txt") as f:
+        assert f.read() == "a"
+    with open("results/a/end.txt") as f:
+        assert f.read() == "A2a2"
+    os.remove("fail-b.txt")
+    calkit_run()
+    assert get_stale() == []
 
 
 def test_run_records_requirements(tmp_dir, monkeypatch):

@@ -5412,6 +5412,8 @@ Find the files a stage reads.
 
 Those it detects, and those listed for it, are written where compiling the pipeline reads them, for a stage with 'detect_inputs', or an iterated one with 'inputs_from_file'.
 
+With an item, those already found for it that other stages make are hashed instead, by a stage that runs after them and before the item.
+
 Usage:
 
 ```text
@@ -5426,9 +5428,10 @@ Arguments:
 
 Options:
 
-| Option  | Type | Required | Default | Description                                                              |
-| ------- | ---- | -------- | ------- | ------------------------------------------------------------------------ |
-| `--key` | str  | no       |         | What the stage runs, by content, which reruns detection when it changes. |
+| Option   | Type | Required | Default | Description                                                              |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------ |
+| `--key`  | str  | no       |         | What the stage runs, by content, which reruns detection when it changes. |
+| `--item` | str  | no       |         | Iterated stage's item, to hash its found inputs that other stages make.  |
 
 <a id="subcommand-detect-stage-outputs"></a>
 

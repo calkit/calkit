@@ -7308,6 +7308,56 @@ def test_expand_found_paths(tmp_dir):
         "'each'.",
     }
     assert expand(listed) == listed
+    # Those another stage makes are hashed by a stage of the item's own,
+    # after it, so neither finding them nor another item waits on it
+    os.makedirs(".calkit/detected-inputs/each")
+    for case, found in [
+        ("a", ["data-a.csv", "interim/a.csv", "shared.csv"]),
+        ("b", ["data-b.csv"]),
+    ]:
+        with open(f".calkit/detected-inputs/each/{case}.json", "w") as f:
+            json.dump({"inputs": found}, f)
+    for fname in ["data-a.csv", "data-b.csv", "shared.csv"]:
+        with open(fname, "w") as f:
+            f.write("")
+    prep = {"kind": "command", "command": "prep", "outputs": ["interim/"]}
+    made = expand({"pipeline": {"stages": {"prep": prep, "each": each}}})
+    made_stages = made["pipeline"]["stages"]
+    assert list(made_stages) == [
+        "prep",
+        "each/detect-inputs",
+        "each/inputs/a",
+        "each/inputs/b",
+        "each",
+        "each/outputs/a",
+    ]
+    assert made_stages["each/detect-inputs"]["inputs"] == [
+        "cases/a/inputs.json",
+        "cases/b/inputs.json",
+        "data-a.csv",
+        "shared.csv",
+        "data-b.csv",
+    ]
+    assert made_stages["each/inputs/a"] == {
+        "kind": "command",
+        "command": "calkit detect stage-inputs each --item a",
+        "environment": "_system",
+        "inputs": [".calkit/detected-inputs/each/a.json", "interim/a.csv"],
+        "outputs": [
+            {"path": ".calkit/made-inputs/each/a.json", "storage": "git"}
+        ],
+        "description": "Hashes the inputs other stages make for item 'a' "
+        "of stage 'each'.",
+    }
+    assert made_stages["each/inputs/b"]["inputs"] == [
+        ".calkit/detected-inputs/each/b.json"
+    ]
+    assert made_stages["each"]["inputs"] == [
+        ".calkit/detected-inputs/each/{case}.json",
+        ".calkit/made-inputs/each/{case}.json",
+        "cases/{case}/outputs.yaml",
+    ]
+    assert expand(made) == made
     # What a file lists another stage can read before it's made
     assert "figs/a.png" in calkit.pipeline.get_made_paths(
         {"pipeline": {"stages": {"each": each}}}

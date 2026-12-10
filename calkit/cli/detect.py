@@ -25,12 +25,23 @@ def detect_stage_inputs(
             "when it changes.",
         ),
     ] = None,
+    item_name: Annotated[
+        str | None,
+        typer.Option(
+            "--item",
+            help="Iterated stage's item, to hash its found inputs that "
+            "other stages make.",
+        ),
+    ] = None,
 ) -> None:
     """Find the files a stage reads.
 
     Those it detects, and those listed for it, are written where compiling
     the pipeline reads them, for a stage with 'detect_inputs', or an
     iterated one with 'inputs_from_file'.
+
+    With an item, those already found for it that other stages make are
+    hashed instead, by a stage that runs after them and before the item.
     """
     import hashlib
     import json
@@ -103,11 +114,7 @@ def detect_stage_inputs(
                 or posix in skip
                 or not (
                     rel.exists()
-                    or any(
-                        project_path == m
-                        or project_path.startswith(m.rstrip("/") + "/")
-                        for m in made
-                    )
+                    or calkit.pipeline.made_by_stage(project_path, made)
                 )
             ):
                 continue
@@ -161,6 +168,50 @@ def detect_stage_inputs(
     # A stage's paths are relative to its folder, so they're found from it
     stage_wdir = Path(stage.get("wdir") or ".").as_posix()
     os.chdir(os.path.join(project_dir, stage_wdir))
+    if item_name is not None:
+        items = calkit.pipeline.get_iteration_items(
+            stage, params=ck_info.get("parameters")
+        )
+        if item_name not in items:
+            raise_error(f"Stage '{stage_name}' has no item '{item_name}'")
+        item_path = calkit.pipeline.get_item_name_template(stage) + ".json"
+        found_path, hash_path = (
+            calkit.pipeline.fill_item_values(
+                posixpath.join(folder, stage_name, item_path),
+                items[item_name],
+            )
+            for folder in (
+                calkit.pipeline.DETECTED_INPUTS_DIR,
+                calkit.pipeline.MADE_INPUTS_DIR,
+            )
+        )
+        try:
+            with open(found_path, encoding="utf-8") as f:
+                found_inputs = json.load(f)["inputs"]
+        except (OSError, ValueError, KeyError) as e:
+            raise_error(
+                f"Can't read inputs found for item '{item_name}' of stage "
+                f"'{stage_name}': {e}"
+            )
+        made_inputs = calkit.pipeline.get_made_inputs(
+            found_inputs, made, stage_wdir
+        )
+        if missing := [p for p in made_inputs if not os.path.exists(p)]:
+            raise_error(
+                f"Item '{item_name}' of stage '{stage_name}' reads "
+                f"{', '.join(missing)}, which no stage made"
+            )
+        os.makedirs(os.path.dirname(hash_path), exist_ok=True)
+        with open(hash_path, "w", encoding="utf-8") as f:
+            json.dump(
+                {"md5": {p: get_md5(p) for p in made_inputs}}, f, indent=2
+            )
+            f.write("\n")
+        typer.echo(
+            f"Hashed {len(made_inputs)} input(s) of item '{item_name}' of "
+            f"stage '{stage_name}'"
+        )
+        return
     units = {
         json_path: {k: v for k, v in unit.items() if k != "wdir"}
         for json_path, unit in calkit.pipeline.get_detect_units(
@@ -208,9 +259,15 @@ def detect_stage_inputs(
         )
         n_found += len(inputs)
         found: dict = {"inputs": inputs}
-        # An item depends on this file alone, so it holds their hashes
+        # An item depends on this file for them, so it holds their hashes,
+        # apart from those another stage makes, which this doesn't wait for
         if stage.get("iterate_over"):
-            found["md5"] = {p: get_md5(p) for p in inputs}
+            made_inputs = calkit.pipeline.get_made_inputs(
+                inputs, made, stage_wdir
+            )
+            found["md5"] = {
+                p: get_md5(p) for p in inputs if p not in made_inputs
+            }
         os.makedirs(os.path.dirname(json_path), exist_ok=True)
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(found, f, indent=2)

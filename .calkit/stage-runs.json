@@ -116,40 +116,40 @@
     }
   },
   "latex-word-round-trip-docx-pdf": {
-    "start_time": "2026-12-04T18:58:54.305000",
-    "end_time": "2026-12-04T18:58:57.774000",
+    "start_time": "2026-12-10T01:18:41.497000",
+    "end_time": "2026-12-10T01:18:45.543000",
     "environment": "libreoffice",
-    "git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "git_rev": "45b7a844fafdf39b941ab94798e50668a0707804",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:e9ff34e0d964f65c97e80a2a31bcb0448cfc21ff35d29ac592d26a674cdd7f97",
-    "calkit_version": "0.55.1.dev5+gd338009f0",
-    "calkit_git_rev": "d338009f0a4960656f26685ca108e80c3b0ebcec",
+    "dvc_lock_hash": "sha256:937de323f71b94bb64083ee1dde0de728dbf436cfcf0a918f458dd92afa58255",
+    "calkit_version": "0.55.3.dev26+g45b7a844f",
+    "calkit_git_rev": "45b7a844fafdf39b941ab94798e50668a0707804",
     "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
+      "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
+      "os": "Linux",
+      "os_version": "7.0.0-1020-azure",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.6
     }
   },
   "latex-word-round-trip-figure": {
-    "start_time": "2026-12-10T01:14:31.312000",
-    "end_time": "2026-12-10T01:14:33.132000",
-    "git_rev": "44bd8fe5ad638e2005ce2e7c1a5223cda5223b1d",
+    "start_time": "2026-12-10T01:18:45.543000",
+    "end_time": "2026-12-10T01:18:48.035000",
+    "git_rev": "45b7a844fafdf39b941ab94798e50668a0707804",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:190061fe5a098adb77a06ff74bee701413e36f80c72a69e5f4da5ad115636378",
-    "calkit_version": "0.55.3.dev25+g44bd8fe5a",
-    "calkit_git_rev": "44bd8fe5ad638e2005ce2e7c1a5223cda5223b1d",
+    "dvc_lock_hash": "sha256:063f2a5071b42c921528aa708268d271b6e53353155273bd37dd608024a673b9",
+    "calkit_version": "0.55.3.dev26+g45b7a844f",
+    "calkit_git_rev": "45b7a844fafdf39b941ab94798e50668a0707804",
     "system": {
-      "machine_id": "680295DC-2853-59C0-82C9-87907FA3FEDB",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 14,
-      "memory_gb": 24.0
+      "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
+      "os": "Linux",
+      "os_version": "7.0.0-1020-azure",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.6
     }
   },
   "one-pager-font": {

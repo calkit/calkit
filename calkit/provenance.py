@@ -2201,6 +2201,10 @@ def get_path_provenance(
             out["source"] = source
         elif isinstance(ck_stage.get("command"), str):
             out["command"] = ck_stage["command"]
+        elif isinstance(ck_stage.get("commands"), list):
+            out["command"] = " && ".join(
+                str(c).strip() for c in ck_stage["commands"]
+            )
     # What DVC tracks it reading, from the run if there was one
     lock_stage = lock_stages.get(stage) or {}
     yaml_stage = yaml_stages.get(base) or {}

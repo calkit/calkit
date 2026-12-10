@@ -419,6 +419,15 @@ def test_directives(tmp_path: Path) -> None:
         "from-root"
     )
     del stages["from-root"]
+    # Or one of a shell-command stage's commands
+    stages["chained"] = {
+        "kind": "shell-command",
+        "commands": ["make data", "calkit myst build -e _system elsewhere"],
+    }
+    assert calkit.myst.get_build_stage("elsewhere", ck_info, root) == (
+        "chained"
+    )
+    del stages["chained"]
     stages["other"] = other
     # What it shows has to be among its inputs, or in one, unless it makes
     # it, for it to rebuild when that changes

@@ -791,6 +791,16 @@ with open('output.txt', 'w') as f:
     result = detect_io(stage)
     assert result["inputs"] == ["myfile"]
     assert result["outputs"] == ["otherfile"]
+    # Each of several commands is read on its own, and what one makes for
+    # the next isn't an input
+    stage = {
+        "kind": "shell-command",
+        "commands": ["cat input.dat > mid.dat", "cp mid.dat final.dat"],
+        "environment": "_system",
+    }
+    result = detect_io(stage)
+    assert result["inputs"] == ["input.dat"]
+    assert result["outputs"] == ["mid.dat", "final.dat"]
     # Test LaTeX stage
     latex_content = r"""
 \documentclass{article}

@@ -70,6 +70,11 @@ def test_stages_are_similar():
     assert stages_are_similar(cmd1, cmd2)
     cmd3 = {"kind": "shell-command", "command": "echo 'Goodbye'"}
     assert not stages_are_similar(cmd1, cmd3)
+    cmds1 = {"kind": "shell-command", "commands": ["echo a", "echo b"]}
+    cmds2 = {"kind": "shell-command", "commands": ["echo a", "echo b"]}
+    assert stages_are_similar(cmds1, cmds2)
+    cmds3 = {"kind": "shell-command", "commands": ["echo a", "echo c"]}
+    assert not stages_are_similar(cmds1, cmds3)
     # Test notebook stages
     nb1 = {"kind": "jupyter-notebook", "notebook_path": "analysis.ipynb"}
     nb2 = {"kind": "jupyter-notebook", "notebook_path": "analysis.ipynb"}
@@ -1073,6 +1078,14 @@ def test_sbatch_stage_to_dvc(tmp_dir):
                 "command": "echo hi",
                 "environment": "slurm-env:py1",
             },
+            # Several commands in one job per item, with the item's values
+            # in each
+            "sh-cmds": {
+                "kind": "shell-command",
+                "commands": ["python run.py {case}", "python post.py {case}"],
+                "environment": "slurm-env:py1",
+                "iterate_over": [{"arg_name": "case", "values": ["a", "b"]}],
+            },
             # julia-script with stage-level setup + opt-out of env defaults.
             "job2": {
                 "kind": "julia-script",
@@ -1205,6 +1218,17 @@ def test_sbatch_stage_to_dvc(tmp_dir):
     )
     assert "uv.lock" in sh_stage["deps"]
     assert slurm_lock in sh_stage["deps"]
+    sh_cmds = stages["sh-cmds"]
+    print(sh_cmds)
+    assert sh_cmds["cmd"] == (
+        "calkit scheduler batch --name sh-cmds@${item.case} "
+        "--environment slurm-env "
+        f"--dep uv.lock --dep {slurm_lock} "
+        "--command -- calkit xenv -n py1 --no-check -- "
+        'bash --noprofile --norc -c "python run.py ${item.case} && '
+        'python post.py ${item.case}"'
+    )
+    assert sh_cmds["matrix"] == {"case": ["a", "b"]}
 
 
 def test_stage_setup_is_not_a_scheduler_option(tmp_dir):
@@ -6092,6 +6116,16 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
                         "command": 'X=1; echo "$X" `date` > b.txt',
                         "environment": "_system",
                     },
+                    "chain": {
+                        "kind": "shell-command",
+                        "commands": ["false", "echo ran > c.txt"],
+                        "environment": "_system",
+                    },
+                    "chain-var": {
+                        "kind": "shell-command",
+                        "commands": ["X=2", 'echo "$X" > d.txt'],
+                        "environment": "_system",
+                    },
                 }
             }
         },
@@ -6114,6 +6148,17 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
     subprocess.run(stages["var"]["cmd"], shell=True, check=True)
     with open("b.txt") as f:
         assert f.read().startswith("1 ")
+    # Several commands stop at the first that fails, and share one shell
+    assert stages["chain"]["cmd"] == (
+        'bash --noprofile --norc -c "false && echo ran > c.txt"'
+    )
+    assert subprocess.run(stages["chain"]["cmd"], shell=True).returncode
+    assert not os.path.exists("c.txt")
+    with open(".calkit/stage-commands/chain-var.sh") as f:
+        assert f.read() == 'X=2 && echo "$X" > d.txt\n'
+    subprocess.run(stages["chain-var"]["cmd"], shell=True, check=True)
+    with open("d.txt") as f:
+        assert f.read() == "2\n"
     # A stage with a working directory reaches the file from there, names
     # that sanitize alike get their own files, and a file no stage needs
     # any more is removed

@@ -926,6 +926,7 @@ Create a new Calkit object.
 | [`python-script-stage`](#subcommand-new-create-python-script-stage)       | Add a stage to the pipeline that runs a Python script.                                                                  |
 | [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                                                   |
 | [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                                                  |
+| [`shell-command-stage`](#subcommand-new-create-shell-command-stage)       | Add a stage to the pipeline that runs shell commands.                                                                   |
 | [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                                             |
 | [`mermaid-stage`](#subcommand-new-create-mermaid-stage)                   | Add a stage to the pipeline that draws a Mermaid diagram.                                                               |
 | [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                                               |
@@ -1924,6 +1925,38 @@ Options:
 | `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                       |
 | `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
 | `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
+
+<a id="subcommand-new-create-shell-command-stage"></a>
+
+#### `calkit new|create shell-command-stage`
+
+Add a stage to the pipeline that runs shell commands.
+
+Usage:
+
+```text
+calkit new|create shell-command-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type      | Required | Default | Description                                                                                                              |
+| ------------------------------ | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `--name`, `-n`                 | str       | yes      |         | Stage name, typically kebab-case.                                                                                        |
+| `--command`, `-c`              | list[str] | yes      |         | Shell command to run. Repeat to run several in order, in the same environment and job, stopping at the first that fails. |
+| `--environment`, `-e`          | str       | no       |         | Environment to use to run the stage. Defaults to the system's shell, with no environment.                                |
+| `--shell`                      | str       | no       | bash    | Shell to run with: bash, sh, or zsh.                                                                                     |
+| `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                                       |
+| `--output`, `-o`               | list[str] | no       |         | A path that is produced by the stage.                                                                                    |
+| `--out-git`                    | list[str] | no       |         | An output that should be stored with Git instead of DVC.                                                                 |
+| `--out-git-no-delete`          | list[str] | no       |         | An output that should be tracked with Git instead of DVC, and also should not be deleted before running stage.           |
+| `--out-no-delete`              | list[str] | no       |         | An output that should not be deleted before running.                                                                     |
+| `--out-no-store`               | list[str] | no       |         | An output that should not be stored in version control.                                                                  |
+| `--out-no-store-no-delete`     | list[str] | no       |         | An output that should not be stored in version control, and should not be deleted before running.                        |
+| `--iter`                       | str,str   | no       |         | Iterate over an argument with a comma-separated list, e.g., --iter var_name val1,val2,val3.                              |
+| `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                                 |
+| `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                              |
+| `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                            |
 
 <a id="subcommand-new-create-latex-stage"></a>
 

@@ -37,6 +37,7 @@ from calkit.models.pipeline import (
     PythonScriptStage,
     QuartoStage,
     ReferencesCheckStage,
+    ShellCommandStage,
     ShellScriptStage,
     StageIteration,
     WordToPdfStage,
@@ -1459,6 +1460,48 @@ def test_juliacommandstage():
     assert sd["cmd"] == (
         'calkit xenv -n j1 --no-check -- -e "println(\\"sup\\")"'
     )
+
+
+def test_shellcommandstage():
+    s = ShellCommandStage(
+        kind="shell-command", name="a", environment="py", command="make"
+    )
+    assert s.to_dvc()["cmd"] == (
+        'calkit xenv -n py --no-check -- bash --noprofile --norc -c "make"'
+    )
+    # Several commands run in order in one shell, so in one environment,
+    # each only if the one before succeeded, with a block's trailing
+    # newline dropped
+    s = ShellCommandStage(
+        kind="shell-command",
+        name="b",
+        environment="py",
+        commands=["python a.py {x}", 'python b.py --name "{x}.csv"\n'],
+        shell="zsh",
+        iterate_over=[StageIteration(arg_name="x", values=["1", "2"])],
+    )
+    assert s.shell_command == 'python a.py {x} && python b.py --name "{x}.csv"'
+    assert s.to_dvc()["cmd"] == (
+        "calkit xenv -n py --no-check -- zsh -f -c "
+        '"python a.py {x} && python b.py --name \\"{x}.csv\\""'
+    )
+    # Only what was set is written back
+    assert "command" not in s.to_ck_dict()
+    assert s.to_ck_dict()["commands"] == s.commands
+    # Exactly one of them, and no empty commands
+    for kwargs in [
+        {},
+        {"command": "a", "commands": ["b"]},
+        {"commands": []},
+        {"commands": ["a", "  "]},
+    ]:
+        with pytest.raises(ValidationError):
+            ShellCommandStage(kind="shell-command", environment="e", **kwargs)
+    schema = ShellCommandStage.model_json_schema()
+    assert [o["required"] for o in schema["oneOf"]] == [
+        ["command"],
+        ["commands"],
+    ]
 
 
 def test_juliascriptstage():

@@ -1288,6 +1288,12 @@ def test_get_path_provenance():
                     "script_path": "scripts/plot.py",
                     "outputs": ["results/plot.json"],
                 },
+                "two-steps": {
+                    "kind": "shell-command",
+                    "environment": "py",
+                    "commands": ["python a.py", "python b.py"],
+                    "outputs": ["results/two.csv"],
+                },
                 "copy-figs": {
                     "kind": "map-paths",
                     "paths": [
@@ -1327,6 +1333,11 @@ def test_get_path_provenance():
                     "data/raw.csv",
                 ],
                 "outs": ["results/plot.json"],
+            },
+            "two-steps": {
+                "cmd": 'bash -c "python a.py && python b.py"',
+                "deps": [],
+                "outs": ["results/two.csv"],
             },
             "copy-figs": {
                 "cmd": "calkit map-paths",
@@ -1437,6 +1448,8 @@ def test_get_path_provenance():
     assert notes["stage"] == "notes/pdf"
     assert notes["stage_kind"] == "markdown"
     assert notes["source"] == "docs/notes.md"
+    # A stage running several commands shows them as its shell runs them
+    assert get("results/two.csv")["command"] == "python a.py && python b.py"
     # Something nothing makes or records is a gap itself
     assert [g["path"] for g in get("data/raw.csv")["gaps"]] == ["data/raw.csv"]
     assert not get("missing.png")["exists"]

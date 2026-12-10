@@ -2938,10 +2938,64 @@ NORC_ARGS = {"bash": " --noprofile --norc", "zsh": " -f", "sh": ""}
 
 class ShellCommandStage(Stage):
     kind: Literal["shell-command"]
-    command: str = Field(description="Shell command to run.")
+    command: str | None = Field(
+        default=None,
+        description="Shell command to run. Set this or 'commands'.",
+    )
+    commands: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        description="Shell commands to run in order, in the same shell, "
+        "environment, and job, stopping at the first that fails. Set this "
+        "or 'command'.",
+    )
     shell: Literal["sh", "bash", "zsh"] = Field(
         default="bash", description="Shell in which to run the command."
     )
+    # Mirrors the validator below, so editors flag a stage with neither or
+    # both. A key written as null is the same as one left out.
+    model_config = ConfigDict(
+        json_schema_extra={
+            "oneOf": [
+                {
+                    "required": ["command"],
+                    "properties": {"command": {"type": "string"}},
+                },
+                {
+                    "required": ["commands"],
+                    "properties": {"commands": {"type": "array"}},
+                },
+            ]
+        },
+    )
+
+    @model_validator(mode="after")
+    def _check_one_command_field(self) -> "ShellCommandStage":
+        if self.command is not None and self.commands is not None:
+            raise ValueError(
+                "Set 'command' or 'commands' on a shell-command stage, "
+                "not both"
+            )
+        if self.command is None and self.commands is None:
+            raise ValueError(
+                "A shell-command stage needs 'command' or 'commands'"
+            )
+        if any(not c.strip() for c in self.commands or []):
+            raise ValueError("An item of 'commands' is empty")
+        return self
+
+    @property
+    def shell_command(self) -> str:
+        """The command the shell runs: ``command``, or ``commands`` chained
+        with ``&&``, so each runs only if the one before it succeeded.
+
+        The stage's shell chains them, rather than the one running the
+        stage, e.g., cmd.exe, which DVC uses on Windows, so they all run in
+        the stage's environment and, on a scheduler, in one job.
+        """
+        if self.command is not None:
+            return self.command
+        return " && ".join(c.strip() for c in self.commands or [])
 
     @property
     def command_file_path(self) -> str | None:
@@ -2955,7 +3009,7 @@ class ShellCommandStage(Stage):
         """
         if self.iterate_over is not None:
             return None
-        if "$" not in self.command and "`" not in self.command:
+        if "$" not in self.shell_command and "`" not in self.shell_command:
             return None
         return posixpath.join(
             ".calkit", "stage-commands", f"{self.file_stem}.sh"
@@ -2968,7 +3022,7 @@ class ShellCommandStage(Stage):
             return None
         fpath = os.path.join(wdir, rel_path) if wdir else rel_path
         os.makedirs(os.path.dirname(fpath), exist_ok=True)
-        content = self.command.rstrip("\n") + "\n"
+        content = self.shell_command.rstrip("\n") + "\n"
         if os.path.isfile(fpath):
             with open(fpath) as f:
                 if f.read() == content:
@@ -2996,7 +3050,7 @@ class ShellCommandStage(Stage):
             command_file = self.path_from_wdir(command_file)
             cmd += f" {self.shell}{norc_args} {command_file}"
             return cmd.strip()
-        shell_cmd = self.command.replace('"', '\\"')
+        shell_cmd = self.shell_command.replace('"', '\\"')
         cmd += f' {self.shell}{norc_args} -c "{shell_cmd}"'
         return cmd.strip()
 

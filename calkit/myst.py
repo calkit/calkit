@@ -1211,10 +1211,13 @@ def get_build_stage(
     # A command stage's target is what follows the command, after its
     # options, from its wdir
     for name, stage in stages.items():
-        command = stage.get("command")
-        if not isinstance(command, str):
-            continue
-        match = re.search(r"\bcalkit myst build\b(.*)", command)
+        commands = stage.get("commands") or [stage.get("command")]
+        found = [
+            re.search(r"\bcalkit myst build\b(.*)", c)
+            for c in commands
+            if isinstance(c, str)
+        ]
+        match = next((m for m in found if m is not None), None)
         if match is None:
             continue
         try:

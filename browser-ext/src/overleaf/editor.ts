@@ -32,7 +32,12 @@ export type EditorItem = {
   | {
       /** The table's numbers, and where its \\begin command ends, which
        * is all that's marked, though hovering anywhere in it shows why. */
-      table: { numbers: TypedNumber[]; markTo: number };
+      table: {
+        numbers: TypedNumber[];
+        markTo: number;
+        /** The 1-based line it ends on. */
+        endLine: number;
+      };
       citation?: undefined;
       typed?: undefined;
     }
@@ -155,6 +160,7 @@ function scan(view: View): void {
       table: {
         numbers: table.numbers,
         markTo: from + `\\begin{${table.env}}`.length,
+        endLine: table.end.line + 1,
       },
     });
   }

@@ -66,3 +66,25 @@ app's origin, which the API already allows,
 and `/office/manifest.xml` is what people install.
 Each hub's manifest has its own ID, derived from its URL,
 so add-ins from two hubs can be installed side by side.
+
+### Serving it from the hub
+
+<!-- TODO: needs human review -->
+
+Not wired in yet, since it changes how the hub's frontend image is built.
+The frontend image's build context is `hub/frontend`, which can't see this
+folder, so it takes:
+
+1. In `hub/docker-compose.yml` (and the override),
+   give the frontend build `additional_contexts: {office-addin: ../office-addin}`
+   (Docker Compose 2.17 or later on the deploy host).
+2. In `hub/frontend/Dockerfile`, a stage that runs
+   `npm ci && npm run build && HUB_URL=https://${DOMAIN} npm run manifest`
+   on `COPY --from=office-addin`, and
+   `COPY --from=<that stage> /app/dist/ /usr/share/nginx/html/office/`
+   in the nginx stage.
+3. In `hub/frontend/nginx.conf`, a `location /office/` whose
+   Content-Security-Policy lets Office frame it,
+   since PowerPoint on the web shows task panes in an iframe, e.g.,
+   `frame-ancestors 'self' https://*.officeapps.live.com https://*.office.com https://*.office365.com https://*.sharepoint.com https://*.cloud.microsoft`,
+   with `try_files $uri =404`, so it doesn't fall back to the app.

@@ -167,6 +167,89 @@ LIBREOFFICE_IMAGE = "ghcr.io/calkit/libreoffice"
 LIBREOFFICE_IMAGE_VERSION = "0.1.0"
 
 
+# Drawn by the Mermaid CLI in an npm or Bun environment, rather than by an
+# app installed on the system, so it isn't an exporter
+MERMAID_SOURCE_EXTS = frozenset({".mmd", ".mermaid"})
+MERMAID_EXPORT_EXTS = frozenset({".pdf", ".png", ".svg"})
+MERMAID_CLI_PACKAGE = "@mermaid-js/mermaid-cli"
+
+
+def get_mermaid_font_family(
+    source_path: str, config_path: str | None = None
+) -> str | None:
+    """Get the font family a Mermaid diagram is drawn in, if it names one,
+    e.g., 'Charis SIL', from the config in its frontmatter, or else its
+    config file.
+
+    That's the first in its ``fontFamily``, the one Chrome draws it in if
+    it's installed. A generic family, e.g., 'serif', names none.
+    """
+    import json
+
+    import yaml
+
+    def get_family(config: object) -> str | None:
+        """Get the first family a config's ``fontFamily`` lists."""
+        if not isinstance(config, dict):
+            return None
+        theme_vars = config.get("themeVariables")
+        families = (
+            theme_vars.get("fontFamily")
+            if isinstance(theme_vars, dict)
+            else None
+        ) or config.get("fontFamily")
+        if not isinstance(families, str):
+            return None
+        m = re.match(r"""\s*(?:"([^"]*)"|'([^']*)'|([^,]*))""", families)
+        if m is None:
+            return None
+        quoted = m[1] or m[2]
+        family = (quoted or m[3] or "").strip()
+        # Unquoted, these let the browser pick
+        generic = {"serif", "sans-serif", "monospace", "cursive", "fantasy"}
+        if not family or (not quoted and family.casefold() in generic):
+            return None
+        return family
+
+    try:
+        with open(source_path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = re.match(r"---\s*\n(.*?\n)---\s*\n", text, flags=re.S)
+    if m is not None:
+        try:
+            front = yaml.safe_load(m[1])
+        except yaml.YAMLError:
+            front = None
+        if isinstance(front, dict) and (
+            family := get_family(front.get("config"))
+        ):
+            return family
+    if config_path is None:
+        return None
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            return get_family(json.load(f))
+    except (OSError, ValueError):
+        return None
+
+
+def check_mermaid_paths(source: str, output: str) -> None:
+    """Raise ``ValueError`` unless the Mermaid CLI can draw ``output`` from
+    ``source``.
+    """
+    if os.path.splitext(source)[1].lower() not in MERMAID_SOURCE_EXTS:
+        raise ValueError(
+            f"Mermaid draws from a .mmd or .mermaid file, not '{source}'"
+        )
+    if os.path.splitext(output)[1].lower() not in MERMAID_EXPORT_EXTS:
+        raise ValueError(
+            "Mermaid can export to "
+            f"{', '.join(sorted(MERMAID_EXPORT_EXTS))}, not '{output}'"
+        )
+
+
 def exporters() -> list[Exporter]:
     return [INKSCAPE, GIMP, LIBREOFFICE, POWERPOINT]
 

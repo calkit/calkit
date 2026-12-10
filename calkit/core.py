@@ -37,7 +37,7 @@ except ImportError:
     UTC = _timezone.utc
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Iterator, Literal
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Literal
 
 if TYPE_CHECKING:
     from calkit.models import ProjectInfo, ProjectStatus
@@ -598,7 +598,7 @@ AUTO_IGNORE_PREFIXES = [
 ]
 # Directories ignored wherever they are in the project, e.g., the
 # checkpoints Jupyter writes next to each notebook
-AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__"]
+AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__", "node_modules"]
 
 
 def get_auto_ignore_path(path: str) -> str | None:
@@ -1456,6 +1456,29 @@ def is_tty() -> bool:
         return False
 
 
+# Set by 'calkit check reqs --install', so what's missing is installed or set
+# up without asking, e.g., in CI
+INSTALL_REQS_ENV_VAR = "CALKIT_INSTALL_REQS"
+
+
+def install_agreed() -> bool:
+    """Whether installing what's missing was agreed to ahead of time."""
+    return os.environ.get(INSTALL_REQS_ENV_VAR) == "1"
+
+
+def confirm(question: str) -> bool:
+    """Ask a yes-or-no question that defaults to yes, or answer yes without
+    asking when installing requirements was asked for."""
+    if install_agreed():
+        print(f"{question} [Y/n] y")
+        return True
+    try:
+        answer = input(f"{question} [Y/n] ").strip().lower()
+    except EOFError:
+        return False
+    return answer in ("", "y", "yes")
+
+
 def is_wsl() -> bool:
     """Whether this is Linux running under the Windows Subsystem for Linux."""
     if not sys.platform.startswith("linux"):
@@ -1528,6 +1551,8 @@ def check_dep_exists(
 
     TODO: Add version checking.
     """
+    import shutil
+
     if kind == "env-var":
         return name in os.environ
     if kind == "calkit-config":
@@ -1539,36 +1564,12 @@ def check_dep_exists(
         return True
     if system_info is not None and system_info.get(f"{name.lower()}_version"):
         return True
-    # Conda and mamba are frequently installed but not on the PATH (most
-    # commonly on Windows), so search their typical install locations
-    # rather than relying on the bare name being directly executable.
-    if name in ("conda", "mamba"):
-        from calkit.conda import find_conda_exe, find_mamba_exe
-
-        exe = find_conda_exe() if name == "conda" else find_mamba_exe()
-        return exe is not None
-    # Julia runs through juliaup's launcher when its 'julia' isn't on the
-    # PATH, which is found by its path rather than its bare name
-    if name == "julia":
-        from calkit.julia import get_julia_exe
-
-        return os.path.isabs(get_julia_exe())
-    # Apps that aren't run by their name, or not on every OS
-    if name in ("word", "excel", "powerpoint"):
-        from calkit.office import app_installed
-
-        return app_installed(name)
-    if name == "libreoffice":
-        from calkit.docx import find_soffice
-
-        return find_soffice() is not None
-    # Apps Calkit exports with can be installed off the PATH, e.g., as a
-    # macOS app bundle
-    from calkit.export import exporters
-
-    known = {e.name: e for e in exporters()}
-    if name.lower() in known:
-        return known[name.lower()].find_executable() is not None
+    if find_app_path(name) is not None:
+        return True
+    # One on the PATH that wasn't found where Calkit looks for it is
+    # another program, e.g., a 'word' that isn't Microsoft Word
+    if shutil.which(name) is not None:
+        return False
     cmd = [name]
     # Executables with non-conventional CLIs
     if name == "matlab":
@@ -1583,6 +1584,43 @@ def check_dep_exists(
         return True
     except FileNotFoundError:
         return False
+
+
+def find_app_path(name: str) -> str | None:
+    """Find where an app is installed, which can be off the PATH."""
+    import shutil
+
+    import calkit.office
+
+    # Conda and mamba are frequently installed but not on the PATH (most
+    # commonly on Windows), so search their typical install locations
+    # rather than relying on the bare name being directly executable.
+    if name in ("conda", "mamba"):
+        from calkit.conda import find_conda_exe, find_mamba_exe
+
+        return find_conda_exe() if name == "conda" else find_mamba_exe()
+    # Julia runs through juliaup's launcher when its 'julia' isn't on the
+    # PATH, which is found by its path rather than its bare name
+    if name == "julia":
+        from calkit.julia import get_julia_exe
+
+        exe = get_julia_exe()
+        return exe if os.path.isabs(exe) else None
+    # Apps that aren't run by their name, or not on every OS
+    if name in calkit.office.OFFICE_APPS:
+        return calkit.office.find_app_path(name)
+    if name == "libreoffice":
+        from calkit.docx import find_soffice
+
+        return find_soffice()
+    # Apps Calkit exports with can be installed off the PATH, e.g., as a
+    # macOS app bundle
+    from calkit.export import exporters
+
+    known = {e.name: e for e in exporters()}
+    if name.lower() in known:
+        return known[name.lower()].find_executable()
+    return shutil.which(name)
 
 
 def system_property_requirement_kinds() -> dict[str, str]:
@@ -1690,7 +1728,7 @@ def _normalize_requirement(req) -> dict:
             "'kind', e.g., '- kind: env-var' with 'name: TOKEN'"
         )
 
-    def check_search_paths(out: dict) -> None:
+    def check_kind_fields(out: dict) -> None:
         if (
             out.get("search_paths") is not None
             and out["kind"] != "env-var-path"
@@ -1698,6 +1736,31 @@ def _normalize_requirement(req) -> dict:
             raise ValueError(
                 f"Malformed requirement {req!r}; only an 'env-var-path' can "
                 "have 'search_paths', since it's what names a path to look for"
+            )
+        if (out.get("release") or out.get("products")) and out[
+            "kind"
+        ] != "matlab":
+            raise ValueError(
+                f"Malformed requirement {req!r}; only a 'matlab' one can "
+                "have 'release' or 'products'"
+            )
+        if out.get("path") is not None and out["kind"] != "font":
+            raise ValueError(
+                f"Malformed requirement {req!r}; only a 'font' can have "
+                "'path', since it's what gives its files in the project"
+            )
+        if out.get("record") and out["kind"] not in (
+            "env-var",
+            "env-var-path",
+        ):
+            raise ValueError(
+                f"Malformed requirement {req!r}; only an env var's value can "
+                "be recorded"
+            )
+        if out.get("record") not in (None, True, False, "hash"):
+            raise ValueError(
+                f"Malformed requirement {req!r}; 'record' is true, false, or "
+                "'hash'"
             )
 
     if isinstance(req, str):
@@ -1731,6 +1794,13 @@ def _normalize_requirement(req) -> dict:
                     check_command.encode("utf-8")
                 ).hexdigest()[:8]
                 out["name"] = f"setup-{short}"
+            elif kind == "matlab":
+                out["name"] = "matlab"
+            elif kind == "font" and out.get("path"):
+                path = out["path"]
+                out["name"] = (
+                    path if isinstance(path, str) else ", ".join(path)
+                )
             elif kind == "aws-credentials":
                 out["name"] = "-".join(
                     ["aws-credentials"]
@@ -1748,7 +1818,7 @@ def _normalize_requirement(req) -> dict:
                 f"Malformed requirement {req!r}; its 'name' must be text, "
                 'so quote it if it\'s in braces, e.g., name: "{var}"'
             )
-        check_search_paths(out)
+        check_kind_fields(out)
         return out
     if len(keys) != 1:
         raise malformed()
@@ -1760,14 +1830,15 @@ def _normalize_requirement(req) -> dict:
     out = dict(attrs)
     out["name"] = name
     out.setdefault("kind", "app")
-    check_search_paths(out)
+    check_kind_fields(out)
     return out
 
 
 def check_property_requirement(
     req: dict, system_info: dict, described_as: str = "this machine"
-) -> None:
-    """Check one machine-property requirement against a machine.
+) -> Any:
+    """Check one machine-property requirement against a machine, and return
+    the value that meets it, e.g., the name of the GPU that does.
 
     ``system_info`` is what :func:`get_system_info` reports, either from
     here or from the far end of an SSH connection, so the same constraints
@@ -1883,7 +1954,7 @@ def check_property_requirement(
         for gpu_value in values:
             try:
                 check_value(gpu_value)
-                return
+                return gpu_value
             except ValueError as e:
                 problems.append(str(e))
         if len(problems) == 1:
@@ -1893,6 +1964,7 @@ def check_property_requirement(
             + "; ".join(problems)
         )
     check_value(value)
+    return value
 
 
 def _fmt_prop(value: float) -> str:
@@ -1937,8 +2009,9 @@ def check_app_version(
     system_info: dict | None = None,
     described_as: str = "this machine",
     probe_locally: bool = True,
-) -> None:
-    """Check an installed app against a version specifier.
+) -> str | None:
+    """Check an installed app against a version specifier, and return the
+    version found, if it could be read.
 
     ``system_info`` supplies versions for the tools a system description
     already collects; anything else is asked directly, unless the machine
@@ -1951,9 +2024,6 @@ def check_app_version(
     way, and refusing to run because we couldn't read one would make the
     field unusable for them. Saying so keeps it from looking checked.
     """
-    from packaging.specifiers import SpecifierSet
-    from packaging.version import InvalidVersion, Version
-
     raw = (system_info or {}).get(f"{name.lower()}_version")
     if raw is None and probe_locally:
         raw = get_dep_version(name)
@@ -1963,25 +2033,53 @@ def check_app_version(
             f"Warning: could not read {name}'s version on {described_as}, so "
             f"'{spec}' was not checked"
         )
-        return
-    spec_str = spec if spec[0] in "<>=!~" else f"=={spec}"
+        return None
     try:
-        spec_set = SpecifierSet(spec_str)
-    except Exception as e:
+        meets = version_meets(found, spec)
+    except ValueError as e:
         raise ValueError(f"Invalid version_spec '{spec}' for app {name}: {e}")
-    try:
-        parsed = Version(found)
-    except InvalidVersion:
+    if meets is None:
         print(
             f"Warning: {name} reports version '{found}' on {described_as}, "
             f"which can't be compared against '{spec}'"
         )
-        return
-    if parsed not in spec_set:
+        return None
+    if not meets:
+        spec_str = spec if spec[0] in "<>=!~" else f"=={spec}"
         raise ValueError(
             f"app '{name}' is version {found} on {described_as}, but "
             f"'{spec_str}' is required"
         )
+    return found
+
+
+def version_meets(version: str, spec: str) -> bool | None:
+    """Whether an app's version is in a requirement's ``version_spec``,
+    e.g., ``>=3.8``, or a bare version it must equal.
+
+    A development or pre-release build also meets a spec its release does,
+    since under PEP 440 a development build of X sorts before X, so someone
+    running one, e.g., anyone working on Calkit itself, would be told to
+    upgrade to what they're already running. None means the version can't
+    be compared, and an invalid spec raises a ``ValueError``.
+    """
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import InvalidVersion, Version
+
+    spec_str = spec if spec[0] in "<>=!~" else f"=={spec}"
+    try:
+        spec_set = SpecifierSet(spec_str)
+    except Exception as e:
+        raise ValueError(str(e))
+    try:
+        parsed = Version(version)
+    except InvalidVersion:
+        return None
+    if parsed in spec_set:
+        return True
+    if parsed.is_devrelease or parsed.is_prerelease:
+        return Version(parsed.base_version) in spec_set
+    return False
 
 
 def get_version_checked_app_names(
@@ -2057,7 +2155,12 @@ def get_requirement_key(req: Any, wdir: str | None = None) -> str:
     project's directory too.
     """
     normalized = _normalize_requirement(req)
-    if normalized["kind"] in ("setup", "aws-credentials", "env-var-path"):
+    if normalized["kind"] in (
+        "setup",
+        "aws-credentials",
+        "env-var-path",
+        "font",
+    ):
         normalized = normalized | {"_wdir": os.path.abspath(wdir or ".")}
     return json.dumps(normalized, sort_keys=True, default=str)
 
@@ -2071,6 +2174,7 @@ def check_requirements(
     requirements: list | None = None,
     described_as: str = "this machine",
     checked: dict[str, str | None] | None = None,
+    report: Callable[[str], None] | None = None,
 ) -> None:
     """Check that a project's declared requirements are satisfied.
 
@@ -2093,8 +2197,63 @@ def check_requirements(
     failures abort with the fix-it command printed for the user to run.
     ``aws-credentials`` requirements are checked the same way, by
     :func:`calkit.requirements.check_aws_credentials_req`.
+
+    ``report`` is given a line for each requirement met, saying how, e.g.,
+    where an app was found. An env var's value is never in it, since
+    secrets are kept in them.
     """
+    import calkit.office
     from calkit import install as _install
+
+    def abbreviate_home(path: str) -> str:
+        """Write a path in the home directory from ``~``."""
+        home = os.path.expanduser("~")
+        if path == home or path.startswith(home + os.sep):
+            return "~" + path[len(home) :]
+        return path
+
+    def report_app(declared_name: str, name: str, version: str | None) -> None:
+        """Report where an app was found, and its version if checked."""
+        if report is None:
+            return
+        path = find_app_path(name)
+        details = [version] if version else []
+        # Office apps and app bundles, which are folders, aren't run from
+        # the PATH anyway
+        if (
+            path is not None
+            and os.path.isfile(path)
+            and name not in calkit.office.OFFICE_APPS
+        ):
+            path_dirs = [
+                os.path.normcase(os.path.abspath(d))
+                for d in os.environ.get("PATH", "").split(os.pathsep)
+                if d
+            ]
+            found_dir = os.path.dirname(os.path.abspath(path))
+            if os.path.normcase(found_dir) not in path_dirs:
+                details.append("not on PATH")
+        report(
+            f"{declared_name}: "
+            + ("found" if path is None else abbreviate_home(path))
+            + (f" ({', '.join(details)})" if details else "")
+        )
+
+    def describe_property_requirement(req: dict) -> str:
+        """Describe what a machine-property requirement asks for."""
+        parts = [
+            f"{key} {_fmt_prop(req[key])}"
+            for key in ("min", "max")
+            if req.get(key) is not None
+        ]
+        for key in ("equals", "matches"):
+            value = req.get(key)
+            if value is not None:
+                values = [value] if isinstance(value, str) else value
+                parts.append(key + " " + " or ".join(f"'{v}'" for v in values))
+        if req.get("version_spec"):
+            parts.append(str(req["version_spec"]))
+        return ", ".join(parts)
 
     if requirements is not None:
         # An environment's own list is checked exactly as declared: it
@@ -2106,13 +2265,20 @@ def check_requirements(
             ck_info = load_calkit_info(wdir=wdir)
         reqs = get_requirements(ck_info)
         # Git is how a project exists at all, so the host needs it whether
-        # or not anyone wrote it down.
-        if "git" not in reqs:
+        # or not anyone wrote it down, e.g., as git>=2.30
+        if not any(
+            r["kind"] == "app" and r["name"] == "git"
+            for r in map(_normalize_requirement, reqs)
+        ):
             reqs.append("git")
     # Resolve TTY interactivity once so a single per-call answer drives
     # every prompt (env-var, app installer, setup step).
+    # Unless a caller says whether to ask, installing can be agreed to ahead
+    # of time, e.g., in CI, where a value can't be typed
+    auto = interactive is None
     if interactive is None:
         interactive = is_tty()
+    can_install = interactive or (auto and install_agreed())
     # Process in dependency order: machine properties first, since a
     # machine that is too small to run the project at all should say so
     # before we start installing things on it, then env-vars (some
@@ -2128,6 +2294,8 @@ def check_requirements(
         "env-var": [],
         "env-var-path": [],
         "app": [],
+        "matlab": [],
+        "font": [],
         "setup": [],
         "aws-credentials": [],
     }
@@ -2153,6 +2321,8 @@ def check_requirements(
             "env-var-path",
             "app",
             "_other",
+            "matlab",
+            "font",
             "setup",
             "aws-credentials",
         ):
@@ -2164,14 +2334,17 @@ def check_requirements(
                         check_requirements(
                             wdir=wdir,
                             system_info=system_info,
-                            interactive=interactive,
+                            interactive=None if auto else interactive,
                             use_cache=use_cache,
                             requirements=[req],
                             described_as=described_as,
+                            report=report,
                         )
                         checked[key] = None
                     except ValueError as e:
                         checked[key] = str(e)
+                elif report is not None and checked[key] is None:
+                    report(f"{req['name']}: checked above")
                 problem = checked[key]
                 if problem is not None:
                     problems.append(problem)
@@ -2195,10 +2368,26 @@ def check_requirements(
         ):
             info = {**info, "gpus": [dict(g) for g in get_gpus()]}
         for req in buckets["_property"]:
-            check_property_requirement(req, info, described_as=described_as)
+            value = check_property_requirement(
+                req, info, described_as=described_as
+            )
+            if report is None:
+                continue
+            # A machine's raw ID should be kept confidential
+            if req["kind"] == "machine-id":
+                report("machine-id: matches")
+                continue
+            if isinstance(value, float):
+                value = _fmt_prop(value)
+            report(
+                f"{req['kind']}: {value} "
+                f"({describe_property_requirement(req)})"
+            )
     for req in buckets["env-var"]:
         req_name = req["name"]
         if req_name in os.environ:
+            if report is not None:
+                report(f"{req_name}: set")
             continue
         # On a TTY, prompt the user and persist to .env so the very next
         # ``calkit run`` works without a separate setup step. Non-TTY
@@ -2207,6 +2396,8 @@ def check_requirements(
             from calkit.requirements import prompt_for_env_var_req
 
             if prompt_for_env_var_req(req) is not None:
+                if report is not None:
+                    report(f"{req_name}: set")
                 continue
         msg = f"env-var '{req_name}' not found"
         if req.get("setup_command"):
@@ -2218,7 +2409,9 @@ def check_requirements(
     for req in buckets["env-var-path"]:
         from calkit.requirements import check_env_var_path_req
 
-        check_env_var_path_req(req, interactive=interactive)
+        path = check_env_var_path_req(req, interactive=interactive)
+        if report is not None:
+            report(f"{req['name']}: {abbreviate_home(path)}")
     for req in buckets["app"]:
         declared_name = req["name"]
         # Checked and installed as the binary it provides, e.g., code for
@@ -2234,16 +2427,22 @@ def check_requirements(
                 from calkit.requirements import check_calkit_version
 
                 check_calkit_version(spec)
+            if report is not None:
+                from calkit import __version__
+
+                report(f"{declared_name}: {__version__}")
             continue
         spec = req.get("version_spec")
         if check_dep_exists(req_name, "app", system_info=system_info):
+            version = None
             if spec:
-                check_app_version(
+                version = check_app_version(
                     req_name,
                     spec,
                     system_info=system_info,
                     described_as=described_as,
                 )
+            report_app(declared_name, req_name, version)
             continue
         # Offer the project's own way to install it, or else the registered
         # native installer when we have one
@@ -2273,15 +2472,17 @@ def check_requirements(
             if description and interactive:
                 print(f"  {description}")
             if _install.prompt_and_install(
-                req_name, interactive=interactive, entry=override
+                req_name, interactive=can_install, entry=override
             ) and check_dep_exists(req_name, "app", system_info=system_info):
+                version = None
                 if spec:
-                    check_app_version(
+                    version = check_app_version(
                         req_name,
                         spec,
                         system_info=system_info,
                         described_as=described_as,
                     )
+                report_app(declared_name, req_name, version)
                 continue
         # Some apps have no installer here but a known way in, e.g., a
         # system package manager on Linux
@@ -2300,14 +2501,43 @@ def check_requirements(
         req_kind = req["kind"]
         if not check_dep_exists(req_name, req_kind, system_info=system_info):
             raise ValueError(f"{req_kind} '{req_name}' not found")
+        if report is not None:
+            report(f"{req_name}: found")
+    for req in buckets["matlab"]:
+        import calkit.matlab
+
+        # Stages without a 'matlab' environment run the one on the PATH
+        root = calkit.matlab.check_path_install(
+            req.get("release"),
+            req.get("products"),
+            interactive=bool(interactive),
+            use_cache=use_cache,
+        )
+        if report is not None:
+            report(
+                f"{req['name']}: {calkit.matlab.get_release(root) or root}"
+                + (
+                    f" with {', '.join(req['products'])}"
+                    if req.get("products")
+                    else ""
+                )
+            )
+    for req in buckets["font"]:
+        from calkit.requirements import check_font_req
+
+        if not check_font_req(
+            req, interactive=can_install, wdir=wdir, report=report
+        ):
+            raise ValueError(f"font '{req['name']}' is not installed")
     for req in buckets["setup"]:
         from calkit.requirements import check_setup_dep
 
         ok = check_setup_dep(
             req,
-            interactive=interactive,
+            interactive=can_install,
             use_cache=use_cache,
             wdir=wdir,
+            report=report,
         )
         if not ok:
             raise ValueError(
@@ -2318,9 +2548,10 @@ def check_requirements(
 
         ok = check_aws_credentials_req(
             req,
-            interactive=interactive,
+            interactive=can_install,
             use_cache=use_cache,
             wdir=wdir,
+            report=report,
         )
         if not ok:
             raise ValueError(
@@ -2618,8 +2849,16 @@ def get_dep_version(dep_name: str) -> str | None:
     known = {e.name: e for e in exporters()}
     if dep_name.lower() in known:
         return known[dep_name.lower()].version()
-    # MATLAB has no '--version', and starts in full if passed one
+    # MATLAB has no '--version', and starts in full if passed one, so its
+    # version is read from where it's installed, and only asked for, which
+    # is slow, if that can't be read, e.g., for a wrapper script
     if dep_name == "matlab":
+        import calkit.matlab
+
+        root = calkit.matlab.get_path_root()
+        version = calkit.matlab.get_version(root) if root else None
+        if version is not None:
+            return version
         cmd = [dep_name, "-batch", "disp(version)"]
     else:
         cmd = [dep_name, "--version"]
@@ -3056,6 +3295,11 @@ def set_env_vars(ck_info: dict, cli: bool = True) -> None:
         os.environ[str(k)] = str(v)
     if os.path.expanduser("~") != home:
         os.environ.setdefault(USER_HOME_ENV_VAR, home)
+        # Docker keeps its contexts, e.g., Docker Desktop's, and credentials
+        # there too, so without them it can't find a running daemon
+        docker_config = os.path.join(home, ".docker")
+        if os.path.isdir(docker_config):
+            os.environ.setdefault("DOCKER_CONFIG", docker_config)
 
 
 def normalize_orcid(orcid: str) -> str:

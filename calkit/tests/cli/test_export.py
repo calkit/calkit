@@ -199,9 +199,7 @@ def test_export_slides(
     [(width, height)] = pdf_sizes("figs/setup.pdf")
     assert 400 < width < 460 and 100 < height < 130
     # and the app that did it, as a run records it
-    assert stage.run_properties() == {
-        "libreoffice_version": LIBREOFFICE.version()
-    }
+    assert stage.get_app_versions() == {"libreoffice": LIBREOFFICE.version()}
     # As a PNG, at 300 DPI unless asked
     export("slides.pptx", "-o", "3=setup.png")
     assert Image.open("setup.png").size == (
@@ -250,9 +248,7 @@ def test_export_slides(
         assert w == pytest.approx(width, abs=2)
         assert h == pytest.approx(height, abs=2)
         assert pdf_sizes("ppt/s-2.pdf")[0][0] < 960
-        assert stage.run_properties() == {
-            "powerpoint_version": POWERPOINT.version()
-        }
+        assert stage.get_app_versions() == {"powerpoint": POWERPOINT.version()}
     # LibreOffice's image, when it's here, in a Docker environment
     image = "ghcr.io/calkit/libreoffice:0.1.0"
     if (
@@ -325,3 +321,82 @@ def test_gimp(tmp_path, monkeypatch):
     assert GIMP.find_executable() is None
     with pytest.raises(ValueError, match="needs GIMP installed"):
         calkit.cli.export.export_with_gimp(str(source), str(out))
+
+
+@pytest.mark.needs("npm")
+def test_export_mermaid(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("figures")
+    pathlib.Path("figures/flow.mmd").write_text("graph LR\n  A --> B\n")
+    pathlib.Path("figures/mermaid.json").write_text('{"theme": "neutral"}')
+    # A stage that creates its environment, which the pipeline draws in
+    subprocess.check_call(
+        ["calkit", "new", "mermaid-stage", "-n", "flow"]
+        + ["--source", "figures/flow.mmd", "-o", "figures/flow.pdf"]
+        + ["--config", "figures/mermaid.json"]
+    )
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["environments"]["mermaid"]["kind"] == "npm"
+    # On another machine it draws in the same one, which isn't created
+    # again, and only in an npm or Bun one
+    ck_info["environments"]["box"] = {"kind": "system", "host": "b.invalid"}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # Each of a composed one has to exist
+    for env_name, error in [
+        ("box:mermaid", None),
+        ("nowhere:mermaid", "Environment nowhere does not exist"),
+        ("box", "isn't an npm or Bun one"),
+    ]:
+        res = subprocess.run(
+            ["calkit", "new", "mermaid-stage", "-n", f"on-{env_name}"]
+            + ["--source", "figures/flow.mmd", "-o", "figures/b.pdf"]
+            + ["-e", env_name, "--no-commit"],
+            capture_output=True,
+            text=True,
+        )
+        assert (res.returncode == 0) == (error is None), res.stderr
+        assert error is None or error in res.stderr
+    ck_info = calkit.load_calkit_info()
+    assert set(ck_info["environments"]) == {"mermaid", "box"}
+    del ck_info["environments"]["box"]
+    del ck_info["pipeline"]["stages"]["on-box:mermaid"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    assert pathlib.Path("figures/flow.pdf").read_bytes().startswith(b"%PDF")
+    # Other formats, from the command the stage runs
+    calkit.cli.export.export_with_mermaid(
+        "figures/flow.mmd", "figures/flow.svg", env_name="mermaid"
+    )
+    assert "<svg" in pathlib.Path("figures/flow.svg").read_text()
+    # From a stage's wdir, with paths from there
+    monkeypatch.chdir("figures")
+    calkit.cli.export.export_with_mermaid(
+        "flow.mmd", "flow.png", env_name="mermaid", config="mermaid.json"
+    )
+    assert pathlib.Path("flow.png").read_bytes().startswith(b"\x89PNG")
+    monkeypatch.chdir(tmp_path)
+    # What can't be drawn says why
+    envs = ck_info["environments"]
+    envs["py"] = {"kind": "uv", "path": "pyproject.toml"}
+    os.makedirs("other")
+    pathlib.Path("other/package.json").write_text("{}")
+    envs["other"] = {"kind": "npm", "path": "other/package.json"}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    for args, error in [
+        (("figures/flow.mmd", "a.pdf", "nope"), "doesn't exist"),
+        (("figures/flow.mmd", "a.pdf", "py"), "npm or Bun one"),
+        (("figures/flow.mmd", "a.pdf", "other"), "doesn't have the Mermaid"),
+        (("figures/gone.mmd", "a.pdf", "mermaid"), "doesn't exist"),
+        (("figures/flow.mmd", "a.jpg", "mermaid"), "not 'a.jpg'"),
+    ]:
+        source, output, env_name = args
+        with pytest.raises(ValueError, match=error):
+            calkit.cli.export.export_with_mermaid(
+                source, output, env_name=env_name
+            )

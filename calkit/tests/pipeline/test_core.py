@@ -363,6 +363,12 @@ def test_to_dvc_calkit_commands_exist(
             "source_path": "deck.pptx",
             "outputs": ["deck.pdf"],
         },
+        "mermaid": {
+            "kind": "mermaid-export",
+            "environment": "js",
+            "source_path": "flow.mmd",
+            "outputs": ["flow.pdf"],
+        },
         "marimo": {
             "kind": "marimo-html-wasm",
             "environment": "py",
@@ -386,25 +392,49 @@ def test_to_dvc_calkit_commands_exist(
             "target_path": "notes.md",
             "pdf_path": "notes.pdf",
         },
+        "google-docs": {
+            "kind": "google-docs-export",
+            "url": "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv",
+            "outputs": ["doc.pdf"],
+        },
+        "google-sheets": {
+            "kind": "google-sheets-export",
+            "url": "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUv",
+            "outputs": ["sheet.csv"],
+        },
+        "matlab": {
+            "kind": "matlab-script",
+            "environment": "ml",
+            "script_path": "sim.m",
+        },
+        "matlab-cmd": {
+            "kind": "matlab-command",
+            "environment": "ml",
+            "command": "disp(1)",
+        },
     }
     ck_info = {
         "environments": {
             "tex": {"kind": "texlive"},
             "py": {"kind": "uv-venv", "path": "requirements.txt"},
+            "js": {"kind": "npm", "path": "package.json"},
+            "ml": {"kind": "matlab"},
         },
         "procedures": {"prep": {"title": "Prep", "steps": [{"summary": "x"}]}},
         "pipeline": {"stages": stages},
     }
     calkit.save_calkit_info(ck_info)
     # Every stage kind compiling to a Calkit command is covered here, so a
-    # new one is too
+    # new one is too, including from a class it extends
     kinds = set()
     for cls in vars(models).values():
         if not (inspect.isclass(cls) and issubclass(cls, models.Stage)):
             continue
         kind = cls.model_fields["kind"].default
-        if isinstance(kind, str) and re.search(
-            r'"calkit [a-z]', inspect.getsource(cls)
+        if isinstance(kind, str) and any(
+            re.search(r'"calkit [a-z]', inspect.getsource(c))
+            for c in cls.__mro__
+            if issubclass(c, models.Stage) and c is not models.Stage
         ):
             kinds.add(kind)
     assert kinds <= {s["kind"] for s in stages.values()}
@@ -428,6 +458,163 @@ def test_to_dvc_calkit_commands_exist(
             assert not isinstance(command, TyperGroup), (name, stage["cmd"])
             n_checked += 1
     assert n_checked > len(stages)
+
+
+def test_to_dvc_matlab_stages(tmp_dir):
+    subprocess.check_call(["git", "init", "-q"])
+    envs = {
+        "ml": {"kind": "matlab", "release": "R2025b"},
+        "oct": {"kind": "octave"},
+        "dock": {"kind": "matlab-docker", "version": "R2024b"},
+        "cluster": {"kind": "slurm"},
+        "lab": {"kind": "system"},
+        # With a shell and MATLAB on its PATH, unlike MathWorks' image, whose
+        # entrypoint runs MATLAB with whatever it's given
+        "box": {"kind": "docker", "image": "my-matlab-image"},
+        # A switch is a MATLAB environment if all it may pick are
+        "either": {
+            "kind": "switch",
+            "switch": [
+                {"when": [{"os_is": "windows"}], "use": "oct"},
+                {"use": "ml"},
+            ],
+        },
+        "mixed": {
+            "kind": "switch",
+            "switch": [
+                {"when": [{"os_is": "windows"}], "use": "box"},
+                {"use": "ml"},
+            ],
+        },
+    }
+    stages = {
+        "sys-script": {
+            "kind": "matlab-script",
+            "environment": "_system",
+            "script_path": "a.m",
+            "matlab_path": "src",
+        },
+        "sys-cmd": {
+            "kind": "matlab-command",
+            "environment": "_system",
+            "command": 'disp("x")',
+        },
+        "env-script": {
+            "kind": "matlab-script",
+            "environment": "ml",
+            "script_path": "a.m",
+        },
+        "env-path": {
+            "kind": "matlab-script",
+            "environment": "ml",
+            "script_path": "a.m",
+            "matlab_path": ["tests"],
+            "env_add_path": "ignore",
+        },
+        "octave": {
+            "kind": "matlab-command",
+            "environment": "oct",
+            "command": 'disp("x")',
+        },
+        "docker": {
+            "kind": "matlab-script",
+            "environment": "dock",
+            "script_path": "a.m",
+        },
+        "slurm": {
+            "kind": "matlab-script",
+            "environment": "cluster:ml",
+            "script_path": "a.m",
+            "matlab_path": "tests",
+        },
+        "machine": {
+            "kind": "matlab-command",
+            "environment": "lab:ml",
+            "command": "disp(1)",
+        },
+        "machine-sys": {
+            "kind": "matlab-command",
+            "environment": "lab",
+            "command": "disp(1)",
+        },
+        "in-image": {
+            "kind": "matlab-script",
+            "environment": "box",
+            "script_path": "a.m",
+            "matlab_path": "src",
+        },
+        "switch": {
+            "kind": "matlab-script",
+            "environment": "either",
+            "script_path": "my scripts/a.m",
+        },
+    }
+    dvc_stages = calkit.pipeline.to_dvc(
+        ck_info={"environments": envs, "pipeline": {"stages": stages}}
+    )
+    # What's in dvc.yaml can't change without rerunning users' stages
+    assert {name: s["cmd"] for name, s in dvc_stages.items()} == {
+        # As before environments, MATLAB as a shell finds it
+        "sys-script": (
+            "matlab -noFigureWindows -batch "
+            "\"addpath(genpath('src')); run('a.m');\""
+        ),
+        "sys-cmd": 'matlab -noFigureWindows -batch "disp(\\"x\\")"',
+        # In an environment, what to run rather than how
+        "env-script": "calkit matlab -e ml a.m",
+        "env-path": ("calkit matlab -e ml -p tests --env-add-path ignore a.m"),
+        "octave": 'calkit matlab -e oct -c "disp(\\"x\\")"',
+        "docker": "calkit matlab -e dock --no-env-check a.m",
+        "slurm": (
+            "calkit scheduler batch --name slurm --environment cluster "
+            "--dep a.m --dep .calkit/env-locks/ml.json "
+            "--dep .calkit/env-locks/cluster --command -- "
+            "calkit matlab -e ml -p tests a.m"
+        ),
+        "machine": (
+            'calkit xenv -n lab --no-check -- calkit matlab -e ml -c "disp(1)"'
+        ),
+        "machine-sys": (
+            "calkit xenv -n lab --no-check -- "
+            'matlab -noFigureWindows -batch "disp(1)"'
+        ),
+        # Another kind of environment has to find MATLAB itself
+        "in-image": (
+            "calkit xenv -n box --no-check -- matlab -noFigureWindows -batch "
+            "\"addpath(genpath('src')); run('a.m');\""
+        ),
+        "switch": 'calkit matlab -e either "my scripts/a.m"',
+    }
+    # A switch that may pick a MATLAB environment or another, whose commands
+    # differ
+    stage = {
+        "kind": "matlab-script",
+        "environment": "mixed",
+        "script_path": "a.m",
+    }
+    with pytest.raises(ValueError, match="may run in MATLAB environments and"):
+        calkit.pipeline.to_dvc(
+            ck_info={
+                "environments": envs,
+                "pipeline": {"stages": {"s": stage}},
+            }
+        )
+    # Combining folders with a MATLAB environment's, without one
+    for env_name in ["_system", "box"]:
+        stage = {
+            "kind": "matlab-script",
+            "environment": env_name,
+            "script_path": "a.m",
+            "env_add_path": "replace",
+        }
+        message = "sets 'env_add_path', but has no MATLAB environment"
+        with pytest.raises(ValueError, match=message):
+            calkit.pipeline.to_dvc(
+                ck_info={
+                    "environments": envs,
+                    "pipeline": {"stages": {"s": stage}},
+                }
+            )
 
 
 def test_to_dvc_from_matrix_outs():
@@ -2487,6 +2674,57 @@ def test_get_status(tmp_dir):
     assert not status.failed_environment_checks
 
 
+def test_get_status_with_edited_env_spec(tmp_dir, monkeypatch):
+    import calkit.environments as envs
+
+    def get_spec_paths(**kwargs) -> dict[str, list[str]]:
+        status = calkit.pipeline.get_status(
+            ck_info=ck_info, check_environments=False, **kwargs
+        )
+        return {
+            name: [p for p in stage.modified_inputs if p.endswith(".yml")]
+            for name, stage in status.stale_stages.items()
+        }
+
+    subprocess.check_call(["calkit", "init"])
+    # A spec path is reported as the check reads it
+    monkeypatch.setenv("SPECS", "specs")
+    os.makedirs("specs")
+    ck_info: dict = {"environments": {}, "pipeline": {"stages": {}}}
+    for env_name in ["a", "b"]:
+        env = {"kind": "conda", "path": f"$SPECS/{env_name}.yml"}
+        ck_info["environments"][env_name] = env
+        with open(os.path.join("specs", f"{env_name}.yml"), "w") as f:
+            f.write("dependencies:\n  - python\n")
+        lock_fpath = str(get_env_lock_fpath(env=env, env_name=env_name))
+        os.makedirs(os.path.dirname(lock_fpath), exist_ok=True)
+        with open(lock_fpath, "w") as f:
+            f.write("locked\n")
+        envs.write_env_spec_hash(
+            lock_fpath, envs.env_spec_hash(f"specs/{env_name}.yml")
+        )
+    for stage_name, env_name, frozen in [
+        ("uses-a", "a", False),
+        ("uses-b", "b", False),
+        ("frozen-on-a", "a", True),
+    ]:
+        ck_info["pipeline"]["stages"][stage_name] = {
+            "kind": "command",
+            "command": f"echo {stage_name}",
+            "environment": env_name,
+            "frozen": frozen,
+        }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    assert get_spec_paths() == {"uses-a": [], "uses-b": []}
+    # Only the stages using an edited env are stale for it, and not one
+    # that's frozen, or not asked about
+    with open(os.path.join("specs", "a.yml"), "a") as f:
+        f.write("  - scipy\n")
+    assert get_spec_paths() == {"uses-a": ["specs/a.yml"], "uses-b": []}
+    assert get_spec_paths(targets=["uses-b"]) == {"uses-b": []}
+
+
 def test_get_status_excludes_frozen_stage(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     ck_info = {
@@ -3204,6 +3442,102 @@ def test_translate_run_targets(tmp_dir):
         ["nested"], ck_info=ck_info
     )
     assert parent == ["nested"]
+
+
+def test_get_upstream_stages_by_project(tmp_dir):
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["dvc", "init", "-q"])
+    for name in ["a", "b"]:
+        with open(f"{name}.txt", "w") as f:
+            f.write("")
+    # An isolated subproject, run whole by its wrapper stage
+    os.makedirs("sub")
+    subprocess.check_call(["git", "init", "-q"], cwd="sub")
+    subprocess.check_call(["dvc", "init", "-q"], cwd="sub")
+    with open("sub/calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "pipeline": {
+                    "stages": {
+                        "make": {
+                            "kind": "command",
+                            "environment": "_system",
+                            "command": "echo sub > out.txt",
+                            "outputs": [{"path": "out.txt", "storage": "git"}],
+                        }
+                    }
+                }
+            },
+            f,
+        )
+    ck_info = {
+        "subprojects": [{"path": "sub"}],
+        "environments": {
+            "py-a": {"kind": "uv-venv", "path": "a.txt", "prefix": ".venv-a"},
+            "py-b": {"kind": "uv-venv", "path": "b.txt", "prefix": ".venv-b"},
+        },
+        "pipeline": {
+            "stages": {
+                "prep": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "echo prep > prep.txt",
+                    "outputs": [{"path": "prep.txt", "storage": "git"}],
+                },
+                "fit": {
+                    "kind": "command",
+                    "environment": "{env}",
+                    "command": "cat prep.txt",
+                    "inputs": ["prep.txt"],
+                    "iterate_over": [
+                        {"arg_name": "env", "values": ["py-a", "py-b"]}
+                    ],
+                },
+                # Works in the subproject's folder without running it
+                "in-sub": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "cat out.txt",
+                    "wdir": "sub",
+                },
+                "use-sub": {
+                    "kind": "command",
+                    "environment": "_system",
+                    "command": "cat sub/out.txt",
+                    "inputs": ["sub/out.txt"],
+                },
+            }
+        },
+    }
+    calkit.save_calkit_info(ck_info)
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    # An iterated stage's item, not its siblings, so only its environment
+    # is checked, with what it reads from
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
+        ["fit@py-b"], ck_info=ck_info
+    )
+    assert upstream == {".": {"fit@py-b", "prep"}}
+    names = calkit.environments.get_pipeline_env_names(
+        ck_info=ck_info, targets=sorted(upstream["."] or [])
+    )[0]
+    assert names == ["py-b"]
+    # A stage working in an isolated subproject's folder doesn't run its
+    # pipeline, but its wrapper does
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
+        ["in-sub"], ck_info=ck_info
+    )
+    assert upstream == {".": {"in-sub"}}
+    upstream = calkit.pipeline.get_upstream_stages_by_project(
+        ["use-sub"], ck_info=ck_info
+    )
+    assert upstream == {".": {"use-sub", "sub"}, "sub": None}
+    # Not known for a stage that isn't compiled
+    assert (
+        calkit.pipeline.get_upstream_stages_by_project(
+            ["nope"], ck_info=ck_info
+        )
+        is None
+    )
 
 
 def test_get_concurrent_scheduler_stages():
@@ -5289,8 +5623,8 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     assert by_requirements["in-lab"] == [
         {"kind": "env-var", "name": "CK_TEST_TOKEN"}
     ]
-    assert "'calkit check reqs --stale'" in gated["needs-token"]
-    assert "'calkit check reqs --stale'" in gated["no-app"]
+    assert "see 'calkit check reqs'" in gated["needs-token"]
+    assert "see 'calkit check reqs'" in gated["no-app"]
     assert "calkit check reqs" not in gated["on-cluster"]
     # As are those skipped for what they're waiting on
     assert blocked_by == {
@@ -5394,17 +5728,31 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     monkeypatch.setattr(GIMP, "executables", ["calkit-no-gimp"])
     monkeypatch.setattr(LIBREOFFICE, "executables", ["calkit-no-soffice"])
     monkeypatch.setattr(POWERPOINT, "locate", None)
+    by_requirements: dict[str, list] = {}
     gated, errors = calkit.pipeline.get_gated_stages(
-        ck_info, stage_names=["drawn", "photo", "slide"], interactive=False
+        ck_info,
+        stage_names=["drawn", "photo", "slide"],
+        interactive=False,
+        system_info={},
+        requirements_by_stage=by_requirements,
     )
+    # Its kind implying the app, it's offered, while one that could use
+    # either of two apps is skipped
     assert gated == {
-        "drawn": "needs Inkscape installed to export made/drawn.svg",
-        "photo": "needs GIMP installed to export made/photo.xcf",
         "slide": (
             "needs LibreOffice or PowerPoint installed to export "
             "made/setup.pptx"
         ),
     }
+    hint = calkit.pipeline.REQUIREMENTS_FIX_HINT
+    assert errors == {
+        "drawn": (
+            "inkscape-export stages need inkscape, which isn't installed; "
+            f"{hint}"
+        ),
+        "photo": f"gimp-export stages need gimp, which isn't installed; {hint}",
+    }
+    assert by_requirements == {"drawn": ["inkscape"], "photo": ["gimp"]}
     monkeypatch.setattr(INKSCAPE, "executables", [sys.executable])
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info, stage_names=["drawn"], interactive=False
@@ -5424,8 +5772,8 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     )
     assert gated == {
         "engines@calkit-no-such-app": (
-            "app 'calkit-no-such-app' not found on this machine; 'calkit "
-            "check reqs --stale' offers to install or set up what's missing"
+            "app 'calkit-no-such-app' not found on this machine; see "
+            "'calkit check reqs'"
         )
     }
     assert errors == {}
@@ -5479,6 +5827,54 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
         failed_environments={os.path.join("sub", "plot.py"): "failed"},
     )
     assert gated == {"inline-wdir": "failed"}
+    # A Mermaid diagram needs the font it names, found by its family, or
+    # as declared, from where it can be installed
+    import calkit.fonts
+    from calkit.core import _normalize_requirement
+
+    monkeypatch.setattr(
+        calkit.fonts, "get_installed_families", lambda: {"Ck Sans"}
+    )
+    os.makedirs("figs", exist_ok=True)
+    for name, family in [("a", "Ck Serif"), ("b", "Ck Sans"), ("c", None)]:
+        with open(f"figs/{name}.mmd", "w") as f:
+            if family is not None:
+                f.write(f"---\nconfig:\n  fontFamily: {family}\n---\n")
+            f.write("flowchart LR\n  A --> B\n")
+    stages = {
+        name: {
+            "kind": "mermaid-export",
+            "environment": "mermaid",
+            "source_path": f"figs/{name}.mmd",
+            "outputs": [f"figs/{name}.pdf"],
+        }
+        for name in "abc"
+    }
+    mermaid_info: dict[str, Any] = {
+        "environments": {"mermaid": {"kind": "npm", "path": "package.json"}},
+        "pipeline": {"stages": stages},
+    }
+    by_requirements = {}
+    gated, _ = calkit.pipeline.get_gated_stages(
+        mermaid_info, interactive=False, requirements_by_stage=by_requirements
+    )
+    assert set(gated) == {"a"}
+    assert "font 'Ck Serif' is not installed" in gated["a"]
+    assert {"kind": "font", "name": "Ck Serif"} in by_requirements["a"]
+    font_req = {"kind": "font", "name": "ck serif", "path": "fonts/*.ttf"}
+    mermaid_info["requirements"] = [font_req]
+    by_requirements = {}
+    gated, _ = calkit.pipeline.get_gated_stages(
+        mermaid_info, interactive=False, requirements_by_stage=by_requirements
+    )
+    assert set(gated) == {"a"}
+    assert _normalize_requirement(font_req) in by_requirements["a"]
+    # Not again if the stage requires it, nor for an item's diagram, which
+    # isn't known yet
+    get = calkit.pipeline.get_implied_font_requirements
+    assert get(stages["a"] | {"requirements": [font_req]}, []) == []
+    assert get(stages["a"] | {"source_path": "figs/{name}.mmd"}, []) == []
+    assert get(stages["a"] | {"kind": "inkscape-export"}, []) == []
 
 
 def test_get_gated_stages_for_apps_environments_are_built_with(
@@ -5496,7 +5892,7 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
     check_dep_exists = calkit.core.check_dep_exists
 
     def fake_check_dep_exists(name: str, *args: Any, **kwargs: Any) -> bool:
-        if name in ("pixi", "julia", "juliaup", "uv"):
+        if name in ("pixi", "julia", "juliaup", "uv", "word", "inkscape"):
             return name not in hidden
         return check_dep_exists(name, *args, **kwargs)
 
@@ -5639,6 +6035,35 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
             f"installed; {hint}"
         )
     }
+    # So can a stage's kind, whatever environment it's in, even another
+    # machine, since it runs here anyway, including one Calkit exports with
+    ck_info["pipeline"]["stages"]["doc"] = {
+        "kind": "word-to-pdf",
+        "word_doc_path": "a.docx",
+        "environment": "far",
+    }
+    ck_info["pipeline"]["stages"]["fig"] = {
+        "kind": "inkscape-export",
+        "source_path": "fig.svg",
+        "output_path": "fig.pdf",
+    }
+    hidden.update(["word", "inkscape"])
+    by_requirements = {}
+    gated, errors = calkit.pipeline.get_gated_stages(
+        ck_info,
+        stage_names=["doc", "fig"],
+        interactive=False,
+        system_info={},
+        requirements_by_stage=by_requirements,
+    )
+    assert gated == {} and errors == {
+        "doc": f"word-to-pdf stages need word, which isn't installed; {hint}",
+        "fig": (
+            "inkscape-export stages need inkscape, which isn't installed; "
+            f"{hint}"
+        ),
+    }
+    assert by_requirements == {"doc": ["word"], "fig": ["inkscape"]}
     # Once they're here, nothing's skipped for them
     hidden.clear()
     monkeypatch.setattr(calkit.conda, "find_conda_exe", lambda: sys.executable)
@@ -6413,3 +6838,137 @@ def test_find_document_stages(
     monkeypatch.chdir(tmp_path)
     os.remove("calkit.yaml")
     assert find_document_stages("paper/main.tex") == (None, {}, [])
+
+
+def test_get_unmet_run_requirements():
+    ck_info = {
+        "environments": {
+            "docs": {"kind": "system", "requirements": ["pandoc>=3.8"]},
+            "fast": {"kind": "system", "requirements": ["julia>=1.10"]},
+            "slow": {"kind": "system"},
+            "pick": {
+                "kind": "switch",
+                "switch": [{"use": "fast"}, {"use": "slow"}],
+            },
+        },
+        "pipeline": {
+            "stages": {
+                "export": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "docs",
+                    "requirements": ["libreoffice", "pandoc"],
+                },
+                "sim": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "pick",
+                    "iterate_over": [{"arg_name": "n", "values": [1, 2]}],
+                },
+                "frozen": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "docs",
+                    "frozen": True,
+                },
+                "old": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "docs",
+                },
+                "tool": {
+                    "kind": "shell-command",
+                    "command": "echo",
+                    "environment": "_system",
+                    "requirements": ["calkit>=0.40"],
+                },
+                "sim-matlab": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch sim",
+                    "environment": "_system",
+                    "requirements": [{"kind": "matlab", "release": "r2025B"}],
+                },
+            }
+        },
+    }
+    envs = ck_info["environments"]
+    stages = ck_info["pipeline"]["stages"]
+    # A stage's own requirements and its environments', each once, with
+    # those of the option a switch picked
+    assert calkit.pipeline.get_stage_requirements(stages["export"], envs) == [
+        {"name": "libreoffice", "kind": "app"},
+        {"name": "pandoc", "kind": "app"},
+        {"name": "pandoc", "kind": "app", "version_spec": ">=3.8"},
+    ]
+    assert calkit.pipeline.get_stage_requirements(
+        stages["sim"], envs, picks={"pick": "fast"}
+    ) == [{"name": "julia", "kind": "app", "version_spec": ">=1.10"}]
+    assert (
+        calkit.pipeline.get_stage_requirements(
+            stages["sim"], envs, picks={"pick": "slow"}
+        )
+        == []
+    )
+    stage_runs = {
+        "export": {
+            "environment": "docs",
+            "requirements": {
+                "apps": {"libreoffice": "25.8.1.1", "pandoc": "3.1"}
+            },
+        },
+        # Judged by the option its run picked
+        "sim@1": {
+            "environment": {"name": "pick", "switch": "fast"},
+            "requirements": {"apps": {"julia": "1.9.4"}},
+        },
+        "sim@2": {
+            "environment": {"name": "pick", "switch": "slow"},
+            "requirements": {},
+        },
+        "frozen": {"requirements": {"apps": {"pandoc": "3.1"}}},
+        # From before runs recorded what they found
+        "old": {"environment": "docs"},
+        # Calkit is judged by the version every run records
+        "tool": {"environment": "_system", "calkit_version": "0.39.2"},
+        # MATLAB by the release its run found
+        "sim-matlab": {"requirements": {"matlab": {"release": "R2024b"}}},
+        # No longer in the pipeline
+        "gone": {"requirements": {"apps": {"pandoc": "3.1"}}},
+    }
+    assert calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {
+        "export": ["pandoc 3.1 (needs >=3.8)"],
+        "sim@1": ["julia 1.9.4 (needs >=1.10)"],
+        "tool": ["calkit 0.39.2 (needs >=0.40)"],
+        "sim-matlab": ["MATLAB R2024b (needs R2025b)"],
+    }
+    stage_runs["tool"]["calkit_version"] = "0.40.1.dev3"
+    stage_runs["sim-matlab"]["requirements"]["matlab"]["release"] = "R2025b"
+    # Any version in the range will do, and one that can't be read isn't
+    # judged
+    stage_runs["export"]["requirements"]["apps"]["pandoc"] = "3.14"
+    stage_runs["sim@1"]["requirements"]["apps"]["julia"] = "found"
+    assert (
+        calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {}
+    )
+    # As is any MATLAB release allowed
+    matlab_req = ck_info["pipeline"]["stages"]["sim-matlab"]["requirements"][0]
+    matlab_req["release"] = ">=R2025a,<R2026a"
+    assert (
+        calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {}
+    )
+    matlab_req["release"] = ["R2024a", ">=R2026a"]
+    assert calkit.pipeline.get_unmet_run_requirements(ck_info, stage_runs) == {
+        "sim-matlab": ["MATLAB R2025b (needs R2024a or >=R2026a)"]
+    }
+    # Status shows them as a reason, making the outputs stale
+    stale = calkit.pipeline.StaleStage.from_status_data(
+        [{"unmet requirements": ["pandoc 3.1 (needs >=3.8)"]}],
+        configured_outputs=["out.docx"],
+    )
+    assert stale.unmet_requirements == ["pandoc 3.1 (needs >=3.8)"]
+    assert stale.stale_outputs == ["out.docx"]
+    status = calkit.pipeline.PipelineStatus(
+        has_pipeline=True, stale_stages={"export": stale}
+    )
+    assert status.is_stale
+    assert status.stale_stage_names == ["export"]

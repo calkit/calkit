@@ -15,6 +15,18 @@ def ext(path: str) -> str:
     return os.path.splitext(path)[1].lower()
 
 
+def read_rows(text: str, path: str) -> list[list[str]]:
+    """Read a CSV or TSV table's rows, header first, from its text."""
+    import csv
+    import io
+
+    return list(
+        csv.reader(
+            io.StringIO(text.lstrip("\ufeff")), delimiter=DELIMITERS[ext(path)]
+        )
+    )
+
+
 def list_tables(
     ck_info: dict | None = None,
     wdir: str | None = None,

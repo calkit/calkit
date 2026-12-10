@@ -767,6 +767,14 @@ def check_environment(
         except subprocess.CalledProcessError:
             warn_app_control(maybe=True)
             raise_error("Failed to check uv environment")
+    elif env["kind"] in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        try:
+            javascript.check(env_name, env, verbose=verbose)
+        except RuntimeError as e:
+            warn_app_control(maybe=True)
+            raise_error(str(e))
     elif (kind := env["kind"]) in ["uv-venv", "venv"]:
         if "path" not in env:
             raise_error("venv environments require a path")
@@ -801,7 +809,33 @@ def check_environment(
             raise_error("renv environments require a path to DESCRIPTION")
         check_renv(env_path=env_path, verbose=verbose, r_version=env.get("r"))
     elif env["kind"] == "matlab":
-        check_matlab_env(
+        from calkit.environments import matlab as env_matlab
+
+        try:
+            env_matlab.check(
+                env_name,
+                env,
+                rebuild=rebuild,
+                verbose=verbose,
+                interactive=calkit.core.is_tty(),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+    elif env["kind"] == "octave":
+        from calkit.environments import octave as env_octave
+
+        try:
+            env_octave.check(
+                env_name,
+                env,
+                rebuild=rebuild,
+                verbose=verbose,
+                interactive=calkit.core.is_tty(),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+    elif env["kind"] == "matlab-docker":
+        check_matlab_docker_env(
             env_name=env_name,
             output_fpath=get_env_lock_fpath(
                 env=env, env_name=env_name, as_posix=False
@@ -1905,8 +1939,8 @@ def check_venv(
                 raise_error(f"Failed to check {kind} from input file {path}")
 
 
-@check_app.command(name="matlab-env")
-def check_matlab_env(
+@check_app.command(name="matlab-docker-env")
+def check_matlab_docker_env(
     env_name: Annotated[
         str,
         typer.Option("--name", "-n", help="Environment name in calkit.yaml."),
@@ -1917,8 +1951,8 @@ def check_matlab_env(
         typer.Option("--rebuild", help="Rebuild the image from scratch."),
     ] = False,
 ) -> None:
-    """Check a MATLAB environment matches its spec and export a JSON lock
-    file.
+    """Check a MATLAB Docker environment matches its spec and export a JSON
+    lock file.
     """
     ck_info = calkit.load_calkit_info()
     environments = ck_info.get("environments", {})
@@ -1926,8 +1960,10 @@ def check_matlab_env(
     if found is None:
         raise_error(f"Environment '{env_name}' not found in calkit.yaml")
     env = found
-    if env.get("kind") != "matlab":
-        raise_error(f"Environment '{env_name}' is not a MATLAB environment")
+    if env.get("kind") != "matlab-docker":
+        raise_error(
+            f"Environment '{env_name}' is not a MATLAB Docker environment"
+        )
     if "version" not in env:
         raise_error("A MATLAB version must be specified")
     typer.echo(f"Checking MATLAB environment '{env_name}'")
@@ -1948,11 +1984,14 @@ def check_matlab_env(
     )
     from calkit.environments import docker as env_docker
 
+    # Kept on this machine, with no registry to push to, nor archived with a
+    # release, since a MATLAB image isn't ours to redistribute. MathWorks'
+    # images are only for linux/amd64, so there's one lock.
     env_docker.check_image(
         tag=tag,
         fpath=dockerfile_fpath,
         lock_fpath=output_fpath,
-        platform="linux/amd64",  # Only one available for now
+        platform="linux/amd64",
         rebuild=rebuild,
         env_name=env_name,
     )
@@ -1969,7 +2008,14 @@ def check_matlab_env(
 @check_app.command(name="reqs|requirements")
 def check_project_requirements(
     verbose: Annotated[
-        bool, typer.Option("--verbose", "-v", help="Print verbose output")
+        bool,
+        typer.Option(
+            "--verbose",
+            "-v",
+            # Each requirement is always listed now, so this only says more
+            # about loading .env
+            hidden=True,
+        ),
     ] = False,
     no_cache: Annotated[
         bool,
@@ -1992,33 +2038,47 @@ def check_project_requirements(
             ),
         ),
     ] = False,
+    install: Annotated[
+        bool,
+        typer.Option(
+            "--install",
+            help=(
+                "Install or set up what's missing without asking, e.g., in "
+                "CI: apps Calkit can install, fonts, and setup commands."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Check that this machine meets the project's requirements.
 
     That's the project's own, and those of every stage and environment,
-    including the app each environment is built with, e.g., Conda, so this
-    says whether the whole project can run here. Subprojects' are
-    checked too. On a terminal, what's missing is offered, as by
-    'calkit run'. Those of an environment on another machine are checked
-    there, by 'calkit run'. Docker isn't checked for Docker and MATLAB
-    environments, since 'calkit run' offers to install or start it.
+    including the app each environment is built with, e.g., Conda, and the
+    one a stage's kind runs, e.g., Word, so this says whether the whole
+    project can run here. Subprojects' are checked too. On a terminal,
+    what's missing is offered, as by 'calkit run', and with '--install' it's
+    installed or set up without asking. Those of an environment
+    on another machine are checked there, by 'calkit run'.
     """
     import contextlib
     import io
 
     import calkit.environments as envs_mod
     import calkit.markdown
+    import calkit.pipeline
 
     def check(where: str, **kwargs: Any) -> None:
-        """Check some requirements, noting what's wrong rather than
-        stopping, so everything is reported at once."""
-        if verbose:
-            typer.echo(f"Checking requirements of {where}")
+        """Check some requirements, listing how each is met, and what isn't
+        rather than stopping, so everything is reported at once."""
+        typer.echo(f"Checking requirements of {where}")
         try:
             calkit.check_requirements(
-                use_cache=not no_cache, checked=checked, **kwargs
+                use_cache=not no_cache,
+                checked=checked,
+                report=lambda line: typer.echo(f"  {line}"),
+                **kwargs,
             )
         except Exception as e:
+            typer.echo(f"  {e}")
             problems.append(f"{where}: {e}")
 
     def add_env(
@@ -2041,8 +2101,9 @@ def check_project_requirements(
         env_names.extend(n for n in used if n not in env_names)
         return used
 
-    typer.echo("Checking project requirements")
     dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
+    if install:
+        os.environ[calkit.core.INSTALL_REQS_ENV_VAR] = "1"
     if no_cache:
         calkit.requirements.cache_clear()
     # Each requirement is checked once, however many declare it
@@ -2102,13 +2163,30 @@ def check_project_requirements(
             # 'calkit run' finds it, and those a stage uses at all
             implied: dict[str, str] = {}
             used_by_stages: set[str] = set()
+            # The app each stage's kind runs from the system, e.g., Word
+            stage_apps: dict[str, str] = {}
             try:
                 project_requirements = calkit.get_requirements(info)
             except ValueError:
                 # Said when the project's are checked
                 project_requirements = []
+            # A frozen stage never runs, unless named with 'calkit run
+            # --force', so nor do environments only frozen stages use
+            frozen_env_names: set[str] = set()
             for name, stage in stages.items():
                 qualified = calkit.qualify_with_project(wdir, name)
+                if isinstance(stage, dict) and stage.get("frozen"):
+                    frozen_env_names.update(
+                        str(stage.get("environment") or "").split(
+                            envs_mod.COMPOSITE_ENV_SEP
+                        )
+                    )
+                    if stage.get("requirements"):
+                        calkit.echo(
+                            f"Not checking stage '{qualified}', since it's "
+                            "frozen"
+                        )
+                    continue
                 if not isinstance(stage, dict) or (
                     stale is not None and qualified not in stale
                 ):
@@ -2125,15 +2203,26 @@ def check_project_requirements(
                     for n in used
                     if envs_mod.runs_elsewhere(envs_mod.get_env(n, envs) or {})
                 ]
+                # A kind that runs an app here does so whatever machine it
+                # names
                 remote_env_by_stage[name] = (
-                    remote_env_names[0] if remote_env_names else None
+                    remote_env_names[0]
+                    if remote_env_names
+                    and stage.get("kind") not in envs_mod.STAGE_KIND_APPS
+                    else None
                 )
                 used_by_stages.update(used)
+                used_envs = [
+                    (n, envs_mod.get_env(n, envs) or {}) for n in used
+                ]
                 implied |= envs_mod.get_implied_requirements(
-                    stage,
-                    [(n, envs_mod.get_env(n, envs) or {}) for n in used],
-                    project_requirements,
+                    stage, used_envs, project_requirements
                 )
+                stage_app = envs_mod.get_implied_stage_app(
+                    stage, used_envs, project_requirements
+                )
+                if stage_app is not None:
+                    stage_apps[name] = stage_app
             # Without --stale, those no stage uses too, except a switch's
             # options it doesn't pick here, which nothing needs
             if stale is None:
@@ -2151,7 +2240,10 @@ def check_project_requirements(
                             # Said when what it picks is resolved
                             pass
                 for env_name in envs:
-                    if env_name not in options:
+                    if env_name not in options and (
+                        env_name in used_by_stages
+                        or env_name not in frozen_env_names
+                    ):
                         add_env(
                             env_name,
                             envs,
@@ -2185,7 +2277,15 @@ def check_project_requirements(
                     continue
                 check(where, requirements=requirements)
             for name, elsewhere in remote_env_by_stage.items():
-                stage_reqs = stages[name].get("requirements")
+                stage_reqs = list(stages[name].get("requirements") or [])
+                if name in stage_apps:
+                    stage_reqs.append(stage_apps[name])
+                if elsewhere is None:
+                    stage_reqs += (
+                        calkit.pipeline.get_implied_font_requirements(
+                            stages[name], project_requirements
+                        )
+                    )
                 if not stage_reqs:
                     continue
                 where = f"stage '{calkit.qualify_with_project(wdir, name)}'"

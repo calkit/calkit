@@ -1936,6 +1936,314 @@ def test_status(tmp_dir):
     assert "couldn't reach the hub" in res.stderr
 
 
+def test_status_with_edited_env_spec(tmp_dir):
+    def get_pipeline_status(*args: str, cwd: str = ".") -> dict:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json", *args], cwd=cwd
+        )
+        status: dict = json.loads(out)["pipeline"]
+        return status
+
+    def append(fpath: str, text: str) -> None:
+        # As written, since Git checks it out with LF, which DVC hashes
+        with open(fpath, "a", newline="") as f:
+            f.write(text)
+
+    subprocess.check_call(["calkit", "init"])
+    # As a project does, so a clone on Windows hashes its files the same,
+    # and what the stage writes is LF on every platform too
+    append(".gitattributes", "* text=auto eol=lf\n")
+    append("write.py", "open('out.txt', 'wb').write(b'hi\\n')\n")
+    ck_info = {
+        "environments": {
+            "py": {"kind": "uv-venv", "path": "requirements.txt"},
+        },
+        "pipeline": {
+            "stages": {
+                "write": {
+                    "kind": "python-script",
+                    "script_path": "write.py",
+                    "environment": "py",
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                }
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    with open("requirements.txt", "w") as f:
+        f.write("# Nothing yet\n")
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["calkit", "save", "-am", "Run"])
+    # A fresh clone, e.g., in CI, has no record of checking the env, but the
+    # spec it was locked from is committed
+    # Beside this test's folder, since its parent is shared with others
+    clone_path = os.path.abspath(os.getcwd() + "-clone")
+    subprocess.check_call(["git", "clone", "-q", ".", clone_path])
+    status = get_pipeline_status("--no-env-check", cwd=clone_path)
+    assert not status["is_stale"], status["stale_stages"]
+    assert status["environment_states"]["py"]["changed"] is None
+    # A comment isn't a change
+    append(os.path.join(clone_path, "requirements.txt"), "# Still nothing\n")
+    assert not get_pipeline_status("--no-env-check", cwd=clone_path)[
+        "is_stale"
+    ]
+    # Edited without rerunning, what uses the env is stale
+    append(os.path.join(clone_path, "requirements.txt"), "idna\n")
+    status = get_pipeline_status("--no-env-check", cwd=clone_path)
+    assert status["is_stale"]
+    assert status["stale_stage_names"] == ["write"]
+    stage = status["stale_stages"]["write"]
+    assert stage["modified_inputs"] == ["requirements.txt"]
+    assert stage["stale_outputs"] == ["out.txt"]
+    assert status["environment_states"]["py"]["spec_changed"]
+    assert status["environment_states"]["py"]["changed"]
+    # Checking the env relocks it, which DVC sees instead
+    append("requirements.txt", "idna\n")
+    status = get_pipeline_status()
+    assert status["stale_stage_names"] == ["write"]
+    assert status["stale_stages"]["write"]["modified_inputs"] == [
+        ".calkit/env-locks/py"
+    ]
+    subprocess.check_call(["calkit", "run"])
+    assert not get_pipeline_status("--no-env-check")["is_stale"]
+    assert not get_pipeline_status()["is_stale"]
+    # A spec hash that doesn't match a consistent spec and lock, e.g., after
+    # a merge took the other side's, isn't taken as checked, so running
+    # fixes what status reports
+    subprocess.check_call(
+        ["git", "checkout", "HEAD", "--", ".calkit/env-spec-hashes.json"]
+    )
+    assert get_pipeline_status("--no-env-check")["is_stale"]
+    subprocess.check_call(["calkit", "run"])
+    assert not get_pipeline_status("--no-env-check")["is_stale"]
+    assert not get_pipeline_status()["is_stale"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes MATLAB with a shell script"
+)
+def test_run_requires_matlab_on_path(tmp_dir, monkeypatch):
+    # A release only in Calkit's store, so none on this machine shadows it
+    home = os.path.join(os.getcwd(), "home")
+    root = os.path.join(home, ".calkit", "matlab", "releases", "R2019a")
+    os.makedirs(os.path.join(root, "bin"))
+    os.makedirs(os.path.join(root, "appdata", "products"))
+    with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+        f.write("<x><release>R2019a</release></x>\n")
+    exe_path = os.path.join(root, "bin", "matlab")
+    with open(exe_path, "w") as f:
+        f.write('#!/bin/sh\necho "fake R2019a $*"\n')
+    os.chmod(exe_path, 0o755)
+    monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, home)
+    os.makedirs("proj")
+    os.chdir("proj")
+    subprocess.check_call(["calkit", "init"])
+    ck_info = {
+        "requirements": [{"kind": "matlab", "release": "R2019a"}],
+        "pipeline": {
+            "stages": {
+                "sim": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch sim > out.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                },
+                "own": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch own > own.txt",
+                    "environment": "_system",
+                    "requirements": [{"kind": "matlab", "release": "r2019A"}],
+                    "outputs": [{"path": "own.txt", "storage": "git"}],
+                },
+                "newer": {
+                    "kind": "shell-command",
+                    "command": "matlab -batch newer > newer.txt",
+                    "environment": "_system",
+                    "requirements": [{"kind": "matlab", "release": "R2019b"}],
+                    "outputs": [{"path": "newer.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # A stage running 'matlab' itself gets the one on the PATH, so one
+    # installed elsewhere doesn't count
+    path = os.environ["PATH"]
+    monkeypatch.setenv(
+        "PATH",
+        os.pathsep.join(
+            d
+            for d in path.split(os.pathsep)
+            if not os.path.isfile(os.path.join(d, "matlab"))
+        ),
+    )
+    result = subprocess.run(
+        ["calkit", "check", "reqs"], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "MATLAB isn't on the PATH; add " + os.path.join(root, "bin") in (
+        result.stdout + result.stderr
+    )
+    # On it, it runs, with its release recorded, and a stage needing
+    # another release says so
+    monkeypatch.setenv(
+        "PATH", os.path.join(root, "bin") + os.pathsep + os.environ["PATH"]
+    )
+    result = subprocess.run(["calkit", "run"], capture_output=True, text=True)
+    out = result.stdout + result.stderr
+    assert "MATLAB on the PATH is R2019a, not R2019b" in out
+    with open("out.txt") as f:
+        assert f.read() == "fake R2019a -batch sim\n"
+    with open("own.txt") as f:
+        assert f.read() == "fake R2019a -batch own\n"
+    assert not os.path.exists("newer.txt")
+    with open(os.path.join(".calkit", "stage-runs.json")) as f:
+        records = json.load(f)
+    assert records["own"]["requirements"]["matlab"] == {
+        "release": "R2019a",
+        "products": [],
+    }
+
+
+def test_run_records_requirements(tmp_dir, monkeypatch):
+    def get_pipeline_status(*targets: str, cwd: str = ".") -> dict:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json", "--no-env-check"]
+            + list(targets),
+            cwd=cwd,
+        )
+        status: dict = json.loads(out)["pipeline"]
+        return status
+
+    def read_records(cwd: str = ".") -> dict:
+        with open(os.path.join(cwd, ".calkit", "stage-runs.json")) as f:
+            records: dict = json.load(f)
+        return records
+
+    def set_recorded_git(names: list[str], version: str) -> None:
+        records = read_records()
+        for name in names:
+            records[name]["requirements"]["apps"]["git"] = version
+        with open(os.path.join(".calkit", "stage-runs.json"), "w") as f:
+            json.dump(records, f, indent=2)
+
+    monkeypatch.setenv("CK_TEST_TOKEN", "secret")
+    monkeypatch.setenv("CK_TEST_THREADS", "8")
+    subprocess.check_call(["calkit", "init"])
+    with open(".gitattributes", "a") as f:
+        f.write("* text=auto eol=lf\n")
+    # Written with LF, as a clone checks them out, so their hashes match
+    with open("in.txt", "w", newline="\n") as f:
+        f.write("hi\n")
+    with open("doc.md", "w", newline="\n") as f:
+        f.write(
+            "```sh calkit stage name=one environment=_system "
+            'requirements=["git>=2"] '
+            "outputs=[{path: one.txt, storage: git}]\n"
+            "echo one > one.txt\n"
+            "```\n"
+        )
+    ck_info = {
+        "environments": {
+            "sys": {
+                "kind": "system",
+                "requirements": [
+                    {"kind": "env-var", "name": "CK_TEST_TOKEN"},
+                    {
+                        "kind": "env-var",
+                        "name": "CK_TEST_THREADS",
+                        "record": True,
+                    },
+                ],
+            },
+        },
+        "pipeline": {
+            "stages": {
+                "write": {
+                    "kind": "shell-command",
+                    "command": "cat in.txt > out.txt",
+                    "environment": "sys",
+                    "requirements": ["git>=2"],
+                    "inputs": ["in.txt"],
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                },
+                "items": {
+                    "kind": "shell-command",
+                    "command": "echo {x} > out-{x}.txt",
+                    "environment": "_system",
+                    "requirements": ["git>=2"],
+                    "iterate_over": [{"arg_name": "x", "values": ["a", "b"]}],
+                    "outputs": [{"path": "out-{x}.txt", "storage": "git"}],
+                },
+                "doc": {"kind": "markdown", "target_path": "doc.md"},
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    # The version of each app it required, and only that an env var was set,
+    # unless it asks for its value, for an iterated stage's items and a
+    # Markdown block's stage too
+    git_version = calkit.extract_version(calkit.get_dep_version("git") or "")
+    records = read_records()
+    assert records["write"]["requirements"] == {
+        "apps": {"git": git_version},
+        "env_vars": {"CK_TEST_THREADS": "8", "CK_TEST_TOKEN": None},
+    }
+    assert records["items@a"]["requirements"] == {"apps": {"git": git_version}}
+    assert records["doc/one"]["requirements"] == {"apps": {"git": git_version}}
+    # As if it ran on a machine with an older Git than the spec now allows,
+    # it runs again, rather than DVC restoring what it ran before
+    set_recorded_git(["write"], "1.9")
+    assert get_pipeline_status()["stale_stage_names"] == ["write"]
+    subprocess.check_call(["calkit", "run"])
+    assert (
+        read_records()["write"]["requirements"]["apps"]["git"] == git_version
+    )
+    assert not get_pipeline_status()["is_stale"]
+    set_recorded_git(["write", "items@a", "doc/one"], "1.9")
+    subprocess.check_call(["calkit", "save", "-am", "Run"])
+    # A fresh clone, e.g., in CI, judges it from the committed record
+    # Beside this test's folder, since its parent is shared with others
+    clone_path = os.path.abspath(os.getcwd() + "-clone")
+    subprocess.check_call(["git", "clone", "-q", ".", clone_path])
+    status = get_pipeline_status(cwd=clone_path)
+    assert status["is_stale"]
+    assert sorted(status["stale_stage_names"]) == [
+        "doc/one",
+        "items@a",
+        "write",
+    ]
+    stage = status["stale_stages"]["write"]
+    assert stage["unmet_requirements"] == ["git 1.9 (needs >=2)"]
+    assert stage["modified_inputs"] == []
+    assert stage["stale_outputs"] == ["out.txt"]
+    # An item is found by its output
+    status = get_pipeline_status("out-a.txt", cwd=clone_path)
+    assert status["stale_stage_names"] == ["items@a"]
+    assert status["stale_stages"]["items@a"]["stale_outputs"] == ["out-a.txt"]
+    out = subprocess.check_output(
+        ["calkit", "status", "-c", "pipeline", "--no-env-check"],
+        cwd=clone_path,
+        text=True,
+    )
+    assert "unmet requirements:\n            git 1.9 (needs >=2)" in out
+    # Running them again here, where Git meets the spec, records that
+    subprocess.check_call(["calkit", "run"], cwd=clone_path)
+    records = read_records(clone_path)
+    for name in ("write", "items@a", "doc/one"):
+        assert records[name]["requirements"]["apps"]["git"] == git_version
+    assert not get_pipeline_status(cwd=clone_path)["is_stale"]
+    # A spec any version in the range meets doesn't make it out of date
+    ck_info["pipeline"]["stages"]["write"]["requirements"] = ["git>=2.1"]
+    with open(os.path.join(clone_path, "calkit.yaml"), "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    assert not get_pipeline_status(cwd=clone_path)["is_stale"]
+
+
 def test_status_offers_requirements_for_failed_env_check(
     tmp_dir, monkeypatch: pytest.MonkeyPatch
 ):
@@ -2387,6 +2695,53 @@ def test_run_dvc_repro_tolerates_teardown_failure(monkeypatch, capsys):
     )
     with pytest.raises(RuntimeError, match="boom"):
         _run_dvc_repro(["repro"])
+
+
+def test_pull_dvc_keeps_going(tmp_dir, monkeypatch, capsys):
+    from calkit.cli.main.core import pull
+
+    subprocess.check_call(["calkit", "init"])
+    calls: list = []
+    exit_codes: dict = {}
+
+    def run_dvc_command(args, cwd=None, lock_timeout=None):
+        calls.append(cwd)
+        return exit_codes.get(cwd, 0)
+
+    monkeypatch.setattr(calkit.dvc, "run_dvc_command", run_dvc_command)
+    monkeypatch.setattr(
+        calkit.dvc, "get_isolated_subproject_paths", lambda: ["sp1", "sp2"]
+    )
+    monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kwargs: {})
+    synced: list = []
+    monkeypatch.setattr(
+        calkit.dvc.zip,
+        "sync_all",
+        lambda direction, wdir=None: synced.append(wdir),
+    )
+    # This project, then each subproject
+    pull(targets=["dvc"])
+    assert calls == [None, "sp1", "sp2"]
+    assert synced == [None, "sp1", "sp2"]
+    # Each is pulled even if another fails, and every failure is said, but
+    # only those pulled have their zips synced, since one missing would be
+    # taken for deleted
+    for failing, message in [
+        ({None: 1}, "DVC pull failed for this project"),
+        ({"sp1": 1}, "DVC pull failed for subproject sp1"),
+        (
+            {None: 1, "sp2": 1},
+            "DVC pull failed for this project, subproject sp2",
+        ),
+    ]:
+        calls.clear()
+        synced.clear()
+        exit_codes = failing
+        with pytest.raises(typer.Exit):
+            pull(targets=["dvc"])
+        assert calls == [None, "sp1", "sp2"]
+        assert synced == [p for p in calls if p not in failing]
+        assert message in capsys.readouterr().err
 
 
 def test_run_isolated_subproject_stage_exit_code(tmp_dir):
@@ -3239,6 +3594,7 @@ def test_use_version_intercepts_before_typer(monkeypatch):
 
     monkeypatch.setattr("os.execvp", fake_execvp)
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/uvx")
+    monkeypatch.delenv("SKIP_JUPYTER_BUILDER", raising=False)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -3276,6 +3632,20 @@ def test_use_version_intercepts_before_typer(monkeypatch):
     ]
     assert "--" not in captured["argv"]
     assert captured["argv"][-1] == "--version"
+    # Without Node, building from Git skips the JupyterLab extension, which
+    # would otherwise fail
+    assert "SKIP_JUPYTER_BUILDER" not in os.environ
+    monkeypatch.setattr(
+        shutil, "which", lambda name: None if name == "node" else "/bin/uvx"
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["calkit", "--use-version", "@git+https://x/calkit@main", "status"],
+    )
+    with pytest.raises(SystemExit):
+        cli_run()
+    assert os.environ["SKIP_JUPYTER_BUILDER"] == "1"
 
 
 def test_use_version_only_scanned_in_group_options(monkeypatch):
@@ -4842,6 +5212,95 @@ def test_xenv_env_var(tmp_dir):
     assert "KEY=VALUE" in proc.stderr
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes MATLAB with a shell script"
+)
+def test_xenv_matlab(tmp_dir, monkeypatch):
+    from typer.testing import CliRunner
+
+    from calkit.environments import octave as env_octave
+
+    root = os.path.join(os.getcwd(), "MATLAB", "R2019b")
+    os.makedirs(os.path.join(root, "bin"))
+    os.makedirs(os.path.join(root, "appdata", "products"))
+    with open(os.path.join(root, "VersionInfo.xml"), "w") as f:
+        f.write("<x><release>R2019b</release></x>\n")
+    exe_path = os.path.join(root, "bin", "matlab")
+    open(exe_path, "w").close()
+    monkeypatch.setattr(
+        calkit.matlab, "find_installs", lambda: {"R2019b": root}
+    )
+    monkeypatch.delenv("MATLABPATH", raising=False)
+    os.makedirs("proj/src")
+    os.chdir("proj")
+    subprocess.check_call(["calkit", "init"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {
+        "ml": {"kind": "matlab", "release": "R2019b", "add_path": "src"},
+        "oct": {"kind": "octave"},
+        "dock": {"kind": "matlab-docker", "version": "R2024b"},
+    }
+    calkit.save_calkit_info(ck_info)
+    calls: list = []
+    monkeypatch.setattr(
+        subprocess,
+        "call",
+        lambda cmd, **kwargs: (
+            calls.append((cmd, (kwargs.get("env") or {}).get("MATLABPATH")))
+            or 0
+        ),
+    )
+
+    def xenv(env_name: str, *args: str) -> None:
+        result = CliRunner().invoke(
+            calkit_app,
+            ["xenv", "-n", env_name, "--no-check", "--", *args],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0, result.output
+
+    # As for Julia, the runtime's own command line, which it may start with,
+    # with the environment's release and path
+    src_dir = os.path.join(os.getcwd(), "src")
+    xenv("ml", "matlab", "-batch", "disp(1)")
+    assert calls == [([exe_path, "-batch", "disp(1)"], src_dir)]
+    calls.clear()
+    xenv("ml", "-batch", "disp(1)")
+    assert calls[0][0] == [exe_path, "-batch", "disp(1)"]
+    # Its name alone opens it
+    calls.clear()
+    xenv("ml", "matlab")
+    assert calls[0][0] == [exe_path]
+    # Octave's the same
+    monkeypatch.setattr(
+        env_octave,
+        "check",
+        lambda *args, **kwargs: {
+            "exe": "octave",
+            "prelude": "",
+            "matlab_path": [],
+        },
+    )
+    calls.clear()
+    xenv("oct", "octave", "--eval", "disp(1)")
+    assert calls[0][0] == ["octave", "--eval", "disp(1)"]
+    # So's MATLAB in Docker, started in the project, which is mounted
+    monkeypatch.setenv("MATLAB_LICENSE_SERVER", "27000@license")
+    run_cmds = []
+    monkeypatch.setattr(
+        subprocess, "check_call", lambda cmd, **kwargs: run_cmds.append(cmd)
+    )
+    xenv("dock", "matlab", "-batch", "disp(1)")
+    assert run_cmds[0][:2] == ["docker", "run"]
+    assert run_cmds[0][-5:] == [
+        calkit.matlab.get_docker_image_name(ck_info, "dock"),
+        "-sd",
+        "/work",
+        "-batch",
+        "disp(1)",
+    ]
+
+
 @pytest.mark.xdist_group("texlive")
 def test_xenv_composed_env(tmp_dir, texlive_user_home, monkeypatch):
     from calkit.cli.main import run_in_env
@@ -5423,7 +5882,7 @@ def test_run_offers_requirements_of_stages_that_would_run(
     assert res.exit_code == 0, res.output
     assert res.output.count("Missing env var 'CK_TEST_TOKEN'") == 1
     assert "skipping 2 out-of-date stage" in res.output
-    assert "'calkit check reqs --stale'" in res.output
+    assert "see 'calkit check reqs'" in res.output
     with open("data.txt") as f:
         assert f.read().strip() == "second"
     for args in (["run", "fetch"], ["run", "--strict"]):
@@ -5446,15 +5905,20 @@ def test_run_offers_requirements_of_stages_that_would_run(
     assert res.exit_code == 0, res.output
     assert "Missing env var" not in res.output
     assert "skipping 2 out-of-date stage" in res.output
-    # Status says where to get what's missing
+    # Status points at where what's missing is detailed, in a short line
     out = subprocess.check_output(
         ["calkit", "status"], text=True, stdin=subprocess.DEVNULL
     )
-    assert (
-        "can't run on this machine: env-var 'CK_TEST_TOKEN' not found; "
-        "'calkit check reqs --stale' offers to install or set up what's "
-        "missing"
-    ) in out
+    line = (
+        "          can't run on this machine; "
+        "see 'calkit check reqs' for details"
+    )
+    assert line in out.splitlines()
+    assert len(line) < 80
+    out = subprocess.check_output(
+        ["calkit", "status", "--json"], text=True, stdin=subprocess.DEVNULL
+    )
+    assert "env-var 'CK_TEST_TOKEN' not found" in out
     # With --single-item, a stage before the one named that's out of date
     # won't run, so doesn't put it out of date
     monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
@@ -5514,6 +5978,64 @@ def test_run_offers_requirements_of_stages_that_would_run(
     assert "Missing env var 'CK_TEST_DOC'" in res.output
     with open("one.txt") as f:
         assert f.read().strip() == "docs"
+    # A frozen stage's requirements are only checked when it's named with
+    # --force, which says it can't run rather than running it
+    info["pipeline"]["stages"]["frozen"] = {
+        "kind": "shell-command",
+        "command": "printenv CK_TEST_FROZEN > frozen.txt",
+        "environment": "_system",
+        "requirements": [{"kind": "env-var", "name": "CK_TEST_FROZEN"}],
+        "outputs": [{"path": "frozen.txt", "storage": "git"}],
+        "frozen": True,
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(info, f)
+    res = subprocess.run(
+        ["calkit", "run", "--force", "frozen"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    assert res.returncode != 0
+    assert (
+        "Stage 'frozen' can't run on this machine, skipping: env-var "
+        "'CK_TEST_FROZEN' not found"
+    ) in res.stdout + res.stderr
+    assert not os.path.exists("frozen.txt")
+    # Without a terminal, e.g., in CI, what a stage that would run needs is
+    # set up if that was agreed to ahead of time, but no value is asked for
+    del info["pipeline"]["stages"]["frozen"]
+    info["pipeline"]["stages"]["made"] = {
+        "kind": "shell-command",
+        "command": "cat setup.txt > made.txt",
+        "environment": "_system",
+        "requirements": [
+            {
+                "kind": "setup",
+                "name": "make-setup",
+                "check_command": "test -f setup.txt",
+                "setup_command": "echo ready > setup.txt",
+            }
+        ],
+        "outputs": [{"path": "made.txt", "storage": "git"}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(info, f)
+    monkeypatch.delenv("CK_TEST_UP", raising=False)
+    for install_reqs, made in [("", False), ("1", True)]:
+        proc = subprocess.run(
+            ["calkit", "run"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            env=dict(os.environ) | {"CALKIT_INSTALL_REQS": install_reqs},
+        )
+        out = proc.stdout + proc.stderr
+        assert proc.returncode == 0, out
+        assert os.path.exists("made.txt") == made, out
+        assert ("Run setup now? [Y/n] y" in out) == made
+        assert "Enter a value" not in out
+        assert not os.path.exists("up.txt")
 
 
 def test_run_offers_apps_environments_are_built_with(
@@ -6257,9 +6779,9 @@ def test_run_records_app_version(tmp_dir):
         )
     subprocess.check_call(["calkit", "run"], env=env)
     with open(STAGE_RUNS_FPATH) as f:
-        system = json.load(f)["export-setup"]["system"]
-    assert system["inkscape_version"] == "1.3.2"
-    assert system["os"] == platform.system()
+        record = json.load(f)["export-setup"]
+    assert record["requirements"] == {"apps": {"inkscape": "1.3.2"}}
+    assert record["system"]["os"] == platform.system()
 
 
 def test_clone_data_not_available(tmp_dir, monkeypatch):
@@ -6370,21 +6892,31 @@ def test_clone(monkeypatch):
     from typer.testing import CliRunner
 
     cloned = []
+    configs = []
     hubs = []
 
     def check_call(cmd, *args, **kwargs):
         # Stop at the clone, which is all that depends on the protocol
-        if cmd[:2] == ["git", "clone"]:
-            cloned.append(cmd[2])
+        if cmd[0] == "git" and "clone" in cmd:
+            i = cmd.index("clone")
+            cloned.append(cmd[i + 1])
+            configs.append(cmd[1:i])
             raise subprocess.CalledProcessError(1, cmd)
         raise AssertionError(cmd)
 
-    def get(path):
+    def get(path, **kwargs):
+        if path == "/user/github-token":
+            if not github_token:
+                raise ValueError("No token found")
+            return {"access_token": "ghu_token"}
         hubs.append(os.environ.get("CALKIT_HUB"))
         return {"git_repo_url": "https://github.com/me/proj"}
 
+    github_token = False
+
     def clone(*args, ssh_set_up=True):
         cloned.clear()
+        configs.clear()
         hubs.clear()
         monkeypatch.delenv("CALKIT_HUB", raising=False)
         monkeypatch.setattr(
@@ -6441,6 +6973,17 @@ def test_clone(monkeypatch):
         clone_url("me/proj", "--ssh", ssh_set_up=False)
         == "git@github.com:me/proj.git"
     )
+    # Over HTTPS, Git gets GitHub credentials for a hub's project from the
+    # hub, if it has them, but not for any other repo
+    assert configs == [[]]
+    github_token = True
+    clone("me/proj", "--https")
+    assert configs == [calkit.git.get_github_credential_args()]
+    clone("me/proj")
+    assert configs == [[]]
+    clone("https://github.com/me/proj.git", "--https")
+    assert configs == [[]]
+    github_token = False
     # Interactively, SSH where it isn't set up offers to set it up, which
     # can end early, e.g., once GitHub's host key is trusted, then checks
     # again, or falls back to HTTPS, unless SSH was asked for
@@ -6613,6 +7156,48 @@ def test_xenv_conda_env_first_on_path(tmp_dir, monkeypatch):
             [calkit.conda.find_conda_exe() or "conda", "env", "remove"]
             + ["-y", "-n", conda_name]
         )
+
+
+@pytest.mark.needs("npm", "bun")
+def test_xenv_js_envs(tmp_dir):
+    def xenv(kind: str, *cmd: str) -> str:
+        out = subprocess.check_output(
+            ["calkit", "xenv", "-n", kind, "--", *cmd], text=True
+        )
+        return out.strip().splitlines()[-1]
+
+    subprocess.check_call(["calkit", "init"])
+    envs = {}
+    for kind in ("npm", "bun"):
+        os.makedirs(kind)
+        with open(os.path.join(kind, "package.json"), "w") as f:
+            json.dump({"dependencies": {"semver": "7.6.3"}}, f)
+        envs[kind] = {"kind": kind, "path": f"{kind}/package.json"}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"environments": envs}, f)
+    with open("esm.mjs", "w") as f:
+        f.write("import s from 'semver';\nconsole.log(s.valid('2.0.0'));\n")
+    for kind in ("npm", "bun"):
+        # Installed and locked the first time, and its programs come first
+        assert xenv(kind, "semver", "1.2.3", "-r", ">=1") == "1.2.3"
+        assert os.path.isfile(
+            os.path.join(
+                kind, "package-lock.json" if kind == "npm" else "bun.lock"
+            )
+        )
+        # Its packages can be imported from outside its folder, in a
+        # CommonJS or ES module, and only its packages
+        script = "console.log(require('semver').valid('2.0.0'))"
+        assert xenv(kind, "node", "-e", script) == "2.0.0"
+        assert xenv(kind, "node", "esm.mjs") == "2.0.0"
+        script = "import('left-pad').then(() => 1, () => console.log('no'))"
+        assert xenv(kind, "node", "-e", script) == "no"
+        # Reinstalled if deleted, even though it was checked just now
+        shutil.rmtree(os.path.join(kind, "node_modules"))
+        assert xenv(kind, "semver", "3.0.0") == "3.0.0"
+    # Bun runs what's written for Node
+    assert xenv("bun", "node", "-e", "console.log(typeof Bun)") == "object"
+    assert xenv("npm", "node", "-e", "console.log(typeof Bun)") == "undefined"
 
 
 def test_run_jupyter(tmp_dir):

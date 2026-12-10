@@ -195,6 +195,10 @@ def new_project(
     from calkit.cli.update import update_devcontainer
     from calkit.dvc import run_dvc_command
 
+    def _configure_identity(repo: git.Repo) -> None:
+        for key, value in calkit.git.configure_identity(repo).items():
+            typer.echo(f"Set Git {key} to {value} from your hub account")
+
     docs_url = "https://docs.calkit.org"
     success_message = (
         "\nCongrats on creating your new Calkit project!\n\n"
@@ -287,6 +291,8 @@ def new_project(
                 raise_error(f"Failed to initialize DVC repository: {e}")
             # Commit the DVC init changes
             if not no_commit:
+                if hub is not None:
+                    _configure_identity(repo)
                 repo.git.add(".dvc")
                 repo.git.commit(["-m", "Initialize DVC"])
     ck_info_fpath = os.path.join(abs_path, "calkit.yaml")
@@ -354,14 +360,36 @@ def new_project(
                         "make sure the organization exists on the hub "
                         "and that you have write access to it."
                     )
+            elif "GitHub App not enabled" in str(e):
+                msg += (
+                    "\n\nInstall the Calkit GitHub App, or give it access to "
+                    "this repo, from "
+                    f"{calkit.hub.get_hub_url()}/settings?tab=connected-accounts"
+                )
             raise_error(msg)
         # Now clone here
+        # Git gets GitHub credentials from the hub, so this machine needs no
+        # sign-in to GitHub, which the browser extension can't ask for
         if not os.path.isdir(abs_path):
-            subprocess.run(["git", "clone", resp["git_repo_url"], abs_path])
+            subprocess.run(
+                [
+                    "git",
+                    *calkit.git.get_github_credential_args(),
+                    "clone",
+                    resp["git_repo_url"],
+                    abs_path,
+                ]
+            )
+            if os.path.isdir(os.path.join(abs_path, ".git")):
+                cloned = calkit.git.get_repo(abs_path)
+                calkit.git.configure_github_credentials(cloned)
+                _configure_identity(cloned)
         elif repo is None:
             typer.echo("Fetching from newly created Git repo")
             repo = git.Repo.init(abs_path, initial_branch="main")
             repo.git.remote(["add", "origin", resp["git_repo_url"]])
+            calkit.git.configure_github_credentials(repo)
+            _configure_identity(repo)
             repo.git.fetch()
             checkout_cmd = ["-t", "origin/main"]
             if overwrite:
@@ -371,6 +399,7 @@ def new_project(
             except GitCommandError as e:
                 raise_error(f"Failed to check out main branch: {e}")
         else:
+            _configure_identity(repo)
             # Create a calkit.yaml file if one does not exist
             calkit_fpath = os.path.join(abs_path, "calkit.yaml")
             if not os.path.isfile(calkit_fpath):
@@ -433,7 +462,11 @@ def new_project(
                 repo.git.remote(["set-url", existing_remote.name, new_url])
             else:
                 typer.echo("Adding Git remote URL for hub repo")
-                repo.git.remote(["add", "origin", resp["git_repo_url"]])
+                new_url = resp["git_repo_url"]
+                repo.git.remote(["add", "origin", new_url])
+            # Not for an SSH remote kept above, which doesn't need it
+            if new_url.startswith("https://"):
+                calkit.git.configure_github_credentials(repo)
         try:
             remote_name = calkit.dvc.configure_remote(wdir=abs_path)
             calkit.dvc.set_remote_auth(remote_name=remote_name, wdir=abs_path)
@@ -2369,6 +2402,172 @@ def new_uv_env(
             repo.git.commit(["-m", f"Add uv environment {name}"])
 
 
+def _new_js_env(
+    kind: Literal["npm", "bun"],
+    name: str,
+    path: str | None,
+    packages: list[str] | None,
+    description: str | None,
+    no_check: bool,
+    no_commit: bool,
+) -> None:
+    """Create an npm or Bun environment."""
+    from calkit.cli.check import check_environment
+    from calkit.core import is_tty
+    from calkit.environments import javascript
+    from calkit.install import add_installed_to_path, prompt_and_install
+
+    # The package manager reads the one by that name in its folder
+    if path is not None and os.path.basename(path) != "package.json":
+        raise_error("Environment path must be a 'package.json'")
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs:
+        raise_error(f"Environment with name {name} already exists")
+    # In the project directory, where scripts anywhere in the project find
+    # its packages, unless another environment has it
+    if path is None:
+        path = "package.json"
+        if any(
+            os.path.normpath(e.get("path") or "") == path
+            for e in envs.values()
+        ):
+            path = f".calkit/envs/{name}/package.json"
+    for other_name, other_env in envs.items():
+        if os.path.normpath(other_env.get("path") or "") == os.path.normpath(
+            path
+        ):
+            raise_error(
+                f"Environment '{other_name}' already uses '{path}'; "
+                "select another with --path"
+            )
+    app = "npm" if kind == "npm" else "bun"
+    if (
+        (packages or not no_check)
+        and not add_installed_to_path(app)
+        and not prompt_and_install(app, interactive=is_tty())
+    ):
+        raise_error(f"{app} isn't installed")
+    _check_path_dir(path)
+    if not os.path.isfile(path):
+        javascript.create_spec(path, name)
+    env = dict(kind=kind, path=path)
+    if packages:
+        try:
+            javascript.add_packages(env, packages)
+        except RuntimeError as e:
+            raise_error(str(e))
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    with open("calkit.yaml", "w") as f:
+        ryaml.dump(ck_info, f)
+    lock_fpath = javascript.get_lock_fpath(env)
+    if not no_check:
+        check_environment(env_name=name)
+    if not no_commit:
+        repo = calkit.git.get_repo()
+        repo.git.add(path)
+        if os.path.isfile(lock_fpath):
+            repo.git.add(lock_fpath)
+        repo.git.add("calkit.yaml")
+        if repo.git.diff("--staged"):
+            label = "npm" if kind == "npm" else "Bun"
+            repo.git.commit(["-m", f"Add {label} environment {name}"])
+
+
+@new_app.command("npm-env")
+def new_npm_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ],
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages to include in the environment, e.g., "
+            "'@mermaid-js/mermaid-cli' or 'd3@7.9.0' to keep a version."
+        ),
+    ] = None,
+    path: Annotated[
+        str | None,
+        typer.Option(
+            "--path",
+            help="Environment file path. Must end with 'package.json'.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check",
+            help="Do not check environment is up-to-date after creation.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new npm environment for JavaScript packages."""
+    _new_js_env(
+        "npm",
+        name=name,
+        path=path,
+        packages=packages,
+        description=description,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
+@new_app.command("bun-env")
+def new_bun_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ],
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages to include in the environment, e.g., "
+            "'@mermaid-js/mermaid-cli' or 'd3@7.9.0' to keep a version."
+        ),
+    ] = None,
+    path: Annotated[
+        str | None,
+        typer.Option(
+            "--path",
+            help="Environment file path. Must end with 'package.json'.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check",
+            help="Do not check environment is up-to-date after creation.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new Bun environment for JavaScript packages, run with Bun
+    rather than Node."""
+    _new_js_env(
+        "bun",
+        name=name,
+        path=path,
+        packages=packages,
+        description=description,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
 @new_app.command("slurm-env")
 def new_slurm_env(
     name: Annotated[
@@ -3269,6 +3468,190 @@ def new_texlive_env(
         repo.git.commit(["-m", f"Add TeX Live environment {name}"])
 
 
+@new_app.command("matlab-env")
+def new_matlab_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ] = "matlab",
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages to install, e.g., 'chebfun', 'cvx@2.2.2', or "
+            "'owner/repo' for a GitHub repository's."
+        ),
+    ] = None,
+    release: Annotated[
+        str | None,
+        typer.Option(
+            "--release",
+            "-r",
+            help="MATLAB release, e.g., 'R2025b', or releases allowed, e.g., "
+            "'>=R2024b', locked to one; defaults to the one on the PATH, "
+            "written out so it only changes when you change it.",
+        ),
+    ] = None,
+    products: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--product",
+            "-p",
+            help="MATLAB product needed, e.g., 'Optimization Toolbox'. Can "
+            "be given more than once.",
+        ),
+    ] = None,
+    paths: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--add-path",
+            help="Project directory to put on MATLAB's path, with its "
+            "subdirectories. Can be given more than once.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite", "-f", help="Overwrite an existing environment."
+        ),
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option("--no-check", help="Don't lock and install it now."),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new MATLAB environment, with a locked MATLAB release,
+    products, project paths, and packages.
+    """
+    from calkit.cli.check import check_environment
+
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    try:
+        if release is None:
+            release = calkit.matlab.get_release(calkit.matlab.find_root())
+        else:
+            release = calkit.matlab.normalize_release_spec(release)
+    except ValueError as e:
+        raise_error(f"{e}; select a release with --release")
+    env: dict = {"kind": "matlab"}
+    if release is not None:
+        env["release"] = release
+    if products:
+        env["products"] = products
+    if paths:
+        env["add_path"] = [pathlib.Path(p).as_posix() for p in paths]
+    if packages:
+        env["packages"] = packages
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    calkit.save_calkit_info(ck_info)
+    repo = calkit.git.get_repo()
+    repo.git.add("calkit.yaml")
+    if not no_check:
+        env_lock_fpath = check_environment(env_name=name)
+        if env_lock_fpath is not None:
+            repo.git.add(env_lock_fpath)
+    if not no_commit and repo.git.diff("--staged"):
+        repo.git.commit(["-m", f"Add MATLAB environment {name}"])
+
+
+@new_app.command("octave-env")
+def new_octave_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ] = "octave",
+    packages: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Packages from Octave's package index, e.g., 'signal' or "
+            "'signal@1.4.9'."
+        ),
+    ] = None,
+    octave: Annotated[
+        str | None,
+        typer.Option(
+            "--octave",
+            help="Octave version, e.g., '10.3.0'; defaults to the one on "
+            "the PATH, written out so it only changes when you change it.",
+        ),
+    ] = None,
+    paths: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--add-path",
+            help="Project directory to put on Octave's path, with its "
+            "subdirectories. Can be given more than once.",
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite", "-f", help="Overwrite an existing environment."
+        ),
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option("--no-check", help="Don't lock and install it now."),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+) -> None:
+    """Create a new Octave environment, with a locked Octave version,
+    project paths, and packages from Octave's package index.
+    """
+    from calkit.cli.check import check_environment
+    from calkit.environments import octave as env_octave
+
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    if octave is None:
+        try:
+            octave = env_octave.get_exe_version(env_octave.find_exe({}))
+        except ValueError as e:
+            raise_error(f"{e}; select a version with --octave")
+    env: dict = {"kind": "octave"}
+    if octave is not None:
+        env["octave"] = octave
+    if paths:
+        env["add_path"] = [pathlib.Path(p).as_posix() for p in paths]
+    if packages:
+        env["packages"] = packages
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    calkit.save_calkit_info(ck_info)
+    repo = calkit.git.get_repo()
+    repo.git.add("calkit.yaml")
+    if not no_check:
+        env_lock_fpath = check_environment(env_name=name)
+        if env_lock_fpath is not None:
+            repo.git.add(env_lock_fpath)
+    if not no_commit and repo.git.diff("--staged"):
+        repo.git.commit(["-m", f"Add Octave environment {name}"])
+
+
 @new_app.command("nix-env")
 def new_nix_env(
     packages: Annotated[
@@ -3583,11 +3966,14 @@ def _save_stage(
         raise_error(
             f"Stage '{name}' already exists; consider using --overwrite"
         )
-    # Check environment exists
+    # Check its environments exist, each of a composed one, e.g., 'box:py'
     if not no_check:
         env_names = ck_info.get("environments", {})
-        if stage.environment not in env_names:
-            raise_error(f"Environment {stage.environment} does not exist")
+        for env_name in dict.fromkeys(
+            [stage.outer_environment, stage.inner_environment]
+        ):
+            if env_name not in env_names:
+                raise_error(f"Environment {env_name} does not exist")
     stages[name] = stage.to_ck_dict()
     with open("calkit.yaml", "w") as f:
         ryaml.dump(ck_info, f)
@@ -3941,6 +4327,74 @@ def new_latex_stage(
         )
     except Exception as e:
         raise_error(f"Invalid stage specification: {e}")
+    _save_stage(
+        stage=stage,
+        name=name,
+        overwrite=overwrite,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
+@new_app.command(name="mermaid-stage")
+def new_mermaid_stage(
+    name: StageArgs.name,
+    source_path: Annotated[
+        str,
+        typer.Option("--source", help="Mermaid file to draw, e.g., a .mmd."),
+    ],
+    output_path: Annotated[
+        str,
+        typer.Option(
+            "--output", "-o", help="File to draw to: a PDF, SVG, or PNG."
+        ),
+    ],
+    environment: Annotated[
+        str,
+        typer.Option(
+            "--environment",
+            "-e",
+            help="npm or Bun environment with the Mermaid CLI, created as "
+            "an npm one if it doesn't exist.",
+        ),
+    ] = "mermaid",
+    config_path: Annotated[
+        str | None,
+        typer.Option("--config", help="Mermaid configuration JSON file."),
+    ] = None,
+    overwrite: StageArgs.overwrite = False,
+    no_check: StageArgs.no_check = False,
+    no_commit: StageArgs.no_commit = False,
+) -> None:
+    """Add a stage to the pipeline that draws a Mermaid diagram."""
+    from calkit.export import MERMAID_CLI_PACKAGE
+
+    try:
+        stage = calkit.models.pipeline.MermaidExportStage(
+            kind="mermaid-export",
+            environment=environment,
+            source_path=source_path,
+            outputs=[output_path],
+            config_path=config_path,
+        )
+    except Exception as e:
+        raise_error(f"Invalid stage specification: {e}")
+    # The one drawing it, e.g., 'mermaid' in 'cluster:mermaid'
+    env_name = stage.inner_environment
+    envs = calkit.load_calkit_info().get("environments") or {}
+    if env_name in envs and envs[env_name].get("kind") not in ("npm", "bun"):
+        raise_error(f"Environment '{env_name}' isn't an npm or Bun one")
+    if env_name not in envs:
+        typer.echo(f"Creating npm environment '{env_name}'")
+        _new_js_env(
+            "npm",
+            name=env_name,
+            path=None,
+            packages=[MERMAID_CLI_PACKAGE],
+            description="Mermaid CLI, for drawing diagrams.",
+            no_check=no_check,
+            no_commit=no_commit,
+        )
     _save_stage(
         stage=stage,
         name=name,

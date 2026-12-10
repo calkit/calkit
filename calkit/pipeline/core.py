@@ -5,7 +5,7 @@ import os
 import posixpath
 import re
 import warnings
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,7 @@ from calkit.models.iteration import expand_project_parameters
 from calkit.models.pipeline import (
     InputsFromStageOutputs,
     LatexStage,
+    MatlabStage,
     PathOutput,
     Pipeline,
     ShellCommandStage,
@@ -237,6 +238,7 @@ class PipelineStatus(BaseModel):
             for name, stage in self.stale_stages.items()
             if not stage.always_run
             or stage.modified_command
+            or stage.unmet_requirements
             or stage.modified_inputs
             or stage.modified_outputs
             or stage.stale_outputs
@@ -256,6 +258,7 @@ class PipelineStatus(BaseModel):
             if stage.always_run
             and not stage.is_subproject
             and not stage.modified_command
+            and not stage.unmet_requirements
             and not stage.modified_inputs
             and not stage.modified_outputs
             and not stage.stale_outputs
@@ -283,6 +286,7 @@ class PipelineStatus(BaseModel):
                 return True
             if (
                 stage.modified_command
+                or stage.unmet_requirements
                 or stage.modified_inputs
                 or stage.modified_outputs
                 or stage.stale_outputs
@@ -311,6 +315,9 @@ class StaleStage(BaseModel):
     # mechanism, so they should not be advertised as always-run stages of the
     # parent project.
     is_subproject: bool = False
+    # App versions its last run had that its requirements no longer allow,
+    # e.g., "pandoc 3.1 (needs >=3.8)"
+    unmet_requirements: list[str] = Field(default_factory=list)
     # Why the stage can't run on this machine, if it can't; it stays stale
     # here, since running elsewhere is what brings it up to date
     cannot_run_here: str | None = None
@@ -404,6 +411,7 @@ class StaleStage(BaseModel):
         modified_outputs = []
         status_blocks = []
         modified_command = False
+        unmet_requirements: list[str] = []
         marker_always_changed = False
         if isinstance(status_data, dict):
             status_blocks = [status_data]
@@ -445,6 +453,7 @@ class StaleStage(BaseModel):
                     block.get("changed deps", block.get("deps", {}))
                 )
             )
+            unmet_requirements.extend(block.get("unmet requirements", []))
             out_paths, changed_out_paths = cls._collect_output_paths(
                 block.get("changed outs", block.get("outs", {}))
             )
@@ -469,7 +478,7 @@ class StaleStage(BaseModel):
             modified_outputs = [_prefix(p) for p in modified_outputs]
         configured_outputs = [str(path) for path in (configured_outputs or [])]
         stale_outputs = []
-        if modified_inputs or modified_command:
+        if modified_inputs or modified_command or unmet_requirements:
             stale_outputs.extend(configured_outputs)
         stale_outputs.extend(
             [path for path in output_paths if path not in modified_outputs]
@@ -492,6 +501,7 @@ class StaleStage(BaseModel):
             modified_inputs=modified_inputs,
             modified_outputs=modified_outputs,
             modified_command=modified_command,
+            unmet_requirements=unmet_requirements,
             always_run=always_run,
             is_subproject=is_subproject,
         )
@@ -887,6 +897,10 @@ def _expand_dep_excluding_subprojects(
     return result if result else [dep]
 
 
+# What an isolated subproject's wrapper stage runs, in its directory
+SUBPROJECT_WRAPPER_CMD = "calkit dvc repro"
+
+
 def collapse_dvc_stages(
     stages: dict,
     cmd: str | None = None,
@@ -1046,10 +1060,177 @@ def _status_target_matches(
     return any(_paths_overlap(norm_target, p) for p in candidate_paths)
 
 
+def get_stage_requirements(
+    stage: dict, envs: dict, picks: Mapping[str, str | None] | None = None
+) -> list[dict]:
+    """The requirements a stage declares, normalized, with those of its
+    environments, and of the option ``picks`` says each switch picked.
+    """
+    import calkit.environments as envs_mod
+    from calkit.core import _normalize_requirement
+
+    raw = list(stage.get("requirements") or [])
+    env_names = str(stage.get("environment") or "_system").split(
+        envs_mod.COMPOSITE_ENV_SEP
+    )
+    for env_name in env_names:
+        raw += (envs.get(env_name) or {}).get("requirements") or []
+        picked = (picks or {}).get(env_name)
+        if picked:
+            picked_env = envs_mod.get_env(picked, envs) or {}
+            raw += picked_env.get("requirements") or []
+    reqs: dict[str, dict] = {}
+    for item in raw:
+        req = _normalize_requirement(item)
+        reqs.setdefault(calkit.get_requirement_key(req), req)
+    return list(reqs.values())
+
+
+def get_unmet_run_requirements(
+    ck_info: dict, stage_runs: dict | None = None
+) -> dict[str, list[str]]:
+    """Stages whose last run had an app version or MATLAB release their
+    requirements no longer allow, with what it had and what's needed, e.g.,
+    ``pandoc 3.1 (needs >=3.8)``, keyed by the names their runs are
+    recorded under.
+
+    An app is judged only if its run recorded its version, and Calkit by
+    the version every run records. It's only by what the project's files
+    say, so this answers the same on any machine.
+    """
+    if stage_runs is None:
+        try:
+            stage_runs = calkit.read_stage_runs()
+        except ValueError:
+            return {}
+    envs = ck_info.get("environments") or {}
+    stages = ck_info.get("pipeline", {}).get("stages", {})
+    items: dict[str, dict[str, dict]] = {}
+    unmet: dict[str, list[str]] = {}
+    for run_name, run in stage_runs.items():
+        base_name = run_name.split("@")[0]
+        stage = stages.get(base_name)
+        if not isinstance(stage, dict) or stage.get("frozen"):
+            continue
+        if not isinstance(run, dict):
+            continue
+        found = run.get("requirements")
+        if not isinstance(found, dict):
+            found = {}
+        if base_name not in items:
+            items[base_name] = get_stage_items(
+                base_name, stage, params=ck_info.get("parameters")
+            )
+        item = items[base_name].get(run_name) or items[base_name].get(
+            base_name, stage
+        )
+        # The options its switches picked, as its record names them
+        recorded_env = run.get("environment")
+        picks: dict[str, str] = {}
+        if isinstance(recorded_env, dict):
+            switch = recorded_env.get("switch")
+            if isinstance(switch, dict):
+                picks = switch
+            elif isinstance(switch, str):
+                picks = {str(recorded_env.get("name")): switch}
+        problems = []
+        apps = found.get("apps") or {}
+        ran_release = (found.get("matlab") or {}).get("release")
+        for req in get_stage_requirements(item, envs, picks):
+            if req["kind"] == "matlab" and req.get("release") and ran_release:
+                # An invalid one is reported when requirements are checked
+                try:
+                    if not calkit.matlab.release_matches(
+                        ran_release, req["release"]
+                    ):
+                        needed = calkit.matlab.format_release_spec(
+                            req["release"]
+                        )
+                        problems.append(
+                            f"MATLAB {ran_release} (needs {needed})"
+                        )
+                except ValueError:
+                    pass
+                continue
+            spec = req.get("version_spec")
+            # Calkit's own is what every run records
+            version = (
+                run.get("calkit_version")
+                if req["name"] == "calkit"
+                else apps.get(req["name"])
+            )
+            if (
+                req["kind"] != "app"
+                or not spec
+                or not isinstance(version, str)
+            ):
+                continue
+            try:
+                meets = calkit.version_meets(version, spec)
+            except ValueError:
+                # An invalid spec is reported when requirements are checked
+                continue
+            if meets is False:
+                problems.append(f"{req['name']} {version} (needs {spec})")
+        if problems:
+            unmet[run_name] = problems
+    return unmet
+
+
 # Where to go for requirements a stage needs that this machine doesn't meet
-REQUIREMENTS_FIX_HINT = (
-    "'calkit check reqs --stale' offers to install or set up what's missing"
-)
+REQUIREMENTS_FIX_HINT = "see 'calkit check reqs'"
+
+
+def get_implied_font_requirements(stage: dict, declared: list) -> list:
+    """Get a requirement for the font a stage draws in, if what it draws
+    names one, e.g., a Mermaid diagram in its frontmatter, and the stage
+    doesn't already require it.
+
+    One of the project's ``declared`` requirements with the font's name is
+    used, e.g., one with the files to install it from, and otherwise the
+    font is found by its family name.
+    """
+    from calkit.core import _normalize_requirement
+    from calkit.export import get_mermaid_font_family
+
+    def get_font_reqs(reqs: list) -> list[dict]:
+        """Get the font requirements of a list, normalized."""
+        normalized = []
+        for req in reqs:
+            try:
+                req = _normalize_requirement(req)
+            except ValueError:
+                continue
+            if req["kind"] == "font":
+                normalized.append(req)
+        return normalized
+
+    if stage.get("kind") != "mermaid-export":
+        return []
+    stage_dir = stage.get("wdir") or ""
+    source_path = stage.get("source_path")
+    config_path = stage.get("config_path")
+    # An iterated stage's are only known per item
+    if (
+        not isinstance(source_path, str)
+        or "{" in f"{source_path}{config_path}"
+    ):
+        return []
+    family = get_mermaid_font_family(
+        os.path.join(stage_dir, source_path),
+        os.path.join(stage_dir, config_path) if config_path else None,
+    )
+    if family is None:
+        return []
+    if any(
+        req["name"].casefold() == family.casefold()
+        for req in get_font_reqs(stage.get("requirements") or [])
+    ):
+        return []
+    for req in get_font_reqs(declared):
+        if req["name"].casefold() == family.casefold():
+            return [req]
+    return [{"kind": "font", "name": family}]
 
 
 def get_gated_stages(
@@ -1325,9 +1506,11 @@ def get_gated_stages(
         if not manual and stage.get("kind") == "manual-step":
             gated[name] = f"needs a manual step: {stage.get('message')}"
             continue
-        # An environment other than the system's says what it needs itself
+        # An environment other than the system's says what it needs itself,
+        # and a kind that implies its app is offered it below
         if (
             stage.get("kind") in apps
+            and stage.get("kind") not in envs_mod.STAGE_KIND_APPS
             and str(stage.get("environment") or "_system") == "_system"
         ):
             candidates = apps[stage["kind"]]
@@ -1380,6 +1563,13 @@ def get_gated_stages(
                         (envs_mod.get_env(picked, envs) or {}),
                     )
                 )
+        # A kind that runs an app here does so whatever machine it names
+        if stage.get("kind") in envs_mod.STAGE_KIND_APPS:
+            resolved = [
+                (n, env)
+                for n, env in resolved
+                if not envs_mod.runs_elsewhere(env)
+            ]
         # Checked on the machine the stage runs on, which a remote outer
         # env names
         machine_name = None
@@ -1404,6 +1594,11 @@ def get_gated_stages(
             requirements = list(stage.get("requirements") or [])
             for _, env in resolved:
                 requirements += machine_requirements(env)
+            # Fonts are only checked here
+            if machine_name is None:
+                requirements += get_implied_font_requirements(
+                    stage, project_requirements
+                )
             reason, is_error = check(
                 ["requirements", machine_name, requirements],
                 lambda: requirements_problem(
@@ -1442,16 +1637,24 @@ def get_gated_stages(
                     f"; giving environment '{local_machines[0]}' a 'host' "
                     "would let its stages run there from here over SSH"
                 )
-        # The apps its environments are built with, e.g., Conda, are offered
-        # like declared requirements, but lacking one is something wrong
-        # rather than the project saying the stage can't run here, so it's
-        # the reason only if nothing else, e.g., a lock, is
+        # The apps its environments are built with, e.g., Conda, and the one
+        # its kind runs, e.g., Word, are offered like declared requirements,
+        # but lacking one is something wrong rather than the project saying
+        # the stage can't run here, so it's the reason only if nothing else,
+        # e.g., a lock, is
         implied_reason = None
         if reason is None or unmet is not None:
             implied = envs_mod.get_implied_requirements(
                 stage, resolved, project_requirements
             )
-            implied_apps = list(dict.fromkeys(implied.values()))
+            stage_app = envs_mod.get_implied_stage_app(
+                stage, resolved, project_requirements
+            )
+            implied_apps = list(
+                dict.fromkeys(
+                    list(implied.values()) + ([stage_app] if stage_app else [])
+                )
+            )
             if implied_apps and (
                 check(
                     ["requirements", None, implied_apps],
@@ -1461,14 +1664,21 @@ def get_gated_stages(
             ):
                 unmet = (unmet or []) + implied_apps
                 implied_envs = dict(resolved)
-                implied_reason = "; ".join(
+                missing = [
                     envs_mod.describe_missing_app(
                         env_name, app, implied_envs.get(env_name) or {}
                     )
                     for env_name, app in implied.items()
                     if checked.get(calkit.get_requirement_key(app))
-                )
-                implied_reason += f"; {REQUIREMENTS_FIX_HINT}"
+                ]
+                if stage_app and checked.get(
+                    calkit.get_requirement_key(stage_app)
+                ):
+                    missing.append(
+                        f"{stage.get('kind')} stages need {stage_app}, "
+                        "which isn't installed"
+                    )
+                implied_reason = "; ".join(missing + [REQUIREMENTS_FIX_HINT])
         # Locks are checked for a stage that only lacks requirements too,
         # since meeting them wouldn't let it run if a lock rules it out
         wants_unmet = unmet is not None and requirements_by_stage is not None
@@ -1676,11 +1886,12 @@ def get_status(
             if failed_env_checks:
                 return PipelineStatus.model_validate(result)
         else:
+            # For every environment, since a target may be an output or a
+            # 'dvc.yaml:stage' name, which only the status filter below
+            # resolves to stages
             try:
                 result["environment_states"] = (
-                    calkit.environments.get_cached_env_states(
-                        ck_info=ck_info, targets=targets
-                    )
+                    calkit.environments.get_cached_env_states(ck_info=ck_info)
                 )
             except Exception as e:
                 result["errors"].append(
@@ -1721,6 +1932,25 @@ def get_status(
         from dvc.exceptions import NotDvcRepoError
         from dvc.lock import LockError
 
+        # Without checking an env, a spec edited since it was locked leaves
+        # the lock as it was, so DVC can't see it, but the stages using the
+        # env are stale all the same; a check relocks it, which DVC sees
+        changed_specs: dict[str, str] = {}
+        for env_name, state in result.get("environment_states", {}).items():
+            env = environments.get(env_name)
+            if state.get("spec_changed") and env is not None:
+                lock_path = calkit.environments.get_env_lock_fpath(
+                    env=env, env_name=env_name, for_dvc=True
+                )
+                changed_specs[Path(str(lock_path)).as_posix()] = Path(
+                    os.path.expandvars(env["path"])
+                ).as_posix()
+        unmet_run_requirements = get_unmet_run_requirements(
+            calkit.markdown.expand_ck_info(ck_info).ck_info
+        )
+        # The outputs of each stage DVC has, by name, which for an item of an
+        # iterated stage calkit.yaml doesn't give
+        dvc_stage_outs: dict[str, list[str]] = {}
         dvc_repo = None
         try:
             dvc_repo = calkit.dvc.get_dvc_repo()
@@ -1744,6 +1974,30 @@ def get_status(
                     Path(os.path.relpath(out.fs_path)).as_posix()
                     for out in dvc_repo.index.outs
                 ]
+                for stage in dvc_repo.index.stages if changed_specs else []:
+                    for dep in [] if stage.frozen else stage.deps:
+                        if not dep.is_in_repo:
+                            continue
+                        spec_path = changed_specs.get(
+                            Path(os.path.relpath(dep.fs_path)).as_posix()
+                        )
+                        if spec_path is not None:
+                            raw_status.setdefault(stage.addressing, []).append(
+                                {"changed deps": {spec_path: "modified"}}
+                            )
+                # A run with an app version its requirements no longer allow
+                # is stale too, which DVC can't see, since versions aren't
+                # inputs
+                for stage in dvc_repo.index.stages:
+                    dvc_stage_outs[stage.addressing] = [
+                        Path(os.path.relpath(out.fs_path)).as_posix()
+                        for out in stage.outs
+                    ]
+                for run_name, unmet in unmet_run_requirements.items():
+                    if run_name in dvc_stage_outs:
+                        raw_status.setdefault(run_name, []).append(
+                            {"unmet requirements": unmet}
+                        )
                 if with_storage_problems:
                     step("Checking where files are stored")
                     try:
@@ -1950,6 +2204,8 @@ def get_status(
                 continue
             if subproject is None:
                 stage_cfg = root_stages_config.get(bare_name, {})
+                if not stage_cfg and bare_name in dvc_stage_outs:
+                    stage_cfg = {"outputs": dvc_stage_outs[bare_name]}
             else:
                 stage_cfg = sp_stages_config.get(subproject, {}).get(
                     bare_name, {}
@@ -3375,8 +3631,6 @@ def to_dvc(
     # via --all-pipelines so no wrapper stage is needed.
     wrapper_stages: dict[str, dict] = {}
     isolated_sp_paths: list[str] = []
-    # Parts of subprojects' calkit.yaml files their wrappers read
-    sp_parts: list[str] = []
     for subproject in ck_info.get("subprojects", []):
         if not isinstance(subproject, dict) or not subproject.get("path"):
             raise ValueError("Subprojects must have a 'path' defined")
@@ -3410,25 +3664,24 @@ def to_dvc(
         sp_stage_name = Path(sp).name
         wrapper = collapse_dvc_stages(
             sp_dvc_stages,
-            cmd="calkit dvc repro",
+            cmd=SUBPROJECT_WRAPPER_CMD,
             wdir=sp,
             desc=(
                 f"Automatically generated wrapper for subproject '{sp}'. "
                 "Changes made here will be overwritten."
             ),
         )
-        # The subproject's pipeline, a part of its calkit.yaml kept with this
-        # project's parts, so the wrapper goes stale when its definition
-        # changes, but not when, e.g., its description does
-        sp_source = posixpath.join(Path(sp).as_posix(), "calkit.yaml")
-        part = calkit.file_parts.get_path(sp_source, "pipeline")
-        sp_parts.append(part)
+        # The subproject's pipeline, a part of its calkit.yaml kept with its
+        # own parts, so the wrapper goes stale when its definition changes,
+        # but not when, e.g., its description does
+        part = calkit.file_parts.get_path(
+            calkit.file_parts.CALKIT_YAML, calkit.file_parts.PIPELINE
+        )
         if write:
             sp_info = calkit.load_calkit_info(wdir=sp_dir, read_only=True)
-            calkit.file_parts.write(part, sp_info.get("pipeline"), wdir=wdir)
-        dep = posixpath.relpath(part, Path(sp).as_posix())
-        if dep not in wrapper["deps"]:
-            wrapper["deps"] = sorted(wrapper["deps"] + [dep])
+            calkit.file_parts.write(part, sp_info.get("pipeline"), wdir=sp_dir)
+        if part not in wrapper["deps"]:
+            wrapper["deps"] = sorted(wrapper["deps"] + [part])
         wrapper_stages[sp_stage_name] = wrapper
     if "pipeline" not in ck_info:
         if write and wrapper_stages:
@@ -3706,7 +3959,7 @@ def to_dvc(
         # The parts stages read, except the values quoted from references,
         # which are written above for documents to read, then any left from
         # stages that no longer read them
-        written = set(sp_parts)
+        written: set[str] = set()
         for part in parts_read:
             parsed = calkit.file_parts.parse_path(part)
             if (
@@ -3769,6 +4022,46 @@ def to_dvc(
     output_gitignores: list[str] = []
     for stage_name, stage in pipeline.stages.items():
         _warn_on_system_env(stage_name, stage)
+        # MATLAB code runs with 'calkit matlab' in a MATLAB environment, or
+        # else with the MATLAB found by name, which has no folders of its own
+        if isinstance(stage, MatlabStage) and not stage.runs_in_shell:
+            # Every one it may run in, i.e., each item's, and what a switch
+            # may pick, since they share a command
+            env_names = []
+            for env_name in stage._item_environments or [
+                stage.inner_environment
+            ]:
+                env = get_env(env_name, environments) or {}
+                if env.get("kind") == SWITCH_KIND:
+                    env_names += get_switch_options(env_name, environments)
+                else:
+                    env_names.append(env_name)
+            in_matlab_env = {
+                (get_env(env_name, environments) or {}).get("kind")
+                in ("matlab", "matlab-docker", "octave")
+                for env_name in env_names
+            }
+            if len(in_matlab_env) > 1:
+                raise ValueError(
+                    f"Stage '{stage_name}' may run in MATLAB environments "
+                    "and others, whose commands differ: "
+                    + ", ".join(env_names)
+                )
+            stage._in_matlab_env = in_matlab_env.pop()
+            stage._in_matlab_docker_env = any(
+                (get_env(env_name, environments) or {}).get("kind")
+                == "matlab-docker"
+                for env_name in env_names
+            )
+        if (
+            isinstance(stage, MatlabStage)
+            and stage.finds_matlab
+            and stage.env_add_path != "merge"
+        ):
+            raise ValueError(
+                f"Stage '{stage_name}' sets 'env_add_path', but has no "
+                "MATLAB environment"
+            )
         # If this stage is a Jupyter notebook stage, we need to update its
         # parameters if any reference project-level parameters
         if stage.kind == "jupyter-notebook":
@@ -4385,6 +4678,73 @@ def get_stages_to_gate(targets: list[str] | None) -> set[str] | None:
         # E.g., a stage that isn't compiled yet
         return None
     return names
+
+
+def get_upstream_stages_by_project(
+    targets: list[str], ck_info: dict | None = None
+) -> dict[str, set[str] | None] | None:
+    """Get the names of the targets' stages and those upstream of them,
+    keyed by the directory of the project defining them, relative to this
+    one, e.g., ``{".": {"fit@py-b", "prep", "sub"}, "sub": None}``.
+
+    A directory maps to None when all its stages are upstream, e.g., an
+    isolated subproject whose wrapper stage is, and is left out when none
+    are.
+
+    Returns None if they can't be found, e.g., for a stage not compiled yet.
+    """
+    from copy import deepcopy
+
+    import calkit.dvc
+
+    def add(stages: Iterable[Any], root: str) -> None:
+        for stage in stages:
+            name = getattr(stage, "name", None)
+            if not name:
+                continue
+            project = Path(
+                os.path.relpath(os.path.dirname(stage.path), root)
+            ).as_posix()
+            wdir = Path(os.path.relpath(stage.wdir, root)).as_posix()
+            # An isolated subproject's wrapper stage runs its whole pipeline,
+            # unlike another stage working in its directory
+            if (
+                getattr(stage, "cmd", None) == SUBPROJECT_WRAPPER_CMD
+                and wdir != project
+                and os.path.isdir(os.path.join(root, wdir, ".dvc"))
+            ):
+                stages_by_project[wdir] = None
+            if project not in stages_by_project:
+                stages_by_project[project] = set()
+            names = stages_by_project[project]
+            # An iterated stage's item alone, since its siblings may run in
+            # other environments
+            if names is not None:
+                names.add(name)
+
+    stages_by_project: dict[str, set[str] | None] = {}
+    root = os.getcwd()
+    try:
+        parent_targets, isolated_targets = translate_run_targets(
+            deepcopy(targets), ck_info=ck_info
+        )
+        repo = calkit.dvc.get_dvc_repo()
+        for target in parent_targets:
+            add(repo.stage.collect(target, with_deps=True), root)
+        # An isolated subproject's targets are run from its own directory
+        for sp, sp_target in isolated_targets:
+            if sp_target is None:
+                stages_by_project[sp] = None
+                continue
+            os.chdir(sp)
+            try:
+                sp_repo = calkit.dvc.get_dvc_repo()
+                add(sp_repo.stage.collect(sp_target, with_deps=True), root)
+            finally:
+                os.chdir(root)
+    except Exception:
+        return None
+    return stages_by_project
 
 
 def get_stages_that_would_run(

@@ -265,11 +265,18 @@ def test_check_all_in_pipeline(tmp_dir, capfd):
         "echo",
         "hi",
     ]
+    assert calkit.environments.check_inner_env_there(
+        ["calkit", "matlab", "-e", "dock", "--no-env-check", "sim.m"]
+    ) == ["calkit", "matlab", "-e", "dock", "sim.m"]
     # The inner env a job runs in is read from its command
     for argv, name in [
         (["--", "calkit", "xenv", "-n", "py", "--no-check", "--", "a"], "py"),
         (["calkit", "xenv", "--name=py", "--", "-n", "x"], "py"),
         (["calkit", "xenv", "--", "-n", "x"], None),
+        (["calkit", "matlab", "-e", "ml", "--no-env-check", "sim.m"], "ml"),
+        (["calkit", "matlab", "--environment=ml", "-c", "disp(1)"], "ml"),
+        (["calkit", "matlab", "sim.m"], None),
+        (["calkit", "latex", "build", "-n", "x"], None),
         (["echo", "-n", "hi"], None),
     ]:
         assert calkit.environments.inner_env_name(argv) == name
@@ -433,6 +440,19 @@ def test_check_cache_can_bypass_ttl(tmp_dir):
     assert calkit.environments.check_cache(
         env_name=env_name, env=env, respect_ttl=False
     )
+
+
+def test_check_cache_needs_js_packages(tmp_dir):
+    for fname in ["package.json", "package-lock.json"]:
+        with open(fname, "w") as f:
+            f.write("{}")
+    os.makedirs("node_modules")
+    env = {"kind": "npm", "path": "package.json"}
+    calkit.environments.save_cache(env_name="js", env=env, success=True)
+    assert calkit.environments.check_cache(env_name="js", env=env)
+    # Deleting them, which the cache doesn't hash, means checking again
+    os.rmdir("node_modules")
+    assert not calkit.environments.check_cache(env_name="js", env=env)
 
 
 def test_get_venv_activate_cmd():
@@ -681,6 +701,21 @@ def test_env_from_name_or_path(tmp_dir):
     )
     assert res.name == "pixi1"
     assert res.env["path"] == "pixi.toml"
+    # A package.json is npm's, or Bun's once it's been locked with Bun
+    os.makedirs("js")
+    with open("js/package.json", "w") as f:
+        f.write("{}")
+    res = calkit.environments.env_from_name_and_or_path(
+        name=None, path="js/package.json"
+    )
+    assert res.name == "js"
+    assert res.env == {"kind": "npm", "path": "js/package.json"}
+    with open("js/bun.lock", "w") as f:
+        f.write("{}")
+    res = calkit.environments.env_from_name_and_or_path(
+        name=None, path="js/package.json"
+    )
+    assert res.env == {"kind": "bun", "path": "js/package.json"}
 
 
 def test_env_from_name_or_path_composite():
@@ -1358,6 +1393,30 @@ def test_nix_env(tmp_dir):
     assert "uv" in content
     assert "nixos-24.05" in content
     assert "devShells" in content
+
+
+def test_js_env_lock_fpath():
+    get = calkit.environments.get_env_lock_fpath
+    for kind, lock_fname in [
+        ("npm", "package-lock.json"),
+        ("bun", "bun.lock"),
+    ]:
+        # Beside the package.json, wherever it is
+        env = {"kind": kind, "path": "package.json"}
+        assert get(env=env, env_name="js") == lock_fname
+        env = {"kind": kind, "path": ".calkit/envs/js/package.json"}
+        assert get(env=env, env_name="js") == f".calkit/envs/js/{lock_fname}"
+        assert get(env=env, env_name="js", for_dvc=True) == (
+            f".calkit/envs/js/{lock_fname}"
+        )
+        # TeX Live can be composed in, e.g., for its fonts
+        envs: dict[str, dict] = {
+            "js": env | {"with": ["tex"]},
+            "tex": {"kind": "texlive"},
+        }
+        assert calkit.environments.get_guest_envs("js", envs["js"], envs) == [
+            ("tex", {"kind": "texlive"})
+        ]
 
 
 def test_pixi_env_lock_fpath(tmp_dir):
@@ -2184,6 +2243,7 @@ def test_get_cached_env_states(tmp_dir):
         "checked_at": None,
         "success": None,
         "changed": None,
+        "spec_changed": False,
     }
     # Checked and unchanged, which is reported without checking again
     calkit.environments.save_cache(env_name="py", env=env, success=True)
@@ -2215,6 +2275,27 @@ def test_get_cached_env_states(tmp_dir):
     )
     assert set(status.environment_states) == {"py", "other"}
     assert status.environment_checks == {}
+    # A spec changed since it was locked is known without a check record,
+    # and a check record doesn't make it current, e.g., after a merge took
+    # the other side's spec hashes
+    with open(lock, "w") as f:
+        f.write("locked\n")
+    calkit.environments.write_env_spec_hash(
+        lock, calkit.environments.env_spec_hash("environment.yml")
+    )
+    calkit.environments.save_cache(env_name="py", env=env, success=True)
+    with mock.patch("calkit.cli.check.check_environment") as check:
+        calkit.environments.check_all_in_pipeline(ck_info=ck_info)
+    assert mock.call("py", verbose=False) not in check.call_args_list
+    with open("environment.yml", "w") as f:
+        f.write("dependencies:\n  - python\n  - scipy\n")
+    calkit.environments.save_cache(env_name="py", env=env, success=True)
+    states = calkit.environments.get_cached_env_states()
+    assert states["py"]["spec_changed"] and states["py"]["changed"]
+    assert not states["other"]["spec_changed"]
+    with mock.patch("calkit.cli.check.check_environment") as check:
+        calkit.environments.check_all_in_pipeline(ck_info=ck_info)
+    assert mock.call("py", verbose=False) in check.call_args_list
 
 
 def test_env_spec_hashes(tmp_dir):
@@ -2294,6 +2375,63 @@ def test_env_spec_hashes(tmp_dir):
     assert envs.read_env_spec_hash(lock) is None
     envs.write_env_spec_hash(lock, envs.env_spec_hash(spec))
     assert envs.read_env_spec_hash(lock) == envs.env_spec_hash(spec)
+
+
+def test_spec_changed_since_lock(tmp_dir):
+    import calkit.environments.core as envs
+
+    def write(fpath: str, text: str) -> None:
+        with open(fpath, "w", newline="") as f:
+            f.write(text)
+
+    def lock(env_name: str, env: dict, wdir: str | None = None) -> None:
+        spec_fpath = os.path.join(wdir or "", env["path"])
+        envs.write_env_spec_hash(
+            str(envs.get_env_lock_fpath(env=env, env_name=env_name)),
+            envs.env_spec_hash(spec_fpath, python=env.get("python")),
+            wdir=wdir,
+        )
+
+    conda = {"kind": "conda", "path": "env.yml"}
+    write("env.yml", "dependencies:\n  - python\n")
+    # A project locked before spec hashes were recorded hasn't changed
+    assert not envs.spec_changed_since_lock("main", conda)
+    write("env.yml", "dependencies:\n  - python\n  - scipy\n")
+    assert not envs.spec_changed_since_lock("main", conda)
+    lock("main", conda)
+    assert not envs.spec_changed_since_lock("main", conda)
+    # Checked out with CRLF, or with a comment added, it hasn't changed
+    write("env.yml", "# Deps\r\ndependencies:\r\n  - python\r\n  - scipy\r\n")
+    assert not envs.spec_changed_since_lock("main", conda)
+    write("env.yml", "dependencies:\n  - python\n")
+    assert envs.spec_changed_since_lock("main", conda)
+    # Nor is it what it was locked from once it's gone, or once it's YAML
+    # that can't be hashed, which is a change rather than an error
+    for text in ["- python\n- scipy\n", "name: 2024-01-01\n"]:
+        write("env.yml", text)
+        assert envs.spec_changed_since_lock("main", conda)
+    os.remove("env.yml")
+    assert envs.spec_changed_since_lock("main", conda)
+    # A venv's Python is part of its spec, as its check hashes it
+    venv = {"kind": "uv-venv", "path": "requirements.txt", "python": "3.12"}
+    write("requirements.txt", "idna\n")
+    lock("py", venv)
+    assert not envs.spec_changed_since_lock("py", venv)
+    assert envs.spec_changed_since_lock("py", venv | {"python": "3.13"})
+    # Read from the project it's in
+    os.makedirs("sub")
+    write(os.path.join("sub", "requirements.txt"), "idna\n")
+    lock("py", venv, wdir="sub")
+    assert not envs.spec_changed_since_lock("py", venv, wdir="sub")
+    write(os.path.join("sub", "requirements.txt"), "certifi\n")
+    assert envs.spec_changed_since_lock("py", venv, wdir="sub")
+    # Other kinds record what they're locked from elsewhere, if at all
+    for env in [
+        {"kind": "uv", "path": "pyproject.toml"},
+        {"kind": "docker", "image": "alpine"},
+        {"kind": "conda"},
+    ]:
+        assert not envs.spec_changed_since_lock("main", env)
 
 
 def test_cross_platform_venv_locks(tmp_dir, monkeypatch):
@@ -2567,6 +2705,27 @@ def test_switch_env(tmp_dir, monkeypatch):
     envs.write_switch_env_lock("rt", envs_def)
     with open(lock_fpath) as f:
         assert json.load(f)["locks"] != with_lock["locks"]
+    # MATLAB and Octave locks are the same everywhere too
+    envs_def["ml"] = {"kind": "matlab", "release": "R2025b"}
+    envs_def["either"] = {
+        "kind": "switch",
+        "switch": [
+            {"when": [{"os_is": "windows"}], "use": "py"},
+            {"use": "ml"},
+        ],
+    }
+    ml_lock = envs.get_env_lock_fpath(env=envs_def["ml"], env_name="ml")
+    assert ml_lock is not None
+    with open(ml_lock, "w") as f:
+        f.write('{"release": "R2025b"}\n')
+    with open(envs.write_switch_env_lock("either", envs_def)) as f:
+        either_lock = json.load(f)
+    assert "ml" in either_lock["locks"]
+    with open(ml_lock, "w") as f:
+        f.write('{"release": "R2026a"}\n')
+    with open(envs.write_switch_env_lock("either", envs_def)) as f:
+        assert json.load(f)["locks"] != either_lock["locks"]
+    del envs_def["ml"], envs_def["either"]
     # A switch's machine lock is a system env lock beside the definitions
     machine_env = envs.switch_machine_lock_env({"lock": ["os"]})
     envs.write_system_env_lock(env_name="rt", env=machine_env)
@@ -3136,8 +3295,13 @@ def test_get_implied_requirements() -> None:
         "julia": {"kind": "julia", "path": "Project.toml", "julia": "1.11"},
         "renv": {"kind": "renv", "path": "DESCRIPTION"},
         "nix": {"kind": "nix", "path": "flake.nix"},
+        "npm": {"kind": "npm", "path": "package.json"},
+        "bun": {"kind": "bun", "path": "package.json"},
         "docker": {"kind": "docker", "image": "ubuntu"},
-        "matlab": {"kind": "matlab", "version": "R2024a"},
+        "matlab": {"kind": "matlab-docker", "version": "R2024a"},
+        # Their checks find the MATLAB release and Octave they need
+        "ml": {"kind": "matlab", "release": "R2025b"},
+        "octave": {"kind": "octave"},
         "here": {"kind": "system"},
         "slurm": {"kind": "slurm"},
         "venv": {"kind": "venv", "path": "requirements.txt"},
@@ -3149,8 +3313,8 @@ def test_get_implied_requirements() -> None:
     get = calkit.environments.get_implied_requirements
     used = list(envs.items())[:-1]
     stage: dict = {"kind": "shell-command", "command": "true"}
-    # Each environment's, and none for Docker, which offers itself, or for
-    # kinds built with nothing beyond Calkit
+    # Each environment's, and none for kinds built with nothing beyond
+    # Calkit
     assert get(stage, used, []) == {
         "conda": "conda",
         "uv": "uv",
@@ -3159,6 +3323,10 @@ def test_get_implied_requirements() -> None:
         "julia": "julia",
         "renv": "Rscript",
         "nix": "nix",
+        "npm": "npm",
+        "bun": "bun",
+        "docker": "docker",
+        "matlab": "docker",
     }
     assert get(stage, [], []) == {}
     # A script's own environment is uv's
@@ -3180,7 +3348,7 @@ def test_get_implied_requirements() -> None:
             project_requirements,
         )
         assert left_out not in implied.values()
-        assert len(set(implied.values())) == 5
+        assert len(set(implied.values())) == 8
     # Mamba doesn't provide Conda, which the environment check runs
     assert get(stage, used, ["mamba"])["conda"] == "conda"
     envs["here"]["requirements"] = ["pixi"]
@@ -3193,6 +3361,27 @@ def test_get_implied_requirements() -> None:
     # there doesn't count for a stage that runs here in its inner env
     remote = used[:1] + [("far", envs["far"] | {"requirements": ["conda"]})]
     assert get(stage, remote, []) == {}
+    diagram = {"kind": "mermaid-export"}
+    js = ("mermaid", {"kind": "npm", "path": "package.json"})
+    assert get(diagram, [js], []) == {"mermaid": "npm"}
+    assert get(diagram, [js, ("far", envs["far"])], []) == {}
     notebook = {"kind": "jupyter-notebook", "requirements": ["conda"]}
     assert get(notebook, remote, []) == {"conda": "conda"}
     assert get(notebook, remote, ["conda"]) == {}
+    # A stage's kind can run an app from the system, whatever environment
+    # it's in, even another machine, since it runs here anyway, unless
+    # that's declared here
+    get_app = calkit.environments.get_implied_stage_app
+    word = {"kind": "word-to-pdf", "word_doc_path": "a.docx"}
+    here = [("_system", {"kind": "system"})]
+    assert get_app(word, here, []) == "word"
+    assert get_app(word | {"environment": "conda"}, used[:1], []) == "word"
+    assert get_app({"kind": "inkscape-export"}, [], []) == "inkscape"
+    assert get_app(word, here, ["word"]) is None
+    assert get_app(word | {"requirements": ["word>=16"]}, here, []) is None
+    far = envs["far"] | {"requirements": ["word"]}
+    assert get_app(word, [("far", far)], []) == "word"
+    assert (
+        get_app(word | {"requirements": ["word"]}, [("far", far)], []) is None
+    )
+    assert get_app(stage, here, []) is None

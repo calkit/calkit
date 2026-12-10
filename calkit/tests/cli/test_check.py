@@ -16,6 +16,7 @@ import pytest
 import calkit
 import calkit.conda
 import calkit.environments
+import calkit.fonts
 
 
 def engine_records_build_digests() -> bool:
@@ -253,6 +254,7 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
                 "host": "calkit-test.invalid",
                 "requirements": [env_var("CK_FAR")],
             },
+            "attic": {"kind": "system", "requirements": [env_var("CK_ATTIC")]},
         },
         "pipeline": {
             "stages": {
@@ -276,6 +278,14 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
                     "environment": "far",
                     "requirements": [env_var("CK_REMOTE")],
                     "outputs": [{"path": "r.txt", "storage": "git"}],
+                },
+                # Never runs, so nor do its environment's requirements
+                "old": {
+                    "kind": "shell-command",
+                    "command": "echo o > o.txt",
+                    "environment": "attic",
+                    "requirements": [env_var("CK_OLD")],
+                    "outputs": [{"path": "o.txt", "storage": "git"}],
                     "frozen": True,
                 },
             }
@@ -303,10 +313,30 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert res.returncode == 0, res.stderr
     assert "Not checking environment 'far' here" in res.stdout
     assert "Not checking stage 'remote' here" in res.stdout
+    assert "Not checking stage 'old', since it's frozen" in res.stdout
+    assert "CK_OLD" not in res.stdout + res.stderr
+    assert "CK_ATTIC" not in res.stdout + res.stderr
     assert "CK_FAR" not in res.stdout + res.stderr
-    # Everything unmet is reported at once, by where it's declared
+    # Each is listed under where it's declared, as with --verbose, which is
+    # still accepted
+    for args in [(), ("--verbose",)]:
+        assert check(*args, env=every).stdout == res.stdout
+    for heading, line in [
+        ("the project", "CK_PROJECT: set"),
+        ("environment 'lab'", "CK_LAB: set"),
+        ("stage 'a'", "CK_A: set"),
+        ("stage 'b'", "CK_B: set"),
+    ]:
+        assert f"Checking requirements of {heading}\n  {line}\n" in res.stdout
+    assert "\n  git: " in res.stdout
+    # Everything unmet is reported at once, by where it's declared, and
+    # listed there too
     res = check()
     assert res.returncode != 0
+    assert (
+        "Checking requirements of stage 'a'\n  env-var 'CK_A' not found"
+        in res.stdout
+    )
     for problem in [
         "environment 'lab': env-var 'CK_LAB' not found",
         "stage 'a': env-var 'CK_A' not found",
@@ -316,7 +346,12 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     res = check(env={k: v for k, v in every.items() if k != "CK_PROJECT"})
     assert res.returncode != 0
     assert "the project: env-var 'CK_PROJECT' not found" in res.stderr
-    # With --stale, only out-of-date stages' are, and their environments'
+    # With --stale, only out-of-date stages' are, and their environments',
+    # which status finds without reaching the other machine once its stage
+    # is frozen
+    ck_info["pipeline"]["stages"]["remote"]["frozen"] = True
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
     subprocess.check_call(["calkit", "run", "a", "b"], env=every)
     res = check("--stale")
     assert res.returncode == 0, res.stderr
@@ -513,6 +548,34 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code != 0
     assert "environment 'py': app 'uv' not found" in result.output
     assert "environment 'script.py': app 'uv' not found" in result.output
+    # The app a stage's kind runs is checked here, even if it names another
+    # machine, since it runs here anyway
+    del ck_info["pipeline"]["stages"]["script"]
+    ck_info["pipeline"]["stages"]["doc"] = {
+        "kind": "word-to-pdf",
+        "word_doc_path": "doc.docx",
+        "environment": "far",
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    monkeypatch.setattr(
+        calkit.core,
+        "check_dep_exists",
+        lambda name, *args, **kwargs: (
+            name not in ("uv", "word")
+            and check_dep_exists(name, *args, **kwargs)
+        ),
+    )
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "stage 'doc': app 'word' not found" in result.output
+    assert "Not checking stage 'doc' here" not in result.output
+    del ck_info["pipeline"]["stages"]["doc"]
+    ck_info["pipeline"]["stages"]["script"] = {
+        "kind": "python-script",
+        "script_path": "script.py",
+        "outputs": [{"path": "out.txt", "storage": "git"}],
+    }
     # What's missing is said once with --stale too, though finding what's
     # out of date checks it
     monkeypatch.setattr(
@@ -527,6 +590,32 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code != 0
     assert "environment 'script.py': app 'uv' not found" in result.output
     assert result.output.count("App 'uv' is not installed") == 1
+    # With --install, what's missing is installed without asking, e.g., a
+    # font, for the user
+    if sys.platform == "win32":
+        return
+    monkeypatch.setenv(calkit.core.USER_HOME_ENV_VAR, str(tmp_dir / "me"))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    # Registered so it's removed afterwards, since --install sets it
+    monkeypatch.setenv(calkit.core.INSTALL_REQS_ENV_VAR, "0")
+    monkeypatch.setattr(
+        "calkit.install.get_install_log_path",
+        lambda: str(tmp_dir / "installed.json"),
+    )
+    os.makedirs("fonts")
+    (tmp_dir / "fonts" / "CkTest.ttf").write_bytes(b"font")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {"requirements": [{"kind": "font", "path": "fonts/CkTest.ttf"}]},
+            f,
+        )
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "calkit check reqs --install" in result.output
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "--install"])
+    assert result.exit_code == 0, result.output
+    assert "fonts/CkTest.ttf: installed now" in result.output
+    assert calkit.fonts.find("CkTest.ttf") is not None
 
 
 @pytest.mark.skipif(
@@ -812,6 +901,27 @@ def test_check_docker_env_locks_every_platform(tmp_dir):
         assert f.read() == gone_bytes
     # Asking for it is what replaces the image and its lock
     subprocess.check_call(argv + ["--rebuild"])
+    with open(f"locks/{arch}.json") as f:
+        assert json.load(f)["RepoDigests"] == mine["RepoDigests"]
+    # On a machine locked only for the other platform, an image left under
+    # the tag that doesn't carry the locked digest, e.g., a newer 'latest',
+    # fails the check rather than relocking both platforms to it
+    os.remove(f"locks/{arch}.json")
+    other_argv = argv + ["--input", f"locks/{other_arch}.json"]
+    with open(f"locks/{other_arch}.json", "w") as f:
+        json.dump(dict(theirs, RepoDigests=gone["RepoDigests"]), f, indent=4)
+    with open(f"locks/{other_arch}.json", "rb") as f:
+        theirs_gone_bytes = f.read()
+    result = subprocess.run(other_argv, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "locked to" in result.stderr
+    assert not os.path.isfile(f"locks/{arch}.json")
+    with open(f"locks/{other_arch}.json", "rb") as f:
+        assert f.read() == theirs_gone_bytes
+    # One that carries it is locked for this platform from the same image
+    with open(f"locks/{other_arch}.json", "w") as f:
+        json.dump(theirs, f, indent=4)
+    subprocess.check_call(other_argv)
     with open(f"locks/{arch}.json") as f:
         assert json.load(f)["RepoDigests"] == mine["RepoDigests"]
     # The image named is the spec, so naming another one relocks rather

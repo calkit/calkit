@@ -44,7 +44,11 @@ import type {
   PipelineStage,
   StaleStageDetail,
 } from "./types";
-import { dvcStageOutputPaths } from "./pipeline/core";
+import {
+  dvcStageOutputPaths,
+  expandIteratedPath,
+  getStageIterationItems,
+} from "./pipeline/core";
 import {
   collectSubprojects,
   findProjectDir,
@@ -5405,16 +5409,37 @@ async function openStageSourceFile(
     }
   }
   const stage = currentCalkitConfig?.pipeline?.stages?.[stageName];
-  const filePath =
+  const rawPath =
     (typeof stage?.notebook_path === "string"
       ? stage.notebook_path
       : undefined) ??
     (typeof stage?.script_path === "string" ? stage.script_path : undefined) ??
     (typeof stage?.target_path === "string" ? stage.target_path : undefined);
+  // A stage with no source file of its own, e.g., a command, is defined in
+  // calkit.yaml, so open it there
+  if (!rawPath) {
+    if (!(await openStageDefinition(workspaceRoot, stageName))) {
+      void vscode.window.showErrorMessage(
+        `No source file found for stage '${stageName}'.`,
+      );
+    }
+    return;
+  }
+  // An iterated stage's source may be templated, e.g., "{name}.tex", so
+  // select which iteration's to open
+  const filePaths = stage?.iterate_over
+    ? expandIteratedPath(
+        rawPath,
+        getStageIterationItems(currentDvcYaml?.stages?.[stageName]),
+      )
+    : [rawPath];
+  const filePath =
+    filePaths.length > 1
+      ? await vscode.window.showQuickPick(filePaths, {
+          placeHolder: "Select file to open",
+        })
+      : filePaths[0];
   if (!filePath) {
-    void vscode.window.showErrorMessage(
-      `No source file found for stage '${stageName}'.`,
-    );
     return;
   }
   const fileUri = vscode.Uri.file(path.join(workspaceRoot, filePath));
@@ -5427,6 +5452,43 @@ async function openStageSourceFile(
   } else {
     await vscode.window.showTextDocument(fileUri);
   }
+}
+
+// Open the calkit.yaml a stage is defined in at its definition. Returns false
+// if it isn't defined in one, e.g., a stage only in dvc.yaml.
+async function openStageDefinition(
+  workspaceRoot: string,
+  stageName: string,
+): Promise<boolean> {
+  const project = projectForName(workspaceRoot, stageName);
+  const uri = vscode.Uri.file(path.join(project.projectDir, "calkit.yaml"));
+  let doc: vscode.TextDocument;
+  try {
+    doc = await vscode.workspace.openTextDocument(uri);
+  } catch {
+    return false;
+  }
+  const stages = YAML.parseDocument(doc.getText()).getIn([
+    "pipeline",
+    "stages",
+  ]);
+  const pair = YAML.isMap(stages)
+    ? stages.items.find(
+        (item) => YAML.isScalar(item.key) && item.key.value === project.name,
+      )
+    : undefined;
+  const offset = YAML.isScalar(pair?.key) ? pair.key.range?.[0] : undefined;
+  if (offset === undefined) {
+    return false;
+  }
+  const editor = await vscode.window.showTextDocument(doc);
+  const pos = doc.positionAt(offset);
+  editor.selection = new vscode.Selection(pos, pos);
+  editor.revealRange(
+    new vscode.Range(pos, pos),
+    vscode.TextEditorRevealType.InCenter,
+  );
+  return true;
 }
 
 // Map of repo-relative output path -> name of the stage that produces it,

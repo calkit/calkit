@@ -266,7 +266,11 @@ def from_markdown(
     ] = None,
     no_check: Annotated[
         bool,
-        typer.Option("--no-check", help="Don't check the environment first."),
+        typer.Option(
+            "--no-check",
+            "--no-env-check",
+            help="Don't check the environment first.",
+        ),
     ] = False,
     verbose: Annotated[
         bool, typer.Option("--verbose", "-v", help="Print commands.")
@@ -560,8 +564,19 @@ def _run_latexmk(
                 )
     fetched: set[str] = set()
     fetchable = None
+    # The packages the environment was last assembled from, since another
+    # build may add to its lock meanwhile, e.g., the default one's
+    built: set[str] = set()
     while True:
         if texlive_env is not None:
+            built = set(
+                (
+                    env_texlive.read_lock(
+                        env_texlive.get_lock_fpath(*texlive_env)
+                    )
+                    or {}
+                ).get("packages", {})
+            )
             # Directly rather than through 'calkit xenv', which would start
             # Calkit again, and checked each time, since adding packages
             # assembles a new environment
@@ -628,17 +643,19 @@ def _run_latexmk(
             try:
                 owners = env_texlive.find_packages_for_files(lock, missing)
                 packages = list(dict.fromkeys(owners.values()))
-                # A package the environment already has isn't what's wrong
                 added = env_texlive.add_packages(
                     tex_env_name, tex_env, packages
                 )
-                if not added:
+                # A package the build already had isn't what's wrong, but
+                # one another build has added since is
+                if not added and set(packages) <= built:
                     return status
-                typer.echo(
-                    "Added TeX Live packages to environment "
-                    f"'{tex_env_name}' for {', '.join(owners)}: "
-                    + ", ".join(added)
-                )
+                if added:
+                    typer.echo(
+                        "Added TeX Live packages to environment "
+                        f"'{tex_env_name}' for {', '.join(owners)}: "
+                        + ", ".join(added)
+                    )
             except (ValueError, OSError) as e:
                 warn(f"Could not add TeX Live packages: {e}")
                 return status
@@ -756,6 +773,7 @@ def build(
         bool,
         typer.Option(
             "--no-check",
+            "--no-env-check",
             help=(
                 "Don't check the environment is valid before running latexmk."
             ),
@@ -1262,6 +1280,7 @@ def diff(
         bool,
         typer.Option(
             "--no-check",
+            "--no-env-check",
             help="Don't check the environment is valid before running.",
         ),
     ] = False,
@@ -4054,7 +4073,9 @@ def to_docx(
                 held_math += [
                     (p.bookmark, (el, k)) for k, el in enumerate(found_math)
                 ]
-    if held_math:
+    # Read back with Pandoc, as the display equations are, so without it
+    # they're only exported
+    if held_math and calkit.docx.find_pandoc() is not None:
         read_back_inline = calkit.docx.omml_to_latex(
             [el for _, (el, _) in held_math]
         )

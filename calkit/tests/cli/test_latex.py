@@ -740,6 +740,32 @@ def test_build_texlive_env(tmp_dir, texlive_user_home, monkeypatch):
             assert json.load(f) == lock
         out = subprocess.check_output(["calkit", "status"], text=True)
         assert "Pipeline is up to date" in out
+        # Without Pandoc, inline math TeX4ht made Word math of is only
+        # exported, rather than failing to be read back for a later merge
+        from typer.testing import CliRunner
+
+        from calkit.cli.main import app
+
+        with open("paper/main.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\begin{document}\n"
+                "The speed is $u^2 + v$ here.\n\\end{document}\n"
+            )
+        monkeypatch.setattr(calkit.docx, "find_pandoc", lambda: None)
+        res = CliRunner().invoke(
+            app,
+            [
+                "latex",
+                "to-docx",
+                "--engine",
+                "libreoffice",
+                "--output",
+                "no-pandoc.docx",
+                "paper/main.pdf",
+            ],
+        )
+        assert res.exit_code == 0, res.output
+        assert os.path.isfile("no-pandoc.docx")
 
 
 def test_get_texlive_env(tmp_dir, monkeypatch):
@@ -1935,6 +1961,55 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
             == 0
         )
         assert added == expected
+    # A package another build added to the lock since this one's
+    # environment was assembled, e.g., in the default one every build here
+    # shares, is built with rather than taken as not what's wrong
+    locked: dict[str, dict] = {}
+
+    def check(*args, **kwargs):
+        if "x" in locked:
+            state["installed"] |= {"xurl.sty"}
+        return "view"
+
+    def add_by_other_build(name, env, packages):
+        locked.update({p: {} for p in packages})
+        return []
+
+    monkeypatch.setattr(env_texlive, "check", check)
+    monkeypatch.setattr(env_texlive, "add_packages", add_by_other_build)
+    monkeypatch.setattr(
+        env_texlive, "get_lock_fpath", lambda *args, **kwargs: "lock.json"
+    )
+    monkeypatch.setattr(
+        env_texlive, "read_lock", lambda path: {"packages": dict(locked)}
+    )
+    monkeypatch.setattr(
+        env_texlive,
+        "find_packages_for_files",
+        lambda lock, files: {f: "x" for f in files},
+    )
+
+    def build_texlive():
+        return cli_latex._run_latexmk(
+            ["latexmk", "-pdf", "paper/main.tex"],
+            env_vars={},
+            log_path=log_path,
+            fdb_path=fdb_path,
+            environment=None,
+            texlive_env=("texlive", {"kind": "texlive"}),
+            no_check=False,
+            verbose=False,
+        )
+
+    state["installed"] = set()
+    calls.clear()
+    assert build_texlive() == 0
+    assert len([c for c in calls if "latexmk" in c]) == 2
+    # But one the build already had isn't
+    state["unfetchable"] = {"nope.sty"}
+    calls.clear()
+    assert build_texlive() == 12
+    assert len([c for c in calls if "latexmk" in c]) == 1
 
 
 def test_from_questions(tmp_dir):
@@ -2357,3 +2432,14 @@ def test_from_markdown(tmp_dir):
         text=True,
     )
     assert "isn't in this project" in result.stderr + result.stdout
+
+
+def test_no_env_check_alias():
+    from calkit.cli.latex import latex_app
+
+    # Accepted wherever --no-check is, since it only skips the environment's
+    group = typer.main.get_command(latex_app)
+    assert isinstance(group, typer.core.TyperGroup)
+    for name in ["build", "from-markdown", "diff"]:
+        opts = {o for p in group.commands[name].params for o in p.opts}
+        assert {"--no-check", "--no-env-check"} <= opts

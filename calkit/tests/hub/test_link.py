@@ -2054,9 +2054,15 @@ def test_workspace_actions(tmp_path, monkeypatch):
                 target=lambda: results.append(hub_link.run_pipeline(wdir))
             )
             runner.start()
-            for _ in range(200):
+            # Starting it can take a while on a busy CI runner
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
                 run = hub_link.get_run_record(wdir)
-                if run is not None and "going" in hub_link._run_output(wdir):
+                if (
+                    run is not None
+                    and run["state"] == "running"
+                    and "going" in hub_link._run_output(wdir)
+                ):
                     break
                 time.sleep(0.05)
             assert run is not None and run["state"] == "running"

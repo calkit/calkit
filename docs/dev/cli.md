@@ -68,9 +68,24 @@ Nor can it be a separate command before the tool, e.g.,
 since a stage sent to a job scheduler or another machine wraps only the
 first command.
 
+<!-- TODO: needs human review -->
+
+`calkit matlab` is what MATLAB stages in an environment compile to,
+for another reason:
+a stage's command is part of what DVC says it ran,
+so changing it reruns the stage.
+It says what to run, i.e., the environment, a script or code,
+and the stage's folders,
+rather than how, e.g., with `run()` and `-batch`, MathWorks' batch
+licensing launcher on GitHub Actions, Docker, or Octave,
+so how can change without rerunning anyone's stages.
+That's also why `calkit xenv` runs MATLAB's own command line in a MATLAB
+environment, as it does Julia's, rather than taking MATLAB code.
+
 ## Hidden commands
 
-`calkit quarto` and `calkit myst` are hidden at the top level, since
+`calkit quarto`, `calkit myst`, and `calkit matlab` are hidden at the
+top level, since
 they're what stages run,
 not something for people to use,
 so nobody comes to depend on them as an API.

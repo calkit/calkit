@@ -765,6 +765,23 @@ local function lookup(data, key)
   return value
 end
 
+-- A finite number's sign, digits, and exponent, as Python's repr writes it
+local function repr_digits(v)
+  local s
+  for p = 0, 16 do
+    s = string.format("%." .. p .. "e", v)
+    if tonumber(s) == v then
+      break
+    end
+  end
+  local sign, int, frac, exp_text = s:match("^(-?)(%d)%.?(%d*)e([-+]%d+)$")
+  local digits = (int .. frac):gsub("0+$", "")
+  if digits == "" then
+    digits = "0"
+  end
+  return sign, digits, tonumber(exp_text) or 0
+end
+
 -- A float as Python's repr writes it, which is how JSON does
 local function repr_float(v)
   if v ~= v then
@@ -774,19 +791,7 @@ local function repr_float(v)
   elseif v == -math.huge then
     return "-Infinity"
   end
-  local s
-  for p = 0, 16 do
-    s = string.format("%." .. p .. "e", v)
-    if tonumber(s) == v then
-      break
-    end
-  end
-  local sign, int, frac, exp_text = s:match("^(-?)(%d)%.?(%d*)e([-+]%d+)$")
-  local exp = tonumber(exp_text) or 0
-  local digits = (int .. frac):gsub("0+$", "")
-  if digits == "" then
-    digits = "0"
-  end
+  local sign, digits, exp = repr_digits(v)
   if exp < -4 or exp >= 16 then
     local mantissa = digits:sub(1, 1)
     if #digits > 1 then
@@ -817,6 +822,40 @@ local function to_text(value)
   return quarto.json.encode(value)
 end
 
+-- A number to some significant figures, written in full, rounded half up
+-- from the digits its repr writes, as calkit.sty rounds them
+local function to_figures(v, figures)
+  if v == 0 or v ~= v or v == math.huge or v == -math.huge then
+    return to_text(v)
+  end
+  local sign, digits, exp = repr_digits(v)
+  if #digits > figures then
+    local up = tonumber(digits:sub(figures + 1, figures + 1)) >= 5
+    digits = digits:sub(1, figures)
+    if up then
+      local i = #digits
+      while i > 0 and digits:sub(i, i) == "9" do
+        i = i - 1
+      end
+      if i == 0 then
+        digits = "1" .. string.rep("0", figures - 1)
+        exp = exp + 1
+      else
+        digits = digits:sub(1, i - 1)
+          .. tostring(tonumber(digits:sub(i, i)) + 1)
+          .. string.rep("0", figures - i)
+      end
+    end
+  end
+  digits = digits .. string.rep("0", figures - #digits)
+  if exp >= figures - 1 then
+    return sign .. digits .. string.rep("0", exp - figures + 1)
+  elseif exp >= 0 then
+    return sign .. digits:sub(1, exp + 1) .. "." .. digits:sub(exp + 2)
+  end
+  return sign .. "0." .. string.rep("0", -exp - 1) .. digits
+end
+
 local function group_digits(text, sep)
   local pre, int, post = text:match("^(%D*)(%d+)(.*)$")
   if int == nil then
@@ -829,7 +868,7 @@ end
 -- A value with one spec of Python's format mini-language
 local function format_spec(value, spec)
   local sign, sep, prec, kind = spec:match(
-    "^([+%-]?)([,_]?)%.?(%d*)([fFeEgGd%%s]?)$"
+    "^([+%-]?)([,_]?)%.?(%d*)([fFeEgGdr%%s]?)$"
   )
   if sign == nil then
     return nil
@@ -854,6 +893,11 @@ local function format_spec(value, spec)
       text = string.format("%" .. sign .. "d", n)
     elseif kind == "%" then
       text = string.format("%" .. sign .. "." .. prec .. "f", n * 100) .. "%"
+    elseif kind == "r" then
+      text = to_figures(n, math.max(tonumber(prec), 1))
+      if sign == "+" and n >= 0 then
+        text = "+" .. text
+      end
     else
       text = string.format("%" .. sign .. "." .. prec .. kind, n)
     end

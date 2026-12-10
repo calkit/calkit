@@ -3478,6 +3478,12 @@ class JupyterNotebookStage(Stage):
         "saved by Calkit when the notebook runs, so it doesn't have to "
         "write them. Only for Python notebooks.",
     )
+    no_replace: bool = Field(
+        default=False,
+        description="Leave the notebook unchanged when it runs, rather "
+        "than replacing its outputs with the executed version's, which "
+        "is still saved, along with its cell outputs.",
+    )
 
     @model_validator(mode="after")
     def check_cell_outputs(self) -> "JupyterNotebookStage":
@@ -3557,6 +3563,8 @@ class JupyterNotebookStage(Stage):
             cmd += f" --language {self.language}"
         if self.html_storage:
             cmd += " --to html"
+        if self.no_replace:
+            cmd += " --no-replace"
         if self.parameters:
             # If we have parameters, we need to pass them as JSON, escaping
             # double quotes

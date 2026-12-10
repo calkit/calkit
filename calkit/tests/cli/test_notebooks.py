@@ -825,3 +825,40 @@ def test_cell_outputs(tmp_dir):
         assert out.returncode != 0
         assert message in out.stdout + out.stderr
         assert not os.path.isdir(".calkit/notebooks/outputs/fit.ipynb/_saving")
+    # A stage can leave the notebook as it is, still saving the executed
+    # copy and cell outputs
+    nbformat.write(nb, "fit.ipynb")
+    with open("fit.ipynb", "rb") as f:
+        source = f.read()
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"]["stages"]["fit"]["no_replace"] = True
+    calkit.save_calkit_info(ck_info)
+    os.remove(values_path)
+    subprocess.check_call(["calkit", "run"])
+    with open("fit.ipynb", "rb") as f:
+        assert f.read() == source
+    with open(".calkit/notebooks/executed/fit.ipynb") as f:
+        executed = json.load(f)
+    assert executed["metadata"]["kernelspec"]["language"] == "python"
+    assert any(c.get("outputs") for c in executed["cells"])
+    with open(values_path) as f:
+        assert json.load(f)["k_max"] == 0.0616
+    for args in [
+        ["-o", f"kind=value,cell_id={ids[0]},variable_name=k_25"],
+        [],
+    ]:
+        subprocess.check_call(
+            [
+                "calkit",
+                "nb",
+                "execute",
+                "fit.ipynb",
+                "-e",
+                "py",
+                "--no-replace",
+            ]
+            + args
+        )
+        with open("fit.ipynb", "rb") as f:
+            assert f.read() == source
+        assert not os.path.isdir(".calkit/notebooks/outputs/fit.ipynb/_saving")

@@ -1104,6 +1104,10 @@ def test_jupyternotebookstage():
     assert s.html_path not in outs
     assert s.executed_notebook_path in outs
     assert "html" not in dvc_stage["cmd"]
+    assert "--no-replace" not in dvc_stage["cmd"]
+    # The notebook can be left as it is
+    s.no_replace = True
+    assert " --no-replace " in s.to_dvc()["cmd"]
     # Test with parameters
     s = JupyterNotebookStage(
         name="notebook2",

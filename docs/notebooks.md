@@ -145,6 +145,16 @@ the latter of which allows some level of interactivity, e.g., Plotly figures.
 The cleaned `.ipynb` can be useful for diffing with Git in cases where
 `nbstripout` is not activated.
 
+<!-- TODO: needs human review -->
+
+Running the notebook in the pipeline also copies the executed version's
+outputs back into the notebook itself.
+To keep the notebook as you saved it instead,
+e.g., so its outputs don't show up in Git diffs,
+set `no_replace: true` on its stage.
+The executed copy and any cell outputs are still saved.
+Changing this reruns the stage.
+
 It's also possible to add a notebook to the pipeline
 inside a notebook with the `declare_notebook` function,
 which will update `calkit.yaml` automatically.

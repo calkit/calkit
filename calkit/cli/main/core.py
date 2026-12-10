@@ -4713,6 +4713,26 @@ def run(
                 finally:
                     os.chdir(prev_cwd)
 
+    # The stages upstream of the run's targets, by project, when only they
+    # are prepared
+    upstream_by_project: dict[str, set[str] | None] | None = None
+
+    def prepare_newly_upstream() -> bool:
+        """Prepare the projects for what's upstream of the run's targets
+        that wasn't when last read, returning whether anything was, since
+        that can change what compiling reads."""
+        nonlocal upstream_by_project
+        if upstream_by_project is None or not targets:
+            return False
+        upstream_now = calkit.pipeline.get_upstream_stages_by_project(
+            targets, ck_info=ck_info
+        )
+        if upstream_now == upstream_by_project:
+            return False
+        upstream_by_project = upstream_now
+        prepare_projects(upstream_now)
+        return True
+
     def gate_failed_envs() -> None:
         """Skip the stages that use an environment that failed its check,
         and those that need what they haven't made, as for a machine that
@@ -4975,7 +4995,6 @@ def run(
         # Only the environments of the targets' stages and those upstream
         # of them are checked, in this project and its subprojects, since
         # any other may take long to build or not build
-        upstream_by_project = None
         if targets and targets_bound_run and not single_item:
             upstream_by_project = (
                 calkit.pipeline.get_upstream_stages_by_project(
@@ -5025,23 +5044,18 @@ def run(
             # What's upstream was read from the pipeline as last compiled,
             # which can miss some, e.g., a subproject added since, whose
             # notebooks a stage then waits on
-            if upstream_by_project is not None and targets:
-                upstream_now = calkit.pipeline.get_upstream_stages_by_project(
-                    targets, ck_info=ck_info
-                )
-                if upstream_now != upstream_by_project:
-                    prepare_projects(upstream_now)
-                    step("Compiling DVC pipeline", "🔀")
-                    try:
-                        dvc_stages = calkit.pipeline.to_dvc(
-                            ck_info=ck_info,
-                            write=True,
-                            for_run=True,
-                            preprocess_stages=True,
-                        )
-                    except Exception as e:
-                        os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
-                        raise_error(f"Pipeline compilation failed: {e}")
+            if prepare_newly_upstream():
+                step("Compiling DVC pipeline", "🔀")
+                try:
+                    dvc_stages = calkit.pipeline.to_dvc(
+                        ck_info=ck_info,
+                        write=True,
+                        for_run=True,
+                        preprocess_stages=True,
+                    )
+                except Exception as e:
+                    os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                    raise_error(f"Pipeline compilation failed: {e}")
             _warn_rewritten_line_endings()
         # Initialize DVC repo if necessary
         from dvc.exceptions import NotDvcRepoError
@@ -5584,9 +5598,19 @@ def run(
         return texts
 
     def compile_pipeline() -> dict:
-        return calkit.pipeline.to_dvc(
+        compiled = calkit.pipeline.to_dvc(
             ck_info=ck_info, write=True, for_run=True, preprocess_stages=True
         )
+        # What a stage found can put more upstream of the run's targets,
+        # e.g., a stage making one of them, whose environment is then checked
+        if prepare_newly_upstream():
+            compiled = calkit.pipeline.to_dvc(
+                ck_info=ck_info,
+                write=True,
+                for_run=True,
+                preprocess_stages=True,
+            )
+        return compiled
 
     def get_stages_run_since(log_pos: int) -> tuple[set[str], int]:
         # The stages that completed after a place in the log, and its end

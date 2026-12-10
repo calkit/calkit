@@ -182,6 +182,7 @@ which is committed,
 and the stage depends on them as if they were listed under `inputs`.
 Detection runs again only when the script, the stage's environment,
 or one of the files it found changes,
+apart from data other stages make,
 so starting MATLAB to look is left to `calkit run`,
 and `calkit status` stays fast.
 Calling a new function means editing a file that's already an input,
@@ -206,6 +207,9 @@ filling in its values, e.g., `detect_inputs: "src/@{model}/fit.m"`,
 and written to `.calkit/detected-inputs/<stage>/<values>.json`
 with a hash of each file,
 so an item reruns only when something it reads changes.
+Those other stages make are hashed by a stage of the item's own,
+named `<stage>/inputs/<values>`, which runs after them,
+so an item waits only on the stages making what it reads.
 
 ### Inputs and outputs listed in files
 
@@ -247,6 +251,9 @@ which they otherwise share.
 Each item's listed inputs are found by the stage that detects inputs,
 here `postprocess/detect-inputs`,
 and the item reruns only when one of its own changes.
+Those other stages make are hashed by a stage before the item,
+here `postprocess/inputs/Baseline`,
+so it doesn't wait on what makes another item's.
 Its listed outputs are recorded by a stage that runs after it,
 here `postprocess/outputs/Baseline`,
 so other stages can take them as inputs,

@@ -2,7 +2,7 @@
  * Overleaf's PDF pane: boxes over what came from the project, the PDF built
  * on this machine, and the review pane for commenting on the PDF.
  */
-import { getShownValue, isOutdated } from "../core/latex";
+import { getShownValue } from "../core/latex";
 import { isExtensionAlive, send } from "../core/messages";
 import { type OverleafLinkPublic } from "../core/types";
 import { el } from "../core/ui";
@@ -249,15 +249,17 @@ export async function drawPdfBoxes(): Promise<void> {
   const boxes: PdfBox[] = [];
   for (const [index, item] of snapshot.items.entries()) {
     const itemProblems = problems.found[index] ?? [];
-    // What's wrong, or out of date, is boxed whether or not components are
+    // What's wrong, out of date, or typed with no origin is always boxed,
+    // and the rest only with components
     const problem =
       itemProblems.find((p) => p.severity === "error") ??
-      itemProblems.find((p) => isOutdated(p));
-    // What's typed has no errors, but shows with components, as a gap
-    if (!highlightOn && (!item.citation || !problem)) {
+      itemProblems.find((p) => p.severity === "warning");
+    if (!highlightOn && item.citation && !problem) {
       continue;
     }
-    const message = problem?.message ?? "";
+    // Typed, it's dashed, with its card on hover rather than a tag
+    const tagged = Boolean(problem) && Boolean(item.citation);
+    const message = tagged ? problem?.message ?? "" : "";
     const warning = problem?.severity === "warning";
     const found = item.table
       ? await getTableBoxes(
@@ -308,11 +310,11 @@ export async function drawPdfBoxes(): Promise<void> {
           b.text === text,
       );
       if (same) {
-        if (problem && same.component) {
+        if (tagged && same.component) {
           same.message = message;
           same.component = false;
           same.warning = warning;
-        } else if (problem && !same.message.includes(message)) {
+        } else if (tagged && !same.message.includes(message)) {
           same.message += `; ${message}`;
           same.warning = same.warning && warning;
         }
@@ -321,8 +323,8 @@ export async function drawPdfBoxes(): Promise<void> {
       boxes.push({
         ...box,
         message,
-        component: !problem,
-        warning: Boolean(problem) && warning,
+        component: !tagged,
+        warning: tagged && warning,
         typed: !citation,
         options: citation?.kind === "figure" ? citation.options : undefined,
         textLeft: Math.min(...found.map((b) => b.h)),
@@ -445,7 +447,6 @@ export function watchPdf(): void {
     build: PdfBuild | NonNullable<typeof localPdf>;
     snapshot: NonNullable<typeof editorCitations>;
     file: string;
-    highlight: boolean;
     boxes: Promise<{ index: number; box: SynctexBox }[]>;
   } | null = null;
   const hide = () => {
@@ -468,8 +469,7 @@ export function watchPdf(): void {
     if (
       landed?.build !== build ||
       landed.snapshot !== snapshot ||
-      landed.file !== file ||
-      landed.highlight !== highlightOn
+      landed.file !== file
     ) {
       // One at a time, and cached by line, so an edit only asks again
       // about what moved
@@ -480,10 +480,6 @@ export function watchPdf(): void {
           : (line: number, column: number) =>
               synctex(projectId, build as PdfBuild, file, line, column);
         for (const [index, item] of snapshot.items.entries()) {
-          // What's typed has a card over the PDF once it's boxed
-          if (!item.citation && !highlightOn) {
-            continue;
-          }
           for (const box of item.table
             ? await getTableBoxes(boxesAt, item.line, item.table.endLine)
             : await boxesAt(item.line, item.column)) {
@@ -492,7 +488,7 @@ export function watchPdf(): void {
         }
         return found;
       })();
-      landed = { build, snapshot, file, highlight: highlightOn, boxes };
+      landed = { build, snapshot, file, boxes };
     }
     // The smallest box under the pointer, e.g., a figure's rather than the
     // line's around it; a box's v is its bottom
@@ -1805,9 +1801,9 @@ function mountCommentsToggle(): void {
 
 /**
  * A button in Overleaf's PDF toolbar that boxes every figure, table, and
- * value the open document shows from the project, and, in another color,
- * the numbers and tables typed in, which nothing keeps current, remembered
- * per Overleaf project. Mounted again whenever Overleaf redraws the
+ * value the open document shows from the project, beside the numbers and
+ * tables typed in, which are always boxed, remembered per Overleaf
+ * project. Mounted again whenever Overleaf redraws the
  * toolbar.
  */
 function mountHighlightToggle(): void {

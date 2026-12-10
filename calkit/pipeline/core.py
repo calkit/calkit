@@ -1244,6 +1244,7 @@ def get_gated_stages(
     blocked_by: dict[str, set[str]] | None = None,
     failed_environments: dict[str, str] | None = None,
     checked: dict[str, str | None] | None = None,
+    machines_by_stage: dict[str, tuple[str, dict]] | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Stages that can't run on this machine, with the reason for each.
 
@@ -1278,6 +1279,10 @@ def get_gated_stages(
     ``checked`` keeps what each requirement checked here came to, as for
     :func:`calkit.check_requirements`, so another call with it, e.g., to
     retry reaching machines, doesn't check or print them again.
+
+    Each stage that runs on another machine is added to
+    ``machines_by_stage`` with that machine's environment name and
+    definition, whether or not it's skipped.
     """
     import contextlib
     import json
@@ -1341,6 +1346,10 @@ def get_gated_stages(
         ws = workspace.Workspace.from_env(
             env=machine, env_name=machine_name, ck_info=ck_info
         )
+        # A cluster's login node may ask for a second factor, which a shared
+        # connection gets past rather than a key
+        if machine.get("kind") in ("slurm", "pbs"):
+            return workspace.ensure_ssh_host(ws, interactive=interactive)
         return workspace.ensure_reachable(ws, interactive=interactive)
 
     def machine_requirements(env: dict) -> list:
@@ -1586,6 +1595,8 @@ def get_gated_stages(
                 )
                 break
             machine_name, machine = env_name, env
+        if machine_name is not None and machines_by_stage is not None:
+            machines_by_stage[name] = (machine_name, machine)
         if machine_name is not None and not remote and reason is None:
             continue
         # Requirements that, once met here, would let the stage run

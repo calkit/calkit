@@ -3838,6 +3838,93 @@ def test_run_concurrent_scheduler_stage_with_mock(tmp_dir):
     assert "sweep@3" in queue
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
+def test_run_checks_cluster_host(tmp_dir, tmp_path_factory):
+    # SSH is faked, failing as a host asking for a second factor would,
+    # with what it's asked logged, and HOME is somewhere else
+    fake = tmp_path_factory.mktemp("fake")
+    ssh_log = fake / "ssh.log"
+    ssh_path = fake / "bin" / "ssh"
+    ssh_path.parent.mkdir()
+    ssh_path.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{ssh_log}"\n'
+        'case " $* " in *" -G "*) printf "user me\\n"; exit 0;; esac\n'
+        'echo "Permission denied (keyboard-interactive)." >&2\n'
+        "exit 255\n"
+    )
+    ssh_path.chmod(0o755)
+    (fake / "home").mkdir()
+    env = {
+        k: v for k, v in os.environ.items() if k != "CALKIT_MOCK_SCHEDULER"
+    } | {
+        "PATH": f"{ssh_path.parent}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(fake / "home"),
+    }
+    subprocess.check_call(["calkit", "init"], env=env)
+    ck_info = {
+        "environments": {"cluster": {"kind": "slurm", "host": "c1"}},
+        "pipeline": {
+            "stages": {
+                "here": {
+                    "kind": "shell-command",
+                    "command": "echo hi > here.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "here.txt", "storage": "git"}],
+                },
+                "there": {
+                    "kind": "shell-command",
+                    "command": "echo hi > there.txt",
+                    "environment": "cluster",
+                    "outputs": [{"path": "there.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # A stage that would submit to a host that can't be reached fails the
+    # run before anything runs, saying what to do
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    out = res.stdout + res.stderr
+    assert "Can't reach host 'c1' to submit stage 'there'" in out
+    assert "ControlMaster auto" in out and "ssh c1" in out
+    assert not os.path.exists("here.txt")
+    checks = ssh_log.read_text().splitlines()
+    assert [c for c in checks if "BatchMode=yes" in c] == [
+        "-o BatchMode=yes -o ConnectTimeout=10 c1 true"
+    ]
+    # Once it's up to date, nothing connects to the host
+    os.makedirs(".calkit/scheduler/logs", exist_ok=True)
+    for path in ["there.txt", ".calkit/scheduler/logs/there.out"]:
+        with open(path, "w") as f:
+            f.write("hi\n")
+    subprocess.check_call(["dvc", "commit", "-f", "there"], env=env)
+    ssh_log.unlink()
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert os.path.exists("here.txt")
+    assert not ssh_log.exists()
+    # Nor does a mocked scheduler check it
+    ck_info["pipeline"]["stages"]["there"]["command"] = "echo bye > there.txt"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"],
+        env=env | {"CALKIT_MOCK_SCHEDULER": "1"},
+        capture_output=True,
+        text=True,
+    )
+    assert "Can't reach host" not in res.stdout + res.stderr
+
+
 @skipif_windows_mock_scheduler
 def test_run_with_mock_scheduler_flag(tmp_dir):
     # The --mock-scheduler/-K flag runs scheduler stages locally without

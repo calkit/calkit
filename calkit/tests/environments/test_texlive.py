@@ -73,6 +73,15 @@ containersize 10
 containerchecksum fff
 runfiles size=1
  texmf-dist/tex/latex/tools/array.sty
+
+name hyphen-english
+category TLCore
+revision 40
+execute AddHyphen \tname=ukenglish synonyms=british,UKenglish \tfile=loadhyph-en-gb.tex
+containersize 10
+containerchecksum ggg
+runfiles size=1
+ texmf-dist/tex/generic/hyph-utf8/loadhyph/loadhyph-en-gb.tex
 """
 
 
@@ -156,6 +165,26 @@ def test_parse_and_resolve(tmp_path, monkeypatch):
         "ecrm1000.pfb": "cm-super",
         "tcbx1200.pfb": "cm-super",
     }
+    # The standard PostScript fonts' outlines are URW's, which
+    # texlive-scripts maps them to
+    monkeypatch.setattr(
+        texlive,
+        "load_tlpdb",
+        lambda repository, max_age_s=0: (
+            tlpdb | {"texlive-scripts": {"runfiles": [], "executes": []}}
+        ),
+    )
+    assert texlive.find_packages_for_files(
+        lock, ["phvr8r.pfb", "pzdr.pfb", "palatino.pfb"]
+    ) == {"phvr8r.pfb": "texlive-scripts", "pzdr.pfb": "texlive-scripts"}
+    # A language's hyphenation patterns are found by its name or a synonym
+    assert texlive.find_hyphenation_packages(
+        lock, ["British", "english", "klingon"]
+    ) == {"loadhyph-en-gb.tex": "hyphen-english"}
+    assert texlive.find_hyphenation_packages(lock, ["ukenglish"]) == {
+        "loadhyph-en-gb.tex": "hyphen-english"
+    }
+    assert texlive.find_hyphenation_packages(lock, ["english"]) == {}
     # Packages a build adds go in the lock, not the spec, and relocking
     # keeps them, unless the spec has them or the release doesn't
     monkeypatch.chdir(tmp_path)
@@ -605,3 +634,26 @@ def test_check_and_run(tmp_dir, texlive_user_home, monkeypatch, capsys):
     assert not [d for d in os.listdir(envs_dir) if d.startswith("tmp")]
     monkeypatch.setattr(texlive, "read_executes", read_executes)
     assert texlive.check("tex", env) == new_view_dir
+    # The project's own classes and packages are read for what they load,
+    # babel's languages included, and so are the packages added for them
+    with open("journal.cls", "w") as f:
+        f.write(
+            "\\LoadClass{article}\n\\RequirePackage[american]{babel}\n"
+            "\\RequirePackage{journal-links}\n"
+        )
+    with open("journal-links.sty", "w") as f:
+        f.write("\\RequirePackage{xurl}\n")
+    with open("doc3.tex", "w") as f:
+        f.write(
+            "\\documentclass{journal}\n\\begin{document}\n"
+            "\\url{https://calkit.org}\n\\end{document}\n"
+        )
+    assert texlive.add_document_packages("tex", env, "doc3.tex") == {
+        "american.ldf": "babel-english",
+        "xurl.sty": "xurl",
+        "url.sty": "url",
+    }
+    assert not texlive.run(
+        texlive.check("tex", env),
+        ["pdflatex", "-interaction=nonstopmode", "doc3.tex"],
+    )

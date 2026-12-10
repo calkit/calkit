@@ -410,6 +410,53 @@ def test_create_language_files_and_font_maps(tmp_path):
         "cmbx10 CMBX10 <cmbx10.pfb",
     ]
     assert (out / "fonts/map/dvips/updmap/psfonts.map").is_file()
+    # The standard PostScript fonts are mapped to their URW outlines first,
+    # as updmap's default LW35 setting does, e.g., helvet's phvr8r
+    phvr8r = (
+        'phvr8r NimbusSanL-Regu "TeXBase1Encoding ReEncodeFont" <8r.enc '
+        "<uhvr8a.pfb"
+    )
+    pkg_dirs |= {
+        "helvetic": make_pkg(
+            "helvetic",
+            ["addMap uhv.map"],
+            {
+                "fonts/map/dvips/helvetic/uhv.map": phvr8r.replace(
+                    "phvr8r", "uhvr8r"
+                )
+                + "\n"
+            },
+        ),
+        "texlive-scripts": make_pkg(
+            "texlive-scripts",
+            ["addMap mathpple.map"],
+            {
+                "fonts/map/dvips/tetex/ps2pk35.map": "% LW35\n"
+                + phvr8r
+                + "\ncmr10 LW35 <lw35.pfb\n",
+                "fonts/map/dvips/tetex/mathpple.map": "fplmr Mathpple\n",
+            },
+        ),
+    }
+    texlive.create_font_maps(pkg_dirs, str(out))
+    for rel in ["pdftex/updmap/pdftex.map", "dvips/updmap/psfonts.map"]:
+        assert (out / "fonts/map" / rel).read_text().splitlines()[1:] == [
+            phvr8r,
+            "cmr10 LW35 <lw35.pfb",
+            "msam10 MSAM10 <msam10.pfb",
+            "cmbx10 CMBX10 <cmbx10.pfb",
+            phvr8r.replace("phvr8r", "uhvr8r"),
+            "fplmr Mathpple",
+        ]
+    # A standard PostScript font package brings that map and encoding
+    tlpdb = texlive.parse_tlpdb(TLPDB)
+    for name in ["helvetic", "texlive-scripts", "dvips"]:
+        tlpdb[name] = {"depends": [], "sha512": name}
+    assert texlive.resolve_packages(tlpdb, ["helvetic"], []) == [
+        "dvips",
+        "helvetic",
+        "texlive-scripts",
+    ]
 
 
 @pytest.mark.xdist_group("texlive")

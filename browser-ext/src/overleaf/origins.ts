@@ -974,10 +974,14 @@ export function renderProvenance(
     `${base}/files?path=${encodeURIComponent(path)}`;
   // A file opens in the editor on this machine when the project's here, or
   // on the hub otherwise, or with a modifier key, e.g., for a new tab
-  const fileLink = (path: string): HTMLElement => {
+  const fileLink = (
+    path: string,
+    text = path,
+    hubUrl = fileUrl(path),
+  ): HTMLElement => {
     const a = el("a", {
-      text: path,
-      href: fileUrl(path),
+      text,
+      href: hubUrl,
       attrs: { target: "_blank" },
     });
     // What an app exports from opens in that app instead
@@ -1004,6 +1008,13 @@ export function renderProvenance(
     });
     return a;
   };
+  // A stage opens as what it runs, or where it's defined, on this machine
+  const stageLink = (stage: string, source?: string | null): HTMLElement =>
+    fileLink(
+      source && !EXPORT_SOURCE_RE.test(source) ? source : "calkit.yaml",
+      stage,
+      `${base}/pipeline?stage=${encodeURIComponent(stage)}`,
+    );
   // Where each input came from, a level at a time, so the chain can be
   // followed back to an import, a person, or a gap
   const trace = (paths: string[], seen: Set<string>): HTMLElement => {
@@ -1042,10 +1053,7 @@ export function renderProvenance(
             lines.push(
               el("div", {}, [
                 document.createTextNode("Stage "),
-                el("a", {
-                  text: p.stage,
-                  href: `${base}/pipeline?stage=${encodeURIComponent(p.stage)}`,
-                }),
+                stageLink(p.stage, p.source),
                 p.stage_kind
                   ? el("span", {
                       class: "dim",
@@ -1251,14 +1259,7 @@ export function renderProvenance(
       el("div", { class: "row" }, [
         el("div", { class: "grow small" }, [
           document.createTextNode("Stage "),
-          el("a", {
-            text: provenance.stage,
-            title: provenance.stage_kind ?? undefined,
-            href: `${base}/pipeline?stage=${encodeURIComponent(
-              provenance.stage,
-            )}`,
-            attrs: { target: "_blank" },
-          }),
+          stageLink(provenance.stage, provenance.source),
         ]),
         !provenance.stale_reason &&
         provenance.stage_status?.status === "up-to-date"

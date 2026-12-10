@@ -195,7 +195,10 @@ async function getLocalBoxes(
   };
 }
 
-/** Find where each error in the open document lands in the PDF. */
+/**
+ * Find where each error in the open document lands in the PDF, and each
+ * component, when they're highlighted.
+ */
 export async function drawPdfBoxes(): Promise<void> {
   const build = pdfBuild;
   const snapshot = editorCitations;
@@ -215,9 +218,10 @@ export async function drawPdfBoxes(): Promise<void> {
   for (const [index, item] of snapshot.items.entries()) {
     const error = problems.found[index]?.find((p) => p.severity === "error");
     // Only what the project shows, not what's typed, has errors to box
-    if (!error || !item.citation) {
+    if (!item.citation || (!error && !highlightOn)) {
       continue;
     }
+    const message = error?.message ?? "";
     const found = await synctex(projectId, build, file, item.line, item.column);
     // Overleaf repeats boxes, and puts the line's box around a figure's,
     // so only the innermost of each is kept
@@ -257,14 +261,18 @@ export async function drawPdfBoxes(): Promise<void> {
           b.text === text,
       );
       if (same) {
-        if (!same.message.includes(error.message)) {
-          same.message += `; ${error.message}`;
+        if (error && same.component) {
+          same.message = message;
+          same.component = false;
+        } else if (error && !same.message.includes(message)) {
+          same.message += `; ${message}`;
         }
         continue;
       }
       boxes.push({
         ...box,
-        message: error.message,
+        message,
+        component: !error,
         options: citation.kind === "figure" ? citation.options : undefined,
         textLeft: Math.min(...found.map((b) => b.h)),
         text,
@@ -615,6 +623,7 @@ function hideLocalPdf(): void {
   }
   mountPdfSwitch();
   mountCommentsToggle();
+  mountHighlightToggle();
   if (commentsOn) {
     showOverleafReview();
   }
@@ -623,6 +632,11 @@ function hideLocalPdf(): void {
 // Whether the PDF is shown with its comments, in the viewer that has
 // them, for this Overleaf project
 let commentsOn = false;
+// Whether every component, not only those with something wrong, is boxed
+// on the PDF, for this Overleaf project
+let highlightOn = false;
+/** Whether someone last highlighted components on an Overleaf project. */
+const HIGHLIGHT_KEY = "pdfHighlightComponents";
 /** Whether someone last showed comments on an Overleaf project, by ID. */
 const COMMENTS_KEY = "pdfComments";
 
@@ -1733,6 +1747,78 @@ function mountCommentsToggle(): void {
   }
 }
 
+/**
+ * A button in Overleaf's PDF toolbar that boxes every figure, table, and
+ * value the open document shows from the project, so what's typed in
+ * stands out, remembered per Overleaf project. Mounted again whenever
+ * Overleaf redraws the toolbar.
+ */
+function mountHighlightToggle(): void {
+  // Cut off, the button with its ID may be the next copy's
+  if (watching.signal.aborted || !isExtensionAlive()) {
+    return;
+  }
+  const toolbar = document.querySelector<HTMLElement>(".toolbar-pdf-left");
+  const existing = document.getElementById("calkit-highlight-toggle");
+  const projectId = currentProjectId;
+  // Only a paper linked to a project has components, boxed on Overleaf's PDF
+  if (!toolbar || !projectId || !currentLink || localPdf) {
+    existing?.remove();
+    return;
+  }
+  if (
+    existing?.parentElement === toolbar &&
+    existing.dataset.on === `${highlightOn}` &&
+    existing.dataset.project === projectId
+  ) {
+    return;
+  }
+  const first = !existing || existing.dataset.project !== projectId;
+  existing?.remove();
+  const set = (on: boolean) => {
+    highlightOn = on;
+    void chrome.storage.local.get(HIGHLIGHT_KEY).then((stored) => {
+      const all: Record<string, boolean> = stored[HIGHLIGHT_KEY] ?? {};
+      all[projectId] = on;
+      void chrome.storage.local.set({ [HIGHLIGHT_KEY]: all });
+    });
+    void drawPdfBoxes();
+    mountHighlightToggle();
+  };
+  const button = el("button", {
+    text: "Components",
+    title: highlightOn ? "Hide components" : "Highlight components",
+    attrs: {
+      id: "calkit-highlight-toggle",
+      "aria-pressed": String(highlightOn),
+    },
+    style: {
+      marginLeft: "8px",
+      border: "none",
+      padding: "2px 10px",
+      borderRadius: "999px",
+      cursor: "pointer",
+      font: "inherit",
+      fontSize: "12px",
+      whiteSpace: "nowrap",
+      background: highlightOn ? "#009688" : "rgba(127, 127, 127, 0.18)",
+      color: highlightOn ? "#fff" : "inherit",
+    },
+    onClick: () => set(!highlightOn),
+  });
+  button.dataset.on = `${highlightOn}`;
+  button.dataset.project = projectId;
+  toolbar.append(button);
+  // The last choice for this project applies when it's opened
+  if (first) {
+    void chrome.storage.local.get(HIGHLIGHT_KEY).then((stored) => {
+      if ((stored[HIGHLIGHT_KEY] ?? {})[projectId] && !highlightOn) {
+        set(true);
+      }
+    });
+  }
+}
+
 /** The pane Overleaf shows its PDF in, around pdf.js's pages. */
 function getPdfPane(): HTMLElement | null {
   const viewer = document.querySelector<HTMLElement>(".pdfViewer");
@@ -1748,6 +1834,7 @@ export function watchPdfSwitch(): void {
   observePage(() => {
     mountPdfSwitch();
     mountCommentsToggle();
+    mountHighlightToggle();
   }, 200);
 }
 

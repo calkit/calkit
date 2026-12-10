@@ -3145,6 +3145,7 @@ function shutdown(): void {
   for (const id of [
     "calkit-pdf-switch",
     "calkit-comments-toggle",
+    "calkit-highlight-toggle",
     "calkit-integration",
     "calkit-insert-divider",
     RAIL_TAB_ID,

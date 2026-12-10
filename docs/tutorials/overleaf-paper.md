@@ -97,16 +97,24 @@ The tutorial starts from a small paper and the analysis behind it, put
 together the usual way, so you can try everything on something that isn't
 your own work first. Download the two starter files:
 
-- `starter-paper.zip`, the Overleaf project: a short paper about how fast a
+- [`starter-paper.zip`](https://github.com/calkit/calkit/releases/download/workshop/caltech-2026/starter-paper.zip),
+  the Overleaf project: a short paper about how fast a
   dye fades in solution at different temperatures.
-- `starter-analysis.zip`, the analysis as it might be on your laptop: a
+- [`starter-analysis.zip`](https://github.com/calkit/calkit/releases/download/workshop/caltech-2026/starter-analysis.zip),
+  the analysis as it might be on your laptop: a
   folder of notebooks and a script, with a `figures` folder they save into,
   and next to it, the folder the spectrophotometer exported the
   measurements to.
 
-On Overleaf, click **New Project**, then **Upload Project**, and pick
-`starter-paper.zip`. Unzip `starter-analysis.zip` somewhere on your
-computer and open the `dye-fading` folder in VS Code.
+<!-- TODO: needs human review -->
+
+[Open the starter paper in Overleaf](https://www.overleaf.com/docs?snip_uri=https%3A%2F%2Fgithub.com%2Fcalkit%2Fcalkit%2Freleases%2Fdownload%2Fworkshop%2Fcaltech-2026%2Fstarter-paper.zip&engine=pdflatex&main_document=main.tex),
+which makes a new project from it, so click it once.
+Or, on Overleaf, click **New Project**, then **Upload Project**, and select
+`starter-paper.zip`.
+Unzip `starter-analysis.zip` in a folder that isn't synced, e.g., by iCloud
+or OneDrive, such as `~/calkit`, and open
+`dye-fading-starter/dye-fading` in VS Code.
 
 The analysis folder has:
 

@@ -35,6 +35,29 @@
       "memory_gb": 64.0
     }
   },
+  "caltech-2026-starter": {
+    "start_time": "2026-12-10T13:58:59.713000",
+    "end_time": "2026-12-10T13:59:06.723000",
+    "git_rev": "ebd2f92789dda61501024d0942f61df3617411ff",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:2aed3d33e5e144328dd92d507aa4a1aa77049a076615a9c8446382424bcaa790",
+    "calkit_version": "0.55.3.dev10+gb50d394af",
+    "calkit_git_rev": "b50d394af93d3e31527d03487278c9c21faddee8",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    },
+    "requirements": {
+      "apps": {
+        "libreoffice": "26.8.3.1"
+      }
+    }
+  },
   "find-calkit-papers": {
     "start_time": "2026-12-09T11:50:05.482000",
     "end_time": "2026-12-09T11:50:16.041000",

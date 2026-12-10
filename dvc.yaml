@@ -154,6 +154,17 @@ stages:
           persist: false
     desc: Automatically generated from the 'traction' stage in calkit.yaml.
       Changes made here will be overwritten.
+  caltech-2026-starter:
+    cmd: uv run --locked --script training/caltech-2026/make-starter.py
+    deps:
+      - training/caltech-2026/make-starter.py
+      - training/caltech-2026/make-starter.py.lock
+      - .python-version
+    outs:
+      - training/caltech-2026/starter-paper.zip
+      - training/caltech-2026/starter-analysis.zip
+    desc: Automatically generated from the 'caltech-2026-starter' stage in
+      calkit.yaml. Changes made here will be overwritten.
   one-pager/pdf:
     cmd: calkit latex from-markdown docs/one-pager/main.md -o
       docs/one-pager/main.pdf -e tex --no-check --template

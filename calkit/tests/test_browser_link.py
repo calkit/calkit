@@ -1837,6 +1837,144 @@ def test_choose_folder(tmp_path, monkeypatch):
         choose_folder("Select")
 
 
+def test_drafts(tmp_path, monkeypatch):
+    import calkit.browser_link
+    from calkit.browser_link import (
+        discard_draft,
+        end_draft,
+        get_draft_dir,
+        get_file_chunk,
+        open_draft,
+        run_draft,
+    )
+
+    home = tmp_path / "home"
+    os.makedirs(home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("CALKIT_USER_HOME", str(home))
+    monkeypatch.setattr(
+        calkit.browser_link, "get_login_shell_env", lambda: None
+    )
+    proj = tmp_path / "proj"
+    make_project(proj, "me", "proj")
+    with open(proj / "calkit.yaml", "a") as f:
+        f.write(
+            "pipeline:\n  stages:\n"
+            "    plot:\n      kind: python-script\n"
+            "      script_path: scripts/plot.py\n"
+            "    export:\n      kind: pptx-export\n"
+            "      source_path: setup.pptx\n      output_path: setup.pdf\n"
+        )
+    python = sys.executable.replace("\\", "/")
+    with open(proj / "dvc.yaml", "w") as f:
+        f.write(
+            "stages:\n  plot:\n"
+            f"    cmd: '\"{python}\" scripts/plot.py'\n"
+            "    deps: [scripts/plot.py]\n"
+            "    outs: [figures/plot.txt, {figures/new.txt: {cache: false}}]\n"
+            "  export:\n    cmd: echo\n"
+        )
+    (proj / "scripts").mkdir()
+    (proj / "figures").mkdir()
+    script = proj / "scripts" / "plot.py"
+    original = "open('figures/plot.txt', 'w').write('one')\r\n"
+    script.write_bytes(original.encode())
+    # An output DVC links to its cache, which a run mustn't write into
+    cache = tmp_path / "cache"
+    cache.write_text("one")
+    if os.name != "nt":
+        os.symlink(cache, proj / "figures" / "plot.txt")
+    else:
+        (proj / "figures" / "plot.txt").write_text("one")
+    opened = open_draft(str(proj), "plot")
+    assert opened == {
+        "script_path": "scripts/plot.py",
+        "language": "python",
+        "outputs": ["figures/plot.txt", "figures/new.txt"],
+        "text": original.replace("\r\n", "\n"),
+        "resumed": False,
+    }
+    # A run writes the script, keeping its line endings, and runs the stage
+    draft = (
+        "open('figures/plot.txt', 'w').write('two')\n"
+        "open('figures/new.txt', 'w').write('new')\n"
+    )
+    assert run_draft(str(proj), "plot", draft) == {"ok": True, "log": ""}
+    assert script.read_bytes() == draft.replace("\n", "\r\n").encode()
+    assert (proj / "figures" / "plot.txt").read_text() == "two"
+    assert cache.read_text() == "one"
+    assert not os.path.islink(proj / "figures" / "plot.txt")
+    # A failing one says why
+    ran = run_draft(str(proj), "plot", "raise ValueError('nope')\n")
+    assert not ran["ok"] and "ValueError: nope" in ran["log"]
+    # Opened again, it's the draft, still to save or discard
+    assert open_draft(str(proj), "plot")["resumed"]
+    assert (
+        open_draft(str(proj), "plot")["text"] == "raise ValueError('nope')\n"
+    )
+    # Discarding puts everything back, removing what wasn't there
+    assert discard_draft(str(proj), "plot") == {
+        "text": original.replace("\r\n", "\n")
+    }
+    assert script.read_bytes() == original.encode()
+    assert (proj / "figures" / "plot.txt").read_text() == "one"
+    assert not (proj / "figures" / "new.txt").exists()
+    assert not os.path.exists(get_draft_dir(str(proj), "plot"))
+    with pytest.raises(ValueError, match="no draft"):
+        discard_draft(str(proj), "plot")
+    # Saved, it's kept, and there's nothing to go back to
+    run_draft(str(proj), "plot", draft)
+    end_draft(str(proj), "plot")
+    assert (proj / "figures" / "new.txt").read_text() == "new"
+    assert not os.path.exists(get_draft_dir(str(proj), "plot"))
+    # Only a stage running a script
+    for stage, error in [
+        ("export", "doesn't run a script"),
+        ("gone", "no stage named"),
+        (None, "must be a string"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            open_draft(str(proj), stage)
+    # Figures are read a part at a time, only those that can be shown
+    (proj / "figures" / "fig.png").write_bytes(b"png")
+    chunk = get_file_chunk(str(proj), "figures/fig.png", 1)
+    assert (chunk["size"], chunk["offset"], chunk["data"]) == (3, 1, "bmc=")
+    for path, error in [
+        ("scripts/plot.py", "Can't show"),
+        ("../cache.png", "isn't in the project"),
+        ("figures/gone.png", "isn't on this machine"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            get_file_chunk(str(proj), path, 0)
+    # Through the host, for a project here
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_checkout_paths",
+        lambda owner, name: [str(proj)] if name == "proj" else [],
+    )
+    reply = get_reply(
+        {"type": "draft.open", "project": "me/proj", "stage": "plot"}
+    )
+    assert reply["result"]["script_path"] == "scripts/plot.py"
+    reply = get_reply(
+        {"type": "draft.end", "project": "me/proj", "stage": "plot"}
+    )
+    assert reply["result"] == {}
+    reply = get_reply(
+        {"type": "draft.run", "project": "me/gone", "stage": "x"}
+    )
+    assert reply["error"] == "me/gone isn't on this machine"
+    reply = get_reply(
+        {
+            "type": "project.fileChunk",
+            "project": "me/proj",
+            "path": "figures/fig.png",
+        }
+    )
+    assert reply["result"]["data"] == "cG5n"
+
+
 def test_get_printed_numbers(tmp_path):
     from calkit.browser_link import get_printed_numbers
 

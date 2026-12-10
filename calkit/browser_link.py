@@ -23,6 +23,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterable
 from typing import Any, BinaryIO
@@ -119,6 +120,20 @@ PDF_CHUNK_BYTES = 600_000
 MAX_VALUE_FILE_BYTES = 10 * 1024 * 1024
 # The most of a LaTeX file read for the extension, which no paper's comes near
 SOURCE_MAX_BYTES = 1_000_000
+# Scripts a stage runs that can be edited beside what they make, and the
+# language each is highlighted as
+DRAFT_LANGUAGES = {
+    ".py": "python",
+    ".r": "r",
+    ".jl": "julia",
+    ".m": "octave",
+    ".sh": "shell",
+}
+# How long a draft's run may take, and how much of what it prints is kept
+DRAFT_RUN_TIMEOUT_SECONDS = 600
+MAX_DRAFT_LOG_CHARS = 20_000
+# What's read from a project a part at a time to be shown, e.g., a figure
+SHOWN_FILE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf"}
 OVERLEAF_AUTH_MISSING = (
     "Calkit on this machine has no Overleaf credentials that work; connect "
     "Overleaf to Calkit, which saves them for every machine you use"
@@ -582,6 +597,30 @@ def get_result(msg: dict) -> Any:
             offset,
             synctex=kind == "publication.synctex",
         )
+    elif kind in ("draft.open", "draft.run", "draft.discard", "draft.end"):
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        stage = msg.get("stage")
+        if kind == "draft.open":
+            result = open_draft(paths[0], stage)
+        elif kind == "draft.run":
+            result = run_draft(paths[0], stage, msg.get("text"))
+        elif kind == "draft.discard":
+            result = discard_draft(paths[0], stage)
+        else:
+            end_draft(paths[0], stage)
+            result = {}
+    elif kind == "project.fileChunk":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        offset = msg.get("offset", 0)
+        if not isinstance(offset, int) or offset < 0:
+            raise ValueError("An offset must be a whole number")
+        result = get_file_chunk(paths[0], msg.get("path"), offset)
     elif kind == "publication.source":
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
@@ -1238,6 +1277,265 @@ def get_source_text(wdir: str, folder: str, path: str) -> dict:
         raise ValueError(f"{rel_path} is too big to read")
     with open(full_path, encoding="utf-8", errors="replace") as f:
         return {"path": rel_path, "text": f.read()}
+
+
+def get_full_path(wdir: str, path: Any) -> str:
+    """Where a path in a checkout, as the project writes it, is here,
+    refusing one outside it, e.g., through '..' or a symlinked folder. The
+    file itself may be a symlink, e.g., to DVC's cache.
+    """
+    if not isinstance(path, str) or not path:
+        raise ValueError("A path must be a string")
+    root = os.path.realpath(wdir)
+    joined = os.path.normpath(os.path.join(root, *path.split("/")))
+    parent = os.path.realpath(os.path.dirname(joined))
+    if os.path.commonpath([parent, root]) != root or joined == root:
+        raise ValueError(f"{path} isn't in the project")
+    return os.path.join(parent, os.path.basename(joined))
+
+
+def get_file_chunk(wdir: str, path: Any, offset: int) -> dict:
+    """Part of a file in a checkout that's shown, e.g., a figure, as base64
+    ``data``, from ``offset``, with its ``size`` and when it last changed.
+    """
+    import base64
+
+    full_path = get_full_path(wdir, path)
+    if os.path.splitext(full_path)[1].lower() not in SHOWN_FILE_EXTS:
+        raise ValueError(f"Can't show {path}")
+    if not os.path.isfile(full_path):
+        raise ValueError(f"{path} isn't on this machine")
+    stat = os.stat(full_path)
+    with open(full_path, "rb") as f:
+        f.seek(offset)
+        data = f.read(PDF_CHUNK_BYTES)
+    return {
+        "path": path,
+        "size": stat.st_size,
+        "offset": offset,
+        "modified": stat.st_mtime,
+        "data": base64.b64encode(data).decode("ascii"),
+    }
+
+
+def get_draft_stage(wdir: str, stage: Any) -> dict:
+    """A stage whose script can be edited as a draft: the script's path in
+    the project, the language it's in, what the stage runs, where, and what
+    it makes, as DVC has it.
+    """
+    import posixpath
+
+    import calkit.dvc
+
+    if not isinstance(stage, str) or not stage:
+        raise ValueError("A stage must be a string")
+    ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    ck_stage = ((ck_info.get("pipeline") or {}).get("stages") or {}).get(stage)
+    dvc_stage = calkit.dvc.read_pipeline(wdir).get("stages", {}).get(stage)
+    if not isinstance(ck_stage, dict) or not isinstance(dvc_stage, dict):
+        raise ValueError(f"There's no stage named '{stage}' here")
+    script = ck_stage.get("script_path")
+    ext = os.path.splitext(str(script))[1].lower()
+    if not isinstance(script, str) or ext not in DRAFT_LANGUAGES:
+        raise ValueError(f"Stage '{stage}' doesn't run a script to edit here")
+    cmd = dvc_stage.get("cmd")
+    if isinstance(cmd, list):
+        cmd = " && ".join(str(c) for c in cmd)
+    if not isinstance(cmd, str):
+        raise ValueError(f"Stage '{stage}' doesn't run a command")
+    stage_dir = str(dvc_stage.get("wdir") or ".")
+    outputs = [
+        posixpath.normpath(
+            posixpath.join(
+                stage_dir, out if isinstance(out, str) else next(iter(out))
+            )
+        )
+        for out in dvc_stage.get("outs") or []
+    ]
+    return {
+        "script_path": posixpath.normpath(
+            posixpath.join(ck_stage.get("wdir") or "", script)
+        ),
+        "language": DRAFT_LANGUAGES[ext],
+        "cmd": cmd,
+        "dir": stage_dir,
+        "outputs": outputs,
+    }
+
+
+def get_draft_dir(wdir: str, stage: str) -> str:
+    """Where what a draft changes is kept as it was, outside the project, so
+    it doesn't show as a change there.
+    """
+    import hashlib
+
+    key = f"{os.path.realpath(wdir)}\0{stage}".encode()
+    return os.path.join(
+        get_host_dir(), "drafts", hashlib.sha256(key).hexdigest()[:16]
+    )
+
+
+def open_draft(wdir: str, stage: Any) -> dict:
+    """Start editing a stage's script beside what it makes, keeping the
+    script and outputs as they are to go back to, or carry on with one
+    started before and not saved or discarded.
+    """
+    import shutil
+
+    info = get_draft_stage(wdir, stage)
+    script_path = get_full_path(wdir, info["script_path"])
+    if os.path.getsize(script_path) > SOURCE_MAX_BYTES:
+        raise ValueError(f"{info['script_path']} is too big to edit here")
+    draft_dir = get_draft_dir(wdir, stage)
+    manifest_path = os.path.join(draft_dir, "draft.json")
+    resumed = os.path.isfile(manifest_path)
+    if not resumed:
+        shutil.rmtree(draft_dir, ignore_errors=True)
+        os.makedirs(draft_dir)
+        kept: dict[str, str | None] = {}
+        for i, path in enumerate([info["script_path"]] + info["outputs"]):
+            full_path = get_full_path(wdir, path)
+            backup = os.path.join(draft_dir, str(i))
+            if os.path.isdir(full_path):
+                shutil.copytree(full_path, backup)
+            elif os.path.isfile(full_path):
+                shutil.copyfile(full_path, backup)
+            else:
+                kept[path] = None
+                continue
+            kept[path] = str(i)
+        # Last, so a backup that stopped partway isn't taken for one
+        with open(manifest_path, "w") as f:
+            json.dump({"files": kept}, f)
+    with open(script_path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    return {
+        "script_path": info["script_path"],
+        "language": info["language"],
+        "outputs": info["outputs"],
+        "text": text,
+        "resumed": resumed,
+    }
+
+
+def run_draft(wdir: str, stage: Any, text: Any) -> dict:
+    """Write a draft of a stage's script and run what the stage runs, so its
+    outputs show the draft, without recording a run of the pipeline.
+    """
+    import shutil
+
+    if not isinstance(text, str):
+        raise ValueError("A script's text must be a string")
+    if len(text.encode()) > SOURCE_MAX_BYTES:
+        raise ValueError("That script is too big to edit here")
+    info = get_draft_stage(wdir, stage)
+    if not os.path.isfile(
+        os.path.join(get_draft_dir(wdir, stage), "draft.json")
+    ):
+        open_draft(wdir, stage)
+    script_path = get_full_path(wdir, info["script_path"])
+    if os.path.islink(script_path):
+        raise ValueError(f"{info['script_path']} is a link to another file")
+    with get_draft_lock(script_path):
+        with open(script_path, encoding="utf-8", newline="") as f:
+            current = f.read()
+        if "\r\n" in current:
+            text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+        if text != current:
+            with open(script_path, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+        # An output linked to DVC's cache becomes a copy of its own, so the
+        # run doesn't write into the cache
+        for output in info["outputs"]:
+            full_path = get_full_path(wdir, output)
+            files = (
+                [
+                    os.path.join(d, n)
+                    for d, _, ns in os.walk(full_path)
+                    for n in ns
+                ]
+                if os.path.isdir(full_path)
+                else [full_path]
+            )
+            for file_path in files:
+                if os.path.islink(file_path) or (
+                    os.path.isfile(file_path)
+                    and not os.access(file_path, os.W_OK)
+                ):
+                    copy_path = file_path + ".calkit-draft"
+                    shutil.copyfile(file_path, copy_path)
+                    os.replace(copy_path, file_path)
+                    os.chmod(file_path, 0o644)
+        try:
+            ran = subprocess.run(
+                info["cmd"],
+                shell=True,
+                cwd=os.path.join(wdir, info["dir"]),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stdin=subprocess.DEVNULL,
+                env=get_login_shell_env(),
+                timeout=DRAFT_RUN_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "ok": False,
+                "log": f"Stopped after {DRAFT_RUN_TIMEOUT_SECONDS // 60} minutes",
+            }
+    log = ANSI_ESCAPE_RE.sub("", (ran.stdout or "") + (ran.stderr or ""))
+    return {"ok": ran.returncode == 0, "log": log[-MAX_DRAFT_LOG_CHARS:]}
+
+
+@functools.cache
+def get_draft_lock(script_path: str) -> threading.Lock:
+    """One run of a draft of a script at a time."""
+    return threading.Lock()
+
+
+def discard_draft(wdir: str, stage: Any) -> dict:
+    """Put a stage's script and outputs back as they were when its draft
+    started, and return the script's text.
+    """
+    import shutil
+
+    info = get_draft_stage(wdir, stage)
+    draft_dir = get_draft_dir(wdir, stage)
+    try:
+        with open(os.path.join(draft_dir, "draft.json")) as f:
+            kept = json.load(f)["files"]
+    except FileNotFoundError:
+        raise ValueError(f"There's no draft of stage '{stage}' to discard")
+    script_path = get_full_path(wdir, info["script_path"])
+    with get_draft_lock(script_path):
+        for path, backup in kept.items():
+            full_path = get_full_path(wdir, path)
+            if os.path.isdir(full_path) and not os.path.islink(full_path):
+                shutil.rmtree(full_path)
+            elif os.path.lexists(full_path):
+                os.remove(full_path)
+            if backup is None:
+                continue
+            backup_path = os.path.join(draft_dir, backup)
+            if os.path.isdir(backup_path):
+                shutil.copytree(backup_path, full_path)
+            else:
+                os.makedirs(os.path.dirname(full_path), exist_ok=True)
+                shutil.copyfile(backup_path, full_path)
+        shutil.rmtree(draft_dir)
+    with open(script_path, encoding="utf-8", errors="replace") as f:
+        return {"text": f.read()}
+
+
+def end_draft(wdir: str, stage: Any) -> None:
+    """Keep a draft, e.g., once the pipeline's run to save it, forgetting
+    what the script and outputs were before it.
+    """
+    import shutil
+
+    get_draft_stage(wdir, stage)
+    shutil.rmtree(get_draft_dir(wdir, stage), ignore_errors=True)
 
 
 def get_pdf_chunk(

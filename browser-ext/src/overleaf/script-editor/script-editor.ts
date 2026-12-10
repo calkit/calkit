@@ -1,0 +1,320 @@
+/**
+ * The script behind a figure or value, edited beside it over Overleaf:
+ * each pause in typing runs a draft on this machine and shows what it
+ * makes, and saving runs the pipeline and syncs, so the paper catches up.
+ */
+import "./script-editor.css";
+import { python } from "@codemirror/lang-python";
+import { StreamLanguage } from "@codemirror/language";
+import { julia } from "@codemirror/legacy-modes/mode/julia";
+import { octave } from "@codemirror/legacy-modes/mode/octave";
+import { r } from "@codemirror/legacy-modes/mode/r";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
+import { type Extension } from "@codemirror/state";
+import { keymap } from "@codemirror/view";
+import { EditorView, basicSetup } from "codemirror";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+import { askLocal } from "../../core/local";
+import { type Provenance } from "../../core/types";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+
+interface Draft {
+  script_path: string;
+  language: string;
+  outputs: string[];
+  text: string;
+  /** Started before, and neither saved nor discarded. */
+  resumed: boolean;
+}
+
+interface FileChunk {
+  size: number;
+  /** Base64. */
+  data: string;
+}
+
+/** What the page is opened on, from the content script that opens it. */
+export interface ScriptEditorParams {
+  /** As "owner/name". */
+  project: string;
+  stage: string;
+  /** The figure, or the results file a value's in. */
+  path: string;
+  /** The value, in its results file. */
+  key?: string;
+}
+
+/** What the page tells the content script that opened it. */
+export type FromScriptEditor = {
+  calkit: "script-editor";
+  type: "saved" | "discarded";
+};
+
+// Long enough for a slow stage, as the host allows
+const RUN_TIMEOUT_MS = 11 * 60 * 1000;
+// How long typing pauses before the draft runs
+const PAUSE_MS = 800;
+
+const params = new URLSearchParams(window.location.search);
+const parentOrigin = params.get("parent") ?? "";
+if (!/^https:\/\/(www\.)?overleaf\.com$/.test(parentOrigin)) {
+  throw new Error(`Not shown on a page it works with: ${parentOrigin}`);
+}
+const project = params.get("project") ?? "";
+const stage = params.get("stage") ?? "";
+const path = params.get("path") ?? "";
+const key = params.get("key");
+const shown = document.getElementById("shown") as HTMLElement;
+const log = document.getElementById("log") as HTMLElement;
+const status = document.getElementById("status") as HTMLElement;
+const save = document.getElementById("save") as HTMLButtonElement;
+const discard = document.getElementById("discard") as HTMLButtonElement;
+const languages: Record<string, () => Extension> = {
+  python: () => python(),
+  r: () => StreamLanguage.define(r),
+  julia: () => StreamLanguage.define(julia),
+  octave: () => StreamLanguage.define(octave),
+  shell: () => StreamLanguage.define(shell),
+};
+let view: EditorView | null = null;
+// The text the last run had, and whether one's going and another's owed
+let ranText: string | null = null;
+let running: Promise<void> | null = null;
+let owed = false;
+let pause: ReturnType<typeof setTimeout> | undefined;
+let objectUrl: string | null = null;
+// Saving or discarding, after which nothing's run or offered
+let closing = false;
+
+function setStatus(text: string, error = false): void {
+  status.textContent = text;
+  status.classList.toggle("error", error);
+}
+
+function tell(type: FromScriptEditor["type"]): void {
+  window.parent.postMessage(
+    { calkit: "script-editor", type } satisfies FromScriptEditor,
+    parentOrigin,
+  );
+}
+
+/** A file in the project, read a part at a time. */
+async function readFile(filePath: string): Promise<Uint8Array> {
+  const parts: Uint8Array[] = [];
+  let offset = 0;
+  let size = Infinity;
+  while (offset < size) {
+    const chunk = await askLocal<FileChunk>({
+      type: "project.fileChunk",
+      project,
+      path: filePath,
+      offset,
+    });
+    size = chunk.size;
+    const bytes = Uint8Array.from(atob(chunk.data), (c) => c.charCodeAt(0));
+    if (!bytes.length) {
+      break;
+    }
+    parts.push(bytes);
+    offset += bytes.length;
+  }
+  const all = new Uint8Array(offset);
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  return all;
+}
+
+/** Show the figure or value as the project has it now. */
+async function showResult(): Promise<void> {
+  if (key !== null) {
+    const provenance = await askLocal<Provenance>({
+      type: "project.provenance",
+      project,
+      path,
+      key,
+    });
+    const value = provenance.value;
+    shown.replaceChildren(
+      Object.assign(document.createElement("div"), {
+        className: provenance.value_error ? "dim" : "value",
+        textContent:
+          provenance.value_error ??
+          (typeof value === "object" ? JSON.stringify(value) : String(value)),
+      }),
+    );
+    return;
+  }
+  const data = await readFile(path);
+  if (/\.pdf$/i.test(path)) {
+    const doc = await pdfjsLib.getDocument({ data }).promise;
+    const page = await doc.getPage(1);
+    const box = shown.getBoundingClientRect();
+    const unscaled = page.getViewport({ scale: 1 });
+    const scale =
+      Math.min(box.width / unscaled.width, box.height / unscaled.height, 3) *
+      window.devicePixelRatio;
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvas, viewport }).promise;
+    shown.replaceChildren(canvas);
+    void doc.loadingTask.destroy();
+    return;
+  }
+  const type = /\.svg$/i.test(path) ? "image/svg+xml" : "";
+  const url = URL.createObjectURL(new Blob([data as BlobPart], { type }));
+  const image = document.createElement("img");
+  image.alt = path;
+  image.src = url;
+  shown.replaceChildren(image);
+  if (objectUrl) {
+    URL.revokeObjectURL(objectUrl);
+  }
+  objectUrl = url;
+}
+
+/** Run the draft as it is now, then any edit made meanwhile. */
+function runDraft(): Promise<void> {
+  if (running) {
+    owed = true;
+    return running;
+  }
+  running = (async () => {
+    do {
+      owed = false;
+      const text = view?.state.doc.toString() ?? "";
+      if (text === ranText) {
+        continue;
+      }
+      setStatus("Running");
+      shown.classList.add("stale");
+      try {
+        const ran = await askLocal<{ ok: boolean; log: string }>(
+          { type: "draft.run", project, stage, text },
+          RUN_TIMEOUT_MS,
+        );
+        ranText = text;
+        discard.disabled = closing;
+        log.hidden = ran.ok;
+        log.textContent = ran.ok ? "" : ran.log || "Failed";
+        if (ran.ok) {
+          await showResult();
+          setStatus("Unsaved changes");
+        } else {
+          setStatus("Failed", true);
+        }
+      } catch (e) {
+        setStatus(e instanceof Error ? e.message : String(e), true);
+      }
+      shown.classList.remove("stale");
+    } while (owed);
+    running = null;
+  })();
+  return running;
+}
+
+async function saveDraft(): Promise<void> {
+  clearTimeout(pause);
+  closing = true;
+  save.disabled = true;
+  discard.disabled = true;
+  // The pipeline runs the script as it's saved, so the last edit's written
+  await runDraft();
+  try {
+    await askLocal({ type: "draft.end", project, stage });
+    tell("saved");
+  } catch (e) {
+    setStatus(e instanceof Error ? e.message : String(e), true);
+    closing = false;
+    save.disabled = false;
+    discard.disabled = false;
+  }
+}
+
+async function discardDraft(): Promise<void> {
+  clearTimeout(pause);
+  closing = true;
+  save.disabled = true;
+  discard.disabled = true;
+  await running;
+  try {
+    await askLocal({ type: "draft.discard", project, stage });
+    tell("discarded");
+  } catch (e) {
+    setStatus(e instanceof Error ? e.message : String(e), true);
+    closing = false;
+    save.disabled = false;
+    discard.disabled = false;
+  }
+}
+
+async function start(): Promise<void> {
+  setStatus("Opening");
+  let draft: Draft;
+  try {
+    draft = await askLocal<Draft>({ type: "draft.open", project, stage });
+  } catch (e) {
+    setStatus(e instanceof Error ? e.message : String(e), true);
+    return;
+  }
+  document.title = draft.script_path;
+  ranText = draft.text;
+  view = new EditorView({
+    doc: draft.text,
+    parent: document.getElementById("editor") as HTMLElement,
+    extensions: [
+      basicSetup,
+      languages[draft.language]?.() ?? [],
+      keymap.of([
+        {
+          key: "Mod-s",
+          preventDefault: true,
+          run: () => {
+            void saveDraft();
+            return true;
+          },
+        },
+        {
+          key: "Mod-Enter",
+          run: () => {
+            clearTimeout(pause);
+            void runDraft();
+            return true;
+          },
+        },
+      ]),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          clearTimeout(pause);
+          pause = setTimeout(() => void runDraft(), PAUSE_MS);
+        }
+      }),
+    ],
+  });
+  view.focus();
+  save.disabled = false;
+  discard.disabled = !draft.resumed;
+  setStatus(draft.resumed ? "Unsaved changes" : "");
+  try {
+    await showResult();
+  } catch (e) {
+    shown.replaceChildren(
+      Object.assign(document.createElement("div"), {
+        className: "dim",
+        textContent: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
+}
+
+save.disabled = true;
+discard.disabled = true;
+save.addEventListener("click", () => void saveDraft());
+discard.addEventListener("click", () => void discardDraft());
+void start();

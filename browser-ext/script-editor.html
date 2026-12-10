@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Calkit editor</title>
+  </head>
+  <body>
+    <div id="main">
+      <div id="editor"></div>
+      <div id="result">
+        <div id="shown"></div>
+        <pre id="log" hidden></pre>
+      </div>
+    </div>
+    <div id="footer">
+      <span id="status"></span>
+      <span class="spacer"></span>
+      <button id="discard" title="Put the script and its outputs back">
+        Discard
+      </button>
+      <button id="save" class="primary" title="Run pipeline, save, and sync">
+        Save and sync
+      </button>
+    </div>
+    <script
+      type="module"
+      src="./src/overleaf/script-editor/script-editor.ts"
+    ></script>
+  </body>
+</html>

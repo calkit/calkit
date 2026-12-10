@@ -3972,7 +3972,7 @@ def _save_stage(
         for env_name in dict.fromkeys(
             [stage.outer_environment, stage.inner_environment]
         ):
-            if env_name not in env_names:
+            if env_name != "_system" and env_name not in env_names:
                 raise_error(f"Environment {env_name} does not exist")
     stages[name] = stage.to_ck_dict()
     with open("calkit.yaml", "w") as f:
@@ -4226,6 +4226,96 @@ def new_matlab_script_stage(
             inputs=inputs,  # type: ignore
             outputs=ck_outs,
             script_path=script_path,
+        )
+    except Exception as e:
+        raise_error(f"Invalid stage specification: {e}")
+    _save_stage(
+        stage=stage,
+        name=name,
+        overwrite=overwrite,
+        no_check=no_check,
+        no_commit=no_commit,
+    )
+
+
+@new_app.command(name="shell-command-stage")
+def new_shell_command_stage(
+    name: StageArgs.name,
+    commands: Annotated[
+        list[str],
+        typer.Option(
+            "--command",
+            "-c",
+            help=(
+                "Shell command to run. Repeat to run several in order, "
+                "in the same environment and job, stopping at the first "
+                "that fails."
+            ),
+        ),
+    ],
+    environment: Annotated[
+        str | None,
+        typer.Option(
+            "--environment",
+            "-e",
+            help=(
+                "Environment to use to run the stage. Defaults to the "
+                "system's shell, with no environment."
+            ),
+        ),
+    ] = None,
+    shell: Annotated[
+        str,
+        typer.Option("--shell", help="Shell to run with: bash, sh, or zsh."),
+    ] = "bash",
+    inputs: StageArgs.inputs = [],
+    outputs: StageArgs.outputs = [],
+    outs_git: StageArgs.outs_git = [],
+    outs_git_no_delete: StageArgs.outs_git_no_delete = [],
+    outs_no_delete: StageArgs.outs_no_delete = [],
+    outs_no_store: StageArgs.outs_no_store = [],
+    outs_no_store_no_delete: StageArgs.outs_no_store_no_delete = [],
+    iter_arg: Annotated[
+        tuple[str, str] | None,
+        typer.Option(
+            "--iter",
+            help=(
+                "Iterate over an argument with a comma-separated list, e.g., "
+                "--iter var_name val1,val2,val3."
+            ),
+        ),
+    ] = None,
+    overwrite: StageArgs.overwrite = False,
+    no_check: StageArgs.no_check = False,
+    no_commit: StageArgs.no_commit = False,
+) -> None:
+    """Add a stage to the pipeline that runs shell commands."""
+    from calkit.models.pipeline import StageIteration
+
+    ck_outs = _to_ck_outs(
+        outputs=outputs,
+        outs_git=outs_git,
+        outs_git_no_delete=outs_git_no_delete,
+        outs_no_delete=outs_no_delete,
+        outs_no_store=outs_no_store,
+        outs_no_store_no_delete=outs_no_store_no_delete,
+    )
+    try:
+        if iter_arg is not None:
+            arg_name, vals = iter_arg
+            i = [StageIteration(arg_name=arg_name, values=vals.split(","))]  # type: ignore
+        else:
+            i = None
+        # One command is written as 'command', as it always has been
+        stage = calkit.models.pipeline.ShellCommandStage(
+            kind="shell-command",
+            environment=environment or "_system",
+            command=commands[0] if len(commands) == 1 else None,
+            commands=commands if len(commands) > 1 else None,
+            shell=shell,  # type: ignore
+            inputs=inputs,  # type: ignore
+            outputs=ck_outs,
+            iterate_over=i,
         )
     except Exception as e:
         raise_error(f"Invalid stage specification: {e}")

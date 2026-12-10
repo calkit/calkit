@@ -163,6 +163,51 @@ succeeded are skipped and only the failed one is resubmitted.
 the cache; just editing a script invalidates the affected cases without
 `--force`, so they still re-run concurrently.)
 
+<!-- TODO: needs human review -->
+
+## Several commands in one job
+
+A stage runs one command,
+so when two steps need the same job,
+e.g., processing a case and then a step that reads what it wrote,
+use a `shell-command` stage with `commands` rather than chaining them
+inside a script.
+The commands run in order in one job, in the stage's environment,
+stopping at the first that fails,
+and each iteration's values are filled into every command.
+For example, to average satellite data for a site and time window,
+then add measured emissions to the hourly winds it wrote,
+as one job per window:
+
+```yaml
+pipeline:
+  stages:
+    average-rotated:
+      kind: shell-command
+      environment: cluster:main # SLURM outer, uv inner
+      commands:
+        - >-
+          python run_avgs.py --run --only rotated --sites {site}
+          --window {start} {end}
+        - >-
+          python backfill_cems.py --dir tempo_output
+          --match {site}_{start}_{end}_windrotated_wind_hours.csv
+      iterate_over:
+        - arg_name: [site, start, end]
+          values:
+            - [NEW_MADRID, "2024-12-01", "2024-12-15"]
+            - [NEW_MADRID, "2024-12-15", "2025-01-01"]
+      inputs:
+        - run_avgs.py
+        - backfill_cems.py
+      outputs:
+        - tempo_output/{site}_{start}_{end}_windrotated.nc
+        - tempo_output/{site}_{start}_{end}_windrotated_wind_hours.csv
+```
+
+Changing any of the commands reruns the stage,
+as changing a `command` does.
+
 ## Limiting queue usage
 
 Submitting every iteration at once is fine when you have the cluster to

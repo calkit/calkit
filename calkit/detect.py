@@ -1711,8 +1711,19 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
                 env_add_path=env_add_path,
             )
     elif stage_kind == "shell-command":
-        command = stage.get("command", "")
-        return detect_shell_command_io(command)
+        if not stage.get("commands"):
+            return detect_shell_command_io(stage.get("command", ""))
+        # Each command on its own, e.g., so a 'cp' that isn't the first
+        # still has its operands found
+        results = [detect_shell_command_io(c) for c in stage["commands"]]
+        outputs = list(dict.fromkeys(p for r in results for p in r["outputs"]))
+        # What one command makes for the next isn't an input to the stage
+        inputs = [
+            p
+            for p in dict.fromkeys(p for r in results for p in r["inputs"])
+            if p not in outputs
+        ]
+        return {"inputs": inputs, "outputs": outputs}
     # Return empty results for unsupported or unrecognized stage kinds
     return {"inputs": [], "outputs": []}
 

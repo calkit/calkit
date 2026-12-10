@@ -557,6 +557,8 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
     ]:
         if stage1.get("command") != stage2.get("command"):
             return False
+        if stage1.get("commands") != stage2.get("commands"):
+            return False
     return True
 
 

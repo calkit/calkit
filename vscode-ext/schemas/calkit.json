@@ -13654,6 +13654,28 @@
     },
     "ShellCommandStage": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "command": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        },
+        {
+          "properties": {
+            "commands": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "commands"
+          ]
+        }
+      ],
       "properties": {
         "always_run": {
           "default": false,
@@ -13662,9 +13684,34 @@
           "type": "boolean"
         },
         "command": {
-          "description": "Shell command to run.",
-          "title": "Command",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Shell command to run. Set this or 'commands'.",
+          "title": "Command"
+        },
+        "commands": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Shell commands to run in order, in the same shell, environment, and job, stopping at the first that fails. Set this or 'command'.",
+          "title": "Commands"
         },
         "description": {
           "anyOf": [
@@ -13905,8 +13952,7 @@
       },
       "required": [
         "kind",
-        "environment",
-        "command"
+        "environment"
       ],
       "title": "ShellCommandStage",
       "type": "object"

@@ -174,8 +174,27 @@ For more details, see `calkit.models.pipeline`.
 
 ### `shell-command`
 
-- `command`
+- `command`, or `commands` (list) to run several
 - `shell` (optional, e.g., `bash`, `sh`, `zsh`; default: `bash`)
+
+<!-- TODO: needs human review -->
+
+With `commands`, the shell runs each in order and stops at the first
+that fails, i.e., they're joined with `&&`.
+They all run in the stage's environment,
+and on a [scheduler](../hpc.md#several-commands-in-one-job), in one job,
+with an iterated stage's values filled into each.
+The stage's shell joins them, rather than whatever runs the pipeline,
+e.g., cmd.exe on Windows,
+so a stage behaves the same on every machine with that shell.
+Write one command per item, without a trailing comment,
+which would hide the commands after it.
+Add one with, e.g.:
+
+```sh
+calkit new shell-command-stage -n process -e py \
+  -c "python get_data.py" -c "python process.py" -o results/processed.csv
+```
 
 ### `shell-script`
 
@@ -1052,10 +1071,11 @@ Model class: `SBatchStage`
 
 Model class: `ShellCommandStage`
 
-| Kind-specific parameter | Type                         | Required | Default | Description                        |
-| ----------------------- | ---------------------------- | -------- | ------- | ---------------------------------- |
-| `command`               | str                          | yes      |         | Shell command to run.              |
-| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command. |
+| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                       |
+| ----------------------- | ---------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `command`               | str \| None                  | no       | null    | Shell command to run. Set this or 'commands'.                                                                                     |
+| `commands`              | list[str] \| None            | no       | null    | Shell commands to run in order, in the same shell, environment, and job, stopping at the first that fails. Set this or 'command'. |
+| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command.                                                                                                |
 
 ### `shell-script`
 

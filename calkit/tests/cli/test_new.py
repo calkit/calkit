@@ -1123,6 +1123,82 @@ def test_new_python_script_stage(tmp_dir):
     ]
 
 
+def test_new_shell_command_stage(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    # One command is written as it always has been, run by the system
+    # without an environment to declare
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "shell-command-stage",
+            "-n",
+            "one",
+            "-c",
+            "echo hi > hi.txt",
+            "-o",
+            "hi.txt",
+        ]
+    )
+    stages = calkit.load_calkit_info()["pipeline"]["stages"]
+    assert stages["one"] == {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "echo hi > hi.txt",
+        "outputs": ["hi.txt"],
+    }
+    # Several run in order, with each item's value in each
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "shell-command-stage",
+            "-n",
+            "several",
+            "-c",
+            "echo {x} > {x}.txt",
+            "--command",
+            "cat {x}.txt > {x}-copy.txt",
+            "--shell",
+            "sh",
+            "--output",
+            "{x}-copy.txt",
+            "--iter",
+            "x",
+            "a,b",
+        ]
+    )
+    stages = calkit.load_calkit_info()["pipeline"]["stages"]
+    assert stages["several"]["commands"] == [
+        "echo {x} > {x}.txt",
+        "cat {x}.txt > {x}-copy.txt",
+    ]
+    assert "command" not in stages["several"]
+    subprocess.check_call(["calkit", "check", "pipeline", "--compile"])
+    pipeline = calkit.dvc.read_pipeline()
+    assert pipeline["stages"]["several"]["cmd"] == (
+        'sh -c "echo ${item.x} > ${item.x}.txt && '
+        'cat ${item.x}.txt > ${item.x}-copy.txt"'
+    )
+    # An environment that doesn't exist is refused
+    assert (
+        subprocess.run(
+            [
+                "calkit",
+                "new",
+                "shell-command-stage",
+                "-n",
+                "nope",
+                "-c",
+                "true",
+                "-e",
+                "missing",
+            ]
+        ).returncode
+        != 0
+    )
+
+
 def test_new_latex_stage(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     with open("paper.tex", "w") as f:

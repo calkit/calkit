@@ -2269,6 +2269,11 @@ def get_provenance_records(
                     make_text("Runs "), make_code(ck_stage["command"])
                 )
             )
+        elif isinstance(ck_stage.get("commands"), list):
+            command = " && ".join(str(c).strip() for c in ck_stage["commands"])
+            blocks.append(
+                make_paragraph(make_text("Runs "), make_code(command))
+            )
         if run is not None:
             system = run.get("system") or {}
             parts = [str(run.get("start_time") or "")[:10]] + [

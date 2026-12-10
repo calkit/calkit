@@ -46,6 +46,7 @@ from calkit.models.iteration import (
     ParameterIteration,
     ParametersType,
     RangeIteration,
+    format_dates,
     get_date_range_state_dir,
 )
 from calkit.models.requirements import RequirementType
@@ -211,7 +212,8 @@ class StageIteration(Model):
     """A model for the ``iterate_over`` key in a stage definition.
 
     If ``arg_name`` is a list, ``values`` also must be a list of lists with
-    each sublist the length of ``arg_name``.
+    each sublist the length of ``arg_name``, or, when it names two, date
+    ranges, whose periods' windows give its start and end.
     """
 
     arg_name: str | list[str] = Field(
@@ -227,6 +229,21 @@ class StageIteration(Model):
         | ParameterIteration
         | list[int | float | str]
     ] = Field(description="Values over which to iterate.")
+    exclude: list[int | float | str | dict[str, int | float | str]] | None = (
+        Field(
+            default=None,
+            description="Items to leave out, each as the values an item "
+            "has, by arg name, from this iteration or another of the "
+            "stage's, e.g., {site: A, start: 2025-03-15}, or for a single "
+            "'arg_name', just its value. An item with all of an exclusion's "
+            "values is left out.",
+        )
+    )
+
+    @field_validator("values", "exclude", mode="before")
+    @classmethod
+    def _format_dates(cls, value: Any) -> Any:
+        return format_dates(value)
 
     @field_validator("values")
     @classmethod
@@ -238,11 +255,21 @@ class StageIteration(Model):
         if isinstance(arg_name, list):
             expected_length = len(arg_name)
             for i, value in enumerate(v):
+                # A date range's windows have a start and an end
+                if isinstance(value, DateRangeIteration):
+                    if expected_length != 2:
+                        raise ValueError(
+                            "A date range needs two arg names, for its "
+                            "windows' start and end"
+                        )
+                    if value.state_storage is not None:
+                        raise ValueError(
+                            "A date range keeping state needs a single "
+                            "arg_name, for its periods"
+                        )
+                    continue
                 # TODO: Support RangeIteration and ParameterIteration
-                if isinstance(
-                    value,
-                    (RangeIteration, DateRangeIteration, ParameterIteration),
-                ):
+                if isinstance(value, (RangeIteration, ParameterIteration)):
                     raise ValueError(
                         "Ranges and parameters are not allowed when "
                         "arg_name is a list"
@@ -274,14 +301,16 @@ class StageIteration(Model):
                 f"Values of '{self.arg_name}' must all be date ranges with "
                 "the same state_storage, or none may have one"
             )
-        # Each period is an item, so no two ranges can share one
+        # Each period is an item, so no two ranges can share one, nor can
+        # days and half-months, which are named alike
         spans = [
             v.span for v in self.values if isinstance(v, DateRangeIteration)
         ]
+        alike = {"day", "half-month"}
         for n, (unit, first, end) in enumerate(spans):
             for other_unit, other_first, other_end in spans[n + 1 :]:
                 if (
-                    unit == other_unit
+                    (unit == other_unit or {unit, other_unit} == alike)
                     and (other_end is None or first < other_end)
                     and (end is None or other_first < end)
                 ):
@@ -289,7 +318,23 @@ class StageIteration(Model):
                         f"Date ranges of '{self.arg_name}' overlap, so "
                         "they'd share periods"
                     )
+        if not isinstance(self.arg_name, list):
+            return self
+        for value in self.exclude or []:
+            if not isinstance(value, dict):
+                raise ValueError(
+                    f"Exclusions from '{self.arg_name}' must be mappings of "
+                    "arg names to values, since it names more than one"
+                )
         return self
+
+    @property
+    def exclusions(self) -> list[dict[str, int | float | str]]:
+        """Each item to leave out, as the values it has, by arg name."""
+        return [
+            value if isinstance(value, dict) else {str(self.arg_name): value}
+            for value in self.exclude or []
+        ]
 
     @property
     def state_storage(self) -> str | None:
@@ -365,11 +410,17 @@ class StageIteration(Model):
     def expand_values(
         self, params: ParametersType | ExpandedParametersType
     ) -> list[int | float | str | dict[str, int | float | str]]:
-        vals = []
+        vals: list[int | float | str | dict[str, int | float | str]] = []
         if isinstance(self.arg_name, list):
             # Expand into a list of dictionaries, in which case the DVC arg
             # name must be auto-generated
             for vals_list in self.values:
+                if isinstance(vals_list, DateRangeIteration):
+                    vals += [
+                        dict(zip(self.arg_name, [p["start"], p["end"]]))
+                        for p in vals_list.periods
+                    ]
+                    continue
                 if not isinstance(vals_list, list):
                     raise ValueError(
                         "Expected a list for vals_list, got "
@@ -644,6 +695,27 @@ class Stage(Model):
             raise ValueError(
                 "Only one iteration of a stage can have a state_storage"
             )
+        return value
+
+    @field_validator("iterate_over")
+    @classmethod
+    def _known_exclusions(
+        cls, value: list[StageIteration] | None
+    ) -> list[StageIteration] | None:
+        arg_names = set()
+        for it in value or []:
+            names = (
+                it.arg_name if isinstance(it.arg_name, list) else [it.arg_name]
+            )
+            arg_names |= set(names)
+        for it in value or []:
+            for exclusion in it.exclusions:
+                unknown = set(exclusion) - arg_names
+                if unknown:
+                    raise ValueError(
+                        f"Exclusion {exclusion} names {sorted(unknown)}, "
+                        "which the stage doesn't iterate over"
+                    )
         return value
 
     @model_validator(mode="before")
@@ -5117,7 +5189,8 @@ class Pipeline(Model):
                 calkit_yaml_stage["frozen"] = True
             if stage.iterate_over is not None:
                 calkit_yaml_stage["iterate_over"] = [
-                    it.model_dump() for it in stage.iterate_over
+                    it.model_dump(exclude_none=True)
+                    for it in stage.iterate_over
                 ]
             converted[name] = calkit_yaml_stage
         return converted

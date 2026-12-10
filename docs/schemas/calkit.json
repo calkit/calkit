@@ -858,7 +858,7 @@
         },
         "step": {
           "default": "1 month",
-          "description": "The length of each period, e.g., '1 day', '1 week', '1 month', '1 quarter', or '1 year', which names it as it starts, e.g., '2026-11-10', '2026-W46', '2026-11', '2026Q4', or '2026'. Multiples are counted from 1970, so '2 months' always start in an odd month.",
+          "description": "The length of each period, e.g., '1 day', '1 week', 'half-month', '1 month', '1 quarter', or '1 year', which names it as it starts, e.g., '2026-11-10', '2026-W46', '2026-11-15', '2026-11', '2026Q4', or '2026'. Half-months start on the 1st and 15th. Multiples are counted from 1970, so '2 months' always start in an odd month.",
           "title": "Step",
           "type": "string"
         },
@@ -13426,7 +13426,7 @@
           "type": "string"
         },
         "period": {
-          "description": "How often the stage runs, i.e., once per this period, e.g., '1 day', '1d', '6 hours', '2w', or 'monthly'. Units are minutes, hours, days, weeks (starting on Monday), months, quarters, and years; 'm' is a minute and 'mo' a month.",
+          "description": "How often the stage runs, i.e., once per this period, e.g., '1 day', '1d', '6 hours', '2w', or 'monthly'. Units are minutes, hours, days, weeks (starting on Monday), half-months (starting on the 1st and 15th), months, quarters, and years; 'm' is a minute and 'mo' a month.",
           "title": "Period",
           "type": "string"
         },
@@ -14650,7 +14650,7 @@
       "type": "object"
     },
     "StageIteration": {
-      "description": "A model for the ``iterate_over`` key in a stage definition.\n\nIf ``arg_name`` is a list, ``values`` also must be a list of lists with\neach sublist the length of ``arg_name``.",
+      "description": "A model for the ``iterate_over`` key in a stage definition.\n\nIf ``arg_name`` is a list, ``values`` also must be a list of lists with\neach sublist the length of ``arg_name``, or, when it names two, date\nranges, whose periods' windows give its start and end.",
       "properties": {
         "arg_name": {
           "anyOf": [
@@ -14666,6 +14666,48 @@
           ],
           "description": "Name(s) of the argument(s) to substitute into the stage's command and paths.",
           "title": "Arg Name"
+        },
+        "exclude": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Items to leave out, each as the values an item has, by arg name, from this iteration or another of the stage's, e.g., {site: A, start: 2025-03-15}, or for a single 'arg_name', just its value. An item with all of an exclusion's values is left out.",
+          "title": "Exclude"
         },
         "values": {
           "description": "Values over which to iterate.",

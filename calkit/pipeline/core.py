@@ -23,6 +23,7 @@ from calkit.models.pipeline import (
     Pipeline,
     ShellCommandStage,
     Stage,
+    StageIteration,
     compile_output_template,
     is_flag_and_value,
 )
@@ -639,6 +640,48 @@ def _name_table_items(
     return {"foreach": items, "do": body}, renames
 
 
+def get_iteration_matrix(
+    iterations: list[StageIteration], params: dict | None = None
+) -> tuple[dict[str, list], dict[str, str]]:
+    """A stage's iterations as a DVC matrix, and where each arg name's value
+    is in an item, e.g., ``_arg1.start``.
+
+    Each iteration is a key of the matrix, which DVC crosses, unless some
+    items are left out, which DVC can't do. Then the matrix is one table,
+    ``_arg0``, of the items that are left, each named as it would be in the
+    crossed matrix, since naming joins a row's values the same way.
+    ``params`` are the project's, with ranges expanded.
+    """
+    matrix: dict[str, list] = {}
+    paths: dict[str, str] = {}
+    for n, iteration in enumerate(iterations):
+        if isinstance(iteration.arg_name, list):
+            key = f"_arg{n}"
+            paths |= {name: f"{key}.{name}" for name in iteration.arg_name}
+        else:
+            key = iteration.arg_name
+            paths[key] = key
+        matrix[key] = iteration.expand_values(params=params or {})
+    exclusions = [e for it in iterations for e in it.exclusions]
+    if not exclusions:
+        return matrix, paths
+    rows = []
+    for combination in itertools.product(*matrix.values()):
+        row: dict = {}
+        for key, value in zip(matrix, combination):
+            row |= value if isinstance(value, dict) else {key: value}
+        if not any(
+            all(
+                name in row
+                and (row[name] == value or str(row[name]) == str(value))
+                for name, value in exclusion.items()
+            )
+            for exclusion in exclusions
+        ):
+            rows.append(row)
+    return {"_arg0": rows}, {name: f"_arg0.{name}" for name in paths}
+
+
 def get_iteration_items(
     stage: dict, params: dict | None = None
 ) -> dict[str, dict]:
@@ -649,15 +692,13 @@ def get_iteration_items(
     """
     from dvc.parsing.interpolate import to_str
 
-    from calkit.models.pipeline import StageIteration
-
-    matrix = {}
-    for n, raw in enumerate(stage.get("iterate_over") or []):
-        iteration = StageIteration.model_validate(raw)
-        key = f"_arg{n}" if isinstance(iteration.arg_name, list) else None
-        matrix[key or str(iteration.arg_name)] = iteration.expand_values(
-            params=expand_project_parameters(params or {})
-        )
+    iterations = [
+        StageIteration.model_validate(raw)
+        for raw in stage.get("iterate_over") or []
+    ]
+    matrix, _ = get_iteration_matrix(
+        iterations, params=expand_project_parameters(params or {})
+    )
     if not matrix:
         return {}
     named, _ = _name_table_items({"matrix": matrix})
@@ -4092,23 +4133,14 @@ def to_dvc(
         # Check if this stage iterates, which means we should create a matrix
         # stage
         if stage.iterate_over is not None:
-            # Process a list of iterations into a DVC matrix stage
-            # Initialize a DVC matrix
-            dvc_matrix = {}
-            # Initialize a dict for doing string formatting on the DVC stage
-            format_dict = {}
-            for n, iteration in enumerate(stage.iterate_over):
-                arg_name = iteration.arg_name
-                exp_vals = iteration.expand_values(params=project_params)
-                if isinstance(arg_name, list):
-                    dvc_arg_name = f"_arg{n}"
-                    for arg_name_i in arg_name:
-                        item_string = f"${{item.{dvc_arg_name}.{arg_name_i}}}"
-                        format_dict[arg_name_i] = item_string
-                else:
-                    dvc_arg_name = arg_name
-                    format_dict[arg_name] = f"${{item.{arg_name}}}"
-                dvc_matrix[dvc_arg_name] = exp_vals
+            # Process a list of iterations into a DVC matrix stage, and
+            # format the DVC stage to refer to its items' values
+            dvc_matrix, paths = get_iteration_matrix(
+                stage.iterate_over, params=project_params
+            )
+            format_dict = {
+                name: f"${{item.{path}}}" for name, path in paths.items()
+            }
             try:
                 cmd = dvc_stage["cmd"]
                 cmd = cmd.format(**format_dict)

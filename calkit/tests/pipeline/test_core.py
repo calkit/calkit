@@ -5082,6 +5082,46 @@ def test_table_iteration_names(tmp_dir):
     assert lock["ev@3-_mm-2"] == {"cmd": "b"}
     names = subprocess.check_output(["dvc", "stage", "list", "--name-only"])
     assert "ev@3-_mm-2" in names.decode()
+    # Items left out are listed, as the rest are named crossed, and a date
+    # range's windows fill two args
+    windows = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "echo {site} {start} {end} > w{site}{start}.txt",
+        "iterate_over": [
+            {"arg_name": "site", "values": ["A", "B"]},
+            {
+                "arg_name": ["start", "end"],
+                "values": [
+                    {
+                        "kind": "date-range",
+                        "start": "2025-01-01",
+                        "stop": "2025-02-01",
+                        "step": "half-month",
+                    }
+                ],
+                "exclude": [{"site": "B", "start": "2025-01-15"}],
+            },
+        ],
+        "outputs": ["w{site}{start}.txt"],
+    }
+    ck_info["pipeline"]["stages"]["windows"] = windows
+    stages = calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    assert len(stages["windows"]["matrix"]["_arg0"]) == 3
+    with open("dvc.yaml") as f:
+        written = calkit.ryaml.load(f)["stages"]["windows"]
+    assert list(written["foreach"]) == [
+        "A-2025-01-01-2025-01-15",
+        "A-2025-01-15-2025-02-01",
+        "B-2025-01-01-2025-01-15",
+    ]
+    assert written["do"]["outs"] == ["w${item.site}${item.start}.txt"]
+    assert list(calkit.pipeline.get_iteration_items(windows)) == list(
+        written["foreach"]
+    )
+    names = subprocess.check_output(["dvc", "stage", "list", "--name-only"])
+    assert "windows@B-2025-01-01-2025-01-15" in names.decode()
+    del ck_info["pipeline"]["stages"]["windows"]
     # Rows that would share a name keep DVC's positional names
     ck_info["pipeline"]["stages"]["ev"] = stage([["a", ""], ["", "a"]])
     calkit.pipeline.to_dvc(ck_info=ck_info, write=True)

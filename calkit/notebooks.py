@@ -13,8 +13,8 @@ if TYPE_CHECKING:
     from calkit.models.io import (
         InputsFromStageOutputs,
         PathInput,
-        PathOutput,
     )
+    from calkit.models.pipeline import StageOutput
 
 
 def get_parameters_text(parameters: dict[str, Any]) -> str:
@@ -1281,7 +1281,7 @@ def declare_notebook(
     stage_name: str,
     environment_name: str,
     inputs: list[str | PathInput | InputsFromStageOutputs] = [],
-    outputs: list[str | PathOutput] = [],
+    outputs: list[StageOutput] = [],
     always_run: bool = False,
     title: str | None = None,
     description: str | None = None,

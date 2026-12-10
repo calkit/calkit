@@ -5410,7 +5410,7 @@ Detect what stages use.
 
 Find the files a stage reads.
 
-Those it detects, and those listed for it, are written where compiling the pipeline reads them, for a stage with 'detect_inputs', or an iterated one with 'inputs_from_file'.
+Those it detects, and those listed for it, are written where compiling the pipeline reads them, for a stage with 'detect_inputs', or an iterated one with a 'list-file' input.
 
 With an item, those already found for it that other stages make are hashed instead, by a stage that runs after them and before the item.
 

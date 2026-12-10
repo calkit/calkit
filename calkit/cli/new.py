@@ -4022,9 +4022,9 @@ def _to_ck_outs(
     outs_no_delete: list[str],
     outs_no_store: list[str],
     outs_no_store_no_delete: list[str],
-) -> list[str | calkit.models.pipeline.PathOutput]:
+) -> list[calkit.models.pipeline.StageOutput]:
     """Format stage outputs from CLI for Calkit pipeline."""
-    ck_outs: list[str | calkit.models.pipeline.PathOutput] = list(outputs)
+    ck_outs: list[calkit.models.pipeline.StageOutput] = list(outputs)
     for out in outs_git:
         ck_outs.append(
             calkit.models.pipeline.PathOutput(

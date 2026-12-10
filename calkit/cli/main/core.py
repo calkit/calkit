@@ -5657,12 +5657,7 @@ def run(
     for _, project_info in calkit.iter_projects(ck_info=markdown.ck_info):
         project_stages = (project_info.get("pipeline") or {}).get("stages")
         finds_paths = finds_paths or any(
-            isinstance(stage, dict)
-            and (
-                stage.get("detect_inputs")
-                or stage.get("inputs_from_file")
-                or stage.get("outputs_from_file")
-            )
+            calkit.pipeline.stage_finds_paths(stage)
             for stage in (
                 project_stages.values()
                 if isinstance(project_stages, dict)

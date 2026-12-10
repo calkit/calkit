@@ -400,6 +400,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -414,27 +417,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -481,6 +465,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -491,27 +478,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -1112,6 +1080,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -1126,27 +1097,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -1192,6 +1144,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -1202,27 +1157,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -2382,6 +2318,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2396,27 +2335,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -2463,6 +2383,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -2473,27 +2396,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -2687,6 +2591,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2701,27 +2608,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -2773,25 +2661,6 @@
           },
           "title": "Outputs",
           "type": "array"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -2985,6 +2854,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2999,27 +2871,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -3071,25 +2924,6 @@
           },
           "title": "Outputs",
           "type": "array"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -3283,6 +3117,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3297,27 +3134,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -3369,25 +3187,6 @@
           },
           "title": "Outputs",
           "type": "array"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -3650,6 +3449,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3664,27 +3466,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -3736,25 +3519,6 @@
           },
           "title": "Outputs",
           "type": "array"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -4071,6 +3835,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4085,27 +3852,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -4152,6 +3900,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4162,27 +3913,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -4483,6 +4215,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4497,27 +4232,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -4573,6 +4289,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4583,27 +4302,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -4793,6 +4493,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4807,27 +4510,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -4874,6 +4558,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4884,27 +4571,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -5173,6 +4841,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -5187,27 +4858,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -5254,6 +4906,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -5264,27 +4919,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -5539,6 +5175,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -5553,27 +5192,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -5643,6 +5263,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -5653,27 +5276,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "parameters": {
           "additionalProperties": true,
@@ -5936,6 +5540,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -5950,27 +5557,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -6067,6 +5655,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -6077,27 +5668,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "pdf_storage": {
           "anyOf": [
@@ -6334,6 +5906,42 @@
         "coeffs"
       ],
       "title": "LinearParams",
+      "type": "object"
+    },
+    "ListFile": {
+      "additionalProperties": false,
+      "description": "A file listing more of a stage's inputs or outputs, e.g., ones only\nthe code knows.\n\nA JSON or YAML file holds a list, each entry written as it would be in\nthe stage, a TOML file holds one under ``key``, and a ``.txt`` file\nholds a path per line. An iterated stage can name a file, or a key, for\neach item, so its items can read and make different files, which a DVC\nmatrix can't give them.\n\nWith ``key``, a stage depends on that part of the file, not all of it,\nunless another stage makes the file.",
+      "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the list is in a file holding more, with nested keys joined by dots, e.g., 'cases.{case}.inputs'.",
+          "title": "Key"
+        },
+        "kind": {
+          "const": "list-file",
+          "description": "Always 'list-file'.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the file, a JSON or YAML list, a TOML file with a list under 'key', or a '.txt' file with a path per line. An iterated stage can name one for each item, e.g., 'analysis/{case}/inputs.json'.",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "title": "ListFile",
       "type": "object"
     },
     "LookupTable": {
@@ -6576,6 +6184,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -6590,27 +6201,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -6674,6 +6266,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -6684,27 +6279,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -6892,6 +6468,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -6906,27 +6485,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -6973,6 +6533,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -6983,27 +6546,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "paths": {
           "description": "Copy operations to perform.",
@@ -7231,6 +6775,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -7245,27 +6792,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -7362,6 +6890,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -7372,27 +6903,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -7666,6 +7178,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -7682,25 +7197,6 @@
           "default": [],
           "description": "Paths every stage declared in the file depends on, in addition to any a block declares for itself.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "default": null,
@@ -7732,25 +7228,6 @@
           "description": "Not supported; declare outputs on the file's blocks.",
           "title": "Outputs",
           "type": "null"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "pdf": {
           "anyOf": [
@@ -7964,6 +7441,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -7978,27 +7458,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -8064,6 +7525,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -8074,27 +7538,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -8775,6 +8220,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -8789,27 +8237,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -8874,6 +8303,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -8884,27 +8316,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -9113,6 +8526,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -9127,27 +8543,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -9194,6 +8591,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -9204,27 +8604,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -9543,6 +8924,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -9557,27 +8941,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -9641,6 +9006,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -9651,27 +9019,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -10888,6 +10237,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -10902,27 +10254,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -10974,25 +10307,6 @@
           },
           "title": "Outputs",
           "type": "array"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -11390,6 +10704,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -11404,27 +10721,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -11477,6 +10775,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -11487,27 +10788,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "procedure_name": {
           "description": "Name of the procedure to carry out, as it is keyed under 'procedures' in calkit.yaml.",
@@ -12044,6 +11326,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -12058,27 +11343,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -12125,6 +11391,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -12135,27 +11404,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -12358,6 +11608,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -12372,27 +11625,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -12439,6 +11673,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -12449,27 +11686,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -12836,6 +12054,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -12850,27 +12071,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -12917,6 +12119,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -12927,27 +12132,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -13225,6 +12411,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -13239,27 +12428,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -13305,6 +12475,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -13315,27 +12488,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -13707,6 +12861,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -13721,27 +12878,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -13794,6 +12932,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -13804,27 +12945,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -14783,6 +13905,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -14797,27 +13922,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -14894,6 +14000,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -14904,27 +14013,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -15388,6 +14478,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -15402,27 +14495,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -15468,6 +14542,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -15478,27 +14555,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -15708,6 +14766,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -15722,27 +14783,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -15788,6 +14830,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -15798,27 +14843,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],
@@ -17899,6 +16925,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -17913,27 +16942,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
-        },
-        "inputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's inputs, each a JSON or YAML list of paths, e.g., ones only the code knows. An iterated stage can name a file for each item, e.g., 'analysis/{case}/inputs.json', so its items can read different files.",
-          "title": "Inputs From File"
         },
         "iterate_over": {
           "anyOf": [
@@ -17980,6 +16990,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -17990,27 +17003,8 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
-        },
-        "outputs_from_file": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Files listing more of this stage's outputs, each a JSON or YAML list written as 'outputs' is. An iterated stage can name a file for each item, e.g., 'analysis/{case}/outputs.json', so its items can make different files, which a stage after each item records.",
-          "title": "Outputs From File"
         },
         "requirements": {
           "default": [],

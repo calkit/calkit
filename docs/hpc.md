@@ -89,6 +89,44 @@ If a job has finished and the pipeline is up-to-date, it won't be rerun.
 On the other hand, if something failed or one of the input files has changed,
 you'll be able to see that with `calkit status`.
 
+<!-- TODO: needs human review -->
+
+## Connecting to a cluster
+
+When `host` names another machine, e.g., a cluster's login node,
+`calkit run` submits that environment's jobs there over SSH,
+so it has to answer without a prompt.
+`calkit new slurm-env` and `calkit new pbs-env` check that when given a
+`--host`.
+If it can't be reached, at a terminal they offer to add an entry for it to
+`~/.ssh/config`, asking for its address and your username there.
+They never change an entry that's already there.
+
+Many clusters ask for a second factor, e.g., Duo, every time you log in,
+which no SSH key gets past.
+For those, accept the offer to share one connection,
+which adds the `Control*` options to the entry:
+
+```text
+Host cluster1
+    HostName login.cluster.myuni.edu
+    User me
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%C
+    ControlPersist 8h
+```
+
+Then open a connection, answering its prompts,
+which later ones reuse until it's been unused for 8 hours:
+
+```sh
+ssh cluster1
+```
+
+Calkit offers to run that for you and checks again after.
+Without a terminal, it only warns, saying what to add and run,
+and `--no-check-host` skips the check.
+
 ## Options and setup
 
 Default job options and setup commands can be defined at the environment

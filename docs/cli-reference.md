@@ -1511,6 +1511,7 @@ Options:
 | `--description`         | str       | no       |           | Description.                                                                                                                                                                                                            |
 | `--overwrite`, `-f`     | boolean   | no       | False     | Overwrite any existing environment with this name.                                                                                                                                                                      |
 | `--no-commit`           | boolean   | no       | False     | Do not commit changes.                                                                                                                                                                                                  |
+| `--no-check-host`       | boolean   | no       | False     | Don't check the host can be reached over SSH.                                                                                                                                                                           |
 
 <a id="subcommand-new-create-pbs-env"></a>
 
@@ -1536,6 +1537,7 @@ Options:
 | `--description`         | str       | no       |           | Description.                                                                                                                                                                                                            |
 | `--overwrite`, `-f`     | boolean   | no       | False     | Overwrite any existing environment with this name.                                                                                                                                                                      |
 | `--no-commit`           | boolean   | no       | False     | Do not commit changes.                                                                                                                                                                                                  |
+| `--no-check-host`       | boolean   | no       | False     | Don't check the host can be reached over SSH.                                                                                                                                                                           |
 
 <a id="subcommand-new-create-uv-venv"></a>
 

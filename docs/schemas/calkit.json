@@ -4963,6 +4963,12 @@
           "description": "The stage's name, which must match its key if set.",
           "title": "Name"
         },
+        "no_replace": {
+          "default": false,
+          "description": "Leave the notebook unchanged when it runs, rather than replacing its outputs with the executed version's, which is still saved, along with its cell outputs.",
+          "title": "No Replace",
+          "type": "boolean"
+        },
         "notebook_path": {
           "description": "Path to the notebook to execute.",
           "title": "Notebook Path",

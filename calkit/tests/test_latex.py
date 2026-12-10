@@ -1039,6 +1039,36 @@ def test_find_named_tex_files(tmp_dir):
         "french.ldf",
         "siunitx.sty",
     ]
+    # A class's base class, the languages babel gets as its options, as
+    # options passed to it, or as global ones, and polyglossia's
+    with open("paper/journal.cls", "w") as f:
+        f.write(
+            "\\documentclass[ngerman,twocolumn]{article}\n"
+            "\\LoadClass[twocolumn]{extarticle}\n"
+            "\\RequirePackage[english]{babel}\n"
+            "\\PassOptionsToPackage{spanish}{babel}\n"
+            "\\setdefaultlanguage[variant=british]{english}\n"
+            "\\setotherlanguages{french, german}\n"
+        )
+    assert calkit.latex.find_named_tex_files("paper/journal.cls") == [
+        "article.cls",
+        "babel.sty",
+        "extarticle.cls",
+        "english.ldf",
+        "spanish.ldf",
+        "ngerman.ldf",
+        "twocolumn.ldf",
+        "gloss-english.ldf",
+        "gloss-french.ldf",
+        "gloss-german.ldf",
+    ]
+    # Class options aren't languages without babel
+    with open("paper/journal.cls", "w") as f:
+        f.write("\\documentclass[ngerman]{article}\n\\usepackage{babelbib}\n")
+    assert calkit.latex.find_named_tex_files("paper/journal.cls") == [
+        "article.cls",
+        "babelbib.sty",
+    ]
 
 
 def test_get_latexmk_programs(tmp_dir):

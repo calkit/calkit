@@ -206,6 +206,14 @@ _UNSCALABLE_FONT_RE = re.compile(
 # The metrics of an EC or TC font, i.e., T1- or TS1-encoded Computer
 # Modern, among the files a build's recorder says it read
 _EC_FONT_TFM_RE = re.compile(r"[/\\]((?:ec|tc)[a-z]{2}\d{4})\.tfm")
+# pdfTeX's for a font's encoding or outlines its map names, e.g.,
+# "(file 8r.enc): cannot open encoding file for reading"
+_MISSING_FONT_PART_RE = re.compile(r"\(file ([^()\s]+\.\w+)\): cannot open")
+# babel's for a language whose definition file, e.g., english.ldf, isn't
+# installed
+_MISSING_BABEL_LANGUAGE_RE = re.compile(
+    r"Package babel Error: Unknown option '([A-Za-z]+)'"
+)
 
 
 def get_texmf_cache_dir(wdir: str | None = None) -> str:
@@ -342,11 +350,15 @@ def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
     Style and class files are named as they are; a font whose metrics are
     missing is named as its ``.tfm`` file, and one whose outlines are as
     its ``.pfb`` file, which is what finds the package providing it. One
-    fontspec loads by file name is named as that file. A font that can't be
-    expanded for want of outlines isn't named in the log, so it's taken to
-    be the first EC or TC font in ``fls``, the build's list of files read,
-    or ecrm1000 without one.
+    fontspec loads by file name is named as that file, as are the
+    encoding and outline files a font map names, and a language babel
+    has no definition for is named as its ``.ldf`` file. A font that
+    can't be expanded for want of outlines isn't named in the log, so it's
+    taken to be the first EC or TC font in ``fls``, the build's list of
+    files read, or ecrm1000 without one.
     """
+    # TeX wraps its log at 79 bytes, which can split a message in two
+    log = re.sub(r"(?m)^(.{79})\n", r"\1", log)
     unscalable = []
     if _UNSCALABLE_FONT_RE.search(log):
         unscalable = _EC_FONT_TFM_RE.findall(fls or "")[:1]
@@ -359,13 +371,15 @@ def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
         + [f"{name}.pfb" for name in _MISSING_FONT_RE.findall(log)]
         + _MISSING_FONT_FILE_RE.findall(log)
         + [f"{name}.pfb" for name in unscalable]
+        + _MISSING_FONT_PART_RE.findall(log)
+        + [f"{name}.ldf" for name in _MISSING_BABEL_LANGUAGE_RE.findall(log)]
     )
     return list(dict.fromkeys(found))
 
 
 def find_named_tex_files(tex_file: str) -> list[str]:
-    """List the classes, packages, bibliography styles, and babel languages
-    a document names.
+    """List the classes, packages, bibliography styles, and babel and
+    polyglossia languages a document names.
 
     Read from the document and the files it inputs, so a missing package
     can be found before compiling rather than one failed run at a time.
@@ -399,14 +413,38 @@ def find_named_tex_files(tex_file: str) -> list[str]:
                         if path not in seen and os.path.isfile(path):
                             seen.add(path)
                             queue.append(path)
-        # Each language babel loads is a file of its own, e.g., english.ldf
-        for opts in re.findall(
-            r"\\usepackage\s*\[([^\]]*)\]\s*\{\s*babel\s*\}", tex
+        # A class can build on another, e.g., a journal's on extarticle
+        for arg in re.findall(
+            r"\\LoadClass(?:WithOptions)?\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}", tex
         ):
+            if arg.strip() and "#" not in arg and "\\" not in arg:
+                names.append(arg.strip() + ".cls")
+        # Each language babel loads is a file of its own, e.g., english.ldf,
+        # given as its options, or the class's, which it reads too
+        loads = re.findall(
+            r"\\(?:usepackage|RequirePackage)\s*(?:\[([^\]]*)\])?\s*"
+            r"\{[^}]*\bbabel\b[^}]*\}",
+            tex,
+        )
+        babel_opts = loads + re.findall(
+            r"\\PassOptionsToPackage\s*\{([^}]*)\}\s*\{\s*babel\s*\}", tex
+        )
+        if loads:
+            babel_opts += re.findall(r"\\documentclass\s*\[([^\]]*)\]", tex)
+        for opts in babel_opts:
             for opt in (o.strip() for o in opts.split(",")):
                 lang = opt.removeprefix("main=").strip()
                 if re.fullmatch(r"[A-Za-z]+", lang):
                     names.append(lang + ".ldf")
+        # And each polyglossia loads, e.g., gloss-english.ldf
+        for langs in re.findall(
+            r"\\set(?:default|main|other)languages?\s*(?:\[[^\]]*\])?\s*"
+            r"\{([^}]*)\}",
+            tex,
+        ):
+            for lang in (lang.strip() for lang in langs.split(",")):
+                if re.fullmatch(r"[A-Za-z]+", lang):
+                    names.append(f"gloss-{lang}.ldf")
     return list(dict.fromkeys(names))
 
 

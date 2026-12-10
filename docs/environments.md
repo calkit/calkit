@@ -1509,6 +1509,17 @@ needs a package the environment doesn't have,
 Calkit adds it to the environment's lock for you,
 so `packages` stays as you wrote it.
 
+<!-- TODO: needs human review -->
+
+Before compiling, Calkit reads the document and the classes and packages
+it loads from the project, e.g., a journal's class, for the packages they
+need, including babel's and polyglossia's languages and their hyphenation
+patterns.
+While compiling, it adds whatever the log says is missing,
+e.g., a font's metrics, outlines, or encoding,
+and compiles again until nothing new is,
+so a new document usually builds the first time.
+
 Packages come from a past TeX Live release, 2025 by default, whose
 packages never change, so the lock Calkit writes to
 `.calkit/env-locks/tex.json` means the same TeX on every computer, years

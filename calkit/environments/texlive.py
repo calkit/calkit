@@ -1382,11 +1382,44 @@ def find_packages_for_files(
     for fname in filenames:
         if re.fullmatch(r"(ec|tc)[a-z]{2}\d{4}\.pfb", fname):
             candidates.setdefault(fname, []).append((0, "cm-super"))
+        # The standard PostScript fonts' outlines are URW's, under other
+        # names too, which texlive-scripts' map gives, e.g., uhvr8a.pfb for
+        # helvet's phvr8r
+        elif fname not in candidates and re.fullmatch(
+            r"p(ag|bk|cr|hv|nc|pl|sy|tm|zc|zd)[a-z0-9]*\.pfb", fname
+        ):
+            candidates[fname] = [(0, "texlive-scripts")]
     return {
         fname: min(found)[1]
         for fname, found in candidates.items()
         if fname in filenames and min(found)[1] in tlpdb
     }
+
+
+def find_hyphenation_packages(
+    lock: dict, languages: list[str]
+) -> dict[str, str]:
+    """Look up which packages have the hyphenation patterns for languages.
+
+    A language is matched, ignoring case, to the name or a synonym a
+    package's AddHyphen action gives, e.g., hyphen-english's ukenglish for
+    british. Returns each match's pattern loader, e.g., loadhyph-en-gb.tex,
+    mapped to its package; languages no package has are left out.
+    """
+    tlpdb = load_tlpdb(lock["repository_url"])
+    wanted = {lang.lower() for lang in languages}
+    found: dict[str, str] = {}
+    for name in sorted(tlpdb):
+        for e in tlpdb[name]["executes"]:
+            if not e.startswith("AddHyphen"):
+                continue
+            lang = parse_execute_args(e[len("AddHyphen") :])
+            synonyms = [lang.get("name", "")] + lang.get("synonyms", "").split(
+                ","
+            )
+            if wanted & {s.lower() for s in synonyms if s}:
+                found.setdefault(lang.get("file") or lang["name"], name)
+    return found
 
 
 def add_document_packages(
@@ -1400,65 +1433,119 @@ def add_document_packages(
 
     TeX Live's database doesn't say what most packages need, so this reads
     it from the files: the classes, packages, and bibliography styles the
-    document names, then those named by the packages added for them, and
-    so on, asking the environment's own kpsewhich which it can't find. A
-    new document gets everything it needs in a few lookups rather than one
-    failed compile per package. A name a package only loads conditionally
-    is added too, which costs a little space rather than a failed build.
-    What's added goes in the lock, not the spec.
+    document names, then those named by the files it finds for them in the
+    project, e.g., a journal's class, or in packages added for them, and so
+    on, asking the environment's own kpsewhich which it can't find. Each
+    babel or polyglossia language gets its hyphenation patterns too, where
+    the environment has none for it. A new document gets everything it
+    needs in a few lookups rather than one failed compile per package. A
+    name a package only loads conditionally is added too, which costs a
+    little space rather than a failed build. What's added goes in the lock,
+    not the spec.
 
     Returns each missing file mapped to the package added for it.
     """
-    from pathlib import Path
+
+    def find_files(names: list[str]) -> dict[str, str]:
+        # Each name the environment has, mapped to its file
+        env_vars = get_run_env_vars(view_dir)
+        result = subprocess.run(
+            get_run_cmd(["kpsewhich", *names], env_vars),
+            cwd=tex_dir,
+            env=env_vars,
+            capture_output=True,
+            text=True,
+        )
+        return {
+            os.path.basename(line.strip()): os.path.abspath(
+                os.path.join(tex_dir, line.strip())
+            )
+            for line in result.stdout.splitlines()
+            if line.strip()
+        }
 
     lock_fpath = get_lock_fpath(env_name, env, wdir=wdir)
+    tex_dir = os.path.dirname(tex_file) or "."
+    store_dir = os.path.abspath(get_store_dir())
+    pkgs_dir = os.path.join(store_dir, "pkgs") + os.sep
     added_for: dict[str, str] = {}
+    looked_up: set[str] = set()
+    scanned: set[str] = set()
+    locked: set[str] | None = None
     files = [tex_file]
     for _ in range(max_rounds):
+        scanned.update(os.path.abspath(f) for f in files)
         names = list(
             dict.fromkeys(
                 name
                 for fpath in files
                 for name in calkit.latex.find_named_tex_files(fpath)
-                if name not in added_for
+                if name not in looked_up
             )
         )
         if not names:
             break
+        looked_up.update(names)
         view_dir = check(env_name, env, wdir=wdir)
-        env_vars = get_run_env_vars(view_dir)
-        result = subprocess.run(
-            get_run_cmd(["kpsewhich", *names], env_vars),
-            cwd=os.path.dirname(tex_file) or ".",
-            env=env_vars,
-            capture_output=True,
-            text=True,
-        )
-        found = {
-            os.path.basename(line.strip())
-            for line in result.stdout.splitlines()
-            if line.strip()
-        }
-        missing = [n for n in names if n not in found]
         lock = read_lock(lock_fpath)
-        if not missing or lock is None:
+        if lock is None:
             break
-        owners = find_packages_for_files(lock, missing)
-        added = add_packages(env_name, env, list(owners.values()), wdir=wdir)
-        added_for.update(owners)
-        if not added:
-            break
-        check(env_name, env, wdir=wdir)
-        lock = read_lock(lock_fpath) or lock
-        files = [
-            str(fpath)
-            for name in added
-            for fpath in sorted(
-                Path(
-                    get_package_dir(name, lock["packages"][name]["revision"])
-                ).glob("texmf-dist/tex/**/*")
+        if locked is None:
+            locked = set(lock["packages"])
+        found = find_files(names)
+        missing = [n for n in names if n not in found]
+        owners = find_packages_for_files(lock, missing) if missing else {}
+        # A language the environment has no patterns for, e.g., british,
+        # which only hyphen-english has
+        languages = [
+            n.removeprefix("gloss-").removesuffix(".ldf")
+            for n in names
+            if n.endswith(".ldf") and (n in found or n in owners)
+        ]
+        if languages:
+            dat_fpath = os.path.join(
+                view_dir,
+                "texmf-var",
+                "tex",
+                "generic",
+                "config",
+                "language.dat",
             )
-            if fpath.suffix in (".sty", ".cls")
+            known = set()
+            if os.path.isfile(dat_fpath):
+                with open(dat_fpath, encoding="utf-8", errors="replace") as f:
+                    known = {
+                        line.split()[0].lstrip("=").lower()
+                        for line in f
+                        if line.strip() and not line.startswith("%")
+                    }
+            unknown = [lang for lang in languages if lang.lower() not in known]
+            if unknown:
+                owners |= find_hyphenation_packages(lock, unknown)
+        added = (
+            add_packages(env_name, env, list(owners.values()), wdir=wdir)
+            if owners
+            else []
+        )
+        added_for.update(owners)
+        if added:
+            view_dir = check(env_name, env, wdir=wdir)
+            found |= find_files(list(owners))
+        # What's read next for what it names: the files found in the
+        # project, and in packages that weren't in the environment, rather
+        # than every file of a package, most of which a document never loads
+        files = [
+            fpath
+            for fpath in found.values()
+            if fpath not in scanned
+            and fpath.endswith((".sty", ".cls"))
+            and (
+                not fpath.startswith(store_dir + os.sep)
+                or (
+                    fpath.startswith(pkgs_dir)
+                    and fpath[len(pkgs_dir) :].split(os.sep)[0] not in locked
+                )
+            )
         ]
     return added_for
 

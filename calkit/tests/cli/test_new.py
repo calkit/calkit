@@ -475,6 +475,65 @@ def test_new_publication(tmp_dir):
     # The article template needs nothing beyond its own .tex
     article_stage = ck_info["pipeline"]["stages"]["build-latex-article"]
     assert article_stage.get("inputs", []) == []
+    # The PNAS template brings its class, article type style, and
+    # bibliography, and its environment gets the TeX Live packages the class
+    # loads that a build may not detect
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "publication",
+            "pnas-paper",
+            "--template",
+            "latex/pnas",
+            "--kind",
+            "journal-article",
+            "--title",
+            "A PNAS paper",
+            "--stage",
+            "build-pnas-paper",
+            "--environment",
+            "pnas-tex",
+            "--dep",
+            "figures/fig.pdf",
+        ]
+    )
+    for fname in [
+        "pnas-new.cls",
+        "pnasresearcharticle.sty",
+        "pnas-new.bst",
+        "jabbrv.sty",
+        "jabbrv-ltwa-all.ldf",
+        "jabbrv-ltwa-en.ldf",
+        "references.bib",
+        ".gitignore",
+    ]:
+        assert os.path.isfile(os.path.join("pnas-paper", fname))
+    with open("pnas-paper/paper.tex") as f:
+        pnas_tex = f.read()
+    assert "\\title{A PNAS paper}\n" in pnas_tex
+    assert "\\setboolean{displaywatermark}{false}" in pnas_tex
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["environments"]["pnas-tex"]["packages"] == [
+        "babel-english",
+        "helvetic",
+        "ragged2e",
+        "dvips",
+    ]
+    assert ck_info["publications"][-1]["path"] == "pnas-paper/paper.pdf"
+    stage = ck_info["pipeline"]["stages"]["build-pnas-paper"]
+    assert stage["environment"] == "pnas-tex"
+    assert stage["inputs"] == [
+        "figures/fig.pdf",
+        "pnas-paper/jabbrv.sty",
+        "pnas-paper/pnas-new.bst",
+        "pnas-paper/pnas-new.cls",
+        "pnas-paper/pnasresearcharticle.sty",
+        "pnas-paper/references.bib",
+    ]
+    assert "pnas-paper/paper.tex" in subprocess.check_output(
+        ["git", "ls-files", "pnas-paper"], text=True
+    )
 
 
 @pytest.mark.needs("npm", "bun")

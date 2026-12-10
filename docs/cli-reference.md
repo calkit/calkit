@@ -3618,7 +3618,7 @@ Options:
 
 | Option         | Type    | Required | Default | Description                                                                                                                         |
 | -------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `--path`, `-p` | str     | no       |         | File in the project to open too, e.g., a notebook.                                                                                  |
+| `--path`, `-p` | str     | no       |         | File in the project to open too, e.g., a notebook; a folder opens the project alone.                                                |
 | `--yes`, `-y`  | boolean | no       | False   | Clone into ~/calkit without asking if it isn't here.                                                                                |
 | `--with`, `-w` | str     | no       |         | Editor to open it with instead of the default, e.g., 'jupyterlab', or a command that takes the folder.                              |
 | `--checkout`   | str     | no       |         | Checkout to open, e.g., one of its Git worktrees, rather than finding one.                                                          |

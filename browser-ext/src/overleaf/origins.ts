@@ -937,6 +937,9 @@ function renderRunIt(
   ]);
 }
 
+// Files an app exports from, e.g., a slide deck, which an editor can't open
+const EXPORT_SOURCE_RE = /\.(pptx|pptm|svg|xcf)$/i;
+
 /** A file's contents, base64-encoded, as the hub takes an upload. */
 function fileBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -969,6 +972,49 @@ export function renderProvenance(
   );
   const fileUrl = (path: string) =>
     `${base}/files?path=${encodeURIComponent(path)}`;
+  // A file opens in the editor on this machine when the project's here, or
+  // on the hub otherwise, or with a modifier key, e.g., for a new tab
+  const fileLink = (
+    path: string,
+    text = path,
+    hubUrl = fileUrl(path),
+  ): HTMLElement => {
+    const a = el("a", {
+      text,
+      href: hubUrl,
+      attrs: { target: "_blank" },
+    });
+    // What an app exports from opens in that app instead
+    if (!link.local_path || EXPORT_SOURCE_RE.test(path)) {
+      return a;
+    }
+    a.title = `Open ${path} on this machine`;
+    a.addEventListener("click", (event) => {
+      if (
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      send({
+        type: "local.openProject",
+        project: `${link.project_owner_name}/${link.project_name}`,
+        path,
+      }).catch(() => window.open(a.href, "_blank", "noopener"));
+    });
+    return a;
+  };
+  // A stage opens as what it runs, or where it's defined, on this machine
+  const stageLink = (stage: string, source?: string | null): HTMLElement =>
+    fileLink(
+      source && !EXPORT_SOURCE_RE.test(source) ? source : "calkit.yaml",
+      stage,
+      `${base}/pipeline?stage=${encodeURIComponent(stage)}`,
+    );
   // Where each input came from, a level at a time, so the chain can be
   // followed back to an import, a person, or a gap
   const trace = (paths: string[], seen: Set<string>): HTMLElement => {
@@ -999,7 +1045,7 @@ export function renderProvenance(
             lines.push(
               el("div", { class: "dim" }, [
                 document.createTextNode("Copied from "),
-                el("a", { text: p.copied_from, href: fileUrl(p.copied_from) }),
+                fileLink(p.copied_from),
               ]),
             );
           }
@@ -1007,10 +1053,7 @@ export function renderProvenance(
             lines.push(
               el("div", {}, [
                 document.createTextNode("Stage "),
-                el("a", {
-                  text: p.stage,
-                  href: `${base}/pipeline?stage=${encodeURIComponent(p.stage)}`,
-                }),
+                stageLink(p.stage, p.source),
                 p.stage_kind
                   ? el("span", {
                       class: "dim",
@@ -1034,7 +1077,7 @@ export function renderProvenance(
                       ? `Exported with ${p.stage_app} from `
                       : "Runs ",
                   ),
-                  el("a", { text: p.source, href: fileUrl(p.source) }),
+                  fileLink(p.source),
                 ]),
               );
             }
@@ -1073,10 +1116,7 @@ export function renderProvenance(
         }
       });
       list.append(
-        el("div", { class: "small" }, [
-          toggle,
-          el("a", { text: input, href: fileUrl(input) }),
-        ]),
+        el("div", { class: "small" }, [toggle, fileLink(input)]),
         detail,
       );
     }
@@ -1134,11 +1174,7 @@ export function renderProvenance(
     container.append(
       el("div", { class: "dim small" }, [
         document.createTextNode("Copied from "),
-        el("a", {
-          text: provenance.copied_from,
-          href: fileUrl(provenance.copied_from),
-          attrs: { target: "_blank" },
-        }),
+        fileLink(provenance.copied_from),
         provenance.copy_stage
           ? document.createTextNode(` by ${provenance.copy_stage}`)
           : null,
@@ -1223,14 +1259,7 @@ export function renderProvenance(
       el("div", { class: "row" }, [
         el("div", { class: "grow small" }, [
           document.createTextNode("Stage "),
-          el("a", {
-            text: provenance.stage,
-            title: provenance.stage_kind ?? undefined,
-            href: `${base}/pipeline?stage=${encodeURIComponent(
-              provenance.stage,
-            )}`,
-            attrs: { target: "_blank" },
-          }),
+          stageLink(provenance.stage, provenance.source),
         ]),
         !provenance.stale_reason &&
         provenance.stage_status?.status === "up-to-date"

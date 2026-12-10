@@ -1,6 +1,7 @@
 """Tests for ``calkit.models.pipeline``."""
 
 import base64
+import datetime
 import json
 import os
 import re
@@ -1340,8 +1341,58 @@ def test_stageiteration(monkeypatch, tmp_path):
             march | {"step": "1 day"},
         ],
     )
+    # Days and half-months are named alike, so they can't overlap either
+    with pytest.raises(ValidationError, match="overlap"):
+        StageIteration(
+            arg_name="m",
+            values=[march | {"step": "1 day"}, march | {"step": "half-month"}],
+        )
     with pytest.raises(ValidationError):
         StageIteration(arg_name=["q", "x"], values=[stateful])
+    # With two arg names, a date range gives each period's window, as can
+    # a list, and YAML's dates are read as their text
+    halves = {
+        "kind": "date-range",
+        "start": datetime.date(2025, 1, 1),
+        "stop": "2025-02-01",
+        "step": "half-month",
+    }
+    i = StageIteration(
+        arg_name=["start", "end"],
+        values=[halves, [datetime.date(2025, 4, 1), "2025-08-01"]],
+        exclude=[{"start": datetime.date(2025, 1, 15)}],
+    )
+    assert i.expand_values(params={}) == [
+        {"start": "2025-01-01", "end": "2025-01-15"},
+        {"start": "2025-01-15", "end": "2025-02-01"},
+        {"start": "2025-04-01", "end": "2025-08-01"},
+    ]
+    assert i.exclusions == [{"start": "2025-01-15"}]
+    assert StageIteration(
+        arg_name="n", values=[1, 2], exclude=[2]
+    ).exclusions == [{"n": 2}]
+    for arg_name, values, exclude in [
+        (["start", "mid", "end"], [halves], None),
+        (["start", "end"], [quarters | {"state_storage": "git"}], None),
+        (["start", "end"], [halves], ["2025-01-15"]),
+    ]:
+        with pytest.raises(ValidationError):
+            StageIteration(arg_name=arg_name, values=values, exclude=exclude)
+    # An exclusion can name the stage's other args, but no others
+    with pytest.raises(ValidationError, match="doesn't iterate over"):
+        PythonScriptStage(
+            kind="python-script",
+            script_path="fetch.py",
+            environment="py",
+            iterate_over=[
+                {"arg_name": "site", "values": ["A", "B"]},
+                {
+                    "arg_name": ["start", "end"],
+                    "values": [halves],
+                    "exclude": [{"site": "B", "stat": "2025-01-15"}],
+                },
+            ],
+        )
     with pytest.raises(ValidationError, match="Only one iteration"):
         PythonScriptStage(
             kind="python-script",

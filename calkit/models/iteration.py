@@ -55,7 +55,7 @@ class RangeIteration(Model):
 
 
 # A date range is named in days or longer, so every name is a valid path
-_DATE_RANGE_UNITS = ["day", "week", "month", "quarter", "year"]
+_DATE_RANGE_UNITS = ["day", "week", "half-month", "month", "quarter", "year"]
 
 
 def _parse_date_bound(value: str | int | datetime.date) -> datetime.datetime:
@@ -85,6 +85,19 @@ def _parse_date_bound(value: str | int | datetime.date) -> datetime.datetime:
             f"can't read '{value}' as a date; use, e.g., '2024-03-22', "
             "'2024-03', '2024Q1', '2024-W12', or '2024'"
         )
+
+
+def format_dates(value: Any) -> Any:
+    """Write the dates YAML reads from unquoted text, e.g., 2025-03-15, as
+    that text, including within lists and mappings.
+    """
+    if isinstance(value, (datetime.date, datetime.datetime)):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [format_dates(v) for v in value]
+    if isinstance(value, dict):
+        return {k: format_dates(v) for k, v in value.items()}
+    return value
 
 
 def get_date_range_state_dir(stage_name: str, storage: str) -> str:
@@ -125,10 +138,11 @@ class DateRangeIteration(Model):
     step: str = Field(
         default="1 month",
         description="The length of each period, e.g., '1 day', '1 week', "
-        "'1 month', '1 quarter', or '1 year', which names it as it starts, "
-        "e.g., '2026-11-10', '2026-W46', '2026-11', '2026Q4', or '2026'. "
-        "Multiples are counted from 1970, so '2 months' always start in an "
-        "odd month.",
+        "'half-month', '1 month', '1 quarter', or '1 year', which names it "
+        "as it starts, e.g., '2026-11-10', '2026-W46', '2026-11-15', "
+        "'2026-11', '2026Q4', or '2026'. Half-months start on the 1st and "
+        "15th. Multiples are counted from 1970, so '2 months' always start "
+        "in an odd month.",
     )
     timezone: str = Field(
         default="UTC",

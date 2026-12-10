@@ -25,9 +25,21 @@ def test_schedule_input(monkeypatch, tmp_path):
         "quarterly": (1, "quarter"),
         "1y": (1, "year"),
         "annually": (1, "year"),
+        "half-month": (1, "half-month"),
+        "2 half-months": (2, "half-month"),
+        "semimonthly": (1, "half-month"),
     }.items():
         assert parse_period(text) == parsed
-    for text in ["0 days", "2 daily", "fortnight", "1.5 days", "", "d1"]:
+    for text in [
+        "0 days",
+        "2 daily",
+        "fortnight",
+        "1.5 days",
+        "",
+        "d1",
+        "half-day",
+        "2 semimonthly",
+    ]:
         with pytest.raises(ValueError):
             parse_period(text)
     day = ScheduleInput(kind="schedule", period="1 day")
@@ -57,6 +69,8 @@ def test_schedule_input(monkeypatch, tmp_path):
         "5y": "2025",
         "3 years": "2024",
         "7 months": "2026-08",
+        "half-month": "2026-10-15",
+        "2 half-months": "2026-10-01",
     }
     for period, value in expected.items():
         schedule = ScheduleInput(kind="schedule", period=period)

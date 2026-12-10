@@ -12,6 +12,7 @@ from calkit.reproducibility import (
     find_literals_in_project,
     find_retyped_values,
     find_scripts_not_in_pipeline,
+    find_typed_numbers,
     find_unattributed_numbers,
 )
 
@@ -562,6 +563,55 @@ def test_find_unattributed_numbers():
     assert values(tex) == [("0.47", 1, False), ("0.52", 2, True)]
     # One the project computes is left to find_retyped_values
     assert values(tex, {"0.47": "results.json:Deficit"}) == [("0.52", 2, True)]
+
+
+def test_find_typed_numbers() -> None:
+    def texts(tex: str, main: bool = True) -> list[tuple]:
+        return [
+            (f["text"], f["line"], f["percent"], f["pair"])
+            for f in find_typed_numbers(tex, "main.tex", main=main)
+        ]
+
+    tex = (
+        "\\documentclass[11pt]{article}\n"
+        "\\setlength{\\parindent}{12pt}\n"
+        "\\begin{abstract}We find 0.93.\\end{abstract}\n"
+        "\\begin{document}\n"
+        "\\section{Results}\n"
+        "It was 0.56 $\\pm$ 0.05 in 2024, see Fig.~2, Table 12, and "
+        "refs.~3, 14, and 15.\n"
+        "On 15 August, 41 turbines ran at 1,300 kW, $3.2 \\times 10^{15}$.\n"
+        "About 12.5\\% failed, with a bias of $-248$ in km$^{2}$.\n"
+        "Read: \\ckvalue[.2f]{results.json}{slope}. % 0.99 in a comment\n"
+        "\\includegraphics[width=0.45\\linewidth]{fig.png}\n"
+        "A minipage of 0.3\\textwidth, eq.~\\eqref{eq:a}, and 3 cases.\n"
+        "A tolerance of 0.001 is ignored. % calkit: ignore\n"
+        "NO2 and 9pt and 1990s and version 3.13 aren't numbers.\n"
+        "\\end{document}\n"
+    )
+    assert texts(tex) == [
+        ("0.93", 3, False, None),
+        ("0.56", 6, False, "0.56 ± 0.05"),
+        ("0.05", 6, False, "0.56 ± 0.05"),
+        ("41", 7, False, None),
+        ("1,300", 7, False, None),
+        ("3.2", 7, False, None),
+        ("12.5", 8, True, None),
+        ("248", 8, False, None),
+    ]
+    # A sign is part of a number, and of its span, and an integer ending in
+    # zeros may be rounded to its last nonzero digit
+    found = {f["text"]: f for f in find_typed_numbers(tex, "main.tex")}
+    assert found["248"]["value"] == -248
+    assert tex[found["248"]["start"] : found["248"]["end"]] == "-248"
+    assert found["1,300"]["unit"] == 1
+    assert found["1,300"]["figures_unit"] == 100
+    assert found["0.05"]["uncertainty"]
+    # A file a document inputs has no preamble
+    assert texts("Width 0.25 and 870.\n", main=False) == [
+        ("0.25", 1, False, None),
+        ("870", 1, False, None),
+    ]
 
 
 def test_find_unattributed_numbers_markdown():

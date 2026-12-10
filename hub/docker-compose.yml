@@ -199,7 +199,9 @@ services:
       - PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
     # Wipe stale per-worker metric files from a previous run so restarts
     # don't double-count, then recreate the dir before workers start.
-    command: ["sh", "-c", "rm -rf /tmp/prometheus_multiproc && mkdir -p /tmp/prometheus_multiproc && exec fastapi run --workers 8 app/main.py"]
+    # Each worker is its own process holding a few hundred MB, so the
+    # count is set per deployment to fit the machine.
+    command: ["sh", "-c", "rm -rf /tmp/prometheus_multiproc && mkdir -p /tmp/prometheus_multiproc && exec fastapi run --workers ${BACKEND_WORKERS:-8} app/main.py"]
     build:
       context: ..
       dockerfile: hub/backend/Dockerfile
@@ -407,7 +409,7 @@ services:
       - PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
     # Wipe stale per-worker metric files from a previous run so restarts
     # don't double-count, then recreate the dir before workers start.
-    command: ["sh", "-c", "rm -rf /tmp/prometheus_multiproc && mkdir -p /tmp/prometheus_multiproc && exec fastapi run --workers 4 app/main.py"]
+    command: ["sh", "-c", "rm -rf /tmp/prometheus_multiproc && mkdir -p /tmp/prometheus_multiproc && exec fastapi run --workers ${BACKEND_DVC_WORKERS:-4} app/main.py"]
     labels:
       - traefik.enable=true
       - traefik.docker.network=traefik-public

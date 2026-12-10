@@ -213,6 +213,12 @@ def test_write_table(tmp_dir):
     assert r"25 & 0.031 & 50\% \& up \\" in tex
     assert r"35 & $-$0.062 &  \\" in tex
     assert r"45 & 0.000 & 1, 2 \\" in tex
+    # Or to significant figures, without exponents
+    calkit.tables.write_table("tables/rates-r.tex", table, ".2r")
+    with open("tables/rates-r.tex", encoding="utf-8") as f:
+        tex = f.read()
+    assert r"25 & 0.031 & 50\% \& up \\" in tex
+    assert r"45 & 0.000015 & 1, 2 \\" in tex
     calkit.tables.write_table("rates.csv", table)
     with open("rates.csv", encoding="utf-8") as f:
         assert f.read().splitlines() == [

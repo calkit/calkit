@@ -268,18 +268,28 @@ so a changed format takes effect on the next build, including on Overleaf.
 A format is either a Python-style format spec, which Calkit translates,
 or siunitx options:
 
-| Format                                 | Meaning                     | Example                   |
-| -------------------------------------- | --------------------------- | ------------------------- |
-| `.2f`                                  | Decimal places              | 0.123456 → 0.12           |
-| `.3g` or `.3`                          | Significant figures         | 0.123456 → 0.123          |
-| `.2e`                                  | Scientific notation         | 0.000123456 → 1.23 × 10⁻⁴ |
-| `d`                                    | Whole number                | 42.7 → 43                 |
-| `,d`, `,.2f`, etc.                     | Thousands grouped by commas | 1234567 → 1,234,567       |
-| `round-mode=places, round-precision=1` | siunitx options             | 0.123456 → 0.1            |
+| Format                                 | Meaning                      | Example                   |
+| -------------------------------------- | ---------------------------- | ------------------------- |
+| `.2f`                                  | Decimal places               | 0.123456 → 0.12           |
+| `.3g` or `.3`                          | Significant figures          | 0.123456 → 0.123          |
+| `.2r`                                  | Significant figures, in full | 868.37 → 870              |
+| `.2e`                                  | Scientific notation          | 0.000123456 → 1.23 × 10⁻⁴ |
+| `d`                                    | Whole number                 | 42.7 → 43                 |
+| `,d`, `,.2f`, etc.                     | Thousands grouped by commas  | 1234567 → 1,234,567       |
+| `round-mode=places, round-precision=1` | siunitx options              | 0.123456 → 0.1            |
 
 As in Python, digits are only grouped with a comma,
 and `g` switches to scientific notation for very large or small numbers.
 Unlike Python, it keeps zeros left by rounding, e.g., 2.501 → 2.50.
+
+<!-- TODO: needs human review -->
+
+`r` rounds to significant figures too, but always writes the number in
+full, e.g., 868.37 → 870 and 0.0123 → 0.012 with `.2r`,
+where `.2g` would write 8.7 × 10².
+It isn't one of Python's types, but comes from
+[d3-format](https://d3js.org/d3-format), which extends Python's.
+Markdown, Quarto, Google Docs and Slides, and question answers take it too.
 
 Without a format, siunitx's defaults apply, which print every digit,
 grouped in threes with thin spaces, e.g., 0.123 456.

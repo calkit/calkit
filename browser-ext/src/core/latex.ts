@@ -319,13 +319,14 @@ export function citationProblems(
 
 /**
  * A value as the document shows it, by its Python format spec, e.g.,
- * `.2f`, as far as that's simple to follow, else to 6 significant figures.
+ * `.2f`, or `.2r` for significant figures without exponents, as far as
+ * that's simple to follow, else to 6 significant figures.
  */
 export function getShownValue(value: unknown, format: string): string {
   if (typeof value !== "number") {
     return typeof value === "string" ? value : JSON.stringify(value);
   }
-  const spec = /^(,)?(?:\.(\d+))?([fFeEgG%d])?$/.exec(format.trim());
+  const spec = /^(,)?(?:\.(\d+))?([fFeEgGr%d])?$/.exec(format.trim());
   const digits = spec?.[2] === undefined ? undefined : Number(spec[2]);
   const kind = spec?.[3];
   if (spec && (kind || spec[1])) {
@@ -338,6 +339,18 @@ export function getShownValue(value: unknown, format: string): string {
     }
     if (kind === "g" || kind === "G") {
       return String(Number(value.toPrecision(digits || 6)));
+    }
+    if (kind === "r") {
+      // Written in full, with the zeros that are significant
+      const figures = digits || 6;
+      const rounded = Number(value.toPrecision(figures));
+      const exponent = Number(rounded.toExponential().split("e")[1]);
+      const decimals = Math.max(0, figures - 1 - exponent);
+      return rounded.toLocaleString("en-US", {
+        useGrouping: Boolean(spec[1]),
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      });
     }
     if (kind === "d") {
       return Math.round(value).toLocaleString("en-US", {

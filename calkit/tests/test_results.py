@@ -119,3 +119,42 @@ def test_list_results(tmp_dir):
     assert results["results/kernels.csv"]["detected"] is True
     # A directory result exists too
     assert results["results/runs"]["exists"] is True
+
+
+def test_format_with_spec():
+    from calkit.results import SpecFormatter, format_with_spec
+
+    # r is significant figures without exponents, where g would switch
+    assert format(868.37, ".2g") == "8.7e+02"
+    for value, spec, text in [
+        (868.37, ".2r", "870"),
+        (0.0123, ".2r", "0.012"),
+        (1.78, ".2r", "1.8"),
+        (165.15, ".2r", "170"),
+        (1234567, ",.2r", "1,200,000"),
+        (-868.37, "+.3r", "-868"),
+        (868.37, "+.3r", "+868"),
+        (0.123456, "r", "0.123456"),
+        # Zeros that are significant are kept, and zero is as written
+        (1.0, ".2r", "1.0"),
+        (170, ".4r", "170.0"),
+        (0.0, ".2r", "0.0"),
+        (0, ".2r", "0"),
+        # Rounding up to a power of 10 doesn't add a figure
+        (9.96, ".2r", "10"),
+        (99.5, ".2r", "100"),
+        # Half up from the digits as written, as calkit.sty rounds
+        (125, ".2r", "130"),
+        (2.675, ".3r", "2.68"),
+        (0.995, ".2r", "1.0"),
+        (float("inf"), ".2r", "inf"),
+        # Other specs are Python's
+        (868.37, ".2f", "868.37"),
+        ("text", "", "text"),
+    ]:
+        assert format_with_spec(value, spec) == text, (value, spec)
+    with pytest.raises(ValueError):
+        format_with_spec("text", ".2r")
+    assert SpecFormatter().format("{value:.2r} kg/h", value=868.37) == (
+        "870 kg/h"
+    )

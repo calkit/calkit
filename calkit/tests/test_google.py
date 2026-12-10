@@ -719,6 +719,9 @@ def test_components(tmp_path, monkeypatch):
     assert gs.get_value_text("results/wake.json", "mean_deficit", ".2f") == (
         "0.12"
     )
+    assert gs.get_value_text("results/wake.json", "mean_deficit", ".2r") == (
+        "0.12"
+    )
     assert gs.get_value_text("results/wake.json", "case.name", ".2f") == "A"
     assert gs.get_value_text("results/wake.json", "case.n") == "3"
     with pytest.raises(KeyError):

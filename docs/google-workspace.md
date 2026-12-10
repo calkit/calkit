@@ -215,7 +215,8 @@ like `\ckvalue` and `\cktable` in LaTeX.
   `calkit:results/wake.json#mean_deficit:.2f`.
   Results files can be JSON, YAML, or TOML,
   and keys reach into nested values with dots, e.g., `case.score`.
-  Formats are Python format specs, e.g., `.2f` for two decimal places.
+  Formats are Python format specs, e.g., `.2f` for two decimal places,
+  or `.2r` for [two significant figures in full](latex.md#formatting-values).
 - For a table, add a table, then set its alt text title to `calkit:` and a
   CSV or TSV file, e.g., `calkit:results/cases.csv`.
   Its cells are filled with the file's, header first,

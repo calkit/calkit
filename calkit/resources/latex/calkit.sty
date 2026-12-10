@@ -41,7 +41,9 @@
 % e.g., on Overleaf, applies without bringing anything in again. A format is
 % siunitx options, passed to \num, or a Python format spec, which is turned
 % into them: .2f (decimal places), .3g or .3 (significant figures), .2e
-% (scientific), d (integer), with a leading comma to group thousands.
+% (scientific), d (integer), with a leading comma to group thousands. .2r
+% is significant figures without exponents, as in d3-format, which extends
+% Python's specs with it.
 \ExplSyntaxOn
 \seq_new:N \l__calkit_spec_seq
 \tl_new:N \l__calkit_spec_tl
@@ -67,7 +69,7 @@
           { \exp_args:NV \__calkit_num_with:nn \l__calkit_spec_tl {#2} }
           {
             \exp_args:NnV \regex_extract_once:nnNTF
-              { \A (,?) (?: \. (\d+) )? ([defg]?) \Z }
+              { \A (,?) (?: \. (\d+) )? ([defgr]?) \Z }
               \l__calkit_spec_tl \l__calkit_spec_seq
               {
                 \tl_clear:N \l__calkit_opts_tl
@@ -135,6 +137,17 @@
                             exponent-mode = threshold ,
                             exponent-thresholds =
                               -5 \c_colon_str \l__calkit_prec_tl
+                          }
+                      }
+                    % Significant figures, but never in exponent form,
+                    % e.g., 868.37 as 870 with .2r
+                    { r }
+                      {
+                        \tl_put_right:Nx \l__calkit_opts_tl
+                          {
+                            exponent-mode = fixed ,
+                            round-mode = figures ,
+                            round-precision = \l__calkit_prec_tl
                           }
                       }
                     { d }

@@ -72,7 +72,9 @@ Paths are relative to the project.
 Results files can be JSON, YAML, or TOML,
 and keys are separated by dots to reach into nested values.
 Formats take a sign, a `,` or `_` separator, and a precision and type,
-e.g., `.2f`, `,d`, or `.1%`, or a template, e.g., `{value:.1f} m/s`.
+e.g., `.2f`, `,d`, `.1%`, or `.2r`
+([significant figures in full](latex.md#formatting-values)),
+or a template, e.g., `{value:.1f} m/s`.
 The results files are inputs to the stage,
 so a change to a value renders the document again.
 

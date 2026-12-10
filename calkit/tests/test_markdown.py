@@ -1560,6 +1560,8 @@ def test_values(tmp_path, monkeypatch):
     assert format_value(3) == "3"
     assert format_value(None) == "null"
     assert format_value(1234.5, "{value:,.1f}") == "1,234.5"
+    # Significant figures without exponents, as calkit.sty writes them
+    assert format_value(868.37, "{value:.2r} kg/h") == "870 kg/h"
     # Errors name the line
     marker = "<!-- calkit value {} -->x<!-- /calkit value -->"
     for bad, match in [

@@ -7,11 +7,79 @@ gets cited, the way a question's value evidence names one.
 from __future__ import annotations
 
 import os
+import re
+import string
 from typing import Any
 
 # Extensions whose keys can be read, which are the ones a question's
 # value evidence can cite
 EXTENSIONS = (".json", ".toml", ".yaml", ".yml")
+# A format spec for significant figures without exponents, e.g., .2r, as in
+# d3-format, which extends Python's specs with it
+_FIGURES_SPEC_RE = re.compile(r"^(?P<head>.*?)(?:\.(?P<figures>\d+))?r$")
+
+
+def format_with_spec(value: Any, spec: str) -> str:
+    """Format a value with a Python format spec, or with ``r`` for
+    significant figures without exponents, e.g., 868.37 as ``870`` with
+    ``.2r``, where ``.2g`` would give ``8.7e+02``.
+
+    ``r`` rounds half up, the way ``calkit.sty`` does for ``\\ckvalue``,
+    and keeps the zeros that are significant, e.g., 1 as ``1.0`` with
+    ``.2r``. Anything before the precision, e.g., ``,`` to group
+    thousands, means what it does for ``f``.
+
+    Parameters
+    ----------
+    value : Any
+        What to format.
+    spec : str
+        The format spec, e.g., ``.2f`` or ``,.3r``.
+
+    Returns
+    -------
+    str
+        The formatted value.
+    """
+    import decimal
+    import math
+    import numbers
+
+    match = _FIGURES_SPEC_RE.match(spec)
+    if match is None or not isinstance(value, numbers.Real):
+        return format(value, spec)
+    head = match.group("head")
+    figures = max(int(match.group("figures") or 6), 1)
+    if isinstance(value, numbers.Integral):
+        number = decimal.Decimal(int(value))
+    elif math.isfinite(float(value)):
+        # Its digits as written to a results file, which calkit.sty rounds
+        number = decimal.Decimal(repr(float(value)))
+    else:
+        return format(float(value), head + "f")
+    with decimal.localcontext() as context:
+        context.prec = max(context.prec, figures + 1)
+        if number:
+            exponent = number.adjusted() - figures + 1
+            number = number.quantize(
+                decimal.Decimal(1).scaleb(exponent), decimal.ROUND_HALF_UP
+            )
+            # Rounding up to a power of 10, e.g., 9.96 to 10, makes one more
+            # figure, which is dropped
+            if number.adjusted() - figures + 1 > exponent:
+                number = number.quantize(
+                    decimal.Decimal(1).scaleb(exponent + 1)
+                )
+        return format(number, head + "f")
+
+
+class SpecFormatter(string.Formatter):
+    """``str.format`` with ``r`` among the format spec's types, as
+    ``format_with_spec`` takes it.
+    """
+
+    def format_field(self, value: Any, format_spec: str) -> Any:
+        return format_with_spec(value, format_spec)
 
 
 def list_results(

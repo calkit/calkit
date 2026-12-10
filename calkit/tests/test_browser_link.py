@@ -1932,3 +1932,54 @@ def test_get_policy_blocks(tmp_path, monkeypatch):
     assert get_policy_blocks() == {
         "edge": "only hosts installed for all users allowed"
     }
+
+
+@pytest.mark.skipif(os.name == "nt", reason="No terminals on Windows yet")
+def test_shells(tmp_path, monkeypatch):
+    import base64
+
+    from calkit.browser_link import (
+        close_shell,
+        open_shell,
+        read_shell,
+        resize_shell,
+        write_shell,
+    )
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(
+        calkit.browser_link, "get_login_shell_env", lambda: None
+    )
+    # Started in the project, with a command typed in but not run
+    opened = open_shell(str(tmp_path), 80, 24, "echo typed")
+    output = ""
+
+    def read_until(text: str) -> None:
+        nonlocal output
+        for _ in range(50):
+            read = read_shell(opened["id"])
+            output += base64.b64decode(read["data"]).decode(errors="replace")
+            if text in output or read["exited"]:
+                return
+
+    write_shell(opened["id"], "-$((40 + 2))\n")
+    read_until("typed-42")
+    assert "typed-42" in output
+    write_shell(opened["id"], "pwd; stty size\n")
+    read_until(str(tmp_path.resolve()).split("/")[-1])
+    assert str(tmp_path.resolve()) in output or str(tmp_path) in output
+    resize_shell(opened["id"], 100, 30)
+    output = ""
+    write_shell(opened["id"], "stty size\n")
+    read_until("30 100")
+    assert "30 100" in output
+    with pytest.raises(ValueError):
+        resize_shell(opened["id"], 0, 30)
+    # Exiting ends it, and it's gone after
+    write_shell(opened["id"], "exit\n")
+    for _ in range(50):
+        if read_shell(opened["id"]).get("exited"):
+            break
+    with pytest.raises(ValueError, match="closed"):
+        read_shell(opened["id"])
+    close_shell(opened["id"])

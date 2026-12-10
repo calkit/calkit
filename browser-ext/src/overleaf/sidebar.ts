@@ -11,7 +11,14 @@ import {
   type PipelineRun,
   type ProjectPipeline,
 } from "../core/types";
-import { clear, el, errorMessage, loading, STYLES } from "../core/ui";
+import {
+  clear,
+  el,
+  errorMessage,
+  loading,
+  mountOverlay,
+  STYLES,
+} from "../core/ui";
 import { type EditorItem } from "./editor";
 import {
   currentProjectId,
@@ -142,6 +149,27 @@ function renderStageCard(
       }),
     ]),
   ]);
+}
+
+/**
+ * A terminal over Overleaf in the project's folder on this machine, with a
+ * command typed in, if given, for Enter to run, e.g., an agent's prompt.
+ */
+export function openTerminal(link: OverleafLinkPublic, command?: string): void {
+  const overlay = mountOverlay({
+    id: "calkit-terminal",
+    title: link.local_path ?? "Terminal",
+  });
+  const query = new URLSearchParams({
+    project: `${link.project_owner_name}/${link.project_name}`,
+  });
+  if (command) {
+    query.set("command", command);
+  }
+  const frame = el("iframe", { class: "frame" });
+  frame.src = `${chrome.runtime.getURL("terminal.html")}?${query}`;
+  overlay.viewport.append(frame);
+  frame.addEventListener("load", () => frame.focus());
 }
 
 export let railPipeline: {
@@ -633,6 +661,18 @@ export function drawRail(): void {
       renderWhere(link),
     ]),
   );
+  if (link.local_path) {
+    body.append(
+      el("div", { class: "actions" }, [
+        el("button", {
+          class: "action secondary",
+          text: "Terminal",
+          title: `Shell in ${link.local_path}`,
+          onClick: () => openTerminal(link),
+        }),
+      ]),
+    );
+  }
   // What's going on between the paper and its project
   const running = activeRun();
   const status =

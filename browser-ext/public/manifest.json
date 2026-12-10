@@ -114,7 +114,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["review.html"],
+      "resources": ["review.html", "terminal.html"],
       "matches": ["https://www.overleaf.com/*", "https://overleaf.com/*"]
     },
     {

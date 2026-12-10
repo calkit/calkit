@@ -94,13 +94,20 @@ calkit new publication paper \
 ```
 
 Available templates are `latex/article` (generic), `latex/ieee-conference`
-(IEEEtran), `latex/jfm` (Journal of Fluid Mechanics), and `latex/report`
+(IEEEtran), `latex/jfm` (Journal of Fluid Mechanics), `latex/pnas`
+(Proceedings of the National Academy of Sciences), and `latex/report`
 (chapters, for a thesis or technical report).
 
 <!-- TODO: needs human review -->
 
 The environment created is a [TeX Live environment](environments.md#tex-live),
 which downloads the packages a document uses the first time it's built.
+
+<!-- TODO: needs human review -->
+
+For a template whose class loads packages a build may not detect,
+e.g., `latex/pnas`, which uses Helvetica and English hyphenation,
+the environment lists them under `packages` from the start.
 
 ## Packages
 

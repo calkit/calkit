@@ -2055,6 +2055,7 @@ def new_publication(
     ] = False,
 ) -> None:
     from calkit.models.pipeline import LatexStage
+    from calkit.templates import LatexTemplate
 
     ck_info = calkit.load_calkit_info()
     pubs = ck_info.get("publications", [])
@@ -2122,7 +2123,11 @@ def new_publication(
     if env_name is not None and template_type == "latex":
         from calkit.environments.texlive import DEFAULT_ENVIRONMENT
 
-        calkit.set_yaml_item(envs, env_name, dict(DEFAULT_ENVIRONMENT))
+        env = dict(DEFAULT_ENVIRONMENT)
+        # What the template's class needs that a build may not detect
+        if isinstance(template_obj, LatexTemplate) and template_obj.packages:
+            env["packages"] = list(template_obj.packages)
+        calkit.set_yaml_item(envs, env_name, env)
         ck_info["environments"] = envs
     # Copy in template files if applicable. This happens before the stage is
     # built so its inputs can be detected from the document itself: a template

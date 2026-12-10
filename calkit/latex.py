@@ -619,6 +619,8 @@ _INPUT_COMMANDS: dict[str, list[str]] = {
     "documentclass": [".cls"],
     "usepackage": [".sty"],
     "RequirePackage": [".sty"],
+    # The PNAS class's way of loading the article type's style file
+    "templatetype": [".sty"],
     "bibliographystyle": [".bst"],
     "bibliography": [".bib"],
     "addbibresource": [".bib"],

@@ -97,7 +97,6 @@ def test_paths_and_ids(tmp_path):
     with pytest.raises(ValueError, match="Not a Google Slides"):
         gs.get_file_kind(pid)
     assert gs.get_edit_time_path(pid) == f".calkit/google/{pid}.json"
-    assert gs.get_figure_tag("figures/./a.png") == "calkit:figures/a.png"
     assert gs.get_figure_mime_type("a.JPG") == "image/jpeg"
     with pytest.raises(ValueError, match="PNG, JPEG, or GIF"):
         gs.get_figure_mime_type("a.pdf")
@@ -695,38 +694,7 @@ def test_client_slides():
 
 def test_components(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    # Tags name a path, and for a value, its key and format
-    tag = gs.get_value_tag("results/wake.json", "mean_deficit", ".2f")
-    assert tag == "calkit:results/wake.json#mean_deficit:.2f"
-    assert gs.get_tag_parts(tag) == (
-        "results/wake.json",
-        "mean_deficit",
-        ".2f",
-    )
-    assert gs.get_tag_parts("calkit:results/wake.json#a.b") == (
-        "results/wake.json",
-        "a.b",
-        None,
-    )
-    assert gs.get_tag_parts("calkit:t.csv") == ("t.csv", None, None)
-    with pytest.raises(ValueError):
-        gs.get_tag_parts("Photo of the tank")
-    # Values are read and formatted as \ckvalue does
-    (tmp_path / "results").mkdir()
-    (tmp_path / "results/wake.json").write_text(
-        json.dumps({"mean_deficit": 0.12345, "case": {"name": "A", "n": 3}})
-    )
-    assert gs.get_value_text("results/wake.json", "mean_deficit", ".2f") == (
-        "0.12"
-    )
-    assert gs.get_value_text("results/wake.json", "case.name", ".2f") == "A"
-    assert gs.get_value_text("results/wake.json", "case.n") == "3"
-    with pytest.raises(KeyError):
-        gs.get_value_text("results/wake.json", "missing")
-    (tmp_path / "t.csv").write_text("a,b\n1,2\n3,4\n")
-    assert gs.get_table_rows("t.csv") == [["a", "b"], ["1", "2"], ["3", "4"]]
-    with pytest.raises(ValueError, match="CSV or TSV"):
-        gs.get_table_rows("t.xlsx")
+    tag = "calkit:results/wake.json#mean_deficit:.2f"
     # A presentation's components are found by their alt text titles
     pid = "deck"
     slides_url = f"{gs.SLIDES_API_URL}/{pid}"

@@ -39,6 +39,14 @@ test("components are boxed plainly and problems with a tag", () => {
   expect(page.querySelector(".calkit-pdf-tag")).toBeNull();
   placePdfBoxes([box], (b) => clicked.push(b));
   expect(page.querySelector(".calkit-pdf-typed")).toBeNull();
+  // Out of date is amber, tag and all
+  placePdfBoxes([{ ...problem, warning: true }], (b) => clicked.push(b));
+  expect(
+    page.querySelector(".calkit-pdf-box.calkit-pdf-warning"),
+  ).not.toBeNull();
+  expect(
+    page.querySelector(".calkit-pdf-tag.calkit-pdf-warning"),
+  ).not.toBeNull();
   // Off again, nothing's left
   placePdfBoxes([], () => undefined);
   expect(

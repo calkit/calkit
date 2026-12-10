@@ -211,6 +211,11 @@ export interface CitationProblem {
   path: string;
 }
 
+/** Whether a problem is only that something's out of date. */
+export function isOutdated(problem: CitationProblem): boolean {
+  return problem.kind === "stale" || problem.kind === "update";
+}
+
 /**
  * What's wrong with what a command shows, worst first.
  *
@@ -826,9 +831,25 @@ export interface TableFile {
 
 /**
  * The numbers in a table file, or null if `\\cktable` can't replace a
- * typed table with it, i.e., it has no table, or wraps it in a float.
+ * typed table with it, i.e., it has no table, or wraps it in a float, or
+ * it's a CSV or TSV without numbers.
  */
 export function tableFile(path: string, text: string): TableFile | null {
+  // \\cktable lays out a CSV or TSV itself, cell by cell
+  const delimiter = /\.csv$/i.test(path)
+    ? ","
+    : /\.tsv$/i.test(path)
+    ? "\t"
+    : null;
+  if (delimiter) {
+    const numbers = text
+      .split(/\r?\n/)
+      .flatMap((row) => row.split(delimiter))
+      .flatMap((cell) =>
+        typedNumbersIn(cell.trim().replace(/^"|"$/g, "")).map((m) => m.number),
+      );
+    return numbers.length ? { path, numbers } : null;
+  }
   if (!TABLE_RE.test(text) || /\\begin\s*\{table\*?\}/.test(text)) {
     return null;
   }

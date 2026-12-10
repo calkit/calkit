@@ -35,7 +35,7 @@ export type EditorItem = {
       table: {
         numbers: TypedNumber[];
         markTo: number;
-        /** The 1-based line it ends on, whose PDF box is the whole table. */
+        /** The 1-based line it ends on. */
         endLine: number;
       };
       citation?: undefined;

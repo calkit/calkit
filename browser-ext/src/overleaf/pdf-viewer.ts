@@ -2,7 +2,7 @@
  * Overleaf's PDF pane: boxes over what came from the project, the PDF built
  * on this machine, and the review pane for commenting on the PDF.
  */
-import { getShownValue } from "../core/latex";
+import { getShownValue, isOutdated } from "../core/latex";
 import { isExtensionAlive, send } from "../core/messages";
 import { type OverleafLinkPublic } from "../core/types";
 import { el } from "../core/ui";
@@ -97,6 +97,38 @@ function setBuildParams(params: URLSearchParams, build: PdfBuild): void {
   if (build.clsiServerId) {
     params.set("clsiserverid", build.clsiServerId);
   }
+}
+
+/**
+ * A typed table's box on each page it's on: its rows' boxes together,
+ * since the line it ends on lands on the whole float's line instead.
+ */
+async function getTableBoxes(
+  boxesAt: (
+    line: number,
+    column: number,
+  ) => SynctexBox[] | Promise<SynctexBox[]>,
+  start: number,
+  end: number,
+): Promise<SynctexBox[]> {
+  const byPage = new Map<number, SynctexBox>();
+  for (let line = start; line < end; line++) {
+    for (const box of await boxesAt(line, 0)) {
+      const had = byPage.get(box.page) ?? box;
+      const left = Math.min(had.h, box.h);
+      const right = Math.max(had.h + had.width, box.h + box.width);
+      const top = Math.min(had.v - had.height, box.v - box.height);
+      const bottom = Math.max(had.v, box.v);
+      byPage.set(box.page, {
+        ...had,
+        h: left,
+        width: right - left,
+        v: bottom,
+        height: bottom - top,
+      });
+    }
+  }
+  return [...byPage.values()];
 }
 
 /** Where in the PDF a line of the open document landed, as Overleaf says. */
@@ -216,20 +248,24 @@ export async function drawPdfBoxes(): Promise<void> {
   }
   const boxes: PdfBox[] = [];
   for (const [index, item] of snapshot.items.entries()) {
-    const error = problems.found[index]?.find((p) => p.severity === "error");
+    const itemProblems = problems.found[index] ?? [];
+    // What's wrong, or out of date, is boxed whether or not components are
+    const problem =
+      itemProblems.find((p) => p.severity === "error") ??
+      itemProblems.find((p) => isOutdated(p));
     // What's typed has no errors, but shows with components, as a gap
-    if (!highlightOn && (!item.citation || !error)) {
+    if (!highlightOn && (!item.citation || !problem)) {
       continue;
     }
-    const message = error?.message ?? "";
-    const found = await synctex(
-      projectId,
-      build,
-      file,
-      // A table's last line lands on the whole table
-      item.table?.endLine ?? item.line,
-      item.column,
-    );
+    const message = problem?.message ?? "";
+    const warning = problem?.severity === "warning";
+    const found = item.table
+      ? await getTableBoxes(
+          (line, column) => synctex(projectId, build, file, line, column),
+          item.line,
+          item.table.endLine,
+        )
+      : await synctex(projectId, build, file, item.line, item.column);
     // Overleaf repeats boxes, and puts the line's box around a figure's,
     // so only the innermost of each is kept
     const inside = (a: SynctexBox, b: SynctexBox) =>
@@ -272,18 +308,21 @@ export async function drawPdfBoxes(): Promise<void> {
           b.text === text,
       );
       if (same) {
-        if (error && same.component) {
+        if (problem && same.component) {
           same.message = message;
           same.component = false;
-        } else if (error && !same.message.includes(message)) {
+          same.warning = warning;
+        } else if (problem && !same.message.includes(message)) {
           same.message += `; ${message}`;
+          same.warning = same.warning && warning;
         }
         continue;
       }
       boxes.push({
         ...box,
         message,
-        component: !error,
+        component: !problem,
+        warning: Boolean(problem) && warning,
         typed: !citation,
         options: citation?.kind === "figure" ? citation.options : undefined,
         textLeft: Math.min(...found.map((b) => b.h)),
@@ -445,10 +484,9 @@ export function watchPdf(): void {
           if (!item.citation && !highlightOn) {
             continue;
           }
-          for (const box of await boxesAt(
-            item.table?.endLine ?? item.line,
-            item.column,
-          )) {
+          for (const box of item.table
+            ? await getTableBoxes(boxesAt, item.line, item.table.endLine)
+            : await boxesAt(item.line, item.column)) {
             found.push({ index, box });
           }
         }

@@ -330,14 +330,12 @@ function ignoreRow(
   message: HTMLElement,
   what: string,
 ): HTMLElement {
-  return el("div", { class: "row", style: { marginTop: "6px" } }, [
-    el("div", {
-      class: "grow dim small",
-      text: `Not ${what}, e.g., quoted from somewhere else?`,
-    }),
+  // Quiet, since defining where it comes from is what's wanted
+  return el("div", { class: "small", style: { marginTop: "8px" } }, [
     el("button", {
-      class: "action secondary",
-      text: "Ignore",
+      class: "link dim",
+      text: `Not ${what}`,
+      title: `Quoted from somewhere else, e.g., a datasheet; adds ${IGNORE_COMMENT}`,
       onClick: async () => {
         const error = await replaceInEditor(
           link,
@@ -574,8 +572,8 @@ function renderTypedTable(
       el("div", {
         class: "dim small",
         text:
-          "Have the script that computes it write the table as TeX, " +
-          "e.g., with pandas' to_latex, so the paper can show it from there.",
+          "Have the script or notebook that computes it save the table, " +
+          "e.g., with pandas' to_csv, so the paper can show it from there.",
       }),
     );
   }

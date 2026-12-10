@@ -607,6 +607,14 @@ describe("typedTableMatches", () => {
       "1.2",
       "0.44",
     ]);
+    // A CSV or TSV is read cell by cell
+    expect(
+      tableFile("t/rates.csv", 'T,"k"\n15,0.01512\n25,0.030712\n')?.numbers.map(
+        (n) => n.value,
+      ),
+    ).toEqual([0.01512, 0.030712]);
+    expect(tableFile("t/rates.tsv", "a\t0.5\n")?.numbers).toHaveLength(1);
+    expect(tableFile("t/names.csv", "a,b\nc,d\n")).toBeNull();
     // \cktable can't stand in for a tabular with these
     expect(tableFile("a.tex", "No table here, 0.5")).toBeNull();
     expect(

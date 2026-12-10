@@ -27,6 +27,8 @@ export interface PdfBox {
   component?: boolean;
   /** Typed, rather than shown from the project, boxed like a component. */
   typed?: boolean;
+  /** Out of date, rather than wrong, so in amber. */
+  warning?: boolean;
 }
 
 /**
@@ -146,6 +148,8 @@ export function placePdfBoxes(
         background: rgba(0, 150, 136, 0.06); }
       .calkit-pdf-box.calkit-pdf-component.calkit-pdf-typed {
         border-color: #d97706; background: rgba(217, 119, 6, 0.08); }
+      .calkit-pdf-box.calkit-pdf-warning { border-color: #d97706; }
+      .calkit-pdf-tag.calkit-pdf-warning { background: #d97706; }
       .calkit-pdf-tag { position: absolute; display: flex; align-items: center; gap: 4px;
         height: 16px; min-width: 16px; padding: 0 5px; box-sizing: border-box;
         border: none; border-radius: 8px; background: #e5484d; color: #fff;
@@ -178,6 +182,7 @@ export function placePdfBoxes(
           box.height,
           box.component ? "c" : "",
           box.typed ? "t" : "",
+          box.warning ? "w" : "",
         ].join(","),
       )
       .join(";")}`;
@@ -210,7 +215,7 @@ export function placePdfBoxes(
           ? `calkit-pdf-box calkit-pdf-component${
               box.typed ? " calkit-pdf-typed" : ""
             }`
-          : "calkit-pdf-box",
+          : `calkit-pdf-box${box.warning ? " calkit-pdf-warning" : ""}`,
       });
       const top = (placed.v - placed.height - pad) * scale;
       Object.assign(outline.style, {
@@ -227,7 +232,7 @@ export function placePdfBoxes(
       const tag = el(
         "button",
         {
-          class: "calkit-pdf-tag",
+          class: `calkit-pdf-tag${box.warning ? " calkit-pdf-warning" : ""}`,
           title: `${box.message}. Click to show it in the editor.`,
           onClick: () => onClick(box),
         },

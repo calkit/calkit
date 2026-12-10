@@ -267,7 +267,7 @@ export function projectTables(link: OverleafLinkPublic): Promise<TableFile[]> {
   const tables = (async () => {
     const listed = await send({ type: "project.tables", owner, project });
     const paths = [...new Set(listed.map((table) => table.path))].filter(
-      (path) => /\.tex$/i.test(path),
+      (path) => /\.(tex|csv|tsv)$/i.test(path),
     );
     const files = await Promise.all(
       paths.map(async (path) => {

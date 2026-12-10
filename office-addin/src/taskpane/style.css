@@ -1,0 +1,130 @@
+/* The task pane's look: compact, in the system font, like Office's own panes. */
+:root {
+  font-family:
+    "Segoe UI",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-size: 13px;
+  color: #201f1e;
+}
+body {
+  margin: 0;
+  padding: 10px;
+}
+button {
+  font: inherit;
+  padding: 4px 10px;
+  border: 1px solid #8a8886;
+  border-radius: 2px;
+  background: #fff;
+  cursor: pointer;
+}
+button:hover {
+  background: #f3f2f1;
+}
+button.link {
+  border: none;
+  background: none;
+  color: #0f6cbd;
+  padding: 0 4px;
+}
+input {
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid #8a8886;
+  border-radius: 2px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.stack,
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 6px 0;
+}
+.header {
+  margin-top: 0;
+}
+.muted {
+  color: #605e5c;
+}
+.error {
+  color: #a4262c;
+  margin: 4px 0;
+}
+#status {
+  min-height: 18px;
+  margin: 6px 0;
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid #c8c6c4;
+  margin: 8px 0;
+}
+.tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.tab.active {
+  border-bottom-color: #0f6cbd;
+  font-weight: 600;
+}
+.item {
+  text-align: left;
+}
+.item-row span {
+  overflow-wrap: anywhere;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid #e1dfdd;
+  padding: 6px;
+}
+.card img,
+.placeholder {
+  width: 100%;
+  height: 90px;
+  object-fit: contain;
+  background: #faf9f8;
+}
+.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #605e5c;
+}
+.card-title {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.value-row {
+  border-bottom: 1px solid #edebe9;
+  padding-bottom: 4px;
+}
+.value-key {
+  font-family: Consolas, Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.value-text {
+  font-weight: 600;
+}

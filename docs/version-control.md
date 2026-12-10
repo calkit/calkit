@@ -230,6 +230,41 @@ Options:
   Only compatible when adding one path.
 - `--push`: Push to the Git or DVC remote after committing.
 
+<!-- TODO: needs human review -->
+
+### `mv`
+
+`calkit mv` moves or renames a file or folder,
+along with everything in the project that refers to it.
+It's moved with Git or DVC if either tracks it,
+and its paths are updated in `calkit.yaml`,
+e.g., in stages' scripts, inputs, and outputs,
+figures, datasets, publications, and the showcase,
+and in the LaTeX documents stages build,
+e.g., in `\ckfigure`, `\ckvalue`, `\includegraphics`, and `\input`.
+For example, to rename a paper:
+
+```sh
+calkit mv paper/paper.tex paper/main.tex
+```
+
+This also moves `paper/paper.pdf` to `paper/main.pdf`,
+since that's where the paper is built now.
+
+Code that refers to it isn't changed,
+e.g., a script that reads it, or a stage's command,
+so Calkit says where it found the path, to check by hand.
+A stage's own outputs are written by its code,
+so moving one takes `--force`,
+and changing the code to write it where it's moved.
+
+Stages that use what moved run again the next time the pipeline runs.
+
+Options:
+
+- `--dry-run`: Show what would change without changing anything.
+- `--force`, `-f`: Move it even if a stage writes it.
+
 ## Merging branches
 
 Calkit keeps a record of each pipeline stage's last run,

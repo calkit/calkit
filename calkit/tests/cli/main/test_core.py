@@ -4234,6 +4234,136 @@ def test_add_dvc_pointer_unignored_idempotent(tmp_dir):
     assert content1.count("!*.dvc") == 1
 
 
+def test_mv(tmp_dir):
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    ck_yaml = """\
+publications:
+  - path: paper/paper.pdf
+    title: A title long enough that it would be wrapped if the file were rewritten
+    stage: build-paper
+datasets:
+  - path: data/raw.csv
+pipeline:
+  stages:
+    plot:
+      kind: python-script
+      script_path: scripts/plot.py
+      environment: _system
+      args: [--out, figures]
+      inputs:
+        - data/raw.csv
+      outputs:
+        - figures/plot.png
+    build-paper:
+      kind: latex
+      environment: _system
+      target_path: paper/paper.tex
+      inputs:
+        - figures/plot.png
+      outputs:
+        # The PDF, in Git
+        - path: paper/paper.pdf
+          storage: git
+"""
+    paper = "\\usepackage{calkit}\n\\ckfigure{figures/plot}\n"
+    files = {
+        "calkit.yaml": ck_yaml,
+        "paper/paper.tex": paper,
+        "paper/paper.pdf": "PDF",
+        "scripts/plot.py": "open('data/raw.csv')\n",
+        "data/raw.csv": "x\n1\n",
+        "figures/plot.png": "PNG",
+        "figures/.gitignore": "/plot.png\n",
+    }
+    for path, content in files.items():
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(content)
+    subprocess.check_call(["calkit", "add", "--to", "dvc", "data/raw.csv"])
+    subprocess.check_call(
+        ["git", "add", "calkit.yaml", "paper", "scripts", "figures"]
+    )
+    # A dry run changes nothing
+    out = subprocess.check_output(
+        ["calkit", "mv", "paper/paper.tex", "paper/main.tex", "--dry-run"],
+        text=True,
+    )
+    assert "Would move paper/paper.tex to paper/main.tex with Git" in out
+    assert "Would move paper/paper.pdf to paper/main.pdf with Git" in out
+    assert "publications[0].path: paper/paper.pdf -> paper/main.pdf" in out
+    assert os.path.isfile("paper/paper.tex")
+    with open("calkit.yaml") as f:
+        assert f.read() == ck_yaml
+    # Moving a document's source moves the PDF it's built into
+    subprocess.check_call(
+        ["calkit", "mv", "paper/paper.tex", "paper/main.tex"]
+    )
+    staged = calkit.git.get_staged_files()
+    assert "paper/main.tex" in staged and "paper/main.pdf" in staged
+    assert not os.path.exists("paper/paper.pdf")
+    with open("calkit.yaml") as f:
+        assert f.read() == ck_yaml.replace("paper/paper.", "paper/main.")
+    # What a stage's code writes only moves with --force, and documents
+    # citing it are updated
+    res = subprocess.run(
+        ["calkit", "mv", "figures/plot.png", "figures/fig.png"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "figures/plot.png by stage 'plot'" in res.stderr + res.stdout
+    assert os.path.isfile("figures/plot.png")
+    out = subprocess.check_output(
+        ["calkit", "mv", "figures/plot.png", "figures/fig.png", "-f"],
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert "Change stage 'plot' to write figures/fig.png" in out
+    assert os.path.isfile("figures/fig.png")
+    with open("figures/.gitignore") as f:
+        assert f.read() == "/fig.png\n"
+    with open("paper/main.tex") as f:
+        assert f.read() == paper.replace("figures/plot", "figures/fig")
+    ck_info = calkit.load_calkit_info()
+    stages = ck_info["pipeline"]["stages"]
+    assert stages["plot"]["outputs"] == ["figures/fig.png"]
+    assert stages["build-paper"]["inputs"] == ["figures/fig.png"]
+    # An arg that may not be a path is pointed out rather than changed
+    out = subprocess.check_output(
+        ["calkit", "mv", "figures", "figs", "-f", "--dry-run"],
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert "Stage 'plot' has figures in its args" in out
+    # Something tracked with DVC moves with it, into a folder
+    os.makedirs("inputs")
+    out = subprocess.check_output(
+        ["calkit", "mv", "data/raw.csv", "inputs"],
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert "Moved data/raw.csv to inputs/raw.csv with DVC" in out
+    assert "scripts/plot.py mentions data/raw.csv" in out
+    assert os.path.isfile("inputs/raw.csv.dvc")
+    assert not os.path.exists("data/raw.csv.dvc")
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["datasets"] == [{"path": "inputs/raw.csv"}]
+    assert ck_info["pipeline"]["stages"]["plot"]["inputs"] == [
+        "inputs/raw.csv"
+    ]
+    # What can't be moved isn't
+    for args in [
+        ["missing.txt", "other.txt"],
+        ["scripts/plot.py", "paper/main.tex"],
+        ["calkit.yaml", "project.yaml"],
+        ["paper", "paper/sub"],
+    ]:
+        res = subprocess.run(["calkit", "mv"] + args, capture_output=True)
+        assert res.returncode != 0
+    assert os.path.isfile("scripts/plot.py")
+
+
 def test_call_dvc_passthrough_hint(tmp_dir):
     """Test that calkit dvc add prints a hint if .dvc is ignored."""
     subprocess.check_call(["git", "init"])

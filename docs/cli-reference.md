@@ -19,6 +19,7 @@
 | [`pull`](#top-command-pull)                      | Pull with Git and DVC, and check whether Google files the pipeline exports were edited.                      |
 | [`push`](#top-command-push)                      | Push to Git, DVC, and any Docker registries.                                                                 |
 | [`ignore`](#top-command-ignore)                  | Ignore a file, i.e., keep it out of version control.                                                         |
+| [`mv`](#top-command-mv)                          | Move or rename a file or folder, updating what refers to it.                                                 |
 | [`run`](#top-command-run)                        | Check requirements and run the pipeline.                                                                     |
 | [`manual-step`](#top-command-manual-step)        | Execute a manual step.                                                                                       |
 | [`xenv\|runenv`](#top-command-xenv-runenv)       | Execute a command in an environment.                                                                         |
@@ -332,6 +333,36 @@ Options:
 | Option        | Type    | Required | Default | Description                          |
 | ------------- | ------- | -------- | ------- | ------------------------------------ |
 | `--no-commit` | boolean | no       | False   | Do not commit changes to .gitignore. |
+
+<a id="top-command-mv"></a>
+
+### `calkit mv`
+
+Move or rename a file or folder, updating what refers to it.
+
+It's moved with Git or DVC if either tracks it, and its paths are updated in calkit.yaml, e.g., stages' scripts, inputs, and outputs, figures, publications, and the showcase, and in the LaTeX documents stages build, e.g., in `\ckfigure` and `\includegraphics`. Moving a document's source also moves the PDF it's built into.
+
+A stage's code writes its outputs, so moving one takes `--force`, and changing the code to write it where it's moved.
+
+Usage:
+
+```text
+calkit mv [OPTIONS] SRC DST
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                    |
+| -------- | ---- | -------- | ------- | ---------------------------------------------- |
+| `src`    | str  | yes      |         | File or folder to move.                        |
+| `dst`    | str  | yes      |         | Where to move it, or a folder to move it into. |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                                                    |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------ |
+| `--force`, `-f`      | boolean | no       | False   | Move it even if a stage writes it, leaving the stage's code to change by hand. |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything.                              |
 
 <a id="top-command-run"></a>
 

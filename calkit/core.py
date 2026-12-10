@@ -1144,6 +1144,287 @@ def load_calkit_info_object(wdir: str | None = None) -> ProjectInfo:
     return ProjectInfo.model_validate(load_calkit_info(wdir=wdir))
 
 
+def get_moved_path(path: str, src: str, dst: str) -> str | None:
+    """Where a project path is after ``src`` moves to ``dst``, or None if
+    it's neither ``src`` nor under it.
+
+    All three are POSIX paths in the same frame, e.g., relative to the
+    project.
+    """
+    src = src.rstrip("/")
+    if path.rstrip("/") == src:
+        return dst
+    if path.startswith(src + "/"):
+        return dst.rstrip("/") + path[len(src) :]
+    return None
+
+
+@dataclass(frozen=True)
+class MovedReference:
+    """A path in ``calkit.yaml`` changed by moving what it points to."""
+
+    # Where it is, e.g., 'pipeline.stages.build-paper.target_path'
+    location: str
+    old: str
+    new: str
+
+
+def move_path_references(
+    ck_info: dict, src: str, dst: str
+) -> list[MovedReference]:
+    """Point the paths in a project's ``calkit.yaml`` info that are ``src``,
+    or under it, to where they are after it moves to ``dst``, in place.
+
+    A stage's paths are relative to its ``wdir``, and an Overleaf push path
+    to its synced folder, as they're written. A templated path, e.g., an
+    iterated stage's ``results/{n}.csv``, matches only by what's written
+    literally, e.g., when ``results`` moves.
+
+    What doesn't name a path in the project as it is now is left alone,
+    e.g., releases, where something was imported from, evidence pinned to a
+    Git ref, a stage's command and ``iterate_over`` values, and an output's
+    ``ignore`` patterns, which are relative to it. So is a stage's arg
+    without a folder or extension in it, e.g., ``data``, which could just
+    as well be something other than a path.
+
+    Parameters
+    ----------
+    ck_info : dict
+        The project's info, as loaded with ``load_calkit_info``, so it's
+        written back with its formatting.
+    src : str
+        The path being moved, as a POSIX path relative to the project.
+    dst : str
+        Where it's moved to, in the same frame.
+
+    Returns
+    -------
+    list[MovedReference]
+        Each path changed, in the order found.
+    """
+    from ruamel.yaml.scalarstring import (
+        DoubleQuotedScalarString,
+        ScalarString,
+    )
+
+    changes: list[MovedReference] = []
+    stage_path_keys = {
+        "path",
+        "inputs",
+        "outputs",
+        "args",
+        "src",
+        "dest",
+        "output_dir",
+        "aux_dir",
+    }
+    stage_skip_keys = {
+        "wdir",
+        "iterate_over",
+        "requirements",
+        "ignore",
+        "description",
+        "command",
+        "setup",
+        "environment",
+        "env_add_path",
+        "diffs",
+        "latexmk_args",
+        "latexdiff_args",
+    }
+
+    def get_new_path(value: Any, base: str, new_base: str) -> str | None:
+        if not isinstance(value, str) or not value.strip() or "://" in value:
+            return None
+        raw = value.replace("\\", "/")
+        if raw.startswith("/"):
+            return None
+        full = posixpath.normpath(posixpath.join(base, raw))
+        moved = get_moved_path(full, src, dst)
+        if moved is None:
+            return None
+        new = posixpath.relpath(moved, new_base) if new_base else moved
+        if raw.endswith("/") and not new.endswith("/"):
+            new += "/"
+        if raw.startswith("./") and not new.startswith("."):
+            new = "./" + new
+        return new
+
+    def set_path(
+        node: Any, key: Any, location: str, base: str, new_base: str
+    ) -> None:
+        value = node[key]
+        new = get_new_path(value, base, new_base)
+        if new is None or new == value:
+            return
+        # Keep how it was quoted
+        if isinstance(value, DoubleQuotedScalarString):
+            node[key] = DoubleQuotedScalarString(new)
+        elif isinstance(value, ScalarString):
+            node[key] = type(value)(new)
+        else:
+            node[key] = new
+        changes.append(MovedReference(location, value, new))
+
+    def walk(
+        node: Any,
+        location: str,
+        path_keys: set[str],
+        skip_keys: set[str],
+        base: str = "",
+        new_base: str = "",
+        path_suffixes: tuple[str, ...] = (),
+    ) -> None:
+        args = (path_keys, skip_keys, base, new_base, path_suffixes)
+        if isinstance(node, list):
+            for i, item in enumerate(node):
+                walk(item, f"{location}[{i}]", *args)
+            return
+        if not isinstance(node, dict):
+            return
+        for key in list(node):
+            loc = f"{location}.{key}" if location else str(key)
+            if key in skip_keys:
+                continue
+            value = node[key]
+            if key not in path_keys and not (
+                isinstance(key, str) and key.endswith(path_suffixes)
+            ):
+                walk(value, loc, *args)
+            elif isinstance(value, str):
+                set_path(node, key, loc, base, new_base)
+            elif isinstance(value, (list, dict)):
+                # A list of paths, or a mapping of names to them, e.g., a
+                # reference collection's files
+                keys = range(len(value)) if isinstance(value, list) else value
+                for k in list(keys):
+                    item_loc = (
+                        f"{loc}[{k}]"
+                        if isinstance(value, list)
+                        else f"{loc}.{k}"
+                    )
+                    item = value[k]
+                    # An arg is only taken for a path if it looks like one,
+                    # e.g., not 'data' in '--mode data'
+                    if key == "args" and not (
+                        isinstance(item, str)
+                        and ("/" in item or posixpath.splitext(item)[1])
+                    ):
+                        continue
+                    if isinstance(item, str):
+                        set_path(value, k, item_loc, base, new_base)
+                    else:
+                        walk(item, item_loc, *args)
+
+    # Stages, whose paths are relative to their working directories
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for name, stage in stages.items():
+        if not isinstance(stage, dict):
+            continue
+        loc = f"pipeline.stages.{name}"
+        wdir = stage.get("wdir")
+        base = posixpath.normpath(wdir) if isinstance(wdir, str) else ""
+        base = "" if base == "." else base
+        new_base = base
+        if base:
+            set_path(stage, "wdir", f"{loc}.wdir", "", "")
+            new_base = posixpath.normpath(str(stage["wdir"]))
+        walk(
+            stage,
+            loc,
+            stage_path_keys,
+            stage_skip_keys,
+            base,
+            new_base,
+            ("_path", "_paths"),
+        )
+    # Environments, but not folders on other machines, e.g., a Docker
+    # container's working directory
+    for name, env in (ck_info.get("environments") or {}).items():
+        walk(
+            env,
+            f"environments.{name}",
+            {"path", "inputs", "add_path"},
+            {"requirements", "wdir", "lock", "description"},
+        )
+    # Artifacts
+    for key in [
+        "datasets",
+        "figures",
+        "results",
+        "publications",
+        "presentations",
+        "tables",
+        "references",
+        "misc",
+        "software",
+        "notebooks",
+        "subprojects",
+    ]:
+        items = ck_info.get(key)
+        if not isinstance(items, list):
+            continue
+        for i, item in enumerate(items):
+            if isinstance(item, str):
+                set_path(items, i, f"{key}[{i}]", "", "")
+            else:
+                walk(
+                    item,
+                    f"{key}[{i}]",
+                    {"path", "files"},
+                    {"imported_from", "overleaf", "description", "title"},
+                )
+    for key in ["apps", "procedures"]:
+        walk(ck_info.get(key), key, {"path"}, {"description"})
+    walk(
+        ck_info.get("showcase"),
+        "showcase",
+        {"figure", "publication", "notebook", "markdown_file", "yaml_file"},
+        set(),
+    )
+    # Evidence, unless it's pinned to a Git ref, i.e., to what was at the
+    # path then
+    for i, question in enumerate(ck_info.get("questions") or []):
+        if not isinstance(question, dict):
+            continue
+        for j, evidence in enumerate(question.get("evidence") or []):
+            if isinstance(evidence, dict) and not evidence.get("git_ref"):
+                walk(
+                    evidence,
+                    f"questions[{i}].evidence[{j}]",
+                    {"path"},
+                    set(),
+                )
+    # Overleaf sync config is keyed by the synced folder, and its push paths
+    # are relative to that
+    overleaf_sync = ck_info.get("overleaf_sync")
+    if isinstance(overleaf_sync, dict):
+        for i, synced_dir in enumerate(list(overleaf_sync)):
+            info = overleaf_sync[synced_dir]
+            base = posixpath.normpath(str(synced_dir))
+            new_dir = get_new_path(synced_dir, "", "")
+            new_base = posixpath.normpath(new_dir) if new_dir else base
+            walk(
+                info,
+                f"overleaf_sync.{synced_dir}",
+                {"push_paths", "sync_paths"},
+                set(),
+                base,
+                new_base,
+            )
+            if new_dir is None or new_dir == synced_dir:
+                continue
+            del overleaf_sync[synced_dir]
+            if hasattr(overleaf_sync, "insert"):
+                overleaf_sync.insert(i, new_dir, info)
+            else:
+                overleaf_sync[new_dir] = info
+            changes.append(
+                MovedReference("overleaf_sync", str(synced_dir), new_dir)
+            )
+    return changes
+
+
 def utcnow(remove_tz=True) -> datetime:
     """Return now in UTC, optionally stripping timezone information."""
     dt = datetime.now(UTC)

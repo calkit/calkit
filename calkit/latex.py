@@ -1105,6 +1105,106 @@ def find_shown(document: str, wdir: str | None = None) -> list[str]:
     return list(dict.fromkeys(cited + detect_inputs(document, wdir=wdir)))
 
 
+def move_references(
+    text: str,
+    src: str,
+    dst: str,
+    dirs: list[tuple[str, str]],
+    exists: Callable[[str], bool] | None = None,
+) -> tuple[str, list[tuple[str, str]]]:
+    """Point a LaTeX source's references to ``src``, or a path under it, at
+    where they are after it moves to ``dst``, changing nothing else.
+
+    calkit.sty's commands, e.g., ``\\ckfigure``, name paths relative to the
+    project, like ``src`` and ``dst``. Plain includes, e.g.,
+    ``\\includegraphics`` and ``\\input``, are relative to a folder TeX
+    looks in, e.g., the root document's.
+    A path written without its extension is kept that way.
+
+    Parameters
+    ----------
+    text : str
+        The source.
+    src : str
+        The path being moved, relative to the project.
+    dst : str
+        Where it's moved to.
+    dirs : list[tuple[str, str]]
+        Folders plain includes are relative to, in the order TeX tries
+        them, each before and after the move, relative to the project.
+    exists : Callable[[str], bool], optional
+        Whether a project path exists before the move, so a name without
+        an extension is only taken for ``src`` if TeX would find it first,
+        e.g., not ``plot`` for ``plot.png`` when ``plot.pdf`` exists too.
+
+    Returns
+    -------
+    tuple[str, list[tuple[str, str]]]
+        The new source, and each path changed in it, before and after.
+    """
+    from calkit.core import get_moved_path
+
+    ck_exts: dict[str, list[str]] = {
+        "value": [],
+        "figure": _GRAPHICS_EXTS,
+        "table": _TABLE_EXTS,
+        "include": [".tex"],
+    }
+
+    def move(name: str, exts: list[str], dirs: list[tuple[str, str]]) -> str:
+        """The name of where a file is after the move, or the name itself."""
+        if not name or "#" in name or "\\" in name or "://" in name:
+            return name
+        names = [(name, "")]
+        if posixpath.splitext(name)[1].lower() not in exts:
+            names += [(name + ext, ext) for ext in exts if ext]
+        for old_dir, new_dir in dirs:
+            for candidate, ext in names:
+                full = posixpath.normpath(posixpath.join(old_dir, candidate))
+                moved = get_moved_path(full, src, dst)
+                if moved is None:
+                    # TeX stops at the first extension it finds
+                    if ext and exists is not None and exists(full):
+                        break
+                    continue
+                new = posixpath.relpath(moved, new_dir) if new_dir else moved
+                if ext and new.endswith(ext):
+                    new = new[: -len(ext)]
+                return new
+        return name
+
+    def replace(arg: str, exts: list[str], dirs: list[tuple[str, str]]) -> str:
+        # Each of a list of names, e.g., \bibliography{refs,more}, keeping
+        # the spaces around it
+        parts = []
+        for part in arg.split(","):
+            name = part.strip()
+            new = move(name, exts, dirs)
+            parts.append(part.replace(name, new, 1) if new != name else part)
+        return ",".join(parts)
+
+    spans = []
+    for match in _INPUT_RE.finditer(text):
+        exts = _INPUT_COMMANDS[match.group(1)]
+        spans.append((match.span(2), replace(match.group(2), exts, dirs)))
+    for match in _CK_COMMAND_RE.finditer(text):
+        first = match.group("first")
+        exts = ck_exts[match.group("kind")]
+        new = move(first.strip(), exts, [("", "")])
+        if new != first.strip():
+            spans.append(
+                (match.span("first"), first.replace(first.strip(), new))
+            )
+    changes = []
+    for (start, end), new in sorted(spans, reverse=True):
+        old = text[start:end]
+        if new == old:
+            continue
+        text = text[:start] + new + text[end:]
+        changes.append((old.strip(), new.strip()))
+    return text, changes[::-1]
+
+
 def include_figure(
     document: str, shown: str, path: str, wdir: str | None = None
 ) -> dict[str, str]:

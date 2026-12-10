@@ -856,6 +856,13 @@ async function handle(
         project: message.project,
         path: message.path,
       });
+    case "local.newScript":
+      return askLocal({
+        type: "project.newScript",
+        project: message.project,
+        path: message.path,
+        text: message.text,
+      });
     case "local.projectStatus":
       return askLocal({ type: "project.status", project: message.project });
     case "local.publicationSource":

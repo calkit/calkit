@@ -247,7 +247,7 @@ export async function fillCard(
     if (item.table) {
       const tables = await projectTables(link);
       clear(body);
-      renderTypedTable(body, link, item.table.numbers, tables, at);
+      renderTypedTable(body, link, item.table, tables, at);
       return;
     }
     const provenance = await citationProvenance(link, item.citation);
@@ -514,12 +514,12 @@ function renderTyped(
 function renderTypedTable(
   container: HTMLElement,
   link: OverleafLinkPublic,
-  numbers: TypedNumber[],
+  table: { numbers: TypedNumber[]; label?: string },
   tables: TableFile[],
   at: { version: number; index: number },
 ): void {
+  const { numbers } = table;
   const matches = typedTableMatches({ numbers }, tables);
-
   const canWrite = link.current_user_access !== "read";
   const message = el("div", { class: "small", style: { marginTop: "6px" } });
   container.append(
@@ -576,6 +576,42 @@ function renderTypedTable(
           "e.g., with pandas' to_csv, so the paper can show it from there.",
       }),
     );
+    // Shown from a file nothing makes yet, it's a gap like any other
+    // component's, whose card then defines what makes it
+    if (canWrite) {
+      const file = textInput({ placeholder: "File, e.g., tables/rates.csv" });
+      file.value = `tables/${
+        (table.label ?? "table").replace(/[^A-Za-z0-9_.-]/g, "-") || "table"
+      }.csv`;
+      const define = el("button", {
+        class: "action",
+        text: "Define origin",
+        title: "Show it from this file, then define what makes it",
+        onClick: async () => {
+          const path = file.value.trim();
+          if (!/\.(csv|tsv|tex)$/i.test(path)) {
+            clear(message).append(
+              errorMessage("Use a .csv, .tsv, or .tex file"),
+            );
+            return;
+          }
+          const error = await replaceInEditor(
+            link,
+            at,
+            citationText({ kind: "table", path, options: "" }),
+          );
+          if (error) {
+            clear(message).append(errorMessage(error));
+          }
+        },
+      });
+      container.append(
+        el("div", { class: "row", style: { marginTop: "6px" } }, [
+          file,
+          define,
+        ]),
+      );
+    }
   }
   if (canWrite) {
     container.append(ignoreRow(link, at, message, "results"));

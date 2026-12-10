@@ -59,6 +59,8 @@ const RUN_TIMEOUT_MS = 11 * 60 * 1000;
 // How long typing pauses before the draft runs
 const PAUSE_MS = 800;
 
+// The most of a table's rows shown, which is plenty to check it by
+const MAX_TABLE_ROWS = 200;
 const params = new URLSearchParams(window.location.search);
 const parentOrigin = params.get("parent") ?? "";
 if (!/^https:\/\/(www\.)?overleaf\.com$/.test(parentOrigin)) {
@@ -161,6 +163,31 @@ async function showResult(): Promise<void> {
     return;
   }
   const data = await readFile(path);
+  // A table's first rows, as \\cktable lays it out
+  if (/\.(csv|tsv)$/i.test(path)) {
+    const delimiter = /\.tsv$/i.test(path) ? "\t" : ",";
+    const rows = new TextDecoder()
+      .decode(data)
+      .split(/\r?\n/)
+      .filter((row) => row.trim())
+      .slice(0, MAX_TABLE_ROWS + 1)
+      .map((row) =>
+        row.split(delimiter).map((cell) => cell.trim().replace(/^"|"$/g, "")),
+      );
+    const table = document.createElement("table");
+    for (const [i, row] of rows.entries()) {
+      const tr = table.insertRow();
+      for (const cell of row) {
+        tr.append(
+          Object.assign(document.createElement(i ? "td" : "th"), {
+            textContent: cell,
+          }),
+        );
+      }
+    }
+    shown.replaceChildren(table);
+    return;
+  }
   if (/\.pdf$/i.test(path)) {
     const doc = await pdfjsLib.getDocument({ data }).promise;
     const page = await doc.getPage(1);

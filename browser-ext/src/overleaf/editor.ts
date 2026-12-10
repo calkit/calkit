@@ -37,6 +37,8 @@ export type EditorItem = {
         markTo: number;
         /** The 1-based line it ends on. */
         endLine: number;
+        /** Its float's label, e.g., `rates` for `tab:rates`. */
+        label?: string;
       };
       citation?: undefined;
       typed?: undefined;
@@ -142,6 +144,23 @@ function post(message: Without<FromEditor>): void {
   window.postMessage({ calkit: "editor", ...message }, window.location.origin);
 }
 
+/**
+ * The label of the float a table ends in, within the few lines before the
+ * float does, without its prefix, e.g., `rates` for `tab:rates`.
+ */
+function getTableLabel(lines: string[], end: number): string | undefined {
+  for (const line of lines.slice(end, end + 8)) {
+    const label = /\\label\s*\{(?:[a-z]+:)?([^}]+)\}/.exec(line);
+    if (label) {
+      return label[1].trim();
+    }
+    if (/\\end\s*\{table/.test(line)) {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 function scan(view: View): void {
   const doc = view.state.doc;
   const items: EditorItem[] = [];
@@ -161,6 +180,7 @@ function scan(view: View): void {
         numbers: table.numbers,
         markTo: from + `\\begin{${table.env}}`.length,
         endLine: table.end.line + 1,
+        label: getTableLabel(lines, table.end.line),
       },
     });
   }

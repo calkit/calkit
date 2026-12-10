@@ -753,9 +753,11 @@ function renderDefineOrigin(
   const showNewScript = () => {
     const owner = link.project_owner_name;
     const project = link.project_name;
-    const name = target.split("/").pop() ?? "figure.png";
+    const table = citation.kind === "table";
+    const name =
+      target.split("/").pop() ?? (table ? "table.csv" : "figure.png");
     const scriptName = textInput({ placeholder: "Script, e.g., plot.py" });
-    scriptName.value = `plot_${name
+    scriptName.value = `${table ? "make" : "plot"}_${name
       .replace(/\.[^.]+$/, "")
       .replace(/[^A-Za-z0-9_]/g, "_")}.py`;
     const create = el("button", { class: "action", text: "Create" });
@@ -770,13 +772,15 @@ function renderDefineOrigin(
         // shown from there
         const produces =
           link.path && link.path !== "." && target.startsWith(`${link.path}/`)
-            ? `figures/${name}`
+            ? `${table ? "tables" : "figures"}/${name}`
             : target;
         await send({
           type: "local.newScript",
           project: `${owner}/${project}`,
           path: scriptPath,
-          text: getNewFigureScript(produces),
+          text: table
+            ? getNewTableScript(produces)
+            : getNewFigureScript(produces),
         });
         const saved = await send({
           type: "project.stageFromScriptOrNotebook",
@@ -848,13 +852,13 @@ function renderDefineOrigin(
     ],
     ["Imported", showImport],
   ];
-  // A figure nothing makes yet can start from a new script, edited beside
-  // it, when the project's on this machine
+  // A figure or table nothing makes yet can start from a new script,
+  // edited beside it, when the project's on this machine
   if (
     link.local_path &&
-    citation.kind === "figure" &&
     !upstream &&
-    FIGURE_RE.test(target)
+    ((citation.kind === "figure" && FIGURE_RE.test(target)) ||
+      (citation.kind === "table" && TABLE_DATA_RE.test(target)))
   ) {
     choices.unshift(["New script", showNewScript]);
   }
@@ -1040,6 +1044,27 @@ function getNewFigureScript(output: string): string {
     'ax.set_ylabel("y")',
     "fig.tight_layout()",
     `fig.savefig(${JSON.stringify(output)})`,
+    "",
+  ].join("\n");
+}
+
+const TABLE_DATA_RE = /\.(csv|tsv)$/i;
+
+/** A script to start a table from, saving it where the paper reads it. */
+function getNewTableScript(output: string): string {
+  const tsv = /\.tsv$/i.test(output);
+  return [
+    `"""Make ${output}."""`,
+    "",
+    "from pathlib import Path",
+    "",
+    "import pandas as pd",
+    "",
+    'df = pd.DataFrame({"x": [1, 2, 3], "y": [0.1, 0.2, 0.3]})',
+    `Path(${JSON.stringify(output)}).parent.mkdir(parents=True, exist_ok=True)`,
+    `df.to_csv(${JSON.stringify(output)}, index=False${
+      tsv ? ', sep="\\t"' : ""
+    })`,
     "",
   ].join("\n");
 }
@@ -1279,7 +1304,8 @@ export function renderProvenance(
         .filter(
           (p) =>
             p.kind === "origin" ||
-            (p.kind === "missing" && citation.kind === "figure"),
+            (p.kind === "missing" &&
+              (citation.kind === "figure" || citation.kind === "table")),
         )
         .map((p) => p.path),
     ),

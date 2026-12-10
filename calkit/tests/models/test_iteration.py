@@ -120,6 +120,18 @@ def test_daterangeiteration(monkeypatch):
         datetime.datetime(2026, 3, 1),
         datetime.datetime(2026, 5, 1),
     )
+    # Bounds can use an item's other values, read once they're filled in
+    per_site = DateRangeIteration.model_validate(
+        {"kind": "date-range", "start": "{site.start}", "stop": "{end}"}
+    )
+    assert per_site.used_arg_names == {"site", "end"}
+    site = {"name": "A", "start": "2026-01-15"}
+    filled = per_site.fill({"site": site, "end": "2026-03"})
+    assert filled.values == ["2026-01", "2026-02"]
+    with pytest.raises(ValidationError, match="can't keep state"):
+        DateRangeIteration.model_validate(
+            {"kind": "date-range", "start": "{s}", "state_storage": "git"}
+        )
     # A stage's name becomes the state's path, which can't leave the project
     assert get_date_range_state_dir("one/pdf", "git") == (
         ".calkit/date-ranges/one/pdf"

@@ -1403,6 +1403,52 @@ def test_stageiteration(monkeypatch, tmp_path):
     ]:
         with pytest.raises(ValidationError):
             StageIteration(arg_name=arg_name, values=values, exclude=exclude)
+    # Values can be rows, inline or from a project parameter, YAML's dates
+    # read as their text, while a range is still a range
+    sites = [
+        {"name": "A", "stop": datetime.date(2025, 2, 1)},
+        {"name": "B", "stop": "2025-01-15"},
+    ]
+    i = StageIteration(arg_name="site", values=sites)
+    rows = [{"name": "A", "stop": "2025-02-01"}, sites[1]]
+    assert i.expand_values(params={}) == rows
+    params = {"sites": sites + [{"kind": "range", "start": 0, "stop": 1}]}
+    i = StageIteration(arg_name="site", values=[{"parameter": "sites"}])
+    with pytest.raises(ValueError, match="must all be rows"):
+        i.expand_values(params=params)
+    assert i.expand_values(params={"sites": sites}) == rows
+    for values in [
+        [sites[0], {"stop": "2025-01-15", "name": "B"}],
+        [sites[0], {"name": "B"}],
+        [sites[0], "C"],
+    ]:
+        with pytest.raises(ValueError, match="must all be rows"):
+            StageIteration(arg_name="site", values=values).expand_values({})
+    with pytest.raises(ValidationError):
+        StageIteration(arg_name="site", values=[{"name": "A", "kind": "x"}])
+    with pytest.raises(ValidationError):
+        StageIteration(arg_name=["site", "x"], values=sites)
+    # A date range can use an earlier iteration's values, filled in per item
+    per_site = halves | {"stop": "{site.stop}"}
+    i = StageIteration(arg_name=["start", "end"], values=[per_site])
+    assert i.used_arg_names == {"site"}
+    assert i.expand_values(params={}, item={"site": rows[1]}) == [
+        {"start": "2025-01-01", "end": "2025-01-15"}
+    ]
+    for iterate_over in [
+        [{"arg_name": ["start", "end"], "values": [per_site]}],
+        [
+            {"arg_name": ["start", "end"], "values": [per_site]},
+            {"arg_name": "site", "values": sites},
+        ],
+    ]:
+        with pytest.raises(ValidationError, match="no iteration before"):
+            PythonScriptStage(
+                kind="python-script",
+                script_path="fetch.py",
+                environment="py",
+                iterate_over=iterate_over,
+            )
     # An exclusion can name the stage's other args, but no others
     with pytest.raises(ValidationError, match="doesn't iterate over"):
         PythonScriptStage(

@@ -109,6 +109,27 @@ test("getStageIterationItems names iterations like DVC and expands paths", () =>
     }),
     [{ name: "3-mm-1", values: { size: "3", unit: "mm", seed: "1" } }],
   );
+  // A row's values are filled in by key, and its first stands for it.
+  const sites = getStageIterationItems({
+    foreach: { "A-1": { site: { name: "A", lat: 1.5 }, n: 1 } },
+    do: { outs: ["${item.site.name}-${item.site.lat}.csv"] },
+  });
+  assert.deepEqual(sites, [
+    {
+      name: "A-1",
+      values: { site: "A", "site.name": "A", "site.lat": "1.5", n: "1" },
+    },
+  ]);
+  assert.deepEqual(expandIteratedPath("{site}/{site.lat}.csv", sites), [
+    "A/1.5.csv",
+  ]);
+  assert.deepEqual(
+    dvcStageOutputPaths({
+      foreach: { "A-1": { site: { name: "A", lat: 1.5 }, n: 1 } },
+      do: { outs: ["${item.site.name}-${item.site.lat}.csv"] },
+    }),
+    ["A-1.5.csv"],
+  );
   // Not iterated, or no stage at all.
   assert.deepEqual(getStageIterationItems({ cmd: "echo" }), []);
   assert.deepEqual(getStageIterationItems(undefined), []);

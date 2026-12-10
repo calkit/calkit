@@ -127,12 +127,23 @@ function getForeachItems(
   return foreach as Record<string, Record<string, unknown>>;
 }
 
+// An item's values as DVC fills them in. A row's values, e.g., a site's, are
+// filled in by key, e.g., `${item.site.lat}`, and stand for its first value
+// alone, as `{site}` does in calkit.yaml.
 function stringifyValues(
   values: Record<string, unknown> | undefined,
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(values ?? {})) {
-    result[key] = toDvcStr(value);
+    if (value !== null && typeof value === "object") {
+      const row = Object.entries(value as Record<string, unknown>);
+      result[key] = row.length ? toDvcStr(row[0][1]) : "";
+      for (const [subKey, subVal] of row) {
+        result[`${key}.${subKey}`] = toDvcStr(subVal);
+      }
+    } else {
+      result[key] = toDvcStr(value);
+    }
   }
   return result;
 }
@@ -205,13 +216,14 @@ export function countStageIterations(stage: DvcStage | undefined): number {
   return lengths.length ? lengths.reduce((a, b) => a * b, 1) : 0;
 }
 
-// Fill an iteration's values into a calkit.yaml path, e.g., "{name}.tex".
-// Mirrors calkit's `fill_item_values`: other braces are left as they are.
+// Fill an iteration's values into a calkit.yaml path, e.g., "{name}.tex" or
+// "{site.lat}.csv". Mirrors calkit's `fill_item_values`: other braces are
+// left as they are.
 export function fillItemValues(
   template: string,
   values: Record<string, string>,
 ): string {
-  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+  return template.replace(/\{(\w+(?:\.\w+)?)\}/g, (match, name: string) =>
     name in values ? values[name] : match,
   );
 }

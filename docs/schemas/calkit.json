@@ -836,7 +836,7 @@
               "type": "string"
             }
           ],
-          "description": "When the range starts, either a day, e.g., '2024-03-22', or a period, e.g., '2024-03', '2024Q1', or 2024; the first item is the period containing it.",
+          "description": "When the range starts, either a day, e.g., '2024-03-22', or a period, e.g., '2024-03', '2024Q1', or 2024; the first item is the period containing it. It can be an earlier iteration's value, e.g., '{site.start}', for a range per item.",
           "title": "Start"
         },
         "state_storage": {
@@ -14650,7 +14650,7 @@
       "type": "object"
     },
     "StageIteration": {
-      "description": "A model for the ``iterate_over`` key in a stage definition.\n\nIf ``arg_name`` is a list, ``values`` also must be a list of lists with\neach sublist the length of ``arg_name``, or, when it names two, date\nranges, whose periods' windows give its start and end.",
+      "description": "A model for the ``iterate_over`` key in a stage definition.\n\nIf ``arg_name`` is a list, ``values`` also must be a list of lists with\neach sublist the length of ``arg_name``, or, when it names two, date\nranges, whose periods' windows give its start and end.\n\nValues can also be rows of a table, e.g., a site's name and location,\neach with the same keys. A stage refers to a row's first value as,\ne.g., ``{site}``, which also names its items, and to the others by\nkey, e.g., ``{site.lat}``.",
       "properties": {
         "arg_name": {
           "anyOf": [
@@ -14746,6 +14746,22 @@
                   ]
                 },
                 "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
               }
             ]
           },
@@ -17117,6 +17133,22 @@
                     },
                     {
                       "$ref": "#/$defs/RangeIteration"
+                    },
+                    {
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "type": "object"
                     }
                   ]
                 },

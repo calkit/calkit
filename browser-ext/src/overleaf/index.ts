@@ -206,10 +206,20 @@ export function projectValues(
     return cached.values;
   }
   const values = (async () => {
-    const results = await send({ type: "project.results", owner, project });
-    const paths = [...new Set(results.map((result) => result.path))].filter(
-      (path) => /\.(json|ya?ml|toml)$/i.test(path),
-    );
+    // A notebook's saved values are under .calkit, which the hub doesn't
+    // list as results, so on this machine, each notebook's are looked for
+    const [results, printed] = await Promise.all([
+      send({ type: "project.results", owner, project }),
+      link.local_path ? projectPrintedNumbers(link) : [],
+    ]);
+    const paths = [
+      ...new Set([
+        ...results.map((result) => result.path),
+        ...printed.map(
+          (p) => `.calkit/notebooks/outputs/${p.notebook}/values.json`,
+        ),
+      ]),
+    ].filter((path) => /\.(json|ya?ml|toml)$/i.test(path));
     const files = await Promise.all(
       paths.map((path) => provenanceFor(link, path).catch(() => null)),
     );

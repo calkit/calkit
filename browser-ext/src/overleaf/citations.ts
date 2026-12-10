@@ -519,7 +519,6 @@ function renderTypedTable(
   at: { version: number; index: number },
 ): void {
   const matches = typedTableMatches({ numbers }, tables);
-
   const canWrite = link.current_user_access !== "read";
   const message = el("div", { class: "small", style: { marginTop: "6px" } });
   container.append(

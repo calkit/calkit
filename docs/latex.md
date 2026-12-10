@@ -138,6 +138,11 @@ Pass `--no-detect-inputs` to turn this off, and `--input` to add more.
 `calkit xr` detects the same inputs when the command it wraps builds a
 document.
 
+<!-- TODO: needs human review -->
+
+`calkit.sty` and the `_calkit` folder beside the document aren't inputs,
+since Calkit writes them for the build.
+
 The stage also depends on whatever the document includes this way when the
 pipeline is compiled, declared or not,
 so a figure added later, e.g., on Overleaf, rebuilds the paper when it

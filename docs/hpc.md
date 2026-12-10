@@ -127,6 +127,15 @@ Calkit offers to run that for you and checks again after.
 Without a terminal, it only warns, saying what to add and run,
 and `--no-check-host` skips the check.
 
+<!-- TODO: needs human review -->
+
+`calkit run` checks each host once, before running anything,
+when a stage that submits jobs there would run,
+so it doesn't connect for stages that are up to date.
+At a terminal it offers the same setup,
+and otherwise stops, saying what to add and run.
+It doesn't check with `CALKIT_MOCK_SCHEDULER` set.
+
 ## Options and setup
 
 Default job options and setup commands can be defined at the environment

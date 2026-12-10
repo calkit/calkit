@@ -1206,6 +1206,20 @@ def test_jupyternotebookstage():
     # A table without a variable is the result its cell shows
     shown = NotebookCellOutput(kind="table", cell_id="a", output_path="t.tex")
     assert NotebookCellOutput.from_arg(shown.to_arg()) == shown
+    # An expression is encoded, since it can include commas and quotes
+    expression = NotebookCellOutput(
+        kind="value",
+        cell_id="a",
+        variable_name="pct",
+        expression='100 * f(a, b="$x")',
+    )
+    assert expression.to_arg() == (
+        "kind=value,cell_id=a,variable_name=pct,expression_base64="
+        + base64.b64encode(b'100 * f(a, b="$x")').decode()
+    )
+    assert NotebookCellOutput.from_arg(expression.to_arg()) == expression
+    with pytest.raises(ValueError, match="Can't decode"):
+        NotebookCellOutput.from_arg("kind=value,expression_base64=!")
     # What can't be saved
     figure = {"kind": "figure", "cell_id": "a"}
     table = {"kind": "table", "cell_id": "a", "variable_name": "d"}
@@ -1220,6 +1234,12 @@ def test_jupyternotebookstage():
         ),
         ({"kind": "value", "cell_id": "a b", "variable_name": "a"}, "cell ID"),
         ({"kind": "value", "variable_name": "a", "figure": "f.png"}, "Extra"),
+        (
+            {"kind": "value", "variable_name": "a", "expression": "a +"},
+            "isn't a Python expression",
+        ),
+        ({"kind": "value", "expression": "1 + 1"}, "Name the variable"),
+        (table | {"output_path": "t.tex", "expression": "d"}, "only applies"),
         (figure, "A figure needs an 'output_path'"),
         (figure | {"output_path": "f.gif"}, "not '.gif'"),
         ({"kind": "figure", "output_path": "f.png"}, "Name the cell"),

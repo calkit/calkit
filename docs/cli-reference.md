@@ -2349,6 +2349,7 @@ Options:
 | `--cell-id`             | str       | no       |         | ID of cell to save after.                                                                                             |
 | `--cell-index`          | int       | no       |         | Index of cell to save after, starting at 0 (adds cell IDs if the notebook has none).                                  |
 | `--variable-name`, `-v` | list[str] | no       |         | Variable to save (can be repeated for values). If not given, saves what the cell displays, e.g., a plot or df.head(). |
+| `--expression`          | list[str] | no       |         | Value to save from a Python expression, as name=expression, e.g., 'ratio=after / before' (can be repeated).           |
 | `--output-path`, `-o`   | str       | no       |         | Figure or table path, e.g., figures/fit.pdf or tables/rates.tex.                                                      |
 | `--format`              | str       | no       |         | Number format for tables, e.g., '.3f'.                                                                                |
 | `--stage`               | str       | no       |         | Stage name, if several run the notebook.                                                                              |

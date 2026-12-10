@@ -1062,6 +1062,14 @@ def add_cell_output(
             "given, saves what the cell displays, e.g., a plot or df.head().",
         ),
     ] = None,
+    expressions: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--expression",
+            help="Value to save from a Python expression, as name=expression, "
+            "e.g., 'ratio=after / before' (can be repeated).",
+        ),
+    ] = None,
     output_path: Annotated[
         str | None,
         typer.Option(
@@ -1093,8 +1101,21 @@ def add_cell_output(
     names = variable_names or []
     if len(names) > 1 and kind != "value":
         raise_error(f"A {kind} is saved from one variable")
-    # What the cell shows, if no variable is named
-    saved_from: list[str | None] = [*names] or [None]
+    if expressions and kind != "value":
+        raise_error("Only values are saved from expressions")
+    # Each variable, then each named expression, e.g.,
+    # ratio=after / before, or what the cell shows if none
+    saved_from: list[tuple[str | None, str | None]] = [
+        (name, None) for name in names
+    ]
+    for text in expressions or []:
+        name, sep, expression = text.partition("=")
+        if not sep or not name.strip().isidentifier():
+            raise_error(
+                f"Give '{text}' as name=expression, e.g., "
+                "'ratio=after / before'"
+            )
+        saved_from.append((name.strip(), expression.strip()))
     try:
         added = calkit.notebooks.add_cell_outputs(
             path,
@@ -1103,10 +1124,11 @@ def add_cell_output(
                     "kind": kind,
                     "cell_id": cell_id,
                     "variable_name": name,
+                    "expression": expression,
                     "output_path": output_path,
                     "format": number_format,
                 }
-                for name in saved_from
+                for name, expression in saved_from or [(None, None)]
             ],
             stage=stage,
             cell_index=cell_index,
@@ -1119,7 +1141,7 @@ def add_cell_output(
         return
     if added["warning"]:
         warn(added["warning"])
-    saved = output_path or ", ".join(names)
+    saved = output_path or ", ".join(str(name) for name, _ in saved_from)
     typer.echo(
         f"Saving {saved} from {path} when stage '{added['stage']}' runs"
     )
@@ -1197,6 +1219,8 @@ def list_cell_outputs(
             )
         )
         text = f"{item['kind']} {item['output_path'] or item['variable_name']}"
+        if item.get("expression") is not None:
+            text += f" from '{item['expression']}'"
         if "saved_value" in item:
             text += f" = {json.dumps(item['saved_value'])}"
         typer.echo(f"{text} ({where})")

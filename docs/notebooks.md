@@ -254,6 +254,32 @@ pipeline:
           format: .3f
 ```
 
+<!-- TODO: needs human review -->
+
+A number the paper quotes isn't always in a variable,
+e.g., a percent change between two of them.
+Rather than adding a line to the notebook just to save it,
+give the value a name and a Python expression with `--expression`,
+which can be repeated, and used along with `--variable-name`:
+
+```sh
+calkit nb add-output fit-rates.ipynb value --cell-id 3f9a1c2e \
+    --expression "k_pct_increase=100 * (k_35 / k_25 - 1)"
+```
+
+The expression is evaluated after the cell runs,
+with the notebook's variables,
+and saved under its name, which is how it's cited,
+e.g., `\ckvalue{fit-rates.ipynb}{k_pct_increase}`.
+In `calkit.yaml`, it's a value with an `expression`:
+
+```yaml
+- kind: value
+  cell_id: 3f9a1c2e
+  variable_name: k_pct_increase
+  expression: 100 * (k_35 / k_25 - 1)
+```
+
 A value is saved right after its cell runs,
 so if a later cell changes the variable,
 you still get the value from that cell.

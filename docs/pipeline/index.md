@@ -911,6 +911,10 @@ or the app a system environment requires, PowerPoint or LibreOffice.
 `_system` takes whichever is installed, so it can export differently
 from machine to machine.
 
+The figures, values, and tables the file's shapes are linked to, e.g.,
+with 'calkit:figures/rates.png' as a picture's alt text, are put in
+first, so they're inputs too.
+
 | Kind-specific parameter | Type                     | Required | Default    | Description                                                                                                                    |
 | ----------------------- | ------------------------ | -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `environment`           | str                      | no       | '\_system' | Name of the environment in which to run this stage.                                                                            |

@@ -9601,7 +9601,7 @@
     },
     "PptxExportStage": {
       "additionalProperties": false,
-      "description": "Figures exported from slides in a PowerPoint file, e.g., PDFs or\nPNGs, each cropped to what's drawn on it.\n\nIts environment says which app exports them: LibreOffice in a Docker\nenvironment, e.g., one with the ``ghcr.io/calkit/libreoffice`` image,\nor the app a system environment requires, PowerPoint or LibreOffice.\n``_system`` takes whichever is installed, so it can export differently\nfrom machine to machine.",
+      "description": "Figures exported from slides in a PowerPoint file, e.g., PDFs or\nPNGs, each cropped to what's drawn on it.\n\nIts environment says which app exports them: LibreOffice in a Docker\nenvironment, e.g., one with the ``ghcr.io/calkit/libreoffice`` image,\nor the app a system environment requires, PowerPoint or LibreOffice.\n``_system`` takes whichever is installed, so it can export differently\nfrom machine to machine.\n\nThe figures, values, and tables the file's shapes are linked to, e.g.,\nwith 'calkit:figures/rates.png' as a picture's alt text, are put in\nfirst, so they're inputs too.",
       "properties": {
         "always_run": {
           "default": false,

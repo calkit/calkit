@@ -112,3 +112,64 @@ def update_pptx_figures(
         update_figures(source, placements, output=output, dpi=dpi)
     except ValueError as e:
         raise_error(str(e))
+
+
+@office_app.command(
+    name="update-pptx",
+    help=(
+        "Put the figures, values, and tables a PowerPoint file's shapes are "
+        "linked to in them, e.g., a picture whose alt text is "
+        "'calkit:figures/plot.png'."
+    ),
+)
+def update_pptx(
+    source: Annotated[str, typer.Argument(help="PowerPoint file to update.")],
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output", "-o", help="File to write (default: update in place)."
+        ),
+    ] = None,
+    project_dir: Annotated[
+        str,
+        typer.Option(
+            "--project-dir",
+            help="Project the linked files are in, by their paths from it.",
+        ),
+    ] = ".",
+    dpi: Annotated[
+        int, typer.Option("--dpi", help="Resolution of a PDF figure.")
+    ] = 300,
+) -> None:
+    import os
+
+    from calkit.pptx import update_components
+
+    # PowerPoint would save over the update with what it has open
+    folder, name = os.path.split(source)
+    lock_path = os.path.join(folder, "~$" + name)
+    if output is None and os.path.exists(lock_path):
+        raise_error(
+            f"{source} is open in PowerPoint, so close it first, or delete "
+            f"{lock_path} if it isn't"
+        )
+    try:
+        done = update_components(
+            source, output=output, project_dir=project_dir, dpi=dpi
+        )
+    except (OSError, ValueError) as e:
+        raise_error(str(e))
+    if not done:
+        typer.echo(
+            f"Nothing in {source} is linked to the project; link a shape by "
+            "setting its alt text to, e.g., 'calkit:figures/plot.png'"
+        )
+        return
+    for linked, changed in done:
+        if changed:
+            typer.echo(f"Updated {linked.component.tag} on {linked.where}")
+    n_changed = sum(changed for _, changed in done)
+    typer.echo(
+        f"{n_changed} of {len(done)} linked "
+        f"{'shape was' if len(done) == 1 else 'shapes were'} out of date"
+    )

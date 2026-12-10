@@ -393,7 +393,7 @@ def test_manualstage():
         ManualStepStage(message="Export it", open={"path": "wake.svg"})
 
 
-def test_appexportstage():
+def test_appexportstage(tmp_path):
     s = InkscapeExportStage(
         source_path="figures/src/setup.svg",
         outputs=[{"path": "paper/setup.png", "storage": "git"}],
@@ -465,6 +465,47 @@ def test_appexportstage():
     # Every slide into one PDF
     deck = PptxExportStage(source_path="talk.pptx", outputs=["talk.pdf"])
     assert deck.to_dvc()["cmd"] == "calkit export pptx talk.pptx -o talk.pdf"
+    # What its shapes are linked to are inputs, where they're kept, and are
+    # named from the project wherever it runs
+    import shutil
+
+    (tmp_path / "talk").mkdir()
+    shutil.copy(
+        os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "..",
+            "..",
+            "test",
+            "components.pptx",
+        ),
+        tmp_path / "talk" / "talk.pptx",
+    )
+    (tmp_path / "figures").mkdir()
+    (tmp_path / "figures" / "plot.png").write_bytes(b"")
+    (tmp_path / "results.dvc").write_text("")
+    deck = PptxExportStage(
+        source_path="talk.pptx", outputs=["talk.pdf"], wdir="talk"
+    )
+    deck.preprocess(str(tmp_path), is_output=lambda p: False)
+    assert deck.to_dvc()["deps"] == [
+        "talk.pptx",
+        "../figures/plot.png",
+        "../results",
+    ]
+    assert deck.to_dvc()["cmd"] == (
+        "calkit export pptx talk.pptx -o talk.pdf --project-dir .."
+    )
+    # One neither kept nor made by a stage is left for the export to report
+    (tmp_path / "results.dvc").unlink()
+    deck.preprocess(
+        str(tmp_path), is_output=lambda p: p == "results/cases.csv"
+    )
+    assert deck.to_dvc()["deps"] == [
+        "talk.pptx",
+        "../figures/plot.png",
+        "../results/cases.csv",
+    ]
     # A diagram is drawn in its environment, which with its config is an
     # input
     diagram = MermaidExportStage(

@@ -110,9 +110,11 @@ def export_slides(
     dpi: int | None = None,
     trim: bool | None = None,
     env: str = "_system",
+    project_dir: str = ".",
 ) -> None:
     """Export slides with the app ``env`` provides, raising ``ValueError``
-    if they can't be.
+    if they can't be, with the figures, values, and tables their shapes are
+    linked to put in first, from the project in ``project_dir``.
 
     Each output is the slides it shows, numbered from 1 and counting hidden
     ones, or every slide for ``None``, and the file, in the format its
@@ -291,6 +293,7 @@ def export_slides(
         raise ValueError(f"'{source}' doesn't exist")
     # Which slides each shows
     pres = Presentation(source)
+    pres.fill(project_dir=project_dir)
     every = list(range(1, len(pres.slides) + 1))
     shown: list[tuple[list[int], str]] = []
     for wanted, out in outputs:
@@ -543,7 +546,10 @@ def export_gimp(
 
 @export_app.command(
     name="pptx",
-    help="Export slides from a PowerPoint file to PDF or PNG.",
+    help=(
+        "Export slides from a PowerPoint file to PDF or PNG, with the "
+        "figures, values, and tables its shapes are linked to put in first."
+    ),
 )
 def export_pptx(
     source: Annotated[
@@ -583,6 +589,13 @@ def export_pptx(
             help="Environment whose app exports them (default the system).",
         ),
     ] = None,
+    project_dir: Annotated[
+        str,
+        typer.Option(
+            "--project-dir",
+            help="Project the figures, values, and tables shown come from.",
+        ),
+    ] = ".",
 ) -> None:
     import re
 
@@ -600,7 +613,14 @@ def export_pptx(
             numbers += list(range(int(r[1]), int(r[2] or r[1]) + 1))
         parsed.append((numbers, m[2]))
     try:
-        export_slides(source, parsed, dpi=dpi, trim=trim, env=env or "_system")
+        export_slides(
+            source,
+            parsed,
+            dpi=dpi,
+            trim=trim,
+            env=env or "_system",
+            project_dir=project_dir,
+        )
     except ValueError as e:
         raise_error(str(e))
 

@@ -72,7 +72,10 @@ def open_project(
         typer.Option(
             "--path",
             "-p",
-            help="File in the project to open too, e.g., a notebook.",
+            help=(
+                "File in the project to open too, e.g., a notebook; a "
+                "folder opens the project alone."
+            ),
         ),
     ] = None,
     yes: Annotated[
@@ -201,9 +204,11 @@ def open_project(
         full_path = os.path.realpath(os.path.join(path, file_path))
         if os.path.commonpath([full_path, path]) != path:
             raise_error(f"{file_path} isn't in the project")
-        if not os.path.isfile(full_path):
+        if os.path.isfile(full_path):
+            extra_args = [full_path]
+        # A folder, e.g., a stage's data, is in the project as opened
+        elif not os.path.isdir(full_path):
             raise_error(f"{file_path} isn't in {path}")
-        extra_args = [full_path]
     # Open it in the configured editor, which is either one we know the
     # command for or a command itself
     cmd = split_command(EDITOR_COMMANDS.get(editor, editor))

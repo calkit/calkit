@@ -136,6 +136,11 @@ def test_open_project(tmp_path, monkeypatch):
     for path in ["nope.py", "../x"]:
         result = run("me/proj", "--path", path)
         assert result.exit_code != 0 and "isn't in" in result.output
+    # A folder in it, e.g., a stage's data, opens the project alone
+    (main / "data").mkdir()
+    result = run("me/proj", "--path", "data")
+    assert result.exit_code == 0, result.output
+    assert opened == [["/fake/bin/code", real_main]]
     # JupyterLab opens the file from the project's folder
     result = run("me/proj", "--path", "fit.ipynb", "--with", "jupyterlab")
     assert result.exit_code == 0, result.output

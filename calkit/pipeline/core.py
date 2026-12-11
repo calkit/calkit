@@ -3532,6 +3532,14 @@ DETECT_FROM_KINDS = {
 }
 
 
+def get_item_stage_name(stage_name: str, infix: str, item_name: str) -> str:
+    """Return the name of the stage made for an iterated stage's item, e.g.,
+    the one recording its listed outputs.
+    """
+    # DVC keeps '@' for the items of its own iterated stages
+    return stage_name + infix + re.sub(r"[^\w.-]", "-", item_name)
+
+
 def get_detected_inputs_path(stage_name: str) -> str:
     """Return where a stage's detected inputs are written."""
     return posixpath.join(DETECTED_INPUTS_DIR, stage_name + ".json")
@@ -3593,6 +3601,22 @@ def read_listed_paths(
     The file's extension says how it's read, and ``key`` where in it the
     list is, with nested keys joined by dots.
     """
+
+    def find_keyed(data: Any, parts: list[str]) -> tuple[bool, Any]:
+        # A key can hold dots itself, e.g., '1.5', or be a number in YAML
+        if not parts:
+            return True, data
+        if not isinstance(data, dict):
+            return False, None
+        by_name = {str(k): v for k, v in data.items()}
+        for n in range(len(parts), 0, -1):
+            name = ".".join(parts[:n])
+            if name in by_name:
+                found, value = find_keyed(by_name[name], parts[n:])
+                if found:
+                    return found, value
+        return False, None
+
     ext = posixpath.splitext(path)[1].lower()
     if ext not in LIST_FILE_EXTENSIONS:
         raise ValueError(
@@ -3619,10 +3643,10 @@ def read_listed_paths(
     except Exception as e:
         raise ValueError(f"Failed to read the paths '{path}' lists: {e}")
     where = f"'{path}'"
-    for part in key.split(".") if key else []:
-        if not isinstance(listed, dict) or part not in listed:
+    if key:
+        found, listed = find_keyed(listed, key.split("."))
+        if not found:
             raise ValueError(f"'{path}' has no '{key}'")
-        listed = listed[part]
         where = f"'{key}' in '{path}'"
     if listed is None:
         return []
@@ -3841,9 +3865,26 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
     envs = out.get("environments") or {}
     made = get_made_paths(out, wdir=wdir)
 
+    def get_item_stage_names(
+        name: str, infix: str, item_names: Iterable[str]
+    ) -> dict[str, str]:
+        # The stage made for each item, which no two can share
+        names: dict[str, str] = {}
+        for item_name in item_names:
+            item_stage_name = get_item_stage_name(name, infix, item_name)
+            for other, other_stage_name in names.items():
+                if other_stage_name == item_stage_name:
+                    raise ValueError(
+                        f"Items '{other}' and '{item_name}' of stage "
+                        f"'{name}' would share a stage named "
+                        f"'{item_stage_name}'; rename one"
+                    )
+            names[item_name] = item_stage_name
+        return names
+
     def is_there(path: str, stage_wdir: str | None) -> bool:
-        # A path that's gone is left out, so what found it finds again,
-        # unless a stage makes it, which may not have run yet
+        # A path that's gone is left out, since DVC can't run with a
+        # missing input, unless a stage makes it, which may not have run yet
         rel = posixpath.normpath(posixpath.join(stage_wdir or ".", path))
         return os.path.exists(os.path.join(wdir or ".", rel)) or made_by_stage(
             rel, made
@@ -3959,6 +4000,7 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
                     name + "/" + get_item_name_template(stage)
                 )
             found_by_path = {}
+            gone: list[str] = []
             for path in units:
                 try:
                     with open(
@@ -3968,14 +4010,15 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
                         found = json.load(f)["inputs"]
                 except (OSError, ValueError, KeyError, TypeError):
                     found = []
+                found = [p for p in found if isinstance(p, str)]
                 found_by_path[path] = [
-                    p
-                    for p in found
-                    if isinstance(p, str) and is_there(p, stage_wdir)
+                    p for p in found if is_there(p, stage_wdir)
                 ]
+                gone += [p for p in found if p not in found_by_path[path]]
             # What finding reads is what it found last time, so a change
             # to any of it, e.g., calling another function, finds again, as
-            # does a change to what's run or the paths it runs with
+            # does a change to what's run or the paths it runs with, or
+            # one it found being gone, which DVC wouldn't run it again for
             key_fields = (
                 "kind",
                 "script_path",
@@ -3992,6 +4035,7 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
                 json.dumps(
                     {k: stage.get(k) for k in key_fields}
                     | {"list_files": get_list_files(stage, "inputs")}
+                    | ({"gone": sorted(set(gone))} if gone else {})
                 ).encode()
             ).hexdigest()[:12]
             detect_inputs: list[str] = []
@@ -4058,15 +4102,14 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
                     get_item_name_template(stage) + ".json",
                 )
                 new_inputs.append(hash_path)
+                items = get_iteration_items(stage, params=params)
+                hash_names = get_item_stage_names(
+                    name, HASH_INPUTS_INFIX, items
+                )
                 for (item_name, values), (unit_path, found) in zip(
-                    get_iteration_items(stage, params=params).items(),
-                    found_by_path.items(),
+                    items.items(), found_by_path.items()
                 ):
-                    hash_name = (
-                        name
-                        + HASH_INPUTS_INFIX
-                        + re.sub(r"[^\w.-]", "-", item_name)
-                    )
+                    hash_name = hash_names[item_name]
                     expanded[hash_name] = {
                         "kind": "command",
                         "command": (
@@ -4095,9 +4138,11 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
         records: dict = {}
         if iterated and get_list_files(stage, "outputs"):
             new_inputs += get_list_dep_templates(stage, "outputs")
-            for item_name, values in get_iteration_items(
-                stage, params=params
-            ).items():
+            items = get_iteration_items(stage, params=params)
+            record_names = get_item_stage_names(
+                name, RECORD_OUTPUTS_INFIX, items
+            )
+            for item_name, values in items.items():
                 item = fill_item_values(
                     {k: v for k, v in stage.items() if k != "iterate_over"},
                     values,
@@ -4112,12 +4157,7 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
                         "'outputs' for its items' listed ones to be "
                         "recorded after"
                     )
-                # DVC keeps '@' for the items of its own iterated stages
-                record_name = (
-                    name
-                    + RECORD_OUTPUTS_INFIX
-                    + re.sub(r"[^\w.-]", "-", item_name)
-                )
+                record_name = record_names[item_name]
                 records[record_name] = {
                     "kind": "command",
                     "command": (
@@ -4139,8 +4179,12 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
                 }
                 if stage_wdir:
                     records[record_name]["wdir"] = stage_wdir
+        # One written by hand isn't added again, however it's written
+        declared_normed = {posixpath.normpath(p) for p in declared}
         stage["inputs"] = list(stage.get("inputs") or []) + [
-            p for p in dict.fromkeys(new_inputs) if p not in declared
+            p
+            for p in dict.fromkeys(new_inputs)
+            if posixpath.normpath(p) not in declared_normed
         ]
         expanded[name] = stage
         expanded.update(records)
@@ -4252,21 +4296,31 @@ def to_dvc(
         replacements = _expand_matrix(matrix)
         names: list[str | None] = list(items)
         if len(names) != len(replacements):
+            if item_name:
+                raise ValueError(
+                    f"Stage '{reader}' takes inputs from the outputs of "
+                    f"'{source}', but more than one item of stage '{name}' "
+                    "has the same name"
+                )
             names = [None] * len(replacements)
+        taken = [
+            (this_name, replacement)
+            for this_name, replacement in zip(names, replacements)
+            if not item_name or this_name == item_name
+        ]
+        # Each output for every item, then the next
         paths = []
-        for this_name, replacement in zip(names, replacements):
-            if item_name and this_name != item_name:
-                continue
-            for out in outs:
+        for out in outs:
+            for _, replacement in taken:
+                path = out
                 for var_name, var_val in replacement.items():
-                    out = out.replace(f"${{item.{var_name}}}", str(var_val))
-                paths.append(out)
-            # Those listed for the item are recorded by a stage of its own
+                    path = path.replace(f"${{item.{var_name}}}", str(var_val))
+                paths.append(path)
+        # Those listed for an item are recorded by a stage of its own
+        for this_name, _ in taken:
             if this_name is not None:
                 record = dvc_stages.get(
-                    name
-                    + RECORD_OUTPUTS_INFIX
-                    + re.sub(r"[^\w.-]", "-", this_name)
+                    get_item_stage_name(name, RECORD_OUTPUTS_INFIX, this_name)
                 )
                 paths += get_dvc_out_paths(record or {})
         return list(dict.fromkeys(paths))

@@ -7116,6 +7116,16 @@ def test_expand_found_paths(tmp_dir):
         "src/b.m",
     ]
     assert expand(expanded) == expanded
+    # It being gone detects again, which DVC wouldn't for a missing input
+    assert stages["sim/detect-inputs"]["command"] != detect["command"]
+    # One written by hand isn't added again, however it's written
+    dotted = json.loads(json.dumps(ck_info))
+    dotted["pipeline"]["stages"]["sim"]["inputs"] = ["./src/b.m"]
+    assert expand(dotted)["pipeline"]["stages"]["sim"]["inputs"] == [
+        "./src/b.m",
+        ".calkit/detected-inputs/sim.json",
+        "src/a.m",
+    ]
     made = json.loads(json.dumps(ck_info))
     made["pipeline"]["stages"]["gen"] = {
         "kind": "command",
@@ -7124,6 +7134,7 @@ def test_expand_found_paths(tmp_dir):
     }
     made_stages = expand(made)["pipeline"]["stages"]
     assert made_stages["sim/detect-inputs"]["inputs"][-1] == "src/gone.m"
+    assert made_stages["sim/detect-inputs"]["command"] == detect["command"]
     assert made_stages["sim"]["inputs"][-1] == "src/gone.m"
     # Detection reruns when what it runs changes, or the paths it runs with
     for change in [
@@ -7374,9 +7385,9 @@ def test_expand_found_paths(tmp_dir):
     )
     assert taken["take-all"]["deps"] == [
         "results/a.json",
+        "results/b.json",
         "figs/a.png",
         "tables/a.csv",
-        "results/b.json",
     ]
     assert taken["take-a"]["deps"] == [
         "results/a.json",
@@ -7393,6 +7404,24 @@ def test_expand_found_paths(tmp_dir):
             calkit.pipeline.to_dvc(
                 ck_info={"pipeline": {"stages": {"each": run_each} | takers}}
             )
+    # An item is only taken by a name no other has
+    same = {
+        "kind": "command",
+        "command": "run {a} {b}",
+        "environment": "_system",
+        "iterate_over": [
+            {"arg_name": "a", "values": ["x", "x-1"]},
+            {"arg_name": "b", "values": ["1-2", 2]},
+        ],
+        "outputs": ["out-{a}/{b}.txt"],
+    }
+    take = takers["take-a"] | {
+        "inputs": [{"from_stage_outputs": "same@x-1-2"}]
+    }
+    with pytest.raises(ValueError, match="more than one item of stage 'same'"):
+        calkit.pipeline.to_dvc(
+            ck_info={"pipeline": {"stages": {"same": same, "take": take}}}
+        )
     # Those another stage makes are hashed by a stage of the item's own,
     # after it, so neither finding them nor another item waits on it
     os.makedirs(".calkit/detected-inputs/each")
@@ -7524,8 +7553,21 @@ def test_expand_found_paths(tmp_dir):
     assert "figs/a.png" in calkit.pipeline.get_made_paths(
         {"pipeline": {"stages": {"each": each}}}
     )
+    # A key can hold dots itself, or be a number
+    with open("cases/keys.yaml", "w") as f:
+        f.write("1.5:\n  outputs: [x.csv]\n2: [y.csv]\nv1.2: [z.csv]\n")
+    for key, listed_paths in [
+        ("1.5.outputs", ["x.csv"]),
+        ("2", ["y.csv"]),
+        ("v1.2", ["z.csv"]),
+    ]:
+        assert (
+            calkit.pipeline.read_listed_paths("cases/keys.yaml", key=key)
+            == listed_paths
+        )
     # A list that isn't one, or isn't there, is said, as is an iterated
-    # stage with nothing of its own to record its items' outputs after
+    # stage with nothing of its own to record its items' outputs after, or
+    # with items the stages recording them couldn't be told apart for
     with open("cases/bad.json", "w") as f:
         json.dump({"inputs": ["x"]}, f)
     for stage, message in [
@@ -7552,6 +7594,15 @@ def test_expand_found_paths(tmp_dir):
         (
             each | {"outputs": [list_file("cases/{case}/outputs.yaml")]},
             "at least one of its own 'outputs'",
+        ),
+        (
+            each
+            | {
+                "iterate_over": [
+                    {"arg_name": "case", "values": ["a b", "a-b"]}
+                ]
+            },
+            "'a b' and 'a-b' of stage 's' would share a stage named",
         ),
     ]:
         with pytest.raises(ValueError, match=message):

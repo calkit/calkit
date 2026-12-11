@@ -1674,7 +1674,9 @@ def get_matlab_options(stage: dict) -> tuple[str, list[str], str]:
 
 
 def detect_io(
-    stage: dict, matlab_deps: dict[str, list[str]] | None = None
+    stage: dict,
+    matlab_deps: dict[str, list[str]] | None = None,
+    matlab_fallback: bool = True,
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a stage based on its kind.
 
@@ -1685,6 +1687,9 @@ def detect_io(
         stage-specific fields.
     matlab_deps : dict[str, list[str]] | None
         What MATLAB found MATLAB scripts need, by path, if already known.
+    matlab_fallback : bool
+        Whether MATLAB code is read statically if MATLAB can't run, which
+        finds far fewer inputs, rather than raising ``RuntimeError``.
 
     Returns
     -------
@@ -1722,6 +1727,7 @@ def detect_io(
                 wdir=wdir or ".",
                 matlab_path=matlab_path,
                 env_add_path=env_add_path,
+                fallback=matlab_fallback,
             )
         if script_path:
             return detect_matlab_script_io(
@@ -1731,6 +1737,7 @@ def detect_io(
                 matlab_path=matlab_path,
                 env_add_path=env_add_path,
                 matlab_deps=(matlab_deps or {}).get(script_path),
+                fallback=matlab_fallback,
             )
     elif stage_kind == "shell-command":
         command = stage.get("command", "")

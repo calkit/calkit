@@ -127,6 +127,17 @@ end
             calkit.matlab.get_deps_from_matlab_files(
                 ["scripts/both.m"], "box", fallback=False
             )
+        with pytest.raises(RuntimeError, match="Failed to run MATLAB"):
+            calkit.matlab.detect_matlab_command_io(
+                "matlab_child()", environment="box", fallback=False
+            )
+        # It names the file itself, so with no files, it didn't answer
+        stdout = "::calkit-deps-of::0\n"
+        assert get_deps_from_matlab("scripts/both.m", "box") == []
+        with pytest.raises(RuntimeError, match="MATLAB listed no files"):
+            calkit.matlab.get_deps_from_matlab_files(
+                ["scripts/both.m"], "box", fallback=False
+            )
     assert calls[0][:8] == [
         "calkit",
         "xenv",

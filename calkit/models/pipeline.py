@@ -2552,6 +2552,11 @@ class MystStage(Stage):
 
 class JsonToLatexStage(Stage):
     kind: Literal["json-to-latex"] = "json-to-latex"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     environment: str = "_system"
     command_name: str | None = Field(
         default=None,
@@ -2641,6 +2646,11 @@ class QuestionsToLatexStage(Stage):
     """
 
     kind: Literal["questions-to-latex"] = "questions-to-latex"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     environment: str = "_system"
     command_name: str = Field(
         default="questions",
@@ -2712,6 +2722,11 @@ class ReferencesCheckStage(Stage):
     """
 
     kind: Literal["references-check"] = "references-check"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     target_path: str = Field(
         description="What to check: a .tex or Markdown document, the PDF "
         "a stage builds from one, or a .bib file, whose every entry is "
@@ -3673,6 +3688,11 @@ class ManualStepStage(Stage):
     """
 
     kind: Literal["manual-step"] = "manual-step"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     message: str = Field(
         description=(
             "What to do, e.g., 'In Photoshop, export "

@@ -486,12 +486,13 @@ def get_deps_from_matlab(
     environment: str = "_system",
     matlab_path: list[str] | None = None,
     env_add_path: str = "merge",
+    fallback: bool = True,
 ) -> list[str]:
     """Automatically get dependencies from MATLAB.
 
     Uses MATLAB's requiredFilesAndProducts to discover dependencies.
     If MATLAB cannot be invoked or returns an error, falls back to
-    static analysis.
+    static analysis, or with ``fallback`` off, raises ``RuntimeError``.
 
     Parameters
     ----------
@@ -510,7 +511,7 @@ def get_deps_from_matlab(
         List of dependency file paths in POSIX format.
     """
     return get_deps_from_matlab_files(
-        [filepath], environment, matlab_path, env_add_path
+        [filepath], environment, matlab_path, env_add_path, fallback=fallback
     )[filepath]
 
 
@@ -619,6 +620,7 @@ def get_deps_from_matlab_files(
             raise RuntimeError(f"Failed to run MATLAB: {output}")
         return get_static()
     found: dict[str, list[str]] = {}
+    answered = set()
     current = None
     for line in result.stdout.splitlines():
         line = line.strip()
@@ -634,15 +636,19 @@ def get_deps_from_matlab_files(
             rel_posix = Path(os.path.relpath(line)).as_posix()
         except Exception:
             continue
+        answered.add(current)
         # Not the file itself
         if (
             rel_posix not in found[current]
             and rel_posix != Path(current).as_posix()
         ):
             found[current].append(rel_posix)
-    # Any it didn't get to falls back too
+    # It names the file itself, so one with no files wasn't answered, and
+    # falls back too
     for filepath in filepaths:
-        if filepath not in found:
+        if filepath not in answered:
+            if not fallback:
+                raise RuntimeError(f"MATLAB listed no files for '{filepath}'")
             found[filepath] = _get_deps_from_matlab_static(filepath)
     return found
 
@@ -681,6 +687,7 @@ def detect_matlab_script_io(
     matlab_path: list[str] | None = None,
     env_add_path: str = "merge",
     matlab_deps: list[str] | None = None,
+    fallback: bool = True,
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a MATLAB script.
 
@@ -708,7 +715,11 @@ def detect_matlab_script_io(
     # Get .m file dependencies from MATLAB's requiredFilesAndProducts
     if matlab_deps is None:
         matlab_deps = get_deps_from_matlab(
-            script_path, environment, matlab_path, env_add_path
+            script_path,
+            environment,
+            matlab_path,
+            env_add_path,
+            fallback=fallback,
         )
     # Also use static analysis to detect data file I/O
     # (requiredFilesAndProducts only detects .m files, not data files)
@@ -743,12 +754,14 @@ def detect_matlab_command_io(
     wdir: str | None = None,
     matlab_path: list[str] | None = None,
     env_add_path: str = "merge",
+    fallback: bool = True,
 ) -> dict[str, list[str]]:
     """Detect inputs and outputs for a MATLAB command.
 
     Tries to use MATLAB's requiredFilesAndProducts by creating a
     temporary file. Falls back to static analysis if MATLAB is
-    unavailable or fails.
+    unavailable or fails, or with ``fallback`` off, raises
+    ``RuntimeError``.
 
     Parameters
     ----------
@@ -777,7 +790,11 @@ def detect_matlab_command_io(
             f.write(command)
             temp_path = f.name
         matlab_deps = get_deps_from_matlab(
-            temp_path, environment, matlab_path, env_add_path
+            temp_path,
+            environment,
+            matlab_path,
+            env_add_path,
+            fallback=fallback,
         )
         # Normalize dependency paths and remove the temporary file entry
         root_dir = os.path.realpath(wdir)

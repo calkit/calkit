@@ -202,6 +202,8 @@ so the next `calkit run` finds it, and runs the stage only once.
 
 Anything detection misses, e.g., a file whose name is built at run time,
 can still be listed under `inputs`.
+Outside MATLAB, only the script itself is read,
+so what a module it imports goes on to import or open isn't found.
 
 <!-- TODO: needs human review -->
 
@@ -818,12 +820,13 @@ A figure Inkscape exports from an SVG, e.g., a PNG or PDF.
 
 Model class: `JsonToLatexStage`
 
-| Kind-specific parameter | Type                   | Required | Default    | Description                                                                                                                                                                                                                                           |
-| ----------------------- | ---------------------- | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`           | str                    | no       | '\_system' | Name of the environment in which to run this stage.                                                                                                                                                                                                   |
-| `command_name`          | str \| None            | no       | null       | Name of the LaTeX command to define for each value.                                                                                                                                                                                                   |
-| `format`                | dict[str, str] \| None | no       | null       | Format strings for values, keyed by their JSON key.                                                                                                                                                                                                   |
-| `keys`                  | list[str]              | no       |            | Keys to expose to the document, dotted to reach into nested output, e.g., 'cases.a.cp'. Without any, every top-level key is exposed, which is fine for a results file written for the paper and unwieldy for one exported wholesale from an analysis. |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                                                                                                                                                                                                           |
+| ----------------------- | ----------------------- | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.                                                                                                                                                                                                   |
+| `outputs`               | list[str \| PathOutput] | no       |            | Paths this stage produces.                                                                                                                                                                                                                            |
+| `command_name`          | str \| None             | no       | null       | Name of the LaTeX command to define for each value.                                                                                                                                                                                                   |
+| `format`                | dict[str, str] \| None  | no       | null       | Format strings for values, keyed by their JSON key.                                                                                                                                                                                                   |
+| `keys`                  | list[str]               | no       |            | Keys to expose to the document, dotted to reach into nested output, e.g., 'cases.a.cp'. Without any, every top-level key is exposed, which is fine for a results file written for the paper and unwieldy for one exported wholesale from an analysis. |
 
 ### `julia-command`
 
@@ -894,11 +897,12 @@ the Photoshop file.
 Its outputs are kept while it runs, since they're what the person
 replaces, and the step checks that they changed.
 
-| Kind-specific parameter | Type                   | Required | Default    | Description                                                        |
-| ----------------------- | ---------------------- | -------- | ---------- | ------------------------------------------------------------------ |
-| `environment`           | str                    | no       | '\_system' | Name of the environment in which to run this stage.                |
-| `message`               | str                    | yes      |            | What to do, e.g., 'In Photoshop, export figures/wake-diagram.png'. |
-| `open`                  | ManualStepOpen \| None | no       | null       | App to open for the step, and the file to open in it.              |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                        |
+| ----------------------- | ----------------------- | -------- | ---------- | ------------------------------------------------------------------ |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.                |
+| `outputs`               | list[str \| PathOutput] | no       |            | Paths this stage produces.                                         |
+| `message`               | str                     | yes      |            | What to do, e.g., 'In Photoshop, export figures/wake-diagram.png'. |
+| `open`                  | ManualStepOpen \| None  | no       | null       | App to open for the step, and the file to open in it.              |
 
 ### `map-paths`
 
@@ -1135,11 +1139,12 @@ Its inputs are the questions from `calkit.yaml` and every file they
 cite as evidence, added when the pipeline is compiled, so the output
 reruns when an answer or a value it reads changes.
 
-| Kind-specific parameter | Type | Required | Default     | Description                                                                                                        |
-| ----------------------- | ---- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
-| `environment`           | str  | no       | '\_system'  | Name of the environment in which to run this stage.                                                                |
-| `wdir`                  | None | no       | null        | Not supported; the stage reads the project's calkit.yaml and evidence from the project root.                       |
-| `command_name`          | str  | no       | 'questions' | Name of the LaTeX command the document quotes questions through, e.g., 'questions' for \questions[staging.answer]. |
+| Kind-specific parameter | Type                    | Required | Default     | Description                                                                                                        |
+| ----------------------- | ----------------------- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| `environment`           | str                     | no       | '\_system'  | Name of the environment in which to run this stage.                                                                |
+| `wdir`                  | None                    | no       | null        | Not supported; the stage reads the project's calkit.yaml and evidence from the project root.                       |
+| `outputs`               | list[str \| PathOutput] | no       |             | Paths this stage produces.                                                                                         |
+| `command_name`          | str                     | no       | 'questions' | Name of the LaTeX command the document quotes questions through, e.g., 'questions' for \questions[staging.answer]. |
 
 ### `r-script`
 
@@ -1167,12 +1172,13 @@ reproduces the report and asks only about what's new. One stage
 checks one document, so a project with two papers has one of these
 each and each goes out of date on its own.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                                                                                                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Where to run the check. Defaults to the system, which is where the Calkit running the pipeline already is.                                          |
-| `wdir`                  | None | no       | null       | Not supported; the stage reads the project's calkit.yaml and documents from the project root.                                                       |
-| `target_path`           | str  | yes      |            | What to check: a .tex or Markdown document, the PDF a stage builds from one, or a .bib file, whose every entry is checked.                          |
-| `offline`               | bool | no       | False      | Use only the recorded responses instead of calling out to Crossref, DataCite, OpenAlex, and arXiv, e.g., where the pipeline runs without a network. |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                                                                                                         |
+| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Where to run the check. Defaults to the system, which is where the Calkit running the pipeline already is.                                          |
+| `wdir`                  | None                    | no       | null       | Not supported; the stage reads the project's calkit.yaml and documents from the project root.                                                       |
+| `outputs`               | list[str \| PathOutput] | no       |            | Paths this stage produces.                                                                                                                          |
+| `target_path`           | str                     | yes      |            | What to check: a .tex or Markdown document, the PDF a stage builds from one, or a .bib file, whose every entry is checked.                          |
+| `offline`               | bool                    | no       | False      | Use only the recorded responses instead of calling out to Crossref, DataCite, OpenAlex, and arXiv, e.g., where the pipeline runs without a network. |
 
 ### `sbatch`
 

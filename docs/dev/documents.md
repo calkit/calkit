@@ -218,6 +218,22 @@ its position, width, and style.
   `calkit office update-pptx`, with the deck closed,
   or the add-in's update, with it open.
 
+<!-- TODO: needs human review -->
+
+- **In the project graph.**
+  `calkit.connections` shows what a deck is linked to the way it shows
+  what a LaTeX document shows: each link is an input with its kind and
+  key, wired to what makes it, or missing if it has no origin,
+  e.g., a file that doesn't exist.
+  People present straight from a deck no stage exports,
+  so one listed in `presentations`,
+  or kept in Git or DVC with at least one link,
+  is a component of its own, `deck:<path>`, with no stage,
+  read through the same cache as the pipeline.
+  It has no staleness, since nothing records when it was last filled;
+  telling would mean filling a copy, as `update-pptx` does,
+  which is too slow for the graph.
+
 ### Inserting and updating while editing
 
 <!-- TODO: needs human review -->

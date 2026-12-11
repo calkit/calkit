@@ -90,6 +90,23 @@ and they're put in place before it's exported,
 so it always shows the latest,
 even if the deck itself wasn't updated.
 
+<!-- TODO: needs human review -->
+
+## Seeing what a deck shows
+
+The connections view in the VS Code extension,
+and `calkit describe connections`,
+show each deck with the figures, values, and tables it's linked to,
+wired to what makes them,
+and mark a link to a file with no origin,
+e.g., one that doesn't exist and no stage makes,
+as missing.
+A deck no stage exports is shown too, as edited in PowerPoint,
+if it's listed in `calkit.yaml`'s `presentations`,
+or kept in Git or DVC with at least one link.
+Whether such a deck's values are current isn't shown,
+since nothing records when it was last updated.
+
 ## Editing in other apps
 
 PowerPoint keeps links, including values in sentences,

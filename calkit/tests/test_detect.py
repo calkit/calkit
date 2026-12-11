@@ -22,6 +22,7 @@ from calkit.detect import (
     detect_shell_command_io,
     detect_shell_script_io,
     generate_stage_name,
+    strip_shell_comments,
 )
 
 
@@ -755,6 +756,18 @@ def test_generate_stage_name():
     assert name == "my-data-processor"
 
 
+def test_strip_shell_comments():
+    for command, expected in [
+        ("cp a b # note", "cp a b "),
+        ("# only a comment", ""),
+        ("cp a#b c", "cp a#b c"),
+        ("cp '#a' \"#b\" \\#c d", "cp '#a' \"#b\" \\#c d"),
+        ("echo 'it''s # x' # y", "echo 'it''s # x' "),
+        ("echo a;# x\necho b # y\necho c", "echo a;\necho b \necho c"),
+    ]:
+        assert strip_shell_comments(command) == expected
+
+
 def test_detect_io(tmp_dir):
     """Test the detect_io function with different stage types."""
     # Test Python script stage
@@ -823,6 +836,16 @@ with open('output.txt', 'w') as f:
             ],
             ["input.dat"],
             ["b.dat"],
+        ),
+        (
+            ["cp input.dat mid.dat", "mv mid.dat final.dat # done"],
+            ["input.dat"],
+            ["final.dat"],
+        ),
+        (
+            ["cp input.dat '#mid.dat'", "mv '#mid.dat' final.dat"],
+            ["input.dat"],
+            ["final.dat"],
         ),
     ]:
         stage = {

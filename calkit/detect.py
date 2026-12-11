@@ -479,12 +479,45 @@ def detect_latex_io(tex_path: str) -> dict[str, list[str]]:
     return {"inputs": inputs, "outputs": outputs}
 
 
+def strip_shell_comments(command: str) -> str:
+    """Remove the comments from a shell command, as the shell would.
+
+    A '#' starts a comment only at the start of a word and outside quotes,
+    so the '#' in 'a#b', "'#a'", or '\\#a' is kept.
+    """
+    out = []
+    quote = None
+    i = 0
+    while i < len(command):
+        char = command[i]
+        if char == "\\" and quote != "'":
+            out.append(command[i : i + 2])
+            i += 2
+            continue
+        if char in "'\"" and quote in (None, char):
+            quote = None if quote else char
+        elif (
+            char == "#"
+            and quote is None
+            and (i == 0 or command[i - 1] in " \t\n;&|()<>")
+        ):
+            end = command.find("\n", i)
+            if end == -1:
+                break
+            i = end
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
 def detect_shell_command_io(command: str) -> dict[str, list[str]]:
     """Detect inputs and outputs from a shell command string."""
     from calkit.docker import extract_docker_run_inner_command
 
     inputs = []
     outputs = []
+    command = strip_shell_comments(command)
     analyzed_command = command
     inner_command = extract_docker_run_inner_command(command)
     if inner_command is not None:
@@ -1733,16 +1766,11 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
                 if p not in outputs + result["outputs"] + inputs
             ]
             # Nor is what a later one moves or deletes an output
+            c = strip_shell_comments(c)
             try:
                 words = shlex.split(c)
             except ValueError:
                 words = c.split()
-            # A word starting with '#' starts a comment, whose words aren't
-            # operands, though a '#' within a word, e.g., 'a#b', doesn't
-            for i, w in enumerate(words):
-                if w.startswith("#"):
-                    words = words[:i]
-                    break
             operands = [w for w in words[1:] if not w.startswith("-")]
             removed = []
             if words and words[0] == "mv":

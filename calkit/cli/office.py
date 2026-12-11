@@ -9,6 +9,7 @@ from typing_extensions import Annotated
 
 import calkit
 from calkit.cli import raise_error
+from calkit.office_link import DEFAULT_PORT
 
 office_app = typer.Typer(no_args_is_help=True)
 
@@ -173,3 +174,122 @@ def update_pptx(
         f"{n_changed} of {len(done)} linked "
         f"{'shape was' if len(done) == 1 else 'shapes were'} out of date"
     )
+
+
+@office_app.command(name="link")
+def link(
+    port: Annotated[
+        int, typer.Option("--port", help="Port to listen on.")
+    ] = DEFAULT_PORT,
+) -> None:
+    """Let the PowerPoint add-in work with projects on this machine until
+    stopped.
+    """
+    from calkit.office_link import serve
+
+    try:
+        serve(port)
+    except ValueError as e:
+        raise_error(str(e))
+    except KeyboardInterrupt:
+        pass
+
+
+@office_app.command(name="install")
+def install(
+    manifest: Annotated[
+        str | None,
+        typer.Option(
+            "--manifest",
+            help="Add-in manifest path or URL (default: the hub's).",
+        ),
+    ] = None,
+) -> None:
+    """Set up the PowerPoint add-in to work with projects on this machine,
+    starting its link now and at login.
+    """
+    import subprocess
+
+    import calkit.hub
+    from calkit.cli import warn
+    from calkit.office_link import (
+        get_cert_paths,
+        get_linux_trust_text,
+        get_own_cert_paths,
+        get_trust_cmds,
+        make_certs,
+        sideload,
+        start_at_login,
+    )
+
+    # A certificate of Calkit's own, trusted here, unless the add-in's dev
+    # setup made one
+    own = get_own_cert_paths()
+    cert_paths = get_cert_paths()
+    if cert_paths is None or cert_paths[0] == own["localhost_crt"]:
+        if cert_paths is None:
+            make_certs()
+        cmds = get_trust_cmds(own["ca_crt"])
+        if not cmds:
+            typer.echo(get_linux_trust_text(own["ca_crt"]))
+        else:
+            typer.echo("Trusting Calkit's localhost certificate")
+        for cmd in cmds:
+            if subprocess.run(cmd).returncode != 0:
+                raise_error("Certificate not trusted")
+    else:
+        typer.echo(f"Using certificate {cert_paths[0]}")
+    source = manifest or (
+        calkit.hub.get_hub_url().rstrip("/") + "/office/manifest.xml"
+    )
+    try:
+        sideloaded = sideload(source)
+    except (OSError, ValueError) as e:
+        warn(f"Add-in not installed: {e}")
+    else:
+        if sideloaded is None:
+            typer.echo(
+                "Add-in not installed here; in PowerPoint on the web, select "
+                f"Add-ins, My Add-ins, Upload My Add-in, and upload {source}"
+            )
+        else:
+            typer.echo(f"Add-in installed: {sideloaded}")
+    try:
+        started = start_at_login()
+    except (OSError, ValueError) as e:
+        raise_error(str(e))
+    if started is None:
+        typer.echo("Start link with 'calkit office link'")
+    else:
+        typer.echo(f"Link started, and starts at login: {started}")
+    typer.echo("Restart PowerPoint to use add-in")
+
+
+@office_app.command(name="uninstall")
+def uninstall() -> None:
+    """Undo 'calkit office install'."""
+    import os
+    import shutil
+    import subprocess
+
+    from calkit.cli import warn
+    from calkit.office_link import (
+        get_link_dir,
+        get_own_cert_paths,
+        get_untrust_cmds,
+        stop_at_login,
+        unsideload,
+    )
+
+    stop_at_login()
+    try:
+        unsideload()
+    except (OSError, ValueError) as e:
+        warn(f"Add-in not removed: {e}")
+    ca_path = get_own_cert_paths()["ca_crt"]
+    if os.path.isfile(ca_path):
+        for cmd in get_untrust_cmds(ca_path):
+            if subprocess.run(cmd).returncode != 0:
+                warn(f"Failed: {' '.join(cmd)}")
+    shutil.rmtree(get_link_dir(), ignore_errors=True)
+    typer.echo("PowerPoint add-in's link removed")

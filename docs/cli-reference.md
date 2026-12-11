@@ -3507,6 +3507,9 @@ Work with Microsoft Office.
 | [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                                                                                                                    |
 | [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file.                                                                                             |
 | [`update-pptx`](#subcommand-office-update-pptx)                   | Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text is 'calkit:figures/plot.png'. |
+| [`link`](#subcommand-office-link)                                 | Let the PowerPoint add-in work with projects on this machine until stopped.                                                                        |
+| [`install`](#subcommand-office-install)                           | Set up the PowerPoint add-in to work with projects on this machine, starting its link now and at login.                                            |
+| [`uninstall`](#subcommand-office-uninstall)                       | Undo 'calkit office install'.                                                                                                                      |
 
 <a id="subcommand-office-excel-chart-to-image"></a>
 
@@ -3609,6 +3612,54 @@ Options:
 | `--output`, `-o` | str  | no       |         | File to write (default: update in place).                |
 | `--project-dir`  | str  | no       | .       | Project the linked files are in, by their paths from it. |
 | `--dpi`          | int  | no       | 300     | Resolution of a PDF figure.                              |
+
+<a id="subcommand-office-link"></a>
+
+#### `calkit office link`
+
+Let the PowerPoint add-in work with projects on this machine until stopped.
+
+Usage:
+
+```text
+calkit office link [OPTIONS]
+```
+
+Options:
+
+| Option   | Type | Required | Default | Description        |
+| -------- | ---- | -------- | ------- | ------------------ |
+| `--port` | int  | no       | 43117   | Port to listen on. |
+
+<a id="subcommand-office-install"></a>
+
+#### `calkit office install`
+
+Set up the PowerPoint add-in to work with projects on this machine, starting its link now and at login.
+
+Usage:
+
+```text
+calkit office install [OPTIONS]
+```
+
+Options:
+
+| Option       | Type | Required | Default | Description                                       |
+| ------------ | ---- | -------- | ------- | ------------------------------------------------- |
+| `--manifest` | str  | no       |         | Add-in manifest path or URL (default: the hub's). |
+
+<a id="subcommand-office-uninstall"></a>
+
+#### `calkit office uninstall`
+
+Undo 'calkit office install'.
+
+Usage:
+
+```text
+calkit office uninstall
+```
 
 <a id="command-group-open"></a>
 

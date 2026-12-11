@@ -110,6 +110,8 @@ CONCURRENT_REQUEST_TYPES = (
     "job.log",
     "jobs.list",
 )
+# The longest commit message a save job takes
+MAX_SAVE_MESSAGE_CHARS = 500
 # How many of a project's finished jobs are kept
 MAX_JOBS_KEPT = 20
 # How much of a PDF goes in each message, which base64 makes a third
@@ -422,6 +424,12 @@ def get_result(msg: dict) -> Any:
                 )
             raise ValueError(error)
         result = {}
+    elif kind == "project.openInApp":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = {"app": open_in_app(paths[0], msg.get("path"))}
     elif kind == "project.status":
         owner, name = split_project(msg.get("project"))
         result = {
@@ -627,6 +635,63 @@ def start_detached(cmd: list[str], **kwargs: Any) -> subprocess.Popen:
         )
     except OSError:
         return subprocess.Popen(cmd, creationflags=flags, **kwargs)
+
+
+def open_in_app(wdir: str, path: Any) -> str | None:
+    """Open a file an export stage reads, e.g., a slide deck, in an app on
+    this machine for someone to edit, returning the app's name if it's
+    known.
+
+    Slides open in PowerPoint when it's installed, since it's what they're
+    made in, and anything else in the app that opens its kind of file here.
+    Only files an app exports from are opened, since opening some files,
+    e.g., a '.command' on macOS, runs them.
+    """
+    import calkit.export
+    import calkit.office
+
+    if not isinstance(path, str) or not path:
+        raise ValueError("A path must be a string")
+    ext = os.path.splitext(path)[1].lower()
+    if not any(ext in e.source_exts for e in calkit.export.exporters()):
+        raise ValueError(f"Can't open {path} to edit it")
+    root = os.path.realpath(wdir)
+    full_path = os.path.realpath(os.path.join(root, *path.split("/")))
+    if os.path.commonpath([full_path, root]) != root:
+        raise ValueError(f"{path} isn't in the project")
+    if not os.path.isfile(full_path):
+        raise ValueError(f"{path} isn't on this machine")
+    app_path = None
+    if ext in calkit.export.POWERPOINT.source_exts:
+        app_path = calkit.office.find_app_path("powerpoint")
+    if sys.platform == "win32":
+        if app_path is None:
+            os.startfile(full_path)
+            return None
+        start_detached(
+            [app_path, full_path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return "PowerPoint"
+    # Both return once the app has the file
+    if sys.platform == "darwin":
+        cmd = ["open"] + (["-a", app_path] if app_path else []) + [full_path]
+    else:
+        cmd = ["xdg-open", full_path]
+    opened = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=OPEN_TIMEOUT_SECONDS,
+    )
+    if opened.returncode != 0:
+        raise ValueError(
+            (opened.stderr or opened.stdout).strip() or f"Couldn't open {path}"
+        )
+    return "PowerPoint" if app_path else None
 
 
 def check_clone_location(location: str) -> None:
@@ -1519,6 +1584,9 @@ def start_job(msg: dict) -> dict:
     ``hub`` from a folder here at ``location``, with an Overleaf project
     imported into it, returning its record.
 
+    A run can be limited to ``stages``, with what they depend on, and a
+    save given its commit ``message``.
+
     A job runs ``cmd``, then each of ``then`` in turn, stopping at the
     first that fails.
     """
@@ -1530,6 +1598,7 @@ def start_job(msg: dict) -> dict:
         raise ValueError(f"Unknown kind of job {kind!r}")
     owner, name = split_project(msg.get("project"))
     calkit_cmd = get_calkit_cmd()
+    run_stages = None
     if kind == "install-editor":
         # VS Code, the only editor Calkit installs, for opening the project
         wdir = calkit.get_user_home()
@@ -1640,10 +1709,32 @@ def start_job(msg: dict) -> dict:
             cmd = calkit_cmd + ["run"]
             if msg.get("sync", True):
                 cmd += ["--save", "--overleaf"]
+            stages = msg.get("stages")
+            if stages is not None:
+                ck_stages = (
+                    calkit.load_calkit_info(wdir=wdir, read_only=True).get(
+                        "pipeline"
+                    )
+                    or {}
+                ).get("stages") or {}
+                if not isinstance(stages, list) or not stages:
+                    raise ValueError("Stages must be a list of names")
+                for stage in stages:
+                    if not isinstance(stage, str) or stage not in ck_stages:
+                        raise ValueError(f"No stage {stage!r} in the pipeline")
+                run_stages = list(dict.fromkeys(stages))
+                cmd += run_stages
         elif kind == "save":
             # Everything, as 'calkit save -a' sorts it: big files to DVC,
             # junk ignored
-            cmd = calkit_cmd + ["save", "-a", "-m", "Save from Overleaf"]
+            message = msg.get("message", "Save from Overleaf")
+            if (
+                not isinstance(message, str)
+                or not message.strip()
+                or len(message) > MAX_SAVE_MESSAGE_CHARS
+            ):
+                raise ValueError("A save message must be a short string")
+            cmd = calkit_cmd + ["save", "-a", "-m", message.strip()]
         elif kind == "detect":
             # What a stage made from a script would be, which can take a
             # while to read, e.g., a notebook
@@ -1703,6 +1794,8 @@ def start_job(msg: dict) -> dict:
         "output": None,
         "error": None,
         "result": None,
+        # Those a run is limited to, if any
+        "stages": run_stages,
     } | repo_info
     os.makedirs(get_jobs_dir(), exist_ok=True)
     with open(get_job_path(job_id), "w") as f:
@@ -1780,12 +1873,16 @@ def run_job(job_id: str) -> None:
     before = {}
     if job["kind"] == "sync":
         before = {"project": get_head(job["wdir"]), **get_overleaf_heads()}
+    # How many stages a run goes through, unknown for one limited to some,
+    # which runs what they depend on too
+    n_stages = (
+        get_n_pipeline_stages(job["wdir"])
+        if job["kind"] == "run" and not job.get("stages")
+        else None
+    )
     # What it prints, read as it goes: the end of it, and the lines that say
     # how far it's got, are kept in its record, since a run's whole log is
     # in the project
-    n_stages = (
-        get_n_pipeline_stages(job["wdir"]) if job["kind"] == "run" else None
-    )
     tail: collections.deque[str] = collections.deque(maxlen=OUTPUT_LINES_KEPT)
     progress_lines: list[str] = []
     # A detect's result is all it prints
@@ -2440,10 +2537,11 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     the hub does, committed here.
 
     An app that can do it as the pipeline runs does, unless another is
-    named; otherwise it's a manual step. Without ``save`` set false, it's
-    added; with it, only shown. A file the stage needs that isn't in Git
-    yet, e.g., a Photoshop file, is committed with it, or stored with DVC
-    if it's too big for Git.
+    named; otherwise it's a manual step. A slide deck's stage exports its
+    first slide, or every one with ``all_slides``. Without ``save`` set
+    false, it's added; with it, only shown. A file the stage needs that
+    isn't in Git yet, e.g., a Photoshop file, is committed with it, or
+    stored with DVC if it's too big for Git.
     """
     import subprocess
 
@@ -2457,6 +2555,9 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     app = msg.get("app") or None
     exporter = calkit.export.exporter_for(source, output, app=app)
     stage = calkit.export.export_stage(source, output, app=app)
+    # A deck's own PDF, rather than a figure on one of its slides
+    if msg.get("all_slides") and stage.get("kind") == "pptx-export":
+        stage["outputs"] = [output]
     name = calkit.export.export_stage_name(output)
     out = {
         "name": name,

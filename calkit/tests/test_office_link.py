@@ -457,7 +457,10 @@ def test_add_deck_export_stage_and_presentation(tmp_path, monkeypatch):
         "slides/Talk.pdf"
     ]
     committed = repo.git.show("--name-only", "--format=", "HEAD").split()
-    assert {"calkit.yaml", "dvc.yaml", "slides/Talk.pptx"} <= set(committed)
+    assert {"calkit.yaml", "dvc.yaml", "slides/Talk.pptx.dvc"} <= set(
+        committed
+    )
+    assert "slides/Talk.pptx" not in committed
     assert repo.git.status("--porcelain") == "?? notes.txt"
     # Once only, and only for a deck
     for path, error in [

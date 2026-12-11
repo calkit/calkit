@@ -1771,11 +1771,17 @@ def test_record_origin_and_add_export_stage(tmp_path, monkeypatch):
     # The same figure can't be exported twice
     with pytest.raises(ValueError, match="is made by stage 'export-setup'"):
         add_export_stage(str(project), msg)
-    # Slides export with what's installed here, e.g., LibreOffice
+    # Slides export with what's installed here, PowerPoint over
+    # LibreOffice, which is the app the stage and its commit say, and the
+    # deck is stored with DVC, as Office files are
     monkeypatch.setattr(
         calkit.export.Exporter,
         "find_executable",
-        lambda self: "/bin/soffice" if self.name == "libreoffice" else None,
+        lambda self: (
+            f"/bin/{self.name}"
+            if self.name in ("libreoffice", "powerpoint")
+            else None
+        ),
     )
     (project / "drawings" / "setup.pptx").write_bytes(b"pptx")
     res = add_export_stage(
@@ -1790,8 +1796,13 @@ def test_record_origin_and_add_export_stage(tmp_path, monkeypatch):
     env_name = ck_info["pipeline"]["stages"][res["name"]]["environment"]
     assert ck_info["environments"][env_name] == {
         "kind": "system",
-        "requirements": ["libreoffice"],
+        "requirements": ["powerpoint"],
     }
+    assert res["exported_by"] == "PowerPoint"
+    assert repo.head.commit.message.strip().endswith("with PowerPoint")
+    committed = repo.git.show("--name-only", "--format=", "HEAD").split()
+    assert "drawings/setup.pptx.dvc" in committed
+    assert "drawings/setup.pptx" not in committed
     # A figure is its first slide, unless the whole deck is asked for
     assert res["stage"]["outputs"] == [
         {"path": "figures/setup.pdf", "slide": 1}

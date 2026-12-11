@@ -791,16 +791,39 @@ with open('output.txt', 'w') as f:
     result = detect_io(stage)
     assert result["inputs"] == ["myfile"]
     assert result["outputs"] == ["otherfile"]
-    # Each of several commands is read on its own, and what one makes for
-    # the next isn't an input
-    stage = {
-        "kind": "shell-command",
-        "command": ["cat input.dat > mid.dat", "cp mid.dat final.dat"],
-        "environment": "_system",
-    }
-    result = detect_io(stage)
-    assert result["inputs"] == ["input.dat"]
-    assert result["outputs"] == ["mid.dat", "final.dat"]
+    # Each of several commands is read on its own, in order: what one makes
+    # for the next isn't an input, and what one moves or deletes isn't an
+    # output
+    for command, inputs, outputs in [
+        (
+            ["cat input.dat > mid.dat", "cp mid.dat final.dat"],
+            ["input.dat"],
+            ["mid.dat", "final.dat"],
+        ),
+        (
+            ["cp input.dat mid.dat", "mv mid.dat final.dat"],
+            ["input.dat"],
+            ["final.dat"],
+        ),
+        (
+            [
+                "cat input.dat > a.dat",
+                "cat a.dat > b.dat",
+                "rm -f a.dat",
+                "cat other.dat > input.dat",
+            ],
+            ["input.dat", "other.dat"],
+            ["b.dat", "input.dat"],
+        ),
+    ]:
+        stage = {
+            "kind": "shell-command",
+            "command": command,
+            "environment": "_system",
+        }
+        result = detect_io(stage)
+        assert result["inputs"] == inputs
+        assert result["outputs"] == outputs
     # Test LaTeX stage
     latex_content = r"""
 \documentclass{article}

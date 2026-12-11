@@ -1719,16 +1719,32 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
         command = stage.get("command", "")
         if not isinstance(command, list):
             return detect_shell_command_io(command)
-        # Each command on its own, e.g., so a 'cp' that isn't the first
-        # still has its operands found
-        results = [detect_shell_command_io(c) for c in command]
-        outputs = list(dict.fromkeys(p for r in results for p in r["outputs"]))
-        # What one command makes for the next isn't an input to the stage
-        inputs = [
-            p
-            for p in dict.fromkeys(p for r in results for p in r["inputs"])
-            if p not in outputs
-        ]
+        # Each command on its own, in order, e.g., so a 'cp' that isn't the
+        # first still has its operands found
+        inputs: list[str] = []
+        outputs: list[str] = []
+        for c in command:
+            result = detect_shell_command_io(c)
+            # What an earlier command made, or this one makes, isn't an
+            # input to the stage
+            inputs += [
+                p
+                for p in result["inputs"]
+                if p not in outputs + result["outputs"] + inputs
+            ]
+            # Nor is what a later one moves or deletes an output
+            try:
+                words = shlex.split(c)
+            except ValueError:
+                words = c.split()
+            operands = [w for w in words[1:] if not w.startswith("-")]
+            removed = []
+            if words and words[0] == "mv":
+                removed = operands[:-1]
+            elif words and words[0] == "rm":
+                removed = operands
+            outputs = [p for p in outputs if p not in removed]
+            outputs += [p for p in result["outputs"] if p not in outputs]
         return {"inputs": inputs, "outputs": outputs}
     # Return empty results for unsupported or unrecognized stage kinds
     return {"inputs": [], "outputs": []}

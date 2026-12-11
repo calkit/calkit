@@ -74,6 +74,15 @@ containersize 10
 containerchecksum fff
 runfiles size=1
  texmf-dist/tex/latex/tools/array.sty
+
+name hyphen-english
+category TLCore
+revision 40
+execute AddHyphen \tname=ukenglish synonyms=british,UKenglish \tfile=loadhyph-en-gb.tex
+containersize 10
+containerchecksum ggg
+runfiles size=1
+ texmf-dist/tex/generic/hyph-utf8/loadhyph/loadhyph-en-gb.tex
 """
 
 
@@ -157,6 +166,26 @@ def test_parse_and_resolve(tmp_path, monkeypatch):
         "ecrm1000.pfb": "cm-super",
         "tcbx1200.pfb": "cm-super",
     }
+    # The standard PostScript fonts' outlines are URW's, which
+    # texlive-scripts maps them to
+    monkeypatch.setattr(
+        texlive,
+        "load_tlpdb",
+        lambda repository, max_age_s=0: (
+            tlpdb | {"texlive-scripts": {"runfiles": [], "executes": []}}
+        ),
+    )
+    assert texlive.find_packages_for_files(
+        lock, ["phvr8r.pfb", "pzdr.pfb", "palatino.pfb"]
+    ) == {"phvr8r.pfb": "texlive-scripts", "pzdr.pfb": "texlive-scripts"}
+    # A language's hyphenation patterns are found by its name or a synonym
+    assert texlive.find_hyphenation_packages(
+        lock, ["British", "english", "klingon"]
+    ) == {"loadhyph-en-gb.tex": "hyphen-english"}
+    assert texlive.find_hyphenation_packages(lock, ["ukenglish"]) == {
+        "loadhyph-en-gb.tex": "hyphen-english"
+    }
+    assert texlive.find_hyphenation_packages(lock, ["english"]) == {}
     # Packages a build adds go in the lock, not the spec, and relocking
     # keeps them, unless the spec has them or the release doesn't
     monkeypatch.chdir(tmp_path)
@@ -493,6 +522,53 @@ def test_create_language_files_and_font_maps(tmp_path):
         "cmbx10 CMBX10 <cmbx10.pfb",
     ]
     assert (out / "fonts/map/dvips/updmap/psfonts.map").is_file()
+    # The standard PostScript fonts are mapped to their URW outlines first,
+    # as updmap's default LW35 setting does, e.g., helvet's phvr8r
+    phvr8r = (
+        'phvr8r NimbusSanL-Regu "TeXBase1Encoding ReEncodeFont" <8r.enc '
+        "<uhvr8a.pfb"
+    )
+    pkg_dirs |= {
+        "helvetic": make_pkg(
+            "helvetic",
+            ["addMap uhv.map"],
+            {
+                "fonts/map/dvips/helvetic/uhv.map": phvr8r.replace(
+                    "phvr8r", "uhvr8r"
+                )
+                + "\n"
+            },
+        ),
+        "texlive-scripts": make_pkg(
+            "texlive-scripts",
+            ["addMap mathpple.map"],
+            {
+                "fonts/map/dvips/tetex/ps2pk35.map": "% LW35\n"
+                + phvr8r
+                + "\ncmr10 LW35 <lw35.pfb\n",
+                "fonts/map/dvips/tetex/mathpple.map": "fplmr Mathpple\n",
+            },
+        ),
+    }
+    texlive.create_font_maps(pkg_dirs, str(out))
+    for rel in ["pdftex/updmap/pdftex.map", "dvips/updmap/psfonts.map"]:
+        assert (out / "fonts/map" / rel).read_text().splitlines()[1:] == [
+            phvr8r,
+            "cmr10 LW35 <lw35.pfb",
+            "msam10 MSAM10 <msam10.pfb",
+            "cmbx10 CMBX10 <cmbx10.pfb",
+            phvr8r.replace("phvr8r", "uhvr8r"),
+            "fplmr Mathpple",
+        ]
+    # A standard PostScript font package brings that map and encoding
+    tlpdb = texlive.parse_tlpdb(TLPDB)
+    for name in ["helvetic", "texlive-scripts", "dvips"]:
+        tlpdb[name] = {"depends": [], "sha512": name}
+    assert texlive.resolve_packages(tlpdb, ["helvetic"], []) == [
+        "dvips",
+        "helvetic",
+        "texlive-scripts",
+    ]
 
 
 @pytest.mark.xdist_group("texlive")
@@ -641,3 +717,60 @@ def test_check_and_run(tmp_dir, texlive_user_home, monkeypatch, capsys):
     assert not [d for d in os.listdir(envs_dir) if d.startswith("tmp")]
     monkeypatch.setattr(texlive, "read_executes", read_executes)
     assert texlive.check("tex", env) == new_view_dir
+    # The project's own classes and packages are read for what they load,
+    # babel's languages included, and so are the packages added for them
+    with open("journal.cls", "w") as f:
+        f.write(
+            "\\LoadClass{article}\n\\RequirePackage[american]{babel}\n"
+            "\\RequirePackage{journal-links}\n"
+        )
+    with open("journal-links.sty", "w") as f:
+        f.write("\\RequirePackage{xurl}\n")
+    with open("doc3.tex", "w") as f:
+        f.write(
+            "\\documentclass{journal}\n\\begin{document}\n"
+            "\\url{https://calkit.org}\n\\end{document}\n"
+        )
+    assert texlive.add_document_packages("tex", env, "doc3.tex") == {
+        "american.ldf": "babel-english",
+        "xurl.sty": "xurl",
+        "url.sty": "url",
+    }
+    assert not texlive.run(
+        texlive.check("tex", env),
+        ["pdflatex", "-interaction=nonstopmode", "doc3.tex"],
+    )
+    # A language the document gives its class reaches the class's babel,
+    # and gets its hyphenation patterns
+    with open("journal2.cls", "w") as f:
+        f.write("\\LoadClass{article}\n\\RequirePackage{babel}\n")
+    with open("doc4.tex", "w") as f:
+        f.write(
+            "\\documentclass[ngerman]{journal2}\n\\begin{document}\n"
+            "Farbe\n\\end{document}\n"
+        )
+    assert texlive.add_document_packages("tex", env, "doc4.tex") == {
+        "ngerman.ldf": "babel-german",
+        "loadhyph-de-1996.tex": "hyphen-german",
+    }
+    assert not texlive.run(
+        texlive.check("tex", env),
+        ["pdflatex", "-interaction=nonstopmode", "doc4.tex"],
+    )
+    # Two styles of one name in different folders are each read
+    for folder, package in [("a", "lipsum"), ("b", "blindtext")]:
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "lang.sty"), "w") as f:
+            f.write(f"\\RequirePackage{{{package}}}\n")
+    with open("doc5.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\usepackage{a/lang,b/lang}\n"
+            "\\begin{document}\nText\n\\end{document}\n"
+        )
+    added = texlive.add_document_packages("tex", env, "doc5.tex")
+    assert added["lipsum.sty"] == "lipsum"
+    assert added["blindtext.sty"] == "blindtext"
+    assert not texlive.run(
+        texlive.check("tex", env),
+        ["pdflatex", "-interaction=nonstopmode", "doc5.tex"],
+    )

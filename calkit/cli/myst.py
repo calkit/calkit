@@ -233,7 +233,7 @@ def build(
         for document_path, components, roles, _ in found:
             values = [v for _, _, v in roles]
             texts = calkit.quarto.check_values(
-                values, document_path, wdir=project_dir
+                values, document_path, wdir=project_dir, math_style="marked"
             )
             record_path = calkit.quarto.write_provenance(
                 components,

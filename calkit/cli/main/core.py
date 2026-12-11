@@ -2224,9 +2224,6 @@ def commit(
             repo.git.add("-u", "--", project_pathspec)
     staged_status = calkit.git.get_staged_files_with_status(repo=repo)
     staged_paths = [f["path"] for f in staged_status]
-    if not staged_paths:
-        typer.echo("No changes to commit; exiting")
-        raise typer.Exit(0)
     # Git runs from the repo root, so interpret any requested paths, which
     # were typed relative to the working directory, relative to that
     repo_root = Path(str(repo.working_dir)).resolve()
@@ -2261,8 +2258,18 @@ def commit(
     restrict = bool(requested_paths) and not merging
     if restrict:
         zip_path_map = calkit.dvc.zip.get_zip_path_map()
+        # A pipeline output is recorded in dvc.lock, so that's its own change
+        lock_path = posixpath.normpath(
+            posixpath.join(project_path, "dvc.lock")
+        )
+        lock_out_paths: list[str] = []
+        if lock_path in staged_paths:
+            lock_out_paths = [
+                posixpath.normpath(posixpath.join(project_path, p))
+                for p in calkit.dvc.get_lock_out_paths(wdir=project_dir)
+            ]
 
-        def staged_for(path: str) -> list[str]:
+        def staged_for(path: str) -> tuple[list[str], list[str]]:
             # A requested path is often not what ends up staged for it, e.g.,
             # a DVC-tracked file stays out of Git entirely and is represented
             # by a .dvc pointer and an ignore rule, so committing the path
@@ -2271,26 +2278,46 @@ def commit(
             candidates.add(path + ".dvc")
             if path in zip_path_map:
                 candidates.add(zip_path_map[path] + ".dvc")
-            # These are shared bookkeeping files Calkit writes on behalf of
-            # whatever is being added, so they ride along if they're staged
-            candidates.update(
-                posixpath.normpath(posixpath.join(project_path, p))
-                for p in ["dvc.lock", calkit.dvc.zip.PATH_MAP_PATH]
-            )
+            if any(
+                path == out
+                or path.startswith(out + "/")
+                or out.startswith(path + "/")
+                for out in lock_out_paths
+            ):
+                candidates.add(lock_path)
+            # Bookkeeping Calkit writes for whatever is being added rides
+            # along, but alone doesn't count as a change to this path
+            shared = {
+                lock_path,
+                posixpath.normpath(
+                    posixpath.join(project_path, calkit.dvc.zip.PATH_MAP_PATH)
+                ),
+            }
             # What .dvcignore excludes decides the hashes in dvc.lock
             for parent in [Path(path)] + list(Path(path).parents):
-                candidates.add((parent / ".gitignore").as_posix())
-                candidates.add((parent / ".dvcignore").as_posix())
-            return [p for p in staged_paths if p in candidates]
+                shared.add((parent / ".gitignore").as_posix())
+                shared.add((parent / ".dvcignore").as_posix())
+            return (
+                [p for p in staged_paths if p in candidates],
+                [p for p in staged_paths if p in shared],
+            )
 
         commit_paths = []
         for requested_path in requested_paths:
-            for staged_path in staged_for(requested_path):
+            owned, shared = staged_for(requested_path)
+            if not owned:
+                # Commit the rest, but don't drop this one silently
+                warn(f"No changes staged for {requested_path}; skipping")
+                continue
+            for staged_path in owned + shared:
                 if staged_path not in commit_paths:
                     commit_paths.append(staged_path)
         if not commit_paths:
             typer.echo(f"No changes staged for {requested_paths}; exiting")
             raise typer.Exit(0)
+    elif not staged_paths:
+        typer.echo("No changes to commit; exiting")
+        raise typer.Exit(0)
     else:
         commit_paths = staged_paths
     if auto_commit_message and message is None:
@@ -5901,26 +5928,38 @@ def run(
                 from calkit.install import NAME_ALIASES
                 from calkit.models.pipeline import Pipeline
 
+                item = ck_stage
                 try:
+                    items = calkit.pipeline.get_stage_items(
+                        base_name, ck_stage, params=ck_info.get("parameters")
+                    )
+                    item = items.get(lock_name) or items.get(
+                        base_name, ck_stage
+                    )
+                    reqs = calkit.pipeline.get_stage_requirements(
+                        item, run_envs, picks
+                    )
+                except Exception as e:
+                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
+                    reqs = []
+                try:
+                    # In the item's environment, if it depends on its values
                     model = Pipeline.model_validate(
-                        {"stages": {base_name: ck_stage}}
+                        {
+                            "stages": {
+                                base_name: ck_stage
+                                | {
+                                    k: v
+                                    for k, v in item.items()
+                                    if k == "environment"
+                                }
+                            }
+                        }
                     ).stages[base_name]
                     undeclared = model.get_app_versions()
                 except Exception as e:
                     warn(f"Couldn't read what {stage_name} records: {e}")
                     undeclared = {}
-                try:
-                    items = calkit.pipeline.get_stage_items(
-                        base_name, ck_stage, params=ck_info.get("parameters")
-                    )
-                    reqs = calkit.pipeline.get_stage_requirements(
-                        items.get(lock_name) or items.get(base_name, ck_stage),
-                        run_envs,
-                        picks,
-                    )
-                except Exception as e:
-                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
-                    reqs = []
                 for req in reqs:
                     binary = NAME_ALIASES.get(req["name"], req["name"])
                     version_key = f"{binary.lower()}_version"

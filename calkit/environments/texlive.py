@@ -360,10 +360,7 @@ def load_tlpdb(repository: str, max_age_s: float = 86400) -> dict[str, dict]:
     import requests
 
     def get_tlpdb() -> bytes:
-        resp = requests.get(
-            resolve_mirror(repository) + "/tlpkg/texlive.tlpdb.xz",
-            timeout=120,
-        )
+        resp = requests.get(url, timeout=120)
         resp.raise_for_status()
         return resp.content
 
@@ -377,6 +374,8 @@ def load_tlpdb(repository: str, max_age_s: float = 86400) -> dict[str, dict]:
         if cached.get("frozen") or age < max_age_s:
             packages: dict[str, dict] = cached["packages"]
             return packages
+    # Resolved once, since it has its own retries
+    url = resolve_mirror(repository) + "/tlpkg/texlive.tlpdb.xz"
     content = fetch_with_retries(get_tlpdb)
     packages = parse_tlpdb(lzma.decompress(content).decode("utf-8"))
     config = packages.get("00texlive.config", {}).get("depends", [])

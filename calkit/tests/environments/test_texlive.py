@@ -249,8 +249,20 @@ def test_parse_and_resolve(tmp_path, monkeypatch):
     monkeypatch.setattr(requests, "head", flaky_head)
     assert texlive.get_repository_url({"release": 2025}) == frozen
     assert waits == [2, 4] and outcomes == []
-    # So is a package whose download stops partway, from its start
+    # A database's mirror is resolved once, not once per try at the database
     monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path / "home"))
+    head_urls = []
+
+    def busy_head(url, **kwargs):
+        head_urls.append(url)
+        return head(503)(url, **kwargs)
+
+    monkeypatch.setattr(requests, "head", busy_head)
+    waits.clear()
+    with pytest.raises(requests.HTTPError):
+        texlive.load_tlpdb("https://repo.example/tlnet")
+    assert len(head_urls) == 5 and waits == [2, 4, 8, 16]
+    # So is a package whose download stops partway, from its start
     container = io.BytesIO()
     with tarfile.open(fileobj=container, mode="w:xz") as tf:
         data = b"% pkg"

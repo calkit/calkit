@@ -7057,7 +7057,7 @@ def post_project_latex_components(
     def is_outside(rel: str) -> bool:
         return tree.is_symlink(rel) and not tree.is_safe_symlink(rel)
 
-    def read_data(rel: str) -> Any:
+    def read_text(rel: str) -> str:
         data = app.projects.read_project_file(
             project=project,
             tree=tree,
@@ -7066,7 +7066,7 @@ def post_project_latex_components(
             session=session,
             current_user=current_user,
         )
-        return calkit.questions.parse_evidence_text(data.decode("utf-8"), rel)
+        return data.decode("utf-8")
 
     loads, components = calkit.latex.read_ck_usage(tex_path, read=read)
     if not loads:
@@ -7074,7 +7074,7 @@ def post_project_latex_components(
     plan = calkit.latex.plan_ck_components(
         components,
         is_file=is_file,
-        read_data=read_data,
+        read_text=read_text,
         is_outside=is_outside,
         link_base=(
             f"{settings.frontend_host.rstrip('/')}/"

@@ -55,7 +55,7 @@ from calkit.cli.check import (
     check_app,
     check_conda_env,
     check_environment,
-    check_matlab_env,
+    check_matlab_docker_env,
     check_venv,
 )
 from calkit.cli.config import config_app
@@ -74,6 +74,7 @@ from calkit.cli.hub import hub_app
 from calkit.cli.import_ import import_app
 from calkit.cli.latex import latex_app
 from calkit.cli.list import list_app
+from calkit.cli.matlab import run_matlab
 from calkit.cli.myst import myst_app
 from calkit.cli.new import new_app
 from calkit.cli.notebooks import notebooks_app
@@ -121,8 +122,9 @@ app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
 app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
-# What Quarto and MyST stages run, rather than something for people to use;
-# see docs/dev/cli.md
+# What MATLAB, Quarto, and MyST stages run, rather than something for people
+# to use; see docs/dev/cli.md
+app.command(name="matlab", hidden=True)(run_matlab)
 app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
 app.add_typer(myst_app, name="myst", help="Work with MyST.", hidden=True)
 app.add_typer(overleaf_app, name="overleaf|ol", help="Interact with Overleaf.")
@@ -322,6 +324,10 @@ def _exec_with_version(version_spec: str) -> None:
         _format_uvx_from(version_spec),
         "calkit",
     ] + cleaned
+    # Building from Git needs Node for the JupyterLab extension, which the
+    # CLI doesn't use
+    if shutil.which("node") is None:
+        os.environ["SKIP_JUPYTER_BUILDER"] = "1"
     os.execvp(cmd[0], cmd)
 
 
@@ -2132,7 +2138,6 @@ def commit(
     ] = False,
 ) -> bool:
     """Commit a change to the repo."""
-    import posixpath
 
     from git.exc import GitCommandError
 
@@ -2731,6 +2736,9 @@ def pull(
         has_dvc = False
     if targets and "dvc" in targets and not has_dvc:
         typer.echo("This isn't a DVC repo, so there's nothing to DVC pull")
+    # Every project is pulled even if another's pull fails, so one bad
+    # remote doesn't leave the rest unfetched
+    failed = []
     if "dvc" in selected and has_dvc:
         typer.echo("DVC pulling")
         if not no_check_auth:
@@ -2753,9 +2761,12 @@ def pull(
             ["pull"] + dvc_args,
             lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
         )
+        # A zip a failed pull didn't bring would be taken for deleted, and
+        # its folder removed
         if result != 0:
-            raise_error("DVC pull failed")
-        calkit.dvc.zip.sync_all(direction="to-workspace")
+            failed.append("this project")
+        else:
+            calkit.dvc.zip.sync_all(direction="to-workspace")
     if "dvc" in selected and not no_recursive:
         # Pull DVC in isolated subprojects (those with their own .dvc folder)
         for sp_path in calkit.dvc.get_isolated_subproject_paths():
@@ -2766,8 +2777,11 @@ def pull(
                 lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
             )
             if sp_result != 0:
-                raise_error(f"DVC pull failed in subproject: {sp_path}")
-            calkit.dvc.zip.sync_all(direction="to-workspace", wdir=sp_path)
+                failed.append(f"subproject {sp_path}")
+            else:
+                calkit.dvc.zip.sync_all(direction="to-workspace", wdir=sp_path)
+    if failed:
+        raise_error("DVC pull failed for " + ", ".join(failed))
     # Said, not done: an import only moves when asked to
     from calkit.provenance import get_imports_with_updates
 
@@ -4815,12 +4829,18 @@ def run(
         for req_wdir, req_info in calkit.iter_projects(ck_info=ck_info):
             try:
                 with calkit.in_project(req_wdir):
+                    # Quiet when an unmet one is asked about below, so it
+                    # isn't reported twice
+                    hide_unmet = bool(spinner) and can_ask
                     try:
-                        calkit.check_requirements(
-                            ck_info=req_info,
-                            system_info=system_info,
-                            interactive=False if spinner else None,
-                        )
+                        with contextlib.redirect_stdout(
+                            io.StringIO() if hide_unmet else sys.stdout
+                        ):
+                            calkit.check_requirements(
+                                ck_info=req_info,
+                                system_info=system_info,
+                                interactive=False if spinner else None,
+                            )
                     except Exception:
                         # An unmet one may be one to ask about or install
                         if not spinner or not can_ask:
@@ -5063,7 +5083,10 @@ def run(
         # Those whose requirements are now met, which run once nothing they
         # wait on is still skipped
         reqs_met: set[str] = set()
-        while offered and can_ask and not dry and not nothing_for_dvc:
+        # Without a terminal, only what was agreed to ahead of time is
+        # installed, and no value is asked for
+        can_offer = can_ask or calkit.core.install_agreed()
+        while offered and can_offer and not dry and not nothing_for_dvc:
             try:
                 would_run = calkit.pipeline.get_stages_that_would_run(
                     offered, force=force, single_item=single_item
@@ -5100,7 +5123,7 @@ def run(
                         calkit.check_requirements(
                             requirements=reqs,
                             system_info=system_info,
-                            interactive=True,
+                            interactive=True if can_ask else None,
                             checked=asked,
                         )
                     except ValueError:
@@ -6626,6 +6649,35 @@ def run_in_env(
         except subprocess.CalledProcessError as e:
             warn_app_control(returncode=e.returncode)
             raise_error("Failed to run in uv environment")
+    elif env["kind"] in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        if not no_check:
+            with checking():
+                try:
+                    javascript.check(env_name, env, verbose=verbose)
+                except RuntimeError as e:
+                    raise_error(str(e))
+                save_env_check_cache()
+        run_env_vars = javascript.get_run_env_vars(env, env_vars=run_env_vars)
+        # Windows looks programs up on this process's PATH, and only runs a
+        # package's .cmd by its full name
+        if exe := shutil.which(cmd[0], path=run_env_vars["PATH"]):
+            cmd = [exe] + cmd[1:]
+        if verbose:
+            typer.echo(f"Running command: {cmd}")
+        try:
+            if cmd[0].lower().endswith((".cmd", ".bat")):
+                subprocess.check_call(
+                    javascript.get_cmd_exe_line(cmd),
+                    cwd=wdir,
+                    env=run_env_vars,
+                )
+            else:
+                subprocess.check_call(cmd, cwd=wdir, env=run_env_vars)
+        except subprocess.CalledProcessError as e:
+            warn_app_control(returncode=e.returncode)
+            raise_error(f"Failed to run in {env['kind']} environment")
     elif (kind := env["kind"]) in ["uv-venv", "venv"]:
         if "path" not in env:
             raise_error("venv environments require a path")
@@ -6917,10 +6969,42 @@ def run_in_env(
                 "Failed to run in TeX Live environment: command exited "
                 f"with status {status}"
             )
-    elif env["kind"] == "matlab":
+    elif env["kind"] in ("matlab", "octave"):
+        from calkit.environments import matlab as env_matlab
+        from calkit.environments import octave as env_octave
+
+        env_module = env_matlab if env["kind"] == "matlab" else env_octave
+        # Checked even with --no-check, since that's what finds the runtime
+        # and the packages, and it only reads the lock when the env is ready
+        try:
+            found = env_module.check(
+                env_name,
+                env,
+                verbose=verbose,
+                # Not offered in the middle of a pipeline
+                interactive=calkit.core.is_tty()
+                and not os.getenv("DVC_STAGE"),
+            )
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
+        save_env_check_cache()
+        # As for Julia, the command is the runtime's own command line, which
+        # it may start with
+        names = (
+            ["matlab"] if env["kind"] == "matlab" else ["octave", "octave-cli"]
+        )
+        if cmd and os.path.basename(cmd[0]).removesuffix(".exe") in names:
+            cmd = cmd[1:]
+        status = env_module.run_cli(found, cmd, wdir=wdir, verbose=verbose)
+        if status:
+            raise_error(
+                f"Failed to run in environment '{env_name}': exited with "
+                f"status {status}"
+            )
+    elif env["kind"] == "matlab-docker":
         if not no_check:
             with checking():
-                check_matlab_env(
+                check_matlab_docker_env(
                     env_name=env_name,
                     output_fpath=get_env_lock_fpath(
                         env=env, env_name=env_name, as_posix=False
@@ -6931,49 +7015,18 @@ def run_in_env(
             ck_info=ck_info,
             env_name=env_name,
         )
-        license_server = os.getenv("MATLAB_LICENSE_SERVER")
-        if license_server is None:
-            raise_error(
-                "MATLAB_LICENSE_SERVER environment variable must be set"
+        if cmd and os.path.basename(cmd[0]).removesuffix(".exe") == "matlab":
+            cmd = cmd[1:]
+        try:
+            docker_cmd = calkit.matlab.get_docker_run_cmd(
+                image_name, cmd, wdir=wdir
             )
-        # The project's mounted, so MATLAB starts in the command's directory
-        # inside it
-        matlab_wdir = (
-            posixpath.join("/work", Path(wdir).as_posix()) if wdir else "/work"
-        )
-        docker_cmd = [
-            "docker",
-            "run",
-            "--platform",
-            "linux/amd64",  # Ensure compatibility with MATLAB
-            # A pipeline stage is nobody's terminal session: asking for a
-            # TTY there puts the user's terminal into raw mode for the
-            # duration, and the container's own line discipline stops
-            # translating newlines, so everything the stage prints
-            # staircases down the screen. DVC sets DVC_STAGE for the
-            # commands it runs, which is how a stage is told apart from
-            # someone running 'calkit xenv' themselves
-            "-it"
-            if calkit.core.is_tty() and not os.getenv("DVC_STAGE")
-            else "-i",
-            "--rm",
-            "-w",
-            matlab_wdir,
-            "-v",
-            f"{os.getcwd()}:/work",
-            "-e",
-            f"MLM_LICENSE_FILE={license_server}",
-            image_name,
-            "-sd",
-            matlab_wdir,
-            "-noFigureWindows",
-            "-batch",
-            " ".join(cmd),
-        ]
+        except ValueError as e:
+            raise_error(str(e))
         if verbose:
             typer.echo(f"Running command: {docker_cmd}")
         try:
-            subprocess.check_call(docker_cmd, cwd=wdir)
+            subprocess.check_call(docker_cmd)
         except subprocess.CalledProcessError:
             raise_error("Failed to run in MATLAB environment")
     elif env["kind"] == "system":
@@ -7212,6 +7265,12 @@ def install_app(
 
     name = _install.NAME_ALIASES.get(name, name)
     is_agent = name in _install.AGENT_PLUGIN_CMDS
+    # Installing puts the installer's folder on PATH only for this process
+    shell_path = [
+        os.path.normcase(os.path.normpath(p))
+        for p in os.environ.get("PATH", "").split(os.pathsep)
+        if p
+    ]
     # An agent that's already installed only needs Calkit's plugin
     binary_path = _install.find(name) if is_agent else None
     if binary_path is None:
@@ -7239,6 +7298,20 @@ def install_app(
         if not ok:
             raise_error(f"Failed to install '{name}'")
         calkit.echo(f"✅ Installed '{name}'")
+        entry = _install.get_installer(name)
+        found = shutil.which(entry.get("binary", name) if entry else name)
+        folder = os.path.dirname(found) if found else None
+        if folder and os.path.normcase(folder) not in shell_path:
+            how = (
+                "add it to PATH"
+                if sys.platform == "win32"
+                else f"add 'export PATH=\"{folder}:$PATH\"' to your shell's "
+                "startup file"
+            )
+            warn(
+                f"'{name}' is in {folder}, which isn't on PATH; "
+                f"restart your shell, or if it's still missing, {how}"
+            )
     if not is_agent:
         return
     binary_path = _install.find(name)

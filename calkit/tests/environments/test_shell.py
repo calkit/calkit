@@ -79,6 +79,28 @@ def test_venv_activation(tmp_path, monkeypatch):
     assert activation.env_vars["VIRTUAL_ENV"] == str(tmp_path / "v")
 
 
+def test_js_activation(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(shutil, "which", lambda name, **kwargs: None)
+    for var in ("NODE_PATH", "NODE_OPTIONS", "BUN_OPTIONS"):
+        monkeypatch.delenv(var, raising=False)
+    for kind in ("npm", "bun"):
+        env = {"kind": kind, "path": "js/package.json"}
+        with pytest.raises(ValueError, match="hasn't been created"):
+            env_shell.get_activation("js", env, {"js": env})
+        os.makedirs(tmp_path / "js" / "node_modules", exist_ok=True)
+        activation = env_shell.get_activation("js", env, {"js": env})
+        modules_dir = str(tmp_path / "js" / "node_modules")
+        # Without Bun installed, there's no node for it to stand in for, and
+        # without Node, no hook to load
+        assert activation.path == [os.path.join(modules_dir, ".bin")]
+        expected = {"NODE_PATH": modules_dir}
+        if kind == "bun":
+            expected["BUN_OPTIONS"] = "--no-install"
+        assert activation.env_vars == expected
+        shutil.rmtree(tmp_path / "js")
+
+
 def test_unsupported_kind():
     env = {"kind": "julia", "path": "Project.toml"}
     with pytest.raises(ValueError, match="calkit xenv -n jl -- <command>"):

@@ -121,6 +121,17 @@ def quote_literal_arg(arg: str) -> str:
     return '"' + body + "\\" * 2 * (len(arg) - len(body)) + '"'
 
 
+def quote_path_arg(path: str) -> str:
+    """A path as one word, the same on every platform where it can be, as
+    for :func:`quote_literal_arg`, otherwise quoted for sh alone, e.g., one
+    with a '$' in it, which cmd.exe can't be given unchanged.
+    """
+    try:
+        return quote_literal_arg(path)
+    except ValueError:
+        return shlex.quote(path)
+
+
 def check_path_relative_and_child_of_cwd(s: str) -> str:
     # An empty or blank path is Path('.'), which passes every check below and
     # silently means the project root. Callers act on what they're given, so
@@ -493,6 +504,7 @@ class Stage(Model):
         "inkscape-export",
         "gimp-export",
         "pptx-export",
+        "mermaid-export",
         "google-slides-export",
         "google-drawings-export",
         "google-docs-export",
@@ -964,11 +976,7 @@ class Stage(Model):
             if self.inner_environment == self.outer_environment:
                 # Plain scheduler env: no inner runtime to dispatch into.
                 return sched_cmd + " --command --"
-            return (
-                sched_cmd
-                + " --command -- "
-                + f"calkit xenv -n {self.inner_environment} --no-check --"
-            )
+            return sched_cmd + " --command -- " + self.inner_cmd
         if self._system_env is not None:
             # Dispatch to the machine, telling it what this stage reads and
             # writes so the transfer follows the pipeline instead of a
@@ -988,11 +996,14 @@ class Stage(Model):
             if self.inner_environment == self.outer_environment:
                 return cmd + " --"
             # The inner xenv runs in the workspace rather than here
-            return (
-                cmd
-                + " -- "
-                + f"calkit xenv -n {self.inner_environment} --no-check --"
-            )
+            return cmd + " -- " + self.inner_cmd
+        return self.inner_cmd
+
+    @property
+    def inner_cmd(self) -> str:
+        """Return the command that runs this stage's command in its inner
+        environment, which ``xenv_cmd`` ends with.
+        """
         return f"calkit xenv -n {self.inner_environment} --no-check --"
 
     @property
@@ -2819,14 +2830,82 @@ class ReferencesCheckStage(Stage):
         return outs
 
 
-class MatlabScriptStage(Stage):
+class MatlabStage(Stage):
+    """A stage running MATLAB code, with ``calkit matlab`` in a MATLAB, MATLAB
+    in Docker, or Octave environment, else with the MATLAB found by name
+    where it runs, e.g., in a shell or a Docker image.
+    """
+
+    # Whether its inner environment is a MATLAB, MATLAB in Docker, or Octave
+    # one, or a switch between them, resolved when the pipeline is compiled
+    _in_matlab_env: bool = PrivateAttr(default=True)
+    # Whether it may be a MATLAB in Docker one, the only kind whose check
+    # 'calkit matlab' can skip, since 'calkit run' checked it
+    _in_matlab_docker_env: bool = PrivateAttr(default=False)
+
+    matlab_path: (
+        RelativeChildPathString | list[RelativeChildPathString] | None
+    ) = Field(
+        default=None,
+        description="Folders to put on the MATLAB path, relative to the "
+        "stage's wdir, each with its subfolders, the first listed winning, "
+        "in addition to its environment's, as 'env_add_path' says.",
+    )
+    env_add_path: EnvDefaultsMode = Field(
+        default="merge",
+        description="How to combine 'matlab_path' with the environment's "
+        "'add_path'. "
+        "'merge' (default) puts the stage's first, then the "
+        "environment's; 'replace' uses the environment's only when the "
+        "stage names none of its own; 'ignore' never uses the "
+        "environment's.",
+    )
+
+    @property
+    def matlab_path_list(self) -> list[str]:
+        if self.matlab_path is None:
+            return []
+        if isinstance(self.matlab_path, str):
+            return [self.matlab_path]
+        return list(self.matlab_path)
+
+    @property
+    def finds_matlab(self) -> bool:
+        """Whether it runs the MATLAB found by name where it runs."""
+        return self.runs_in_shell or not self._in_matlab_env
+
+    @property
+    def inner_cmd(self) -> str:
+        if not self._in_matlab_env:
+            return super().inner_cmd
+        cmd = f"calkit matlab -e {self.inner_environment}"
+        if self._in_matlab_docker_env:
+            cmd += " --no-env-check"
+        for path in self.matlab_path_list:
+            cmd += f" -p {quote_literal_arg(path)}"
+        # Only when it isn't the default, as for scheduler options
+        if self.env_add_path != "merge":
+            cmd += f" --env-add-path {self.env_add_path}"
+        return cmd
+
+    def get_shell_cmd(self, matlab_cmd: str) -> str:
+        """Return the command running MATLAB code with the MATLAB found by
+        name, its folders added as ``genpath`` does.
+        """
+        # Reversed, since each goes on top, so the first listed wins, as
+        # with 'calkit matlab'
+        add_cmd = "".join(
+            f"addpath(genpath('{path}')); "
+            for path in reversed(self.matlab_path_list)
+        )
+        cmd = f"{self.xenv_cmd} matlab -noFigureWindows -batch".lstrip()
+        return f'{cmd} "{add_cmd}{matlab_cmd}"'
+
+
+class MatlabScriptStage(MatlabStage):
     kind: Literal["matlab-script"]
     script_path: RelativeChildPathString = Field(
         description="Path to the MATLAB script to run."
-    )
-    matlab_path: RelativeChildPathString | None = Field(
-        default=None,
-        description="Directory added to the MATLAB path, recursively.",
     )
 
     @property
@@ -2835,18 +2914,12 @@ class MatlabScriptStage(Stage):
 
     @property
     def dvc_cmd(self) -> str:
-        cmd = self.xenv_cmd
-        if self.runs_in_shell:
-            cmd = f"{cmd} matlab -noFigureWindows -batch".lstrip()
-        matlab_cmd = ""
-        if self.matlab_path is not None:
-            matlab_cmd += f"addpath(genpath('{self.matlab_path}')); "
-        matlab_cmd += f"run('{self.script_path}');"
-        cmd += f' "{matlab_cmd}"'
-        return cmd
+        if self.finds_matlab:
+            return self.get_shell_cmd(f"run('{self.script_path}');")
+        return f"{self.xenv_cmd} {quote_literal_arg(self.script_path)}"
 
 
-class MatlabCommandStage(Stage):
+class MatlabCommandStage(MatlabStage):
     kind: Literal["matlab-command"] = "matlab-command"
     command: str = Field(description="MATLAB command to run.")
 
@@ -2854,11 +2927,9 @@ class MatlabCommandStage(Stage):
     def dvc_cmd(self) -> str:
         # We need to escape quotes in the command
         matlab_cmd = self.command.replace('"', '\\"')
-        cmd = self.xenv_cmd
-        if self.runs_in_shell:
-            cmd = f"{cmd} matlab -noFigureWindows -batch".lstrip()
-        cmd += f' "{matlab_cmd}"'
-        return cmd
+        if self.finds_matlab:
+            return self.get_shell_cmd(matlab_cmd)
+        return f'{self.xenv_cmd} -c "{matlab_cmd}"'
 
 
 # What a shell takes to skip the user's startup files
@@ -3690,8 +3761,8 @@ class InkscapeExportStage(AppExportStage):
     @property
     def dvc_cmd(self) -> str:
         cmd = (
-            f"calkit export inkscape {shlex.quote(self.source_path)} "
-            f"-o {shlex.quote(self.output_path)}"
+            f"calkit export inkscape {quote_path_arg(self.source_path)} "
+            f"-o {quote_path_arg(self.output_path)}"
         )
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
@@ -3716,8 +3787,8 @@ class GimpExportStage(AppExportStage):
     @property
     def dvc_cmd(self) -> str:
         return (
-            f"calkit export gimp {shlex.quote(self.source_path)} "
-            f"-o {shlex.quote(self.output_path)}"
+            f"calkit export gimp {quote_path_arg(self.source_path)} "
+            f"-o {quote_path_arg(self.output_path)}"
         )
 
 
@@ -3799,20 +3870,21 @@ class PptxExportStage(AppExportStage):
                     f"provides, not '{self.environment}'"
                 )
             cmd = self.xenv_cmd + " "
-        cmd += f"calkit export pptx {shlex.quote(self.source_path)}"
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd += f"calkit export pptx {quote_path_arg(self.source_path)}"
         for slides, path in self.slide_outputs:
             spec = (
                 path
                 if slides is None
                 else f"{','.join(map(str, slides))}={path}"
             )
-            cmd += f" -o {shlex.quote(spec)}"
+            cmd += f" -o {quote_path_arg(spec)}"
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
         if self.trim is not None:
             cmd += " --trim" if self.trim else " --no-trim"
         if self.environment != "_system":
-            cmd += f" --env {shlex.quote(self.environment)}"
+            cmd += f" --env {quote_path_arg(self.environment)}"
         return cmd
 
     def get_app_versions(self) -> dict[str, str | None]:
@@ -3832,6 +3904,67 @@ class PptxExportStage(AppExportStage):
         return {
             exporter.name: get_slide_exporter_version(exporter, docker_env)
         }
+
+
+class MermaidExportStage(AppExportStage):
+    """A diagram the Mermaid CLI draws from its text, e.g., a PDF for a
+    paper.
+
+    The CLI comes from its environment, an npm or Bun one with
+    ``@mermaid-js/mermaid-cli`` in its package.json, so its version is
+    locked with the project.
+    """
+
+    kind: Literal["mermaid-export"] = "mermaid-export"
+    source_path: RelativeChildPathString = Field(
+        description="The Mermaid file to draw, e.g., 'figures/setup.mmd'."
+    )
+    environment: str = Field(
+        description="Name of the npm or Bun environment with the Mermaid "
+        "CLI, i.e., '@mermaid-js/mermaid-cli'."
+    )
+    config_path: RelativeChildPathString | None = Field(
+        default=None,
+        description="Mermaid configuration JSON file, e.g., for its theme.",
+    )
+
+    @model_validator(mode="after")
+    def _check_paths(self) -> "MermaidExportStage":
+        from calkit.export import check_mermaid_paths
+
+        check_mermaid_paths(self.source_path, self.output_path)
+        return self
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        deps = super().dvc_deps
+        if self.config_path and self.config_path not in deps:
+            deps.append(self.config_path)
+        return deps
+
+    @property
+    def dvc_cmd(self) -> str:
+        # Dispatched to a job scheduler or another machine as other stages
+        # are, with the export taking the place of the inner xenv
+        inner_xenv = f"calkit xenv -n {self.inner_environment} --no-check --"
+        prefix = self.xenv_cmd
+        if prefix == inner_xenv:
+            prefix = ""
+        elif prefix.endswith(inner_xenv):
+            prefix = prefix[: -len(inner_xenv)].strip()
+        args = [self.source_path, "-o", self.output_path]
+        args += ["--env", self.inner_environment]
+        if self.config_path:
+            args += ["--config", self.config_path]
+        # Quoted for cmd.exe too, which DVC runs commands with on Windows
+        cmd = "calkit export mermaid " + " ".join(
+            quote_path_arg(a) for a in args
+        )
+        return f"{prefix} {cmd}".strip()
+
+    def get_app_versions(self) -> dict[str, str | None]:
+        # The CLI's version is in its environment's lock
+        return {}
 
 
 class GoogleExportStage(Stage):
@@ -4552,6 +4685,7 @@ class Pipeline(Model):
                 | InkscapeExportStage
                 | GimpExportStage
                 | PptxExportStage
+                | MermaidExportStage
                 | GoogleSlidesExportStage
                 | GoogleDrawingsExportStage
                 | GoogleDocsExportStage

@@ -170,7 +170,9 @@ The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
   `\includegraphics`, and optionally the Google file it's exported from,
   e.g., `google-slides=<URL>`;
   see [Google Workspace](google-workspace.md#showing-one-in-latex-quarto-or-myst).
-- `\cktable{path}` includes a table a stage writes.
+- `\cktable[options]{path}` includes a table a stage writes,
+  as LaTeX, or as a CSV or TSV file, which it lays out as a `tabular`
+  (see [below](#tables-from-csv-files)).
 - `\ckinclude{path}` includes any other LaTeX a stage writes,
   e.g., a sentence that reports several results.
 
@@ -217,6 +219,46 @@ A value quoted from a reference rather than computed by the pipeline is
 written `\ckrefval[format]{citation key}{name}`, from what `calkit.yaml`
 records for the reference.
 See [quoting values from references](references.md#quoting-values-from-references).
+
+### Tables from CSV files
+
+<!-- TODO: needs human review -->
+
+A CSV or TSV file a stage writes can go straight into the document,
+with its first row as the headings:
+
+```latex
+\begin{table}
+  \centering
+  \caption{Samples in each voltage range.}
+  \cktable[
+    headers={Voltage range, Samples, Percent (\%)},
+    formats={, d, .1f}
+  ]{tables/summary.csv}
+\end{table}
+```
+
+Text is printed as it is, with characters LaTeX treats specially escaped,
+and numbers are formatted like `\ckvalue`'s, in columns aligned right.
+The options are:
+
+- `format`: how to format every number, e.g., `.2f`.
+- `formats`: how to format each column's numbers, in order,
+  e.g., `{, d, .1f}`, an empty one using `format`.
+  One with a comma, e.g., `,.0f`, goes in braces, e.g., `{{,.0f}, .2f}`.
+- `header`: `false` for a file whose first row isn't headings,
+  e.g., one MATLAB's `writematrix` wrote,
+  which then has none unless `headers` gives them.
+- `headers`: headings to show instead of the file's, in order,
+  as LaTeX, e.g., `{Case, $\bar{x}$ (m)}`,
+  an empty one keeping the file's.
+  One with a comma goes in braces.
+- `colspec`: the `tabular` column spec, e.g., `lrr`.
+
+Rules are `booktabs`' if the document loads it, else `\hline`.
+Calkit writes the table's cells to `_calkit/values.tex`,
+so changing the options, e.g., on Overleaf,
+needs nothing brought in again.
 
 ### Formatting values
 

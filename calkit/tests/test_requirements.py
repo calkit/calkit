@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 import time
 from unittest import mock
 
@@ -72,7 +73,7 @@ def test_setup_dep_caches_by_default(tmp_dir):
     assert reqs.cache_lookup("alpha", "true") is None
 
 
-def test_check_setup_dep(tmp_dir):
+def test_check_setup_dep(tmp_dir, capsys):
     # Passing check returns True without prompting.
     ok = reqs.check_setup_dep(
         {"name": "alpha", "kind": "setup", "check_command": "true"},
@@ -143,11 +144,154 @@ def test_check_setup_dep(tmp_dir):
             interactive=True,
         )
     assert ok is False
+    # A multi-line setup is shown a line at a time, and stops at a line that
+    # fails, as in CI
+    after = tmp_dir / "after"
+    capsys.readouterr()
+    with mock.patch("builtins.input", return_value="y"):
+        ok = reqs.check_setup_dep(
+            {
+                "name": "eta",
+                "kind": "setup",
+                "check_command": "false",
+                "setup_command": f"false\ntouch {after}\n",
+            },
+            interactive=True,
+        )
+    assert ok is False
+    assert not after.exists()
+    out = capsys.readouterr().out
+    assert f"Setup command:\n    false\n    touch {after}\n" in out
+    assert "Setup command exited 1" in out
+    # Asked to install, e.g., by 'calkit check reqs --install', it runs
+    # without asking
+    auto = tmp_dir / "auto"
+    with (
+        mock.patch.dict(os.environ, {calkit.core.INSTALL_REQS_ENV_VAR: "1"}),
+        mock.patch("builtins.input", side_effect=AssertionError),
+    ):
+        ok = reqs.check_setup_dep(
+            {
+                "name": "theta",
+                "kind": "setup",
+                "check_command": f"test -f {auto}",
+                "setup_command": f"touch {auto}",
+            },
+            interactive=True,
+        )
+    assert ok is True
     # Missing check_command is a configuration error.
     with pytest.raises(ValueError, match="check_command"):
         reqs.check_setup_dep(
             {"name": "zeta", "kind": "setup"}, interactive=False
         )
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Installing fonts writes to the registry"
+)
+def test_check_font_req(tmp_dir, monkeypatch, capsys):
+    from calkit import fonts, install
+    from calkit.core import (
+        INSTALL_REQS_ENV_VAR,
+        USER_HOME_ENV_VAR,
+        _normalize_requirement,
+    )
+
+    monkeypatch.setenv(USER_HOME_ENV_VAR, str(tmp_dir / "me"))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv(INSTALL_REQS_ENV_VAR, raising=False)
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    os.makedirs("fonts")
+    for fname in ["CkTest-Regular.ttf", "CkTest-Bold.ttf", "OFL.txt"]:
+        (tmp_dir / "fonts" / fname).write_bytes(b"font")
+    # Named after its path, if not otherwise
+    req = _normalize_requirement({"kind": "font", "path": "fonts/CkTest-*"})
+    assert req["name"] == "fonts/CkTest-*"
+    # Not installed, and not on a terminal, it says how to install
+    assert not reqs.check_font_req(req, interactive=False)
+    assert "calkit check reqs --install" in capsys.readouterr().out
+    # Declining installs nothing
+    with mock.patch("builtins.input", return_value="n"):
+        assert not reqs.check_font_req(req, interactive=True)
+    assert not os.path.exists(fonts.get_user_dir())
+    # Asked to install, they're installed for the user, without asking
+    monkeypatch.setenv(INSTALL_REQS_ENV_VAR, "1")
+    reported: list[str] = []
+    with mock.patch("builtins.input", side_effect=AssertionError):
+        assert reqs.check_font_req(
+            req, interactive=True, report=reported.append
+        )
+    assert sorted(os.listdir(fonts.get_user_dir())) == [
+        "CkTest-Bold.ttf",
+        "CkTest-Regular.ttf",
+    ]
+    assert reported == ["fonts/CkTest-*: installed now"]
+    assert install.read_install_log()[-1]["app"] == "font:fonts/CkTest-*"
+    # Which is recorded in the user's own home, like the fonts
+    assert install.get_install_log_path() == str(
+        tmp_dir / "me" / ".calkit" / "installed.json"
+    )
+    # Then it's met by name, whether given as a folder, a file, or a file
+    # that isn't in the project
+    for path in ["fonts", "fonts/CkTest-Bold.ttf", "other/CkTest-Bold.ttf"]:
+        req = _normalize_requirement({"kind": "font", "path": path})
+        assert reqs.check_font_req(req, interactive=False)
+    # Files not pulled can't be installed
+    req = _normalize_requirement({"kind": "font", "path": "dvc/*.ttf"})
+    assert not reqs.check_font_req(req, interactive=True)
+    assert "Missing font file: dvc/*.ttf" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="not installed"):
+        calkit.check_requirements(requirements=[req], interactive=False)
+    # Nor can a folder's when it has none yet, e.g., only a license
+    os.makedirs("family/static")
+    (tmp_dir / "family" / "OFL.txt").write_text("license")
+    req = _normalize_requirement({"kind": "font", "path": "family"})
+    assert not reqs.check_font_req(req, interactive=True)
+    assert "Missing font file: family" in capsys.readouterr().out
+    # Those in a folder's subfolders are installed too, and without a
+    # terminal when agreed to ahead of time, though no value is asked for
+    (tmp_dir / "family" / "static" / "CkNested.otf").write_bytes(b"font")
+    monkeypatch.delenv("CK_TEST_FONT_VAR", raising=False)
+    env_var = {"kind": "env-var", "name": "CK_TEST_FONT_VAR"}
+    with mock.patch("builtins.input", side_effect=AssertionError):
+        # Not when told not to ask
+        with pytest.raises(ValueError, match="not installed"):
+            calkit.check_requirements(requirements=[req], interactive=False)
+        assert fonts.find("CkNested.otf") is None
+        with pytest.raises(ValueError, match="CK_TEST_FONT_VAR"):
+            calkit.check_requirements(requirements=[req, env_var])
+        assert fonts.find("CkNested.otf") is None
+        calkit.check_requirements(requirements=[req])
+    assert fonts.find("CkNested.otf") == os.path.join(
+        fonts.get_user_dir(), "CkNested.otf"
+    )
+    # Without a path, it's found by its family name, whatever the case, and
+    # one only its spaces differ from is suggested
+    monkeypatch.setattr(
+        fonts, "get_installed_families", lambda: {"Ck Test", "Other"}
+    )
+    capsys.readouterr()
+    for name, ok in [("Ck Test", True), ("ck test", True), ("CkTest", False)]:
+        req = _normalize_requirement({"kind": "font", "name": name})
+        assert reqs.check_font_req(req, interactive=True) == ok
+    assert "Did you mean 'Ck Test'?" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="font 'Nope' is not installed"):
+        calkit.check_requirements(
+            requirements=[{"kind": "font", "name": "Nope"}]
+        )
+    # Only a font has a path, and one without needs a name
+    with pytest.raises(ValueError, match="'path'"):
+        _normalize_requirement({"name": "git", "path": "x"})
+    with pytest.raises(ValueError, match="'name'"):
+        _normalize_requirement({"kind": "font"})
+    from calkit.models.requirements import FontRequirement, Requirement
+
+    assert FontRequirement(name="Ck Test").path is None
+    with pytest.raises(ValueError, match="'name'"):
+        FontRequirement()
+    with pytest.raises(ValueError, match="'path'"):
+        Requirement(name="git", path="x")
 
 
 def test_prompt_and_store_env_var(tmp_dir, monkeypatch):
@@ -718,7 +862,9 @@ def test_check_aws_credentials_req(tmp_dir, monkeypatch):
     assert reqs.check_aws_credentials_req(
         with_profile, interactive=True, use_cache=False
     )
-    assert ["aws sso login --profile dev"] in calls
+    # Stopping at a failing line, where the shell can
+    prefix = "" if os.name == "nt" else "set -e\n"
+    assert [prefix + "aws sso login --profile dev"] in calls
     assert calls[-1][-2:] == ["--profile", "dev"]
     # Credentials for another account don't satisfy it
     state["account"] = "999999999999"
@@ -748,7 +894,22 @@ def test_check_aws_credentials_req(tmp_dir, monkeypatch):
         reqs.check_aws_credentials_req(req, interactive=False)
 
 
-def test_get_found_values():
+def test_get_found_values(tmp_path, monkeypatch):
+    import calkit.matlab
+
+    root = tmp_path / "MATLAB_R2025b"
+    root.mkdir()
+    (root / "VersionInfo.xml").write_text("<x><release>R2025b</release></x>")
+    # The one on the PATH, which stages run, rather than a newer one
+    newer = tmp_path / "MATLAB_R2026a"
+    newer.mkdir()
+    (newer / "VersionInfo.xml").write_text("<x><release>R2026a</release></x>")
+    monkeypatch.setattr(
+        calkit.matlab,
+        "find_installs",
+        lambda: {"R2026a": str(newer), "R2025b": str(root)},
+    )
+    monkeypatch.setattr(calkit.matlab, "get_path_root", lambda: str(root))
     found = reqs.get_found_values(
         [
             {"kind": "app", "name": "pandoc", "version_spec": ">=3.8"},
@@ -770,6 +931,10 @@ def test_get_found_values():
             {"kind": "setup", "name": "logged in", "check_command": "true"},
             # The machine's properties are the run's system
             {"kind": "memory-gb", "name": "memory-gb", "min": 8},
+            # MATLAB's release found for the one naming it, which is what
+            # the stage runs with, with the products needed by any
+            {"kind": "matlab", "name": "matlab", "release": "R2025b"},
+            {"kind": "matlab", "name": "matlab", "products": ["Simulink"]},
         ],
         app_versions={
             "pandoc_version": "pandoc 3.14\nFeatures: +server",
@@ -795,6 +960,7 @@ def test_get_found_values():
             "pandoc": None,
         },
         "setup": ["logged in"],
+        "matlab": {"release": "R2025b", "products": ["Simulink"]},
     }
     assert reqs.get_found_values([], app_versions={}) == {}
     # Only an env var's value can be recorded, as true, false, or a hash

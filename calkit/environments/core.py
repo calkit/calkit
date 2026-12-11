@@ -222,8 +222,10 @@ SWITCH_KIND = "switch"
 # they're given, so another environment's programs can be put on PATH for
 # it with ``with``
 COMPOSABLE_HOST_KINDS = [
+    "bun",
     "conda",
     "julia",
+    "npm",
     "pixi",
     "renv",
     "uv",
@@ -424,7 +426,7 @@ def language_from_env(env: dict) -> str | None:
         return "julia"
     if kind == "renv":
         return "r"
-    if kind == "matlab":
+    if kind in ("matlab", "matlab-docker", "octave"):
         return "matlab"
     if kind in ["conda", "pixi", "uv", "uv-venv", "venv"]:
         return "python"
@@ -687,6 +689,10 @@ def get_env_lock_fpath(
             lock_fpath = os.path.join(env_dir, "pixi.lock")
         else:
             lock_fpath = "pixi.lock"
+    elif env_kind in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        lock_fpath = os.path.normpath(javascript.get_lock_fpath(env))
     elif env_kind in ["venv", "uv-venv"]:
         if legacy:
             lock_fpath += ".txt"
@@ -709,7 +715,7 @@ def get_env_lock_fpath(
             )
             if for_dvc:
                 lock_fpath = os.path.dirname(lock_fpath)
-    elif env_kind in ("matlab", "texlive"):
+    elif env_kind in ("matlab", "matlab-docker", "octave", "texlive"):
         # A TeX Live lock covers every platform it was locked for, so
         # there's one
         lock_fpath += ".json"
@@ -1382,9 +1388,13 @@ def write_switch_env_lock(
                 specs[Path(path).as_posix()] = content_md5(full)
         # Locks resolved from a spec, which are the same everywhere
         if option_env.get("kind") not in (
+            "bun",
             "conda",
             "julia",
+            "matlab",
             "nix",
+            "npm",
+            "octave",
             "pixi",
             "renv",
             "texlive",
@@ -1630,6 +1640,8 @@ def remove_built_env(env_name: str, envs: dict) -> str | None:
         target = os.path.join(spec_dir, ".venv")
     elif kind == "pixi":
         target = os.path.join(spec_dir, ".pixi", "envs")
+    elif kind in ("npm", "bun"):
+        target = os.path.join(spec_dir, "node_modules")
     elif kind == "renv":
         env_dir = spec_dir if path.endswith("DESCRIPTION") else path
         target = os.path.join(env_dir, "renv", "library")
@@ -2372,6 +2384,14 @@ def check_cache(
             image = None
         if image and not image_exists(image):
             return False
+    # Likewise a JavaScript environment's packages, which aren't hashed
+    if env.get("kind") in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        if not os.path.isdir(
+            os.path.join(wdir, javascript.get_modules_dir(env))
+        ):
+            return False
     # Check if this environment is up-to-date
     current_data = calc_data_for_env(env_name=env_name, env=env, wdir=wdir)
     if env.get("kind") == SWITCH_KIND and not current_data["hashes"].get(
@@ -2403,33 +2423,49 @@ def save_cache(
 
 
 def check_inner_env_there(argv: list[str]) -> list[str]:
-    """Drop ``--no-check`` from an inner ``calkit xenv`` sent elsewhere.
+    """Drop ``--no-check`` from an inner ``calkit xenv`` sent elsewhere, or
+    ``--no-env-check`` from an inner ``calkit matlab``.
 
     A compiled stage skips the inner check because it ran up front, but
     that was here; the machine the command is sent to has to build the
     environment itself.
     """
     for i in range(len(argv) - 1):
-        if argv[i] == "calkit" and argv[i + 1] in ("xenv", "runenv"):
-            rest = argv[i + 2 :]
+        if argv[i] != "calkit":
+            continue
+        rest = argv[i + 2 :]
+        if argv[i + 1] in ("xenv", "runenv"):
             end = rest.index("--") if "--" in rest else len(rest)
             options = [a for a in rest[:end] if a != "--no-check"]
             return argv[: i + 2] + options + rest[end:]
+        # Nothing separates its options from what it runs
+        if argv[i + 1] == "matlab":
+            return argv[: i + 2] + [a for a in rest if a != "--no-env-check"]
     return argv
 
 
 def inner_env_name(argv: list[str]) -> str | None:
-    """The env an inner ``calkit xenv`` in a command runs in, if any."""
+    """The env an inner ``calkit xenv`` or ``calkit matlab`` in a command
+    runs in, if any.
+    """
     for i in range(len(argv) - 1):
-        if argv[i] == "calkit" and argv[i + 1] in ("xenv", "runenv"):
-            rest = argv[i + 2 :]
+        if argv[i] != "calkit":
+            continue
+        rest = argv[i + 2 :]
+        if argv[i + 1] in ("xenv", "runenv"):
             options = rest[: rest.index("--")] if "--" in rest else rest
-            for j, arg in enumerate(options):
-                if arg in ("-n", "--name") and j + 1 < len(options):
-                    return options[j + 1]
-                if arg.startswith("--name="):
-                    return arg.removeprefix("--name=")
-            return None
+            short, long = "-n", "--name"
+        elif argv[i + 1] == "matlab":
+            options = rest
+            short, long = "-e", "--environment"
+        else:
+            continue
+        for j, arg in enumerate(options):
+            if arg in (short, long) and j + 1 < len(options):
+                return options[j + 1]
+            if arg.startswith(long + "="):
+                return arg.removeprefix(long + "=")
+        return None
     return None
 
 
@@ -2442,6 +2478,7 @@ STAGE_KINDS_SENT_TO_OUTER_ENV = frozenset(
         "julia-script",
         "matlab-command",
         "matlab-script",
+        "mermaid-export",
         "python-script",
         "quarto",
         "r-script",
@@ -2462,14 +2499,17 @@ def runs_elsewhere(env: dict) -> bool:
 
 
 # The app each kind of environment is built and run with, which a stage
-# using one needs whether or not the project says so. MATLAB runs in Docker.
-# renv isn't here, since its app depends on the R version.
+# using one needs whether or not the project says so. renv isn't here, since
+# its app depends on the R version, nor are MATLAB and Octave, whose checks
+# find and describe the version they need.
 KIND_APPS = {
+    "bun": "bun",
     "conda": "conda",
     "docker": "docker",
     "julia": "julia",
-    "matlab": "docker",
+    "matlab-docker": "docker",
     "nix": "nix",
+    "npm": "npm",
     "pixi": "pixi",
     "uv": "uv",
     "uv-venv": "uv",
@@ -3187,6 +3227,19 @@ def env_from_name_or_path(
                     "kind": "pixi",
                     "path": env_path,
                 },
+                exists=False,
+            )
+        elif env_path.endswith("package.json"):
+            # Bun's if it's been locked with Bun
+            env_dir = os.path.dirname(env_path)
+            kind = (
+                "bun"
+                if os.path.isfile(os.path.join(env_dir, "bun.lock"))
+                else "npm"
+            )
+            return EnvDetectResult(
+                name=make_env_name(env_path, all_env_names, kind=kind),
+                env={"kind": kind, "path": env_path},
                 exists=False,
             )
         elif env_path.endswith("Project.toml"):
@@ -4078,7 +4131,7 @@ def detect_env_for_stage(
         "python": ["uv", "uv-venv", "venv", "conda", "pixi"],
         "r": ["renv", "conda", "pixi"],
         "julia": ["julia"],
-        "matlab": ["matlab"],
+        "matlab": ["matlab", "matlab-docker", "octave"],
         "latex": ["docker", "texlive"],
         "shell": ["system"],
     }
@@ -4475,6 +4528,13 @@ def relock(env_name: str, env: dict) -> None:
         upgrade_cmd = ["pixi", "update"]
         if spec_path:
             upgrade_cmd += ["--manifest-path", os.path.abspath(spec_path)]
+    elif kind in ("npm", "bun"):
+        from calkit.environments import javascript
+
+        try:
+            upgrade_cmd = javascript.get_relock_cmd(env)
+        except RuntimeError as e:
+            raise_error(f"Environment '{env_name}': {e}")
     elif kind == "nix":
         upgrade_cmd = [
             "nix",

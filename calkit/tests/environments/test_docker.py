@@ -190,6 +190,29 @@ def test_get_lock_archs():
         {"build_platforms": ["linux/amd64", "linux/arm/v7"]}
     )
     assert archs == ["amd64", "arm64", "arm-v7"]
+    # A pinned platform runs the same image everywhere, so it's all that's
+    # locked, whatever else the image is built for
+    pinned = {
+        "platform": "linux/arm64/v8",
+        "build_platforms": ["linux/amd64", "linux/arm64"],
+    }
+    assert get_lock_archs(pinned) == ["arm64"]
+    assert get_lock_archs({"platform": "linux/arm/v7"}) == ["arm-v7"]
+    # One that isn't Linux pins nothing a lock is kept for
+    assert get_lock_archs({"platform": "windows/amd64"}) == ["amd64", "arm64"]
+
+
+def test_get_docker_platform_arch() -> None:
+    from calkit.environments import get_docker_platform_arch
+
+    assert get_docker_platform_arch(None) is None
+    assert get_docker_platform_arch("linux/amd64") == "amd64"
+    assert get_docker_platform_arch("linux/x86_64") == "amd64"
+    assert get_docker_platform_arch("linux/arm64") == "arm64"
+    assert get_docker_platform_arch("linux/arm64/v8") == "arm64"
+    assert get_docker_platform_arch("linux/aarch64") == "arm64"
+    assert get_docker_platform_arch("linux/arm/v7") == "arm-v7"
+    assert get_docker_platform_arch("windows/amd64") is None
 
 
 def test_lock_digest_refs_stay_with_their_repo() -> None:

@@ -115,7 +115,7 @@ def check_image(
     from calkit import docker as ck_docker
     from calkit.cli import raise_error, warn
     from calkit.core import get_md5, is_tty
-    from calkit.environments import get_docker_arch
+    from calkit.environments import get_docker_lock_arch
 
     if fpath is None and lock_fpath is None:
         raise_error(
@@ -561,7 +561,9 @@ def check_image(
         with open(arch_lock_fpath, "w", newline="\n") as f:
             json.dump(arch_lock, f, indent=4)
 
-    current_arch = get_docker_arch()
+    # The lock at lock_fpath is the one for the image that runs here, which
+    # a pinned platform makes the same image on every machine
+    current_arch = get_docker_lock_arch({"platform": platform})
     lock_dir = os.path.dirname(lock_fpath)
     if lock_dir:
         os.makedirs(lock_dir, exist_ok=True)
@@ -704,7 +706,11 @@ def check(
     image and locking it.
     """
     from calkit.cli import raise_error
-    from calkit.environments import get_env_input_paths, get_env_lock_fpath
+    from calkit.environments import (
+        get_docker_platform_arch,
+        get_env_input_paths,
+        get_env_lock_fpath,
+    )
 
     try:
         image = get_image_name(env_name, env)
@@ -713,12 +719,13 @@ def check(
     *alt_lock_fpaths, legacy_lock_fpath = get_lock_fpaths(
         env_name, as_posix=False
     )
+    lock_fpath = str(
+        get_env_lock_fpath(env=env, env_name=env_name, as_posix=False)
+    )
     check_image(
         tag=image,
         fpath=env.get("path"),
-        lock_fpath=get_env_lock_fpath(
-            env=env, env_name=env_name, as_posix=False
-        ),
+        lock_fpath=lock_fpath,
         alt_lock_fpaths_delete=[legacy_lock_fpath],
         alt_lock_fpaths=alt_lock_fpaths,
         platform=env.get("platform"),
@@ -736,6 +743,16 @@ def check(
         rebuild=rebuild,
         env_name=env_name,
     )
+    # A pinned platform's lock is the environment's only one, and another
+    # architecture's left from before would describe an image it never runs,
+    # contradicting it. Removed only once that lock is written, so a failed
+    # check doesn't leave the environment with no lock at all.
+    if get_docker_platform_arch(env.get("platform")) is not None:
+        for fpath in alt_lock_fpaths:
+            if os.path.normpath(fpath) != os.path.normpath(
+                lock_fpath
+            ) and os.path.isfile(fpath):
+                os.remove(fpath)
 
 
 def run(
@@ -1049,11 +1066,18 @@ def get_lock_archs(env: dict) -> list[str]:
 
     Both of the architectures in common use are locked whether or not this
     machine runs them, so that moving a project between them doesn't
-    invalidate every stage in the environment.
+    invalidate every stage in the environment. One that pins a ``platform``
+    runs the same image everywhere, so that's the only one locked.
     """
     from calkit import docker as ck_docker
-    from calkit.environments import DEFAULT_DOCKER_LOCK_ARCHS
+    from calkit.environments import (
+        DEFAULT_DOCKER_LOCK_ARCHS,
+        get_docker_platform_arch,
+    )
 
+    pinned_arch = get_docker_platform_arch(env.get("platform"))
+    if pinned_arch is not None:
+        return [pinned_arch]
     archs = list(DEFAULT_DOCKER_LOCK_ARCHS)
     for platform in env.get("build_platforms") or []:
         arch = ck_docker.platform_to_arch_name(platform)

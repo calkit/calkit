@@ -226,6 +226,23 @@ def test_image_matches_arch() -> None:
     assert image_matches_arch({"Architecture": None}, "amd64")
 
 
+def test_is_lock_file(tmp_dir: str) -> None:
+    import json
+
+    from calkit.environments.docker import is_lock_file
+
+    with open("arm64-v8.json", "w") as f:
+        json.dump({"Architecture": "arm64", "RootFS": {"Layers": []}}, f)
+    with open("info.json", "w") as f:
+        json.dump({"kind": "slurm"}, f)
+    with open("bad.json", "w") as f:
+        f.write("{")
+    assert is_lock_file("arm64-v8.json")
+    assert not is_lock_file("info.json")
+    assert not is_lock_file("bad.json")
+    assert not is_lock_file("missing.json")
+
+
 def test_lock_digest_refs_stay_with_their_repo() -> None:
     # A digest recorded against another repository is left over from an
     # image the project no longer uses. Pulling it would go on building

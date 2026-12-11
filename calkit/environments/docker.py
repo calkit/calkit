@@ -776,12 +776,18 @@ def check(
     # A pinned platform's lock is the environment's only one, and another
     # architecture's left from before would describe an image it never runs,
     # contradicting it. Removed only once that lock is written, so a failed
-    # check doesn't leave the environment with no lock at all.
+    # check doesn't leave the environment with no lock at all. The folder is
+    # read rather than the usual architectures listed, since a variant's
+    # lock, e.g., from building for 'linux/arm64/v8', is named after it too.
     if get_docker_platform_arch(env.get("platform")) is not None:
-        for fpath in alt_lock_fpaths:
-            if os.path.normpath(fpath) != os.path.normpath(
-                lock_fpath
-            ) and os.path.isfile(fpath):
+        lock_dir = os.path.dirname(lock_fpath)
+        for fname in sorted(os.listdir(lock_dir)):
+            fpath = os.path.join(lock_dir, fname)
+            if (
+                fname.endswith(".json")
+                and os.path.normpath(fpath) != os.path.normpath(lock_fpath)
+                and is_lock_file(fpath)
+            ):
                 os.remove(fpath)
 
 
@@ -935,6 +941,22 @@ def lock_matches_spec(
     if image is not None and lock.get("Image", image) != image:
         return False
     return True
+
+
+def is_lock_file(fpath: str) -> bool:
+    """Return True if a file is a Docker environment's lock for one
+    architecture.
+
+    Only a lock records an image's layers, which tells one apart from
+    anything else that could share its folder, e.g., the ``info.json`` an
+    environment of another kind, once under the same name, left behind.
+    """
+    try:
+        with open(fpath) as f:
+            content = json.load(f)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(content, dict) and "RootFS" in content
 
 
 def image_matches_arch(identity: dict, arch: str) -> bool:

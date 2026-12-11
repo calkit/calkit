@@ -1422,6 +1422,43 @@ def test_check_docker_env_keeps_locks_without_the_pinned_platform_image(
         assert f.read() == arm64_bytes
 
 
+def test_check_docker_env_removes_variant_locks_when_pinned(
+    tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from calkit.environments import docker as env_docker
+
+    _fake_docker_host(monkeypatch, "arm64")
+    lock_dir = ".calkit/env-locks/main"
+    os.makedirs(lock_dir)
+    # Built for 'linux/arm64/v8' before being pinned, the variant's lock is
+    # named after it, which none of the usual architectures are
+    variant_lock = {
+        "RepoDigests": ["sha256:" + "a" * 64],
+        "Architecture": "arm64",
+        "Os": "linux",
+        "RootFS": {"Type": "layers", "Layers": ["sha256:arm64-layer"]},
+    }
+    with open(f"{lock_dir}/arm64-v8.json", "w") as f:
+        json.dump(variant_lock, f)
+    # Anything else in the folder isn't a lock, so it isn't Docker's to
+    # remove, e.g., what an environment of another kind left under this name
+    with open(f"{lock_dir}/info.json", "w") as f:
+        json.dump({"kind": "slurm"}, f)
+    with open(f"{lock_dir}/notes.txt", "w") as f:
+        f.write("not a lock")
+    env = {
+        "kind": "docker",
+        "image": "example/img:1",
+        "platform": "linux/amd64",
+    }
+    env_docker.check("main", env)
+    assert sorted(os.listdir(lock_dir)) == [
+        "amd64.json",
+        "info.json",
+        "notes.txt",
+    ]
+
+
 def test_check_docker_env_locks_every_platform_when_unpinned(
     tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

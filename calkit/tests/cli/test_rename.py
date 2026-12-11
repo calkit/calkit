@@ -635,3 +635,50 @@ def test_rename_environment_keeps_venv_prefixes(tmp_dir):
     envs = calkit.load_calkit_info()["environments"]
     assert list(envs) == ["x", "b", "d"]
     assert "prefix" not in envs["d"]
+
+
+def test_rename_environment_of_scheduled_items(tmp_dir, monkeypatch):
+    if sys.platform == "win32":
+        return
+    monkeypatch.setenv("CALKIT_MOCK_SCHEDULER", "1")
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    ck_yaml = """\
+environments:
+  cluster:
+    kind: slurm
+  py:
+    kind: uv-venv
+    path: requirements.txt
+    python: "3.12"
+pipeline:
+  stages:
+    sim:
+      kind: shell-command
+      environment: "cluster:{env}"
+      command: echo {n} > sim-{n}.txt
+      iterate_over:
+        - arg_name: [env, n]
+          values: [[py, 1]]
+      outputs:
+        - path: sim-{n}.txt
+          storage: git
+"""
+    with open("calkit.yaml", "a") as f:
+        f.write(ck_yaml)
+    with open("requirements.txt", "w") as f:
+        f.write("")
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Run pipeline"])
+    assert os.path.isfile(".calkit/scheduler/logs/sim@py,1.out")
+    # An item's job, and its log, are named by the environment too
+    subprocess.check_call(["calkit", "rename", "env", "py", "main"])
+    assert os.path.isfile(".calkit/scheduler/logs/sim@main,1.out")
+    assert not os.path.exists(".calkit/scheduler/logs/sim@py,1.out")
+    with open("dvc.lock") as f:
+        lock = calkit.ryaml.load(f)
+    assert "--name sim@main,1 " in lock["stages"]["sim@main-1"]["cmd"]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out
+    assert subprocess.check_output(["git", "status", "--short"]) == b""

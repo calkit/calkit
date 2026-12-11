@@ -1068,13 +1068,34 @@ def rename_environment(
             and e.get("path")
         }
 
+    def get_job_name(name: str, stage: dict, values: dict) -> str | None:
+        """The name a scheduler gives an iterated stage's item's job, e.g.,
+        'sim@py,1', as the stage's model writes it."""
+        from dvc.parsing.interpolate import to_str
+
+        arg_names: list = []
+        for iteration in stage.get("iterate_over") or []:
+            arg_name = (iteration or {}).get("arg_name")
+            arg_names += arg_name if isinstance(arg_name, list) else [arg_name]
+        if not all(isinstance(a, str) and a in values for a in arg_names):
+            return None
+        return f"{name}@" + ",".join(to_str(values[a]) for a in arg_names)
+
     def edit_cmd(cmd: str) -> str:
-        # Where Calkit's commands name it to run something in it
+        # Where Calkit's commands name it to run something in it, and an
+        # iterated stage's job named by it
         cmd = _edit_calkit_args(
             cmd,
             lambda part: ENV_FLAG_RE.sub(
                 lambda m: m.group("flag") + get_new_env(m.group("env")), part
             ),
+        )
+        cmd = SCHEDULER_NAME_RE.sub(
+            lambda m: (
+                m.group("start")
+                + job_renames.get(m.group("name"), m.group("name"))
+            ),
+            cmd,
         )
         for src, dst in path_moves:
             cmd = _replace_path(cmd, src, dst)
@@ -1192,6 +1213,7 @@ def rename_environment(
         hints = []
         params = ck_info.get("parameters")
         item_renames: dict[str, str] = {}
+        job_renames: dict[str, str] = {}
         stages = (ck_info.get("pipeline") or {}).get("stages") or {}
         for name, stage in stages.items():
             if not isinstance(stage, dict):
@@ -1207,11 +1229,11 @@ def rename_environment(
             if not isinstance(env_field, str) or "{" not in env_field:
                 continue
             try:
-                items_before = list(
-                    calkit.pipeline.get_iteration_items(dict(stage), params)
+                items_before = calkit.pipeline.get_iteration_items(
+                    dict(stage), params
                 )
             except Exception:
-                items_before = []
+                items_before = {}
             n_references = len(references)
             for i, iteration in enumerate(stage.get("iterate_over") or []):
                 if not isinstance(iteration, dict):
@@ -1260,15 +1282,23 @@ def rename_environment(
                             "rerun"
                         )
             try:
-                items_after = list(
-                    calkit.pipeline.get_iteration_items(dict(stage), params)
+                items_after = calkit.pipeline.get_iteration_items(
+                    dict(stage), params
                 )
             except Exception:
-                items_after = []
+                items_after = {}
             if len(items_before) == len(items_after):
-                for a, b in zip(items_before, items_after):
+                for (a, a_values), (b, b_values) in zip(
+                    items_before.items(), items_after.items()
+                ):
                     if a != b:
                         item_renames[f"{name}@{a}"] = f"{name}@{b}"
+                    # A scheduler's job is named by the values themselves
+                    a_job = get_job_name(name, stage, a_values)
+                    b_job = get_job_name(name, stage, b_values)
+                    if a_job is not None and b_job is not None:
+                        if a_job != b_job:
+                            job_renames[a_job] = b_job
         # Notebooks
         for i, notebook in enumerate(ck_info.get("notebooks") or []):
             if isinstance(notebook, dict):
@@ -1278,6 +1308,12 @@ def rename_environment(
         path_moves = [(f"{lock_dir}/{old}", f"{lock_dir}/{new}")] + [
             (f"{lock_dir}/{old}{ext}", f"{lock_dir}/{new}{ext}")
             for ext in (".json", ".txt", ".yml", ".yaml")
+        ]
+        # The default logs of an iterated stage's jobs, named after them
+        log_dir = ".calkit/scheduler/logs"
+        path_moves += [
+            (f"{log_dir}/{a}.out", f"{log_dir}/{b}.out")
+            for a, b in job_renames.items()
         ]
         # Say what will change, or did, and do it
         verb = "Would update" if dry_run else "Updated"

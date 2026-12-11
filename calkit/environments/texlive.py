@@ -24,12 +24,14 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, TypeVar
 
 import calkit
 
 if TYPE_CHECKING:
     from filelock import FileLock
+
+T = TypeVar("T")
 
 # Bumped when what a lock or environment holds changes meaning, so old ones
 # are relocked or rebuilt rather than misread
@@ -161,6 +163,10 @@ LEAKY_ENV_VARS = [
     "TEXMFAUXTREES",
 ]
 COMPLETE_MARKER = ".calkit-complete"
+# How many times a request to a repository is tried, waiting longer after
+# each, about 30 s in all, and the responses worth trying again after
+MAX_FETCH_ATTEMPTS = 5
+RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
 # The formats builds compile with, which an environment can't do without
 LATEX_FORMATS = {"pdflatex", "lualatex", "xelatex", "latex"}
 
@@ -232,6 +238,39 @@ def calc_spec_hash(env: dict) -> str:
     return "sha256:" + hashlib.sha256(content.encode()).hexdigest()
 
 
+def fetch_with_retries(fetch: Callable[[], T]) -> T:
+    """Fetch something from a repository, again after a wait if the
+    connection drops or the server is busy.
+
+    A frozen release comes from one server, TeX Live's historic archive,
+    which drops connections when it's busy.
+    """
+    import time
+
+    import requests
+
+    attempt = 1
+    while True:
+        try:
+            return fetch()
+        except requests.RequestException as e:
+            status = getattr(e.response, "status_code", None)
+            dropped = isinstance(
+                e,
+                (
+                    requests.ConnectionError,
+                    requests.Timeout,
+                    requests.exceptions.ChunkedEncodingError,
+                ),
+            )
+            if attempt == MAX_FETCH_ATTEMPTS or not (
+                dropped or status in RETRY_STATUS_CODES
+            ):
+                raise
+            time.sleep(2**attempt)
+            attempt += 1
+
+
 def get_repository_url(env: dict) -> str:
     """Return the repository an environment is locked against.
 
@@ -241,18 +280,24 @@ def get_repository_url(env: dict) -> str:
     """
     import requests
 
+    def head_frozen() -> requests.Response:
+        resp = requests.head(
+            frozen + "/tlpkg/texlive.tlpdb.xz",
+            allow_redirects=True,
+            timeout=30,
+        )
+        if resp.status_code != 404:
+            resp.raise_for_status()
+        return resp
+
     if env.get("repository_url"):
         return str(env["repository_url"]).rstrip("/")
     release = int(env.get("release") or DEFAULT_RELEASE)
     frozen = FROZEN_REPOSITORY_TEMPLATE.format(release=release)
-    resp = requests.head(
-        frozen + "/tlpkg/texlive.tlpdb.xz", allow_redirects=True, timeout=30
-    )
     # Only a release the archive doesn't have is the current one; any other
     # failure is reported, since falling back would lock a moving repository
-    if resp.status_code == 404:
+    if fetch_with_retries(head_frozen).status_code == 404:
         return CURRENT_REPOSITORY
-    resp.raise_for_status()
     return frozen
 
 
@@ -266,13 +311,16 @@ def resolve_mirror(repository: str) -> str:
     """
     import requests
 
-    resp = requests.head(
-        repository + "/tlpkg/texlive.tlpdb.xz",
-        allow_redirects=True,
-        timeout=30,
-    )
-    resp.raise_for_status()
-    return resp.url.removesuffix("/tlpkg/texlive.tlpdb.xz")
+    def head() -> requests.Response:
+        resp = requests.head(
+            repository + "/tlpkg/texlive.tlpdb.xz",
+            allow_redirects=True,
+            timeout=30,
+        )
+        resp.raise_for_status()
+        return resp
+
+    return fetch_with_retries(head).url.removesuffix("/tlpkg/texlive.tlpdb.xz")
 
 
 def parse_tlpdb(text: str) -> dict[str, dict]:
@@ -328,6 +376,11 @@ def load_tlpdb(repository: str, max_age_s: float = 86400) -> dict[str, dict]:
 
     import requests
 
+    def get_tlpdb() -> bytes:
+        resp = requests.get(url, timeout=120)
+        resp.raise_for_status()
+        return resp.content
+
     cache_dir = os.path.join(get_store_dir(), "tlpdb")
     key = hashlib.md5(repository.encode()).hexdigest()[:16]
     cache_fpath = os.path.join(cache_dir, key + ".json")
@@ -338,11 +391,10 @@ def load_tlpdb(repository: str, max_age_s: float = 86400) -> dict[str, dict]:
         if cached.get("frozen") or age < max_age_s:
             packages: dict[str, dict] = cached["packages"]
             return packages
-    resp = requests.get(
-        resolve_mirror(repository) + "/tlpkg/texlive.tlpdb.xz", timeout=120
-    )
-    resp.raise_for_status()
-    packages = parse_tlpdb(lzma.decompress(resp.content).decode("utf-8"))
+    # Resolved once, since it has its own retries
+    url = resolve_mirror(repository) + "/tlpkg/texlive.tlpdb.xz"
+    content = fetch_with_retries(get_tlpdb)
+    packages = parse_tlpdb(lzma.decompress(content).decode("utf-8"))
     config = packages.get("00texlive.config", {}).get("depends", [])
     os.makedirs(cache_dir, exist_ok=True)
     tmp_fpath = cache_fpath + f".{os.getpid()}.tmp"
@@ -606,19 +658,26 @@ def install_packages(
 
     import requests
 
+    def download(url: str, fpath: str) -> str:
+        """Download a file, from its start each time, returning its
+        SHA-512.
+        """
+        sha512 = hashlib.sha512()
+        with session.get(url, stream=True, timeout=120) as resp:
+            resp.raise_for_status()
+            with open(fpath, "wb") as f:
+                for chunk in resp.iter_content(1 << 16):
+                    sha512.update(chunk)
+                    f.write(chunk)
+        return sha512.hexdigest()
+
     def install(name: str) -> None:
         info = missing[name]
         url = f"{base_url}/archive/{name}.tar.xz"
         with tempfile.TemporaryDirectory(dir=tmp_root) as tmp_dir:
             archive_fpath = os.path.join(tmp_dir, "container.tar.xz")
-            sha512 = hashlib.sha512()
-            with session.get(url, stream=True, timeout=120) as resp:
-                resp.raise_for_status()
-                with open(archive_fpath, "wb") as f:
-                    for chunk in resp.iter_content(1 << 16):
-                        sha512.update(chunk)
-                        f.write(chunk)
-            if sha512.hexdigest() != info["sha512"]:
+            checksum = fetch_with_retries(lambda: download(url, archive_fpath))
+            if checksum != info["sha512"]:
                 raise ValueError(
                     f"TeX Live package '{name}' from {base_url} doesn't "
                     "match its lock; the repository has moved on since it "

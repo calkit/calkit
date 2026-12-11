@@ -1,5 +1,6 @@
 """Tests for ``calkit.environments.texlive``."""
 
+import hashlib
 import io
 import json
 import os
@@ -244,11 +245,13 @@ def test_parse_and_resolve(tmp_path, monkeypatch):
 
         return fake_head
 
+    waits: list[float] = []
+    monkeypatch.setattr(time, "sleep", waits.append)
     frozen = texlive.FROZEN_REPOSITORY_TEMPLATE.format(release=2025)
     for status, expected in [
         (200, frozen),
         (404, texlive.CURRENT_REPOSITORY),
-        (503, None),
+        (403, None),
     ]:
         monkeypatch.setattr(requests, "head", head(status))
         if expected is None:
@@ -256,6 +259,86 @@ def test_parse_and_resolve(tmp_path, monkeypatch):
                 texlive.get_repository_url({"release": 2025})
         else:
             assert texlive.get_repository_url({"release": 2025}) == expected
+    assert waits == []
+    # A busy server, or a dropped connection, is tried again, waiting
+    # longer each time, before it's reported
+    monkeypatch.setattr(requests, "head", head(503))
+    with pytest.raises(requests.HTTPError):
+        texlive.get_repository_url({"release": 2025})
+    assert waits == [2, 4, 8, 16]
+    waits.clear()
+    outcomes: list = [requests.ConnectionError("dropped"), 503, 200]
+
+    def flaky_head(url, **kwargs):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return head(outcome)(url, **kwargs)
+
+    monkeypatch.setattr(requests, "head", flaky_head)
+    assert texlive.get_repository_url({"release": 2025}) == frozen
+    assert waits == [2, 4] and outcomes == []
+    # A database's mirror is resolved once, not once per try at the database
+    monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path / "home"))
+    head_urls = []
+
+    def busy_head(url, **kwargs):
+        head_urls.append(url)
+        return head(503)(url, **kwargs)
+
+    monkeypatch.setattr(requests, "head", busy_head)
+    waits.clear()
+    with pytest.raises(requests.HTTPError):
+        texlive.load_tlpdb("https://repo.example/tlnet")
+    assert len(head_urls) == 5 and waits == [2, 4, 8, 16]
+    # So is a package whose download stops partway, from its start
+    container = io.BytesIO()
+    with tarfile.open(fileobj=container, mode="w:xz") as tf:
+        data = b"% pkg"
+        info = tarfile.TarInfo("tex/latex/pkg/pkg.sty")
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    content = container.getvalue()
+    attempts = []
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size):
+            yield content[:10]
+            if len(attempts) < 3:
+                raise requests.exceptions.ChunkedEncodingError("cut off")
+            yield content[10:]
+
+    def fake_get(self, url, **kwargs):
+        attempts.append(url)
+        if len(attempts) == 1:
+            raise requests.ConnectionError("dropped")
+        return FakeResponse()
+
+    monkeypatch.setattr(requests.Session, "get", fake_get)
+    monkeypatch.setattr(texlive, "resolve_mirror", lambda repository: "x")
+    waits.clear()
+    packages = {
+        "pkg": {
+            "revision": 1,
+            "size": len(content),
+            "sha512": hashlib.sha512(content).hexdigest(),
+        }
+    }
+    assert texlive.install_packages(packages, "x") == ["pkg"]
+    assert attempts == ["x/archive/pkg.tar.xz"] * 3 and waits == [2, 4]
+    pkg_dir = texlive.get_package_dir("pkg", 1)
+    with open(os.path.join(pkg_dir, "tex/latex/pkg/pkg.sty")) as f:
+        assert f.read() == "% pkg"
+    assert texlive.install_packages(packages, "x") == []
     # Musl Linux is told from its loader, since its libc reports nothing
     import glob
     import platform

@@ -61,9 +61,21 @@ class Template(BaseModel):
 
 
 class LatexTemplate(Template):
+    """Model for a LaTeX template.
+
+    Attributes
+    ----------
+    target : string
+        The document to build, relative to the template's folder.
+    packages : list of strings
+        TeX Live packages its class needs that building it may not detect,
+        e.g., ones the class loads by a name that isn't the package's.
+    """
+
     kind: Literal["latex"] = "latex"
     target: str = "paper.tex"
     gitignore: str = LATEX_GITIGNORE
+    packages: list[str] = []
 
 
 class ProjectTemplate(Template):
@@ -114,6 +126,12 @@ TEMPLATES: dict[str, dict[str, Template]] = {
             name="jfm",
             title="Journal of Fluid Mechanics",
             description="Article in the JFM class.",
+        ),
+        "pnas": LatexTemplate(
+            name="pnas",
+            title="PNAS",
+            description="Article in the PNAS class.",
+            packages=["babel-english", "helvetic", "ragged2e", "dvips"],
         ),
         "report": LatexTemplate(
             name="report",

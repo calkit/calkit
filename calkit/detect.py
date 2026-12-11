@@ -412,6 +412,11 @@ def detect_jupyter_notebook_io(
 
 def detect_latex_io(tex_path: str) -> dict[str, list[str]]:
     """Detect inputs and outputs from a LaTeX file using static analysis."""
+    import calkit.latex
+
+    def _resolve(name: str) -> str:
+        return Path(os.path.normpath(os.path.join(tex_dir, name))).as_posix()
+
     inputs = []
     outputs = []
     if not os.path.exists(tex_path):
@@ -436,12 +441,6 @@ def detect_latex_io(tex_path: str) -> dict[str, list[str]]:
     for pattern, pattern_type in patterns:
         matches = re.findall(pattern, content)
         for match in matches:
-
-            def _resolve(name: str) -> str:
-                return Path(
-                    os.path.normpath(os.path.join(tex_dir, name))
-                ).as_posix()
-
             if pattern_type == "bib":
                 files = [f.strip() for f in match.split(",")]
                 for f in files:
@@ -459,16 +458,22 @@ def detect_latex_io(tex_path: str) -> dict[str, list[str]]:
                 # Include graphics or other files
                 # Resolve relative to the document directory
                 inputs.append(_resolve(match))
-    # Filter and deduplicate inputs
-    inputs = [p for p in inputs if _is_valid_project_path(p)]
+    # Filter and deduplicate inputs, leaving out what Calkit writes beside
+    # the document for its build
+    managed_dir = _resolve(calkit.latex.COMPONENTS_DIR) + "/"
+    inputs = [
+        p
+        for p in inputs
+        if _is_valid_project_path(p)
+        and p != _resolve(calkit.latex.STYLE_FNAME)
+        and not p.startswith(managed_dir)
+    ]
     # The patterns above miss everything LaTeX resolves by name rather than
     # by path: the document class, local style files, the bibliography
     # style, and figures written without an extension. Those come from
     # calkit.latex, which resolves against the project and follows the
     # files it finds, so a class that loads its own styles contributes
     # them too.
-    import calkit.latex
-
     inputs += calkit.latex.detect_inputs(tex_path)
     inputs = list(dict.fromkeys(inputs))
     return {"inputs": inputs, "outputs": outputs}

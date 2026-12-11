@@ -10,7 +10,11 @@ from calkit.models.base import Model
 
 class InputsFromStageOutputs(Model):
     from_stage_outputs: str = Field(
-        description="Name of a stage whose outputs are inputs to this one."
+        description=(
+            "Name of a stage whose outputs are inputs to this one, "
+            "including those listed in files. One item of an iterated stage "
+            "can be named like 'stage@item', as for 'calkit run'."
+        )
     )
 
 

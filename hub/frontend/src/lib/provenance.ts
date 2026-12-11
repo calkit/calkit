@@ -360,7 +360,8 @@ export function declaredInputs(
       if (item.from_stage_outputs) {
         // The other stage's outputs as calkit.yaml declares them; dvc.yaml
         // is only a fallback, for a stage calkit.yaml doesn't know.
-        const name = item.from_stage_outputs
+        // One item's outputs can be named, like "stage@item"
+        const name = item.from_stage_outputs.split("@")[0]
         const ckStage = ck.stages[name]
         const outs = ckStage
           ? (ckStage.outputs ?? []).flatMap((o) =>

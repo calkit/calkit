@@ -1479,8 +1479,12 @@ def get_gated_stages(
                 if isinstance(item, dict)
                 else ""
             )
+            # One item's outputs can be named, like 'stage@item'
+            source_stage, _, source_item = source.partition("@")
             for upstream in skipped:
-                if upstream.split("@")[0] != source:
+                if upstream.split("@")[0] != source_stage:
+                    continue
+                if source_item and "@" in upstream and upstream != source:
                     continue
                 for output in get_skipped_outputs(upstream):
                     if not os.path.exists(output):
@@ -4211,6 +4215,62 @@ def to_dvc(
                 ]
         return list(dict.fromkeys(names))
 
+    def get_stage_output_paths(source: str, reader: str) -> list[str]:
+        """Return the outputs of a stage, or of one item of an iterated
+        stage, named like ``stage@item``, including those listed in files.
+        """
+
+        def get_dvc_out_paths(dvc_stage: dict) -> list[str]:
+            # An output kept in Git is a dict keyed by its path
+            return [
+                list(out)[0] if isinstance(out, dict) else out
+                for out in dvc_stage.get("outs") or []
+            ]
+
+        name, _, item_name = source.partition("@")
+        dvc_stage = dvc_stages.get(name)
+        if dvc_stage is None:
+            raise ValueError(
+                f"Stage '{reader}' takes inputs from the outputs of "
+                f"'{name}', which isn't a stage"
+            )
+        outs = get_dvc_out_paths(dvc_stage)
+        matrix = dvc_stage.get("matrix")
+        info = ck_info or {}
+        items = get_iteration_items(
+            (info.get("pipeline") or {}).get("stages", {}).get(name) or {},
+            params=info.get("parameters"),
+        )
+        if item_name and item_name not in items:
+            raise ValueError(
+                f"Stage '{reader}' takes inputs from the outputs of "
+                f"'{source}', but stage '{name}' has no item '{item_name}'"
+            )
+        if not matrix:
+            return outs
+        # Items are named in the order their values are combined
+        replacements = _expand_matrix(matrix)
+        names: list[str | None] = list(items)
+        if len(names) != len(replacements):
+            names = [None] * len(replacements)
+        paths = []
+        for this_name, replacement in zip(names, replacements):
+            if item_name and this_name != item_name:
+                continue
+            for out in outs:
+                for var_name, var_val in replacement.items():
+                    out = out.replace(f"${{item.{var_name}}}", str(var_val))
+                paths.append(out)
+            # Those listed for the item are recorded by a stage of its own
+            if this_name is not None:
+                record = dvc_stages.get(
+                    name
+                    + RECORD_OUTPUTS_INFIX
+                    + re.sub(r"[^\w.-]", "-", this_name)
+                )
+                paths += get_dvc_out_paths(record or {})
+        return list(dict.fromkeys(paths))
+
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
     if "pipeline" not in ck_info and "subprojects" not in ck_info:
@@ -4962,39 +5022,12 @@ def to_dvc(
         stage_output_paths: list[str] = []
         for i in stage.inputs:
             if isinstance(i, InputsFromStageOutputs):
-                dvc_outs = dvc_stages[i.from_stage_outputs]["outs"]
-                for out in dvc_outs:
-                    # An output kept in Git is a dict keyed by its path,
-                    # which is what's compared with the deps
-                    if isinstance(out, dict):
-                        out = list(out.keys())[0]
+                for out in get_stage_output_paths(
+                    i.from_stage_outputs, reader=stage_name
+                ):
                     if out not in dvc_stages[stage_name]["deps"]:
-                        # Handle cases where outs are from a matrix,
-                        # in which case this output could become a list of
-                        # outputs
-                        if "${item." in out:
-                            extra_outs = []
-                            dvc_matrix = dvc_stages[i.from_stage_outputs][
-                                "matrix"
-                            ]
-                            replacements = _expand_matrix(dvc_matrix)
-                            for r in replacements:
-                                out_i = out
-                                for var_name, var_val in r.items():
-                                    out_i = out_i.replace(
-                                        f"${{item.{var_name}}}",
-                                        str(var_val),
-                                    )
-                                extra_outs.append(out_i)
-                            for out_i in extra_outs:
-                                stage_output_paths.append(out_i)
-                                if out_i not in dvc_stages[stage_name]["deps"]:
-                                    dvc_stages[stage_name]["deps"].append(
-                                        out_i
-                                    )
-                        else:
-                            stage_output_paths.append(out)
-                            dvc_stages[stage_name]["deps"].append(out)
+                        stage_output_paths.append(out)
+                        dvc_stages[stage_name]["deps"].append(out)
         # What a document reads from a folder those stages make is covered
         if stage_output_paths and isinstance(stage, LatexStage):
             folders = tuple(p.rstrip("/") + "/" for p in stage_output_paths)

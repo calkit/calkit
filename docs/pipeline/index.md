@@ -153,6 +153,18 @@ inputs:
   - from_stage_outputs: collect-data
 ```
 
+<!-- TODO: needs human review -->
+
+That includes outputs the stage
+[lists in files](#inputs-and-outputs-listed-in-files).
+For an iterated stage, it's the outputs of every item.
+To depend on one item's, name it as `calkit run` does:
+
+```yaml
+inputs:
+  - from_stage_outputs: postprocess@Baseline
+```
+
 The full set of properties for each of these objects is listed under
 [nested parameter types](#nested-parameter-types).
 
@@ -1285,9 +1297,9 @@ since a stage rewritten back to calkit.yaml (see
 
 #### `InputsFromStageOutputs`
 
-| Parameter            | Type | Required | Default | Description                                           |
-| -------------------- | ---- | -------- | ------- | ----------------------------------------------------- |
-| `from_stage_outputs` | str  | yes      |         | Name of a stage whose outputs are inputs to this one. |
+| Parameter            | Type | Required | Default | Description                                                                                                                                                               |
+| -------------------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `from_stage_outputs` | str  | yes      |         | Name of a stage whose outputs are inputs to this one, including those listed in files. One item of an iterated stage can be named like 'stage@item', as for 'calkit run'. |
 
 #### `PathOutput`
 

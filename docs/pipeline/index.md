@@ -746,6 +746,9 @@ Model class: `GimpExportStage`
 
 A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.
 
+GIMP runs from the system, unless the stage is in an environment with
+it, e.g., a Docker one, which it then runs in.
+
 | Kind-specific parameter | Type | Required | Default    | Description                                         |
 | ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
 | `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
@@ -819,6 +822,9 @@ that CSV's cells.
 Model class: `InkscapeExportStage`
 
 A figure Inkscape exports from an SVG, e.g., a PNG or PDF.
+
+Inkscape runs from the system, unless the stage is in an environment
+with it, e.g., a Docker one, which it then runs in.
 
 | Kind-specific parameter | Type        | Required | Default    | Description                                         |
 | ----------------------- | ----------- | -------- | ---------- | --------------------------------------------------- |

@@ -42,6 +42,8 @@ def test_values(tmp_path, monkeypatch):
         "at {{< ckvalue speed key=speed format='{value:.1f} m/s' >}}; "
         "{{</* ckvalue escaped.json x */>}}\n"
         "{{< ckvalue results.json fit.coeffs.0 .1% >}}\n"
+        "{{< ckvalue results.json rms .2r >}}\n"
+        "{{< ckvalue results.json rms .2m >}}\n"
     )
     values = calkit.quarto.extract_values(
         text, "doc.qmd", results={"speed": "metrics.yaml"}
@@ -51,6 +53,8 @@ def test_values(tmp_path, monkeypatch):
         ("results.json", "fit.n", None, 1),
         ("metrics.yaml", "speed", "{value:.1f} m/s", 2),
         ("results.json", "fit.coeffs.0", ".1%", 3),
+        ("results.json", "rms", ".2r", 4),
+        ("results.json", "rms", ".2m", 5),
     ]
     # Each is shown as Python formats it
     assert calkit.quarto.check_values(values, "doc.qmd") == [
@@ -58,7 +62,13 @@ def test_values(tmp_path, monkeypatch):
         "401",
         "3.2 m/s",
         "150.0%",
+        "0.12",
+        r"$1.23 \times 10^{-1}$",
     ]
+    # Or with math marked, apart from any dollar signs, for MyST
+    assert calkit.quarto.check_values(
+        values[-1:], "doc.qmd", math_style="marked"
+    ) == ["\x021.23 \\times 10^{-1}\x03"]
     # A notebook stands for the values its cells save
     fit_values = calkit.quarto.extract_values(
         "{{< ckvalue nbs/fit.ipynb k_25 .3f >}}", "doc.qmd"
@@ -194,6 +204,9 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
         "rate = 6.5e-3  # per second\n"
         "whole = 2.0\n"
         "big = inf\n"
+        "nan = nan\n"
+        "negzero = -0.0\n"
+        "huge = 1249999999999999999\n"
         "on = true\n"
         "fit.r2 = 0.987\n"
         'notes = """\nfirst\nsecond"""\n'
@@ -205,11 +218,21 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
     )
     cases = [
         ("results/r.json", "rms", f)
-        for f in ["", ".2f", ".3e", ".1%", "+.2f", "g", ".3g", "E", "%"]
+        for f in ["", ".2f", ".3e", ".1%", "+.2f", "g", ".3g", "E", "%", ".2r"]
     ]
     cases += [
-        ("results/r.json", "n", f) for f in ["", ",", ",d", "_d", ",.2f"]
+        ("results/r.json", "n", f)
+        for f in ["", ",", ",d", "_d", ",.2f", ",.2r", "+.3r"]
     ]
+    cases += [
+        ("results/r.json", key, ".2r") for key in ["neg", "whole", "negzero"]
+    ]
+    cases += [
+        ("results/t.toml", key, f)
+        for key in ["big", "nan", "negzero", "huge"]
+        for f in [".2r", "+.2r"]
+    ]
+    cases += [("metrics", "big", ".2r")]
     cases += [
         ("results/r.json", key, "")
         for key in ["neg", "big", "fifteen", "whole", "flag", "negzero"]
@@ -251,6 +274,16 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
         ("metrics", "big", ""),
         ("metrics", "label", ""),
     ]
+    # Scientific notation as math, last, since plain text writes it in
+    # Unicode
+    math_cases = [
+        ("results/r.json", "x", ".2m"),
+        ("results/r.json", "neg", "+.1m"),
+        ("results/r.json", "x", "{value:.1m} m/s"),
+        ("results/r.json", "x", "${value:.1m} USD"),
+        ("metrics", "big", ".2m"),
+    ]
+    cases += math_cases
     # In a folder below the project, since paths are relative to it
     (tmp_path / "docs").mkdir()
     lines = []
@@ -276,7 +309,23 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
         .strip()
         .split("\n\n")
     )
-    assert [line.split(": ", 1)[1].strip() for line in got[:-1]] == expected
+    shown = [line.split(": ", 1)[1].strip() for line in got[:-1]]
+    n = len(cases) - len(math_cases)
+    assert shown[:n] == expected[:n]
+    assert expected[n:] == [
+        r"$1.23 \times 10^{3}$",
+        r"$-1.2 \times 10^{-5}$",
+        r"$1.2 \times 10^{3}$ m/s",
+        r"$$1.2 \times 10^{3}$ USD",
+        "inf",
+    ]
+    assert [" ".join(text.split()) for text in shown[n:]] == [
+        "1.23 × 10³",
+        "\u22121.2 × 10⁻⁵",
+        "1.2 × 10³ m/s",
+        "$1.2 × 10³ USD",
+        "inf",
+    ]
     # A value that can't be read shows as missing
     assert got[-1].strip() == "Gone: ??"
 

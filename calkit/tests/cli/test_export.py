@@ -65,6 +65,10 @@ def test_export(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Fake app is a script")
 def test_inkscape(tmp_path, monkeypatch):
+    import subprocess
+
+    from calkit.cli.main.core import app
+
     log = tmp_path / "args.txt"
     fake = tmp_path / "inkscape"
     fake.write_text(
@@ -112,6 +116,39 @@ def test_inkscape(tmp_path, monkeypatch):
     assert INKSCAPE.find_executable() is None
     with pytest.raises(ValueError, match="needs Inkscape installed"):
         calkit.cli.export.export_with_inkscape(str(source), str(out))
+    # unless it runs in an environment, which sees the project, so gets
+    # paths from where the stage runs, through the command its stage runs
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "setup.svg").write_text("<svg/>")
+    monkeypatch.chdir(tmp_path / "sub")
+    run = subprocess.run
+    cmds = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        # The fake app stands in for the one in the environment
+        cmds.append(cmd)
+        return run([str(fake)] + cmd[cmd.index("--") + 2 :], **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    stage = InkscapeExportStage(
+        source_path="setup.svg", outputs=["figs/setup.pdf"], dpi=150
+    )
+    stage._app_env = "img"
+    result = CliRunner().invoke(app, shlex.split(stage.dvc_cmd)[1:])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "sub" / "figs" / "setup.pdf").read_text() == "png"
+    assert cmds[0][1:] == ["-m", "calkit", "xenv", "-n", "img"] + [
+        "--no-check",
+        "--",
+        "inkscape",
+        "setup.svg",
+        "--export-filename=figs/setup.pdf",
+        "--export-dpi=150",
+    ]
+    calkit.cli.export.export_with_inkscape(
+        str(tmp_path / "sub" / "setup.svg"), "setup.png", env_name="img"
+    )
+    assert cmds[1][-2:] == ["setup.svg", "--export-filename=setup.png"]
 
 
 @pytest.mark.skipif(
@@ -273,6 +310,10 @@ def test_export_slides(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Fake app is a script")
 def test_gimp(tmp_path, monkeypatch):
+    import subprocess
+
+    from calkit.cli.main.core import app
+
     log = tmp_path / "attempts.txt"
     # Stands in for GIMP 2, which doesn't know the batch interpreter flag
     # and, like GIMP 3, exits 0 whether or not its script worked
@@ -321,6 +362,29 @@ def test_gimp(tmp_path, monkeypatch):
     assert GIMP.find_executable() is None
     with pytest.raises(ValueError, match="needs GIMP installed"):
         calkit.cli.export.export_with_gimp(str(source), str(out))
+    # unless it runs in an environment, which sees the project, so gets
+    # paths from where the stage runs, through the command its stage runs
+    monkeypatch.chdir(tmp_path)
+    run = subprocess.run
+    cmds = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        # The fake app stands in for the one in the environment
+        cmds.append(cmd)
+        return run([str(fake)] + cmd[cmd.index("--") + 2 :], **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    stage = GimpExportStage(source_path="figure.xcf", outputs=["out/a.png"])
+    stage._app_env = "img"
+    result = CliRunner().invoke(app, shlex.split(stage.dvc_cmd)[1:])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "out" / "a.png").read_text() == "png"
+    assert cmds[0][1:8] == ["-m", "calkit", "xenv", "-n", "img"] + [
+        "--no-check",
+        "--",
+    ]
+    assert cmds[0][8:10] == ["gimp-console", "-i"]
+    assert '"figure.xcf"' in cmds[0][-1] and '"out/a.png"' in cmds[0][-1]
 
 
 @pytest.mark.needs("npm")

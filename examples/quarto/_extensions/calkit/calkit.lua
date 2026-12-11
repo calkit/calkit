@@ -825,10 +825,24 @@ end
 -- A number to some significant figures, written in full, rounded half up
 -- from the digits its repr writes, as calkit.sty rounds them
 local function to_figures(v, figures)
-  if v == 0 or v ~= v or v == math.huge or v == -math.huge then
+  if v ~= v then
+    return "nan"
+  elseif v == math.huge then
+    return "inf"
+  elseif v == -math.huge then
+    return "-inf"
+  elseif v == 0 then
     return to_text(v)
   end
-  local sign, digits, exp = repr_digits(v)
+  local sign, digits, exp
+  if math.type(v) == "integer" then
+    -- From its own digits, which a float can't hold past 2^53
+    sign, digits = tostring(v):match("^(-?)(%d+)$")
+    exp = #digits - 1
+    digits = digits:gsub("0+$", "")
+  else
+    sign, digits, exp = repr_digits(v)
+  end
   if #digits > figures then
     local up = tonumber(digits:sub(figures + 1, figures + 1)) >= 5
     digits = digits:sub(1, figures)
@@ -895,7 +909,7 @@ local function format_spec(value, spec)
       text = string.format("%" .. sign .. "." .. prec .. "f", n * 100) .. "%"
     elseif kind == "r" then
       text = to_figures(n, math.max(tonumber(prec), 1))
-      if sign == "+" and n >= 0 then
+      if sign == "+" and text:sub(1, 1) ~= "-" then
         text = "+" .. text
       end
     else

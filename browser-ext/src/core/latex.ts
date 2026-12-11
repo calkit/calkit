@@ -341,16 +341,56 @@ export function getShownValue(value: unknown, format: string): string {
       return String(Number(value.toPrecision(digits || 6)));
     }
     if (kind === "r") {
-      // Written in full, with the zeros that are significant
-      const figures = digits || 6;
-      const rounded = Number(value.toPrecision(figures));
-      const exponent = Number(rounded.toExponential().split("e")[1]);
-      const decimals = Math.max(0, figures - 1 - exponent);
-      return rounded.toLocaleString("en-US", {
-        useGrouping: Boolean(spec[1]),
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      });
+      // Rounded half up from the shortest digits that read back as it, as
+      // Python's repr writes them, then written in full, with the zeros
+      // that are significant
+      if (!Number.isFinite(value)) {
+        return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
+      }
+      if (value === 0) {
+        // Only a float is negative zero
+        return Object.is(value, -0) ? "-0.0" : "0";
+      }
+      const figures = digits === undefined ? 6 : Math.max(digits, 1);
+      const sign = value < 0 ? "-" : "";
+      const [mantissa, exponentText] = Math.abs(value)
+        .toExponential()
+        .split("e");
+      let exponent = Number(exponentText);
+      let figureText = mantissa.replace(".", "").replace(/0+$/, "");
+      if (figureText.length > figures) {
+        const up = Number(figureText[figures]) >= 5;
+        figureText = figureText.slice(0, figures);
+        if (up) {
+          const kept = figureText.replace(/9+$/, "");
+          if (kept) {
+            figureText = (
+              kept.slice(0, -1) + String(Number(kept.at(-1)) + 1)
+            ).padEnd(figures, "0");
+          } else {
+            // Rounding up to a power of 10, e.g., 9.96 to 10
+            figureText = "1".padEnd(figures, "0");
+            exponent += 1;
+          }
+        }
+      }
+      figureText = figureText.padEnd(figures, "0");
+      let whole: string;
+      let fraction: string;
+      if (exponent >= figures - 1) {
+        whole = figureText.padEnd(exponent + 1, "0");
+        fraction = "";
+      } else if (exponent >= 0) {
+        whole = figureText.slice(0, exponent + 1);
+        fraction = figureText.slice(exponent + 1);
+      } else {
+        whole = "0";
+        fraction = "0".repeat(-exponent - 1) + figureText;
+      }
+      if (spec[1]) {
+        whole = whole.replace(/\B(?=(\d{3})+$)/g, ",");
+      }
+      return sign + whole + (fraction ? `.${fraction}` : "");
     }
     if (kind === "d") {
       return Math.round(value).toLocaleString("en-US", {

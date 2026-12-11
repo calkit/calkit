@@ -147,7 +147,16 @@ def test_format_with_spec():
         (125, ".2r", "130"),
         (2.675, ".3r", "2.68"),
         (0.995, ".2r", "1.0"),
+        # Written in full however far it is from 1, and an integer from its
+        # own digits, which a float can't hold
+        (1.23e-120, ".2r", "0." + "0" * 119 + "12"),
+        (1.7976931348623157e308, ",.2r", "180" + ",000" * 102),
+        (1249999999999999999, ".2r", "1200000000000000000"),
+        # Non-finite numbers and zeros are as Python writes them
         (float("inf"), ".2r", "inf"),
+        (float("-inf"), ".2r", "-inf"),
+        (float("nan"), "+.2r", "+nan"),
+        (-0.0, "+.2r", "-0.0"),
         # Other specs are Python's
         (868.37, ".2f", "868.37"),
         ("text", "", "text"),

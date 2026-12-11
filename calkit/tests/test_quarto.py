@@ -197,6 +197,9 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
         "rate = 6.5e-3  # per second\n"
         "whole = 2.0\n"
         "big = inf\n"
+        "nan = nan\n"
+        "negzero = -0.0\n"
+        "huge = 1249999999999999999\n"
         "on = true\n"
         "fit.r2 = 0.987\n"
         'notes = """\nfirst\nsecond"""\n'
@@ -217,6 +220,12 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
     cases += [
         ("results/r.json", key, ".2r") for key in ["neg", "whole", "negzero"]
     ]
+    cases += [
+        ("results/t.toml", key, f)
+        for key in ["big", "nan", "negzero", "huge"]
+        for f in [".2r", "+.2r"]
+    ]
+    cases += [("metrics", "big", ".2r")]
     cases += [
         ("results/r.json", key, "")
         for key in ["neg", "big", "fifteen", "whole", "flag", "negzero"]

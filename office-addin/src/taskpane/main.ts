@@ -36,6 +36,8 @@ interface State {
   host: PresentationHost;
   email: string | null;
   project: ProjectRef | null;
+  /** Whether the project picker shows, e.g., to change the deck's project. */
+  picking: boolean;
   tab: Tab;
   status: string;
   errors: string[];
@@ -117,9 +119,26 @@ function render(): void {
     el("span", { class: "spacer" }),
     button("Sign out", signOut, { class: "link" }),
   ]);
-  if (!state.project) {
+  if (!state.project || state.picking) {
+    const current = state.project;
+    const back = current
+      ? [
+          button(
+            `‹ ${current.owner}/${current.name}`,
+            () => {
+              state.picking = false;
+              render();
+            },
+            { class: "link", title: "Keep this project" },
+          ),
+        ]
+      : [];
     app.replaceChildren(
-      el("div", { class: "top" }, [account, el("div", { id: "status" })]),
+      el("div", { class: "top" }, [
+        ...back,
+        account,
+        el("div", { id: "status" }),
+      ]),
       renderProjectPicker(),
     );
     renderStatus();
@@ -134,9 +153,8 @@ function render(): void {
     }),
     button(
       "Change",
-      async () => {
-        state.project = null;
-        await state.host.setProject(null);
+      () => {
+        state.picking = true;
         render();
       },
       { class: "link" },
@@ -263,6 +281,7 @@ function renderProjectPicker(): HTMLElement {
             `${p.owner_account_name}/${p.name}`,
             async () => {
               state.project = getProjectRef(p);
+              state.picking = false;
               await state.host.setProject(state.project);
               render();
             },
@@ -687,6 +706,7 @@ Office.onReady(async () => {
     host,
     email: null,
     project: null,
+    picking: false,
     tab: "figures",
     status: "",
     errors: [],

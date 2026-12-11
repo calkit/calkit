@@ -2446,7 +2446,7 @@ def test_save(tmp_dir):
         os.rename(".git-moved", ".git")
 
 
-def test_save_ignores_nested_notebook_checkpoints(tmp_dir):
+def test_save_ignores_nested_auto_ignored_files(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     os.makedirs("notebooks/.ipynb_checkpoints")
     with open("notebooks/fade.ipynb", "w") as f:
@@ -2456,15 +2456,26 @@ def test_save_ignores_nested_notebook_checkpoints(tmp_dir):
             os.path.join("notebooks/.ipynb_checkpoints", name), "w"
         ) as f:
             f.write("{}")
+    # Lock files Office and LibreOffice keep beside open documents
+    os.makedirs("talks/old")
+    for name in ["~$deck.pptx", "old/~$talk.pptx", "old/.~lock.notes.odt#"]:
+        with open(os.path.join("talks", name), "w") as f:
+            f.write("owner")
+    with open("talks/notes.md", "w") as f:
+        f.write("Notes")
     subprocess.check_call(
         ["calkit", "save", "-am", "Add notebook", "--no-push"]
     )
     repo = git.Repo()
     assert repo.git.ls_files("notebooks/fade.ipynb")
     assert not repo.git.ls_files("notebooks/.ipynb_checkpoints")
+    assert repo.git.ls_files("talks") == "talks/notes.md"
+    assert not repo.untracked_files
     with open(".gitignore") as f:
         lines = f.read().splitlines()
     assert lines.count("notebooks/.ipynb_checkpoints/") == 1
+    assert lines.count("~$*") == 1
+    assert lines.count(".~lock.*#") == 1
 
 
 def test_save_data_not_in_cache(tmp_dir):

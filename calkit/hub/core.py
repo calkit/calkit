@@ -40,6 +40,10 @@ _REFRESH_BUFFER_SECONDS = 60
 # they don't recurse into the auth-retry paths in ``_request``.
 _device_login_lock = threading.Lock()
 
+# When logging in through GitHub OIDC may be tried again, and why it last
+# failed, keyed by base URL, so every request doesn't ask again
+_github_oidc_failures: dict[str, tuple[float, str]] = {}
+
 # Reused so each request after the first skips the TLS handshake, which
 # was most of the time of a small request. The pool is sized for DVC's
 # concurrent transfers.
@@ -133,6 +137,53 @@ def _token_from_link(base_url: str, fresh: bool = False) -> str:
     token = resp.get("token")
     if not isinstance(token, str) or not token:
         raise LinkCredentialError("The hub link sent an invalid token")
+    _tokens[base_url] = token
+    return token
+
+
+def _token_from_github_oidc(base_url: str) -> str | None:
+    """A token from the hub for the GitHub Actions run this is in, which
+    GitHub vouches for if the workflow has the 'id-token: write' permission,
+    or None.
+
+    Any step of the job can get one, for as long as the job runs, unlike the
+    hour-long token the run action passes to its own steps.
+    """
+    request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+    request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if not request_url or not request_token:
+        return None
+    failure = _github_oidc_failures.get(base_url)
+    if failure is not None and time.monotonic() < failure[0]:
+        return None
+    # The hub expects its own domain as the audience
+    audience = (urlparse(base_url).hostname or "").removeprefix("api.")
+    try:
+        resp = requests.get(
+            request_url,
+            params={"audience": audience},
+            headers={"Authorization": f"Bearer {request_token}"},
+            timeout=(10, 30),
+        )
+        resp.raise_for_status()
+        resp = requests.post(
+            base_url + "/login/github-oidc",
+            headers={"Authorization": f"Bearer {resp.json()['value']}"},
+            timeout=(10, 30),
+        )
+        if not resp.ok:
+            # The hub says why, e.g., that the actor has no account
+            try:
+                reason = resp.json()["detail"]
+            except Exception:
+                reason = resp.reason
+            raise ValueError(f"{resp.status_code}: {reason}")
+        token = resp.json()["access_token"]
+    except Exception as e:
+        logger.debug("GitHub OIDC login failed: %s", e)
+        _github_oidc_failures[base_url] = (time.monotonic() + 60, str(e))
+        return None
+    _github_oidc_failures.pop(base_url, None)
     _tokens[base_url] = token
     return token
 
@@ -398,7 +449,8 @@ def get_token() -> str:
     Priority: in-memory cache (refreshed proactively if expiring), then, in
     a hub link's session, the link, for its hub, then PAT
     (``token`` / ``CALKIT_TOKEN`` env var), then short-lived ``access_token``
-    from device login.
+    from device login, then, in GitHub Actions, a login through GitHub OIDC,
+    which also replaces a PAT that has expired.
 
     For access tokens, expiry is read from the JWT ``exp`` claim and a refresh
     is attempted before the token expires.  Only one thread performs the
@@ -426,8 +478,14 @@ def get_token() -> str:
                 return new_token
         # No usable cached token — load from config
         cfg = config.read()
-        # Prefer long-lived PAT if present (env var CALKIT_TOKEN or config)
+        # Prefer long-lived PAT if present (env var CALKIT_TOKEN or config),
+        # unless it has expired and GitHub can vouch for the run instead,
+        # e.g., the run action's token in a run longer than it lasts
         if cfg.token is not None:
+            if _token_is_expiring(cfg.token):
+                new_token = _token_from_github_oidc(base_url)
+                if new_token is not None:
+                    return new_token
             _tokens[base_url] = cfg.token
             return cfg.token
         # Fall back to short-lived access token from device login
@@ -439,6 +497,20 @@ def get_token() -> str:
             new_token = _do_refresh()
             if new_token is not None:
                 return new_token
+        new_token = _token_from_github_oidc(base_url)
+        if new_token is not None:
+            return new_token
+        # Nobody is there to log in from a GitHub Actions run
+        failure = _github_oidc_failures.get(base_url)
+        if failure is not None:
+            raise ValueError(
+                f"No token found; GitHub OIDC login failed: {failure[1]}"
+            )
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            raise ValueError(
+                "No token found; set CALKIT_TOKEN or grant workflow "
+                "'id-token: write' permission"
+            )
         raise ValueError(
             "No token found; Run 'calkit hub login' to authenticate"
         )

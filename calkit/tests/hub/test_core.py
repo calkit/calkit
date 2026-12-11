@@ -201,8 +201,119 @@ def test_get_token_raises_when_no_credentials(monkeypatch):
             pass
 
     monkeypatch.setattr(hub.config, "read", lambda: DummyCfg())
+    # The suite also runs in GitHub Actions, where the advice differs
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
     with pytest.raises(ValueError, match="calkit hub login"):
         hub.get_token()
+
+
+def test_get_token_from_github_oidc(monkeypatch):
+    base_url = hub.get_base_url()
+    hub._tokens.pop(base_url, None)
+    monkeypatch.setattr(hub, "_github_oidc_failures", {})
+
+    class DummyCfg:
+        token: str | None = None
+        access_token: str | None = None
+        refresh_token = None
+
+        def write(self):
+            pass
+
+    class DummyResp:
+        def __init__(self, status_code: int, data: dict):
+            self.status_code = status_code
+            self.ok = status_code < 400
+            self.reason = "Refused"
+            self._data = data
+
+        def raise_for_status(self):
+            if not self.ok:
+                raise hub.HTTPError(f"{self.status_code}")
+
+        def json(self):
+            return self._data
+
+    calls = []
+    hub_resps: list[DummyResp] = []
+
+    def _get(url, **kwargs):
+        calls.append(("get", url, kwargs))
+        return DummyResp(200, {"value": "oidc-jwt"})
+
+    def _post(url, **kwargs):
+        calls.append(("post", url, kwargs))
+        return hub_resps.pop(0)
+
+    cfg = DummyCfg()
+    monkeypatch.setattr(hub.config, "read", lambda: cfg)
+    monkeypatch.setattr(hub.requests, "get", _get)
+    monkeypatch.setattr(hub.requests, "post", _post)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", raising=False)
+    # A workflow without the permission is told about it, and nothing is
+    # asked of GitHub or the hub
+    with pytest.raises(ValueError, match="No token found.*id-token: write"):
+        hub.get_token()
+    assert not calls
+    # With it, any step of the job is logged in, as GitHub says who runs it
+    request_url = "https://actions.example.com/idtoken?api-version=2.0"
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", request_url)
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
+    first = _make_jwt(time.time() + 3600)
+    hub_resps.append(DummyResp(200, {"access_token": first}))
+    assert hub.get_token() == first
+    assert calls[0][:2] == ("get", request_url)
+    assert calls[0][2]["params"] == {"audience": "localhost"}
+    assert calls[0][2]["headers"] == {"Authorization": "Bearer request-token"}
+    assert calls[1][1] == base_url + "/login/github-oidc"
+    assert calls[1][2]["headers"] == {"Authorization": "Bearer oidc-jwt"}
+    # It's kept for the rest of the process
+    assert hub.get_token() == first
+    assert len(calls) == 2
+    # Once it expires, e.g., in a long run, another replaces it
+    monkeypatch.setitem(hub._tokens, base_url, _make_jwt(time.time() + 10))
+    second = _make_jwt(time.time() + 3600)
+    hub_resps.append(DummyResp(200, {"access_token": second}))
+    assert hub.get_token() == second
+    # So is an expired token passed in, e.g., the run action's own
+    hub._tokens.pop(base_url)
+    cfg.token = _make_jwt(time.time() - 10)
+    third = _make_jwt(time.time() + 3600)
+    hub_resps.append(DummyResp(200, {"access_token": third}))
+    assert hub.get_token() == third
+    # A token that hasn't expired is used as is, as is anyone's login
+    hub._tokens.pop(base_url)
+    cfg.token = "ckp_opaque"
+    assert hub.get_token() == "ckp_opaque"
+    hub._tokens.pop(base_url)
+    cfg.token = None
+    cfg.access_token = _make_jwt(time.time() + 3600)
+    assert hub.get_token() == cfg.access_token
+    assert len(calls) == 6
+    # The hub's refusal is reported, and not asked for again right away
+    hub._tokens.pop(base_url)
+    cfg.access_token = None
+    hub_resps.append(DummyResp(404, {"detail": "No user for octocat"}))
+    with pytest.raises(ValueError, match="OIDC login failed: 404: No user"):
+        hub.get_token()
+    assert len(calls) == 8
+    with pytest.raises(ValueError, match="OIDC login failed: 404: No user"):
+        hub.get_token()
+    assert len(calls) == 8
+    # An expired token is still used when it can't be replaced
+    cfg.token = _make_jwt(time.time() - 10)
+    assert hub.get_token() == cfg.token
+    # It's tried again later
+    hub._tokens.pop(base_url)
+    cfg.token = None
+    monkeypatch.setitem(hub._github_oidc_failures, base_url, (0.0, "old"))
+    hub_resps.append(DummyResp(200, {"access_token": first}))
+    assert hub.get_token() == first
+    assert base_url not in hub._github_oidc_failures
+    hub._tokens.pop(base_url)
 
 
 def test_do_refresh_returns_new_token(monkeypatch):

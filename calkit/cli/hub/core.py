@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Annotated
 
 import typer
@@ -129,7 +130,10 @@ def login(
     """
     from requests.exceptions import HTTPError
 
+    from calkit.core import is_tty
+
     _use_hub(hub)
+    reason = None
     if not force:
         try:
             calkit.hub.get("/user")
@@ -143,6 +147,13 @@ def login(
                 code in str(e) for code in ("401", "403")
             ):
                 raise_error(str(e))
+            reason = str(e)
+    # Nobody is there to authorize a device in CI, where the flow would wait
+    # until its code expired
+    if os.getenv("CI") and not is_tty():
+        if reason and "hub login" not in reason:
+            raise_error(f"Can't log in interactively in CI: {reason}")
+        raise_error("Can't log in interactively in CI; set CALKIT_TOKEN")
     try:
         calkit.hub.run_device_flow()
     except calkit.hub.DeviceLoginError as e:

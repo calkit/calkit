@@ -6138,7 +6138,7 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
                         "kind": "shell-command",
                         "command": [
                             "echo {x}-{y} > '{x}.txt'",
-                            "cat <<EOF >> {x}.txt\n$HOME {{y}}\nEOF",
+                            "cat <<EOF >> {x}.txt\n$((1 + 1)) {{y}}\nEOF",
                         ],
                         "environment": "_system",
                         "iterate_over": [
@@ -6195,7 +6195,7 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
     cmd = cmd.replace("${item.x}", "a").replace("${item.y}", "b")
     subprocess.run(cmd, shell=True, check=True)
     with open("a.txt") as f:
-        assert f.read() == f"a-b\n{os.environ['HOME']} {{y}}\n"
+        assert f.read() == "a-b\n2 {y}\n"
     # A stage with a working directory reaches the file from there, names
     # that sanitize alike get their own files, and a file no stage needs
     # any more is removed

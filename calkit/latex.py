@@ -690,7 +690,8 @@ def detect_inputs(
 
     Paths are returned relative to ``wdir`` -- the same frame as
     ``target_path`` and the rest of a stage's paths -- sorted, and with
-    the target itself excluded (it's already a dependency).
+    the target itself excluded (it's already a dependency), as are the
+    ``calkit.sty`` and ``_calkit`` folder Calkit writes beside it.
 
     ``is_output`` says if the file is created by a pipeline stage, taking paths
     in that frame. Such a figure is an input even before the stage first
@@ -719,6 +720,11 @@ def detect_inputs(
         return f"{name}.dvc" in listed
 
     root = posixpath.normpath(Path(target_path).as_posix())
+    # Calkit writes calkit.sty and _calkit beside the document for its build,
+    # so they're never the project's inputs
+    root_dir = posixpath.dirname(root)
+    managed_style = posixpath.join(root_dir, STYLE_FNAME)
+    managed_dir = posixpath.join(root_dir, COMPONENTS_DIR)
     found: set[str] = set()
     # Source files whose own inputs still need collecting, and everything
     # already visited, so a pair of files including each other terminates.
@@ -777,7 +783,9 @@ def detect_inputs(
                 )
                 if rel is None and is_output is not None:
                     rel = next((c for c in candidates if is_output(c)), None)
-                if rel is None:
+                if rel is None or rel == managed_style:
+                    continue
+                if rel.startswith(managed_dir + "/"):
                     continue
                 if rel != root:
                     found.add(rel)

@@ -1181,10 +1181,18 @@ def test_new_latex_stage(tmp_dir):
         f.write("\\usepackage{mystyle}\n")
     with open("mystyle.sty", "w") as f:
         f.write("% nothing\n")
+    # What Calkit writes beside a document for calkit.sty isn't an input
+    os.makedirs("_calkit", exist_ok=True)
+    with open("calkit.sty", "w") as f:
+        f.write("% nothing\n")
+    with open("_calkit/values.tex", "w") as f:
+        f.write("% nothing\n")
     with open("paper2.tex", "w") as f:
         f.write(
             "\\documentclass{myclass}\n"
             "\\usepackage{graphicx}\n"
+            "\\usepackage{calkit}\n"
+            "\\input{_calkit/values}\n"
             "% \\includegraphics{figures/commented}\n"
             "\\bibliography{refs}\n"
             "\\includegraphics[width=0.5\\textwidth]{figures/fig}\n"

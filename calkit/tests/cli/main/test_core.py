@@ -1121,6 +1121,72 @@ def test_add(tmp_dir):
     assert "src/new.py" not in staged
 
 
+def test_add_office_files(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("presentations/old")
+    for name, content in {
+        "conference-1.pptx": "fake deck",
+        "~$conference-1.pptx": "owner",
+        "notes.txt": "Notes",
+        "old/.~lock.talk.odp#": "lock",
+    }.items():
+        with open(os.path.join("presentations", name), "w") as f:
+            f.write(content)
+    repo = git.Repo()
+    # A lock file named explicitly is ignored rather than added
+    out = subprocess.check_output(
+        ["calkit", "add", "presentations/~$conference-1.pptx"], text=True
+    )
+    assert "Automatically ignoring ~$*" in out
+    staged_before = calkit.git.get_staged_files()
+    assert ".gitignore" in staged_before
+    assert not [p for p in staged_before if p.startswith("presentations")]
+    # A small directory's files are sized up one by one
+    out = subprocess.check_output(
+        ["calkit", "add", "--dry-run", "presentations"], text=True
+    )
+    assert (
+        "Would add presentations/conference-1.pptx to DVC (per extension)"
+    ) in out
+    assert "Would add presentations/notes.txt to Git" in out
+    assert "Would ignore .~lock.*#" in out
+    assert "Would add presentations to Git" not in out
+    assert calkit.git.get_staged_files() == staged_before
+    subprocess.check_call(["calkit", "add", "presentations"])
+    staged = calkit.git.get_staged_files()
+    assert "presentations/notes.txt" in staged
+    assert "presentations/conference-1.pptx.dvc" in staged
+    assert "presentations/conference-1.pptx" not in staged
+    assert not [p for p in staged if "~" in p]
+    assert "presentations/conference-1.pptx" in calkit.dvc.list_paths(
+        recursive=True
+    )
+    with open(".gitignore") as f:
+        lines = f.read().splitlines()
+    assert lines.count("~$*") == 1
+    assert lines.count(".~lock.*#") == 1
+    repo.git.commit("-qm", "Add presentations")
+    assert not repo.untracked_files
+    # Once the directory is in Git, a new deck in it still goes to DVC
+    with open("presentations/conference-2.pptx", "w") as f:
+        f.write("another fake deck")
+    with open("presentations/notes.txt", "w") as f:
+        f.write("More notes")
+    subprocess.check_call(["calkit", "add", "presentations"])
+    staged = calkit.git.get_staged_files()
+    assert "presentations/notes.txt" in staged
+    assert "presentations/conference-2.pptx.dvc" in staged
+    assert "presentations/conference-2.pptx" not in staged
+    # One named again once its rule exists is skipped
+    with open("~$report.docx", "w") as f:
+        f.write("owner")
+    out = subprocess.check_output(
+        ["calkit", "add", "~$report.docx"], text=True
+    )
+    assert "Skipping ~$report.docx since it's ignored" in out
+    assert "~$report.docx" not in calkit.git.get_staged_files()
+
+
 def test_add_pipeline_output_storage(tmp_dir):
     """Test that ``add`` respects pipeline output storage settings.
 

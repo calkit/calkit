@@ -429,3 +429,32 @@ def test_rename_path_commits_nothing_unrelated(tmp_dir):
     assert os.path.isfile("todo.txt")
     assert calkit.git.get_repo().head.commit.hexsha == head
     assert calkit.git.get_staged_files() == ["other.txt"]
+
+
+def test_rename_path_points_out_embedded_args(tmp_dir):
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "plot": {
+                "kind": "python-script",
+                "script_path": "plot.py",
+                "environment": "_system",
+                "args": ["--input=data/raw.csv", "--mode=data-raw"],
+            }
+        }
+    }
+    calkit.save_calkit_info(ck_info)
+    os.makedirs("data")
+    for path in ["plot.py", "data/raw.csv"]:
+        with open(path, "w") as f:
+            f.write("\n")
+    # A path in an arg with more around it isn't changed, but pointed out
+    out = subprocess.check_output(
+        ["calkit", "mv", "path", "data/raw.csv", "data/in.csv", "--dry-run"],
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert "Stage 'plot' has --input=data/raw.csv in its args" in out
+    assert "--mode=data-raw" not in out

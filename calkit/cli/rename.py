@@ -321,16 +321,19 @@ def rename_path(
                 return moved
         return path
 
+    def text_mentions(text: str, names: list[str]) -> bool:
+        return any(
+            re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", text)
+            for name in names
+        )
+
     def mentions(path: str, names: list[str]) -> bool:
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
         except OSError:
             return False
-        return any(
-            re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", text)
-            for name in names
-        )
+        return text_mentions(text, names)
 
     def move_ignore_entries(move_src: str, move_dst: str) -> list[str]:
         """Point .gitignore entries for a path at where it's moved, e.g.,
@@ -584,7 +587,10 @@ def rename_path(
             for arg, new_arg in zip(stage.get("args") or [], new_args):
                 if arg == new_arg and isinstance(arg, str):
                     arg_path = posixpath.normpath(posixpath.join(wdir, arg))
-                    if calkit.get_moved_path(arg_path, src_path, dst_path):
+                    # Whole, or as part of it, e.g., --input=data/raw.csv
+                    if calkit.get_moved_path(
+                        arg_path, src_path, dst_path
+                    ) or text_mentions(arg, names):
                         hints.append(
                             f"Stage '{name}' has {arg} in its args; change "
                             "it if it refers to what moved"

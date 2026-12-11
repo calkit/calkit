@@ -525,6 +525,8 @@ def test_new_publication(tmp_dir):
     assert stage["environment"] == "pnas-tex"
     assert stage["inputs"] == [
         "figures/fig.pdf",
+        "pnas-paper/jabbrv-ltwa-all.ldf",
+        "pnas-paper/jabbrv-ltwa-en.ldf",
         "pnas-paper/jabbrv.sty",
         "pnas-paper/pnas-new.bst",
         "pnas-paper/pnas-new.cls",

@@ -5,7 +5,7 @@
 import { getShownValue } from "../core/latex";
 import { isExtensionAlive, send } from "../core/messages";
 import { type OverleafLinkPublic } from "../core/types";
-import { el } from "../core/ui";
+import { el, placeInOrder } from "../core/ui";
 import {
   type CommentAuthor,
   type FromReview,
@@ -1667,6 +1667,14 @@ export function watchReview(): void {
   );
 }
 
+// The order Calkit's controls take in Overleaf's PDF toolbar, by ID, so
+// they don't trade places as each is redrawn, e.g., on being clicked
+const TOOLBAR_ORDER = [
+  "calkit-pdf-switch",
+  "calkit-comments-toggle",
+  "calkit-highlight-toggle",
+];
+
 /**
  * A button in Overleaf's PDF toolbar that shows the PDF with the comments
  * in its source, remembered per Overleaf project. Mounted again whenever
@@ -1698,7 +1706,6 @@ function mountCommentsToggle(): void {
     return;
   }
   const first = !existing || existing.dataset.project !== projectId;
-  existing?.remove();
   const set = (on: boolean) => {
     commentsOn = on;
     void chrome.storage.local.get(COMMENTS_KEY).then((stored) => {
@@ -1736,7 +1743,7 @@ function mountCommentsToggle(): void {
   });
   button.dataset.on = `${commentsOn}`;
   button.dataset.project = projectId;
-  toolbar.append(button);
+  placeInOrder(toolbar, button, existing, TOOLBAR_ORDER);
   // The last choice for this project applies when it's opened
   if (first) {
     void chrome.storage.local.get(COMMENTS_KEY).then((stored) => {
@@ -1774,7 +1781,6 @@ function mountHighlightToggle(): void {
     return;
   }
   const first = !existing || existing.dataset.project !== projectId;
-  existing?.remove();
   const set = (on: boolean) => {
     highlightOn = on;
     void chrome.storage.local.get(HIGHLIGHT_KEY).then((stored) => {
@@ -1808,7 +1814,7 @@ function mountHighlightToggle(): void {
   });
   button.dataset.on = `${highlightOn}`;
   button.dataset.project = projectId;
-  toolbar.append(button);
+  placeInOrder(toolbar, button, existing, TOOLBAR_ORDER);
   // The last choice for this project applies when it's opened
   if (first) {
     void chrome.storage.local.get(HIGHLIGHT_KEY).then((stored) => {
@@ -1873,7 +1879,6 @@ export function mountPdfSwitch(): void {
   ) {
     return;
   }
-  existing?.remove();
   const choose = (useLocal: boolean) => {
     void chrome.storage.local.get(PDF_SOURCE_KEY).then((stored) => {
       const sources: Record<string, string> = stored[PDF_SOURCE_KEY] ?? {};
@@ -1933,13 +1938,7 @@ export function mountPdfSwitch(): void {
   );
   toggle.dataset.local = `${local}`;
   toggle.dataset.edits = `${edits}`;
-  // Before Comments, whichever was put back last
-  const comments = document.getElementById("calkit-comments-toggle");
-  if (comments?.parentElement === toolbar) {
-    toolbar.insertBefore(toggle, comments);
-  } else {
-    toolbar.append(toggle);
-  }
+  placeInOrder(toolbar, toggle, existing, TOOLBAR_ORDER);
   // The first time it's shown for this project, the last choice applies
   if (!existing) {
     void chrome.storage.local.get(PDF_SOURCE_KEY).then((stored) => {

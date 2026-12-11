@@ -355,6 +355,7 @@ def test_build_ck_components(tmp_dir):
             "Share: \\ckvalue[.2r]{results/metrics.json}{share}.\n"
             "Padded: \\ckvalue[.3r]{results/metrics.json}{half}.\n"
             "Rounded: \\ckvalue[,.2r]{results/metrics.json}{big}.\n"
+            "Math: \\ckvalue[.2m]{results/metrics.json}{rate}.\n"
             "\\section{RMSE of \\ckvalue[.2f]{results/metrics.json}{rmse}}\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
             # Where a figure is exported from, which a URL's # and an
@@ -439,6 +440,8 @@ def test_build_ck_components(tmp_dir):
     assert "Share: 0.012." in text
     assert "Padded: 0.500." in text
     assert "Rounded: 1,200,000." in text
+    # m is scientific notation, which is always math in LaTeX
+    assert "Math: 8.68 × 102" in text
     # An underscore comes back from the PDF as a space
     assert "Label: run a." in text
     # Fixed notation, though the value is written in exponent form

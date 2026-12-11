@@ -43,6 +43,7 @@ def test_values(tmp_path, monkeypatch):
         "{{</* ckvalue escaped.json x */>}}\n"
         "{{< ckvalue results.json fit.coeffs.0 .1% >}}\n"
         "{{< ckvalue results.json rms .2r >}}\n"
+        "{{< ckvalue results.json rms .2m >}}\n"
     )
     values = calkit.quarto.extract_values(
         text, "doc.qmd", results={"speed": "metrics.yaml"}
@@ -53,6 +54,7 @@ def test_values(tmp_path, monkeypatch):
         ("metrics.yaml", "speed", "{value:.1f} m/s", 2),
         ("results.json", "fit.coeffs.0", ".1%", 3),
         ("results.json", "rms", ".2r", 4),
+        ("results.json", "rms", ".2m", 5),
     ]
     # Each is shown as Python formats it
     assert calkit.quarto.check_values(values, "doc.qmd") == [
@@ -61,6 +63,7 @@ def test_values(tmp_path, monkeypatch):
         "3.2 m/s",
         "150.0%",
         "0.12",
+        r"$1.23 \times 10^{-1}$",
     ]
     # A notebook stands for the values its cells save
     fit_values = calkit.quarto.extract_values(
@@ -267,6 +270,15 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
         ("metrics", "big", ""),
         ("metrics", "label", ""),
     ]
+    # Scientific notation as math, last, since plain text writes it in
+    # Unicode
+    math_cases = [
+        ("results/r.json", "x", ".2m"),
+        ("results/r.json", "neg", "+.1m"),
+        ("results/r.json", "x", "{value:.1m} m/s"),
+        ("metrics", "big", ".2m"),
+    ]
+    cases += math_cases
     # In a folder below the project, since paths are relative to it
     (tmp_path / "docs").mkdir()
     lines = []
@@ -292,7 +304,21 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
         .strip()
         .split("\n\n")
     )
-    assert [line.split(": ", 1)[1].strip() for line in got[:-1]] == expected
+    shown = [line.split(": ", 1)[1].strip() for line in got[:-1]]
+    n = len(cases) - len(math_cases)
+    assert shown[:n] == expected[:n]
+    assert expected[n:] == [
+        r"$1.23 \times 10^{3}$",
+        r"$-1.2 \times 10^{-5}$",
+        r"$1.2 \times 10^{3}$ m/s",
+        "inf",
+    ]
+    assert [" ".join(text.split()) for text in shown[n:]] == [
+        "1.23 × 10³",
+        "\u22121.2 × 10⁻⁵",
+        "1.2 × 10³ m/s",
+        "inf",
+    ]
     # A value that can't be read shows as missing
     assert got[-1].strip() == "Gone: ??"
 

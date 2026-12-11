@@ -433,6 +433,12 @@ describe("getShownValue", () => {
     expect(getShownValue(Infinity, ".2r")).toBe("inf");
     expect(getShownValue(-Infinity, ".2r")).toBe("-inf");
     expect(getShownValue(NaN, ".2r")).toBe("nan");
+    // Scientific notation as math, which LaTeX shows, in Unicode
+    expect(getShownValue(12345.678, ".2m")).toBe("1.23 × 10⁴");
+    expect(getShownValue(-0.000123456, ",.2m")).toBe("\u22121.23 × 10⁻⁴");
+    expect(getShownValue(1, "m")).toBe("1.000000 × 10⁰");
+    expect(getShownValue(1.5e17, ".1m")).toBe("1.5 × 10¹⁷");
+    expect(getShownValue(-Infinity, ".2m")).toBe("-inf");
   });
   test("falls back to six significant figures", () => {
     expect(getShownValue(0.4075738095238095, "")).toBe("0.407574");

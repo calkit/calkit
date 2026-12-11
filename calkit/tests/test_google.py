@@ -722,6 +722,10 @@ def test_components(tmp_path, monkeypatch):
     assert gs.get_value_text("results/wake.json", "mean_deficit", ".2r") == (
         "0.12"
     )
+    # Scientific notation as text, since Google doesn't read Markdown math
+    assert gs.get_value_text("results/wake.json", "mean_deficit", ".1m") == (
+        "1.2 × 10⁻¹"
+    )
     assert gs.get_value_text("results/wake.json", "case.name", ".2f") == "A"
     assert gs.get_value_text("results/wake.json", "case.n") == "3"
     with pytest.raises(KeyError):

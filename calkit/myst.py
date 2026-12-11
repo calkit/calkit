@@ -422,6 +422,33 @@ function makeComponent(name, kind, options) {
 }
 
 // Where a value's view is, at the end of its document, unique to it
+const SUPERSCRIPTS = {
+  0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸",
+  9: "⁹", "-": "⁻",
+};
+
+// A value's text as nodes, with the math a format like .2m writes, e.g.,
+// $1.23 \times 10^{4}$, as math
+function getValueNodes(role) {
+  if (!role.math) {
+    return [text(role.text)];
+  }
+  return role.text.split(/\$([^$]*)\$/)
+    .map((part, i) => (i % 2 ? { type: "inlineMath", value: part } : text(part)))
+    .filter((node) => node.type === "inlineMath" || node.value);
+}
+
+// A value's text with its math as Unicode, e.g., 1.23 × 10⁴, for a title
+function getPlainText(role) {
+  if (!role.math) {
+    return role.text;
+  }
+  return role.text.replace(/\$([^$]*)\$/g, (_, tex) => tex
+    .replace(/^-/, "−")
+    .replace(/ \\times 10\^\{(-?\d+)\}/, (__, exp) => " × 10"
+      + [...exp].map((c) => SUPERSCRIPTS[c]).join("")));
+}
+
 function getValueId(projectDir, docPath, key) {
   const digest = crypto.createHash("sha1")
     .update(getRel(projectDir, docPath) + "\0" + key).digest("hex");
@@ -444,7 +471,7 @@ function makeValueRole(name) {
       }
       // As Calkit read and formatted it, since MyST doesn't read results
       // files, so a mark says when the file changed since
-      const out = [text(role.text)];
+      const out = getValueNodes(role);
       const value = (records.values || {})[role.key];
       if (!role.provenance || !value || !value.provenance || EXPORTS_ONLY) {
         return out;
@@ -464,7 +491,8 @@ function makeValueRole(name) {
         children: [{
           type: "abbreviation",
           // And what's wrong, if anything
-          title: `Where ${role.text} came from` + (warn ? `: ${summary}` : ""),
+          title: `Where ${getPlainText(role)} came from`
+            + (warn ? `: ${summary}` : ""),
           children: [{
             type: "superscript",
             children: [text(warn ? WARNING_MARK : MARK)],
@@ -1297,20 +1325,23 @@ def add_role_values(
 ) -> None:
     """Add what each role shows to a document's record, by its name and
     content, as the plugin finds it: the value's text, formatted as Quarto
-    and LaTeX format it, what its provenance is recorded under, and
-    whether to show it.
+    and LaTeX format it, whether it has math, e.g., from ``.2m``, what its
+    provenance is recorded under, and whether to show it.
     """
     import json
 
     import calkit
-    from calkit.quarto import get_value_key
+    from calkit.quarto import _FORMAT_FIELD_RE, get_value_key
 
     with open(record_path, encoding="utf-8") as f:
         record = json.load(f)
     by_role: dict[str, dict] = {}
     for (name, args, value), text in zip(roles, texts):
+        fmt = value.format or ""
+        fields = _FORMAT_FIELD_RE.findall(fmt) if "{" in fmt else [":" + fmt]
         by_role.setdefault(name, {})[args.strip()] = {
             "text": text,
+            "math": any(f.partition(":")[2].endswith("m") for f in fields),
             "key": get_value_key(value),
             "path": value.path,
             "provenance": value.provenance,

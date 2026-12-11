@@ -43,7 +43,8 @@
 % into them: .2f (decimal places), .3g or .3 (significant figures), .2e
 % (scientific), d (integer), with a leading comma to group thousands. .2r
 % is significant figures without exponents, as in d3-format, which extends
-% Python's specs with it.
+% Python's specs with it. .2m is scientific notation written as math
+% elsewhere, e.g., in Markdown, which in LaTeX is the same as .2e.
 \ExplSyntaxOn
 \seq_new:N \l__calkit_spec_seq
 \tl_new:N \l__calkit_spec_tl
@@ -69,7 +70,7 @@
           { \exp_args:NV \__calkit_num_with:nn \l__calkit_spec_tl {#2} }
           {
             \exp_args:NnV \regex_extract_once:nnNTF
-              { \A (,?) (?: \. (\d+) )? ([defgr]?) \Z }
+              { \A (,?) (?: \. (\d+) )? ([defgmr]?) \Z }
               \l__calkit_spec_tl \l__calkit_spec_seq
               {
                 \tl_clear:N \l__calkit_opts_tl
@@ -100,6 +101,9 @@
                     \tl_if_empty:NT \l__calkit_type_tl
                       { \tl_set:Nn \l__calkit_type_tl { g } }
                   }
+                % Math is how siunitx always writes scientific notation
+                \str_if_eq:VnT \l__calkit_type_tl { m }
+                  { \tl_set:Nn \l__calkit_type_tl { e } }
                 % Fixed notation for f and d, since a number Calkit writes
                 % may be in exponent form, e.g., 1e-05
                 \str_case:Vn \l__calkit_type_tl

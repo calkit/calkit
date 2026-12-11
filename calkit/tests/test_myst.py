@@ -1,5 +1,6 @@
 """Tests for ``calkit.myst``."""
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -210,23 +211,38 @@ def test_directives(tmp_path: Path) -> None:
             assert calkit.myst.PLUGIN_CONFIG in problem
             assert "site/myst.yml" in problem
     calkit.myst.write_plugin("site", wdir=str(tmp_path))
-    # What roles show is added to the record by their role and content
+    # What roles show is added to the record by their role and content,
+    # with whether it's math, e.g., from .2m, for the plugin to show as math
     record_path = tmp_path / "record.json"
     record_path.write_text(json.dumps({"values": {}}))
-    calkit.myst.add_role_values(str(record_path), roles[:2], ["0.12", "0.031"])
+    math_value = dataclasses.replace(roles[0][2], format="{value:.1m} m")
+    calkit.myst.add_role_values(
+        str(record_path),
+        roles[:2] + [("ckvalue", "math", math_value)],
+        ["0.12", "0.031", r"$1.2 \times 10^{-1}$ m"],
+    )
     assert json.loads(record_path.read_text(encoding="utf-8"))["roles"] == {
         "ckvalue": {
             "results/fit.json fit.slope .2f": {
                 "text": "0.12",
+                "math": False,
                 "key": "results/fit.json:fit.slope",
                 "path": "results/fit.json",
                 "provenance": True,
             },
             "fit.ipynb k_25 provenance=false": {
                 "text": "0.031",
+                "math": False,
                 "key": ".calkit/notebooks/outputs/fit.ipynb/values.json:k_25",
                 "path": ".calkit/notebooks/outputs/fit.ipynb/values.json",
                 "provenance": False,
+            },
+            "math": {
+                "text": r"$1.2 \times 10^{-1}$ m",
+                "math": True,
+                "key": "results/fit.json:fit.slope",
+                "path": "results/fit.json",
+                "provenance": True,
             },
         }
     }

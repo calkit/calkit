@@ -319,14 +319,15 @@ export function citationProblems(
 
 /**
  * A value as the document shows it, by its Python format spec, e.g.,
- * `.2f`, or `.2r` for significant figures without exponents, as far as
- * that's simple to follow, else to 6 significant figures.
+ * `.2f`, `.2r` for significant figures without exponents, or `.2m` for
+ * scientific notation as math, e.g., 1.23 × 10⁴, as far as that's simple
+ * to follow, else to 6 significant figures.
  */
 export function getShownValue(value: unknown, format: string): string {
   if (typeof value !== "number") {
     return typeof value === "string" ? value : JSON.stringify(value);
   }
-  const spec = /^(,)?(?:\.(\d+))?([fFeEgGr%d])?$/.exec(format.trim());
+  const spec = /^(,)?(?:\.(\d+))?([fFeEgGmr%d])?$/.exec(format.trim());
   const digits = spec?.[2] === undefined ? undefined : Number(spec[2]);
   const kind = spec?.[3];
   if (spec && (kind || spec[1])) {
@@ -336,6 +337,22 @@ export function getShownValue(value: unknown, format: string): string {
     if (kind === "e" || kind === "E") {
       // Python writes at least two digits of exponent
       return value.toExponential(digits ?? 6).replace(/e([+-])(\d)$/, "e$10$2");
+    }
+    if (kind === "m") {
+      // As Python writes non-finite numbers, else as math, in Unicode
+      if (!Number.isFinite(value)) {
+        return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
+      }
+      const [mantissa, exponent] = value.toExponential(digits ?? 6).split("e");
+      const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+      return (
+        (Object.is(value, -0) ? "\u2212" : "") +
+        mantissa.replace(/^-/, "\u2212") +
+        " × 10" +
+        String(Number(exponent))
+          .replace("-", "⁻")
+          .replace(/\d/g, (d) => superscripts[Number(d)])
+      );
     }
     if (kind === "g" || kind === "G") {
       return String(Number(value.toPrecision(digits || 6)));

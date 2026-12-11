@@ -157,13 +157,32 @@ def test_format_with_spec():
         (float("-inf"), ".2r", "-inf"),
         (float("nan"), "+.2r", "+nan"),
         (-0.0, "+.2r", "-0.0"),
+        # m is scientific notation as e writes it, but as math
+        (12345.678, ".2m", r"$1.23 \times 10^{4}$"),
+        (-0.000123456, "+.2m", r"$-1.23 \times 10^{-4}$"),
+        (1.5e17, "+,.1m", r"$+1.5 \times 10^{17}$"),
+        (1, ".2m", r"$1.00 \times 10^{0}$"),
+        (3.0, "m", r"$3.000000 \times 10^{0}$"),
+        (float("nan"), "+.2m", "+nan"),
         # Other specs are Python's
         (868.37, ".2f", "868.37"),
         ("text", "", "text"),
     ]:
         assert format_with_spec(value, spec) == text, (value, spec)
-    with pytest.raises(ValueError):
-        format_with_spec("text", ".2r")
+    # Or as Unicode text, for what doesn't read Markdown's math
+    for value, spec, text in [
+        (12345.678, ".2m", "1.23 × 10⁴"),
+        (-0.000123456, ".2m", "\u22121.23 × 10⁻⁴"),
+        (1.5e17, "+.1m", "+1.5 × 10¹⁷"),
+        (float("-inf"), ".2m", "-inf"),
+    ]:
+        assert format_with_spec(value, spec, unicode=True) == text, value
+    for spec in [".2r", ".2m"]:
+        with pytest.raises(ValueError):
+            format_with_spec("text", spec)
     assert SpecFormatter().format("{value:.2r} kg/h", value=868.37) == (
         "870 kg/h"
+    )
+    assert SpecFormatter(unicode=True).format("{:.1m} kg/h", 868.37) == (
+        "8.7 × 10² kg/h"
     )

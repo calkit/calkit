@@ -62,6 +62,10 @@ def test_render():
     values = {"ratio": 5.1014, "n": 8, "best": "clip", "a.b": 2.0}
     assert render("about {ratio:.1f}x", values) == "about 5.1x"
     assert render("about {ratio:.2r}x", values) == "about 5.1x"
+    # As inline math, which the hub renders
+    assert render("about {ratio:.1m}", values) == (
+        r"about $5.1 \times 10^{0}$"
+    )
     assert render("{n} of {n}", values) == "8 of 8"
     # Dotted names are names, not attribute access; braces can be escaped
     assert render("{a.b:.0f}", values) == "2"

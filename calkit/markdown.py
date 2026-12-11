@@ -3340,9 +3340,10 @@ def format_value(value: Any, fmt: str | None = None) -> str:
 
     ``fmt`` is a Python format string applied to the value, e.g.
     ``{:.3f}`` or ``{value:,}``, whose specs can also take ``r`` for
-    significant figures without exponents, e.g., ``{:.2r}``. Without one, a
-    number is written as JSON would write it, so the file shows exactly
-    what the results file holds.
+    significant figures without exponents, e.g., ``{:.2r}``, or ``m`` for
+    scientific notation as inline math, e.g., ``$1.23 \\times 10^{4}$``
+    with ``{:.2m}``. Without one, a number is written as JSON would write
+    it, so the file shows exactly what the results file holds.
     """
     import json
 

@@ -17,17 +17,27 @@ EXTENSIONS = (".json", ".toml", ".yaml", ".yml")
 # A format spec for significant figures without exponents, e.g., .2r, as in
 # d3-format, which extends Python's specs with it
 _FIGURES_SPEC_RE = re.compile(r"^(?P<head>.*?)(?:\.(?P<figures>\d+))?r$")
+# Scientific notation as e writes it, which m, for math, a type neither
+# Python nor d3-format uses, writes as math, e.g., .2m
+_EXPONENT_RE = re.compile(
+    r"(?P<sign>[-+]?)(?P<mantissa>\d+(?:\.\d*)?)e(?P<exp>[-+]\d+)"
+)
+_SUPERSCRIPTS = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
 
 
-def format_with_spec(value: Any, spec: str) -> str:
-    """Format a value with a Python format spec, or with ``r`` for
+def format_with_spec(value: Any, spec: str, unicode: bool = False) -> str:
+    """Format a value with a Python format spec, with ``r`` for
     significant figures without exponents, e.g., 868.37 as ``870`` with
-    ``.2r``, where ``.2g`` would give ``8.7e+02``.
+    ``.2r``, where ``.2g`` would give ``8.7e+02``, or ``m`` for scientific
+    notation written as math, e.g., 12345.678 as
+    ``$1.23 \\times 10^{4}$`` with ``.2m``, where ``.2e`` would give
+    ``1.23e+04``.
 
     ``r`` rounds half up, the way ``calkit.sty`` does for ``\\ckvalue``,
     and keeps the zeros that are significant, e.g., 1 as ``1.0`` with
     ``.2r``. Anything before the precision, e.g., ``,`` to group
-    thousands, means what it does for ``f``.
+    thousands, means what it does for ``f``, and for ``m``, what it does
+    for ``e``.
 
     Parameters
     ----------
@@ -35,6 +45,10 @@ def format_with_spec(value: Any, spec: str) -> str:
         What to format.
     spec : str
         The format spec, e.g., ``.2f`` or ``,.3r``.
+    unicode : bool
+        Whether to write ``m``'s math as Unicode text, e.g.,
+        ``1.23 × 10⁴``, for text that isn't read as Markdown, rather than
+        as LaTeX between dollar signs.
 
     Returns
     -------
@@ -45,6 +59,19 @@ def format_with_spec(value: Any, spec: str) -> str:
     import math
     import numbers
 
+    def write_math(match: re.Match) -> str:
+        sign, mantissa = match.group("sign", "mantissa")
+        exponent = int(match.group("exp"))
+        if unicode:
+            return (
+                ("\u2212" if sign == "-" else sign)
+                + f"{mantissa} × 10"
+                + str(exponent).translate(_SUPERSCRIPTS)
+            )
+        return f"${sign}{mantissa} \\times 10^{{{exponent}}}$"
+
+    if spec.endswith("m") and isinstance(value, numbers.Real):
+        return _EXPONENT_RE.sub(write_math, format(value, spec[:-1] + "e"))
     match = _FIGURES_SPEC_RE.match(spec)
     if match is None or not isinstance(value, numbers.Real):
         return format(value, spec)
@@ -74,12 +101,15 @@ def format_with_spec(value: Any, spec: str) -> str:
 
 
 class SpecFormatter(string.Formatter):
-    """``str.format`` with ``r`` among the format spec's types, as
-    ``format_with_spec`` takes it.
+    """``str.format`` with ``r`` and ``m`` among the format spec's types, as
+    ``format_with_spec`` takes them.
     """
 
+    def __init__(self, unicode: bool = False) -> None:
+        self.unicode = unicode
+
     def format_field(self, value: Any, format_spec: str) -> Any:
-        return format_with_spec(value, format_spec)
+        return format_with_spec(value, format_spec, unicode=self.unicode)
 
 
 def list_results(

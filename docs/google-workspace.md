@@ -216,7 +216,9 @@ like `\ckvalue` and `\cktable` in LaTeX.
   Results files can be JSON, YAML, or TOML,
   and keys reach into nested values with dots, e.g., `case.score`.
   Formats are Python format specs, e.g., `.2f` for two decimal places,
-  or `.2r` for [two significant figures in full](latex.md#formatting-values).
+  `.2r` for [two significant figures in full](latex.md#formatting-values),
+  or `.2m` for [scientific notation](latex.md#formatting-values),
+  e.g., 1.23 × 10⁻⁴.
 - For a table, add a table, then set its alt text title to `calkit:` and a
   CSV or TSV file, e.g., `calkit:results/cases.csv`.
   Its cells are filled with the file's, header first,

@@ -34,6 +34,7 @@ from calkit.models.io import (
     EnvVarInput,
     GoogleSlideOutput,
     InputsFromStageOutputs,
+    ListFile,
     PathInput,
     PathOutput,
     ScheduleInput,
@@ -57,8 +58,15 @@ INLINE_ENVIRONMENT_NAME = "_inline"
 
 # What a stage's 'inputs' can list
 StageInput = (
-    str | EnvVarInput | ScheduleInput | PathInput | InputsFromStageOutputs
+    str
+    | EnvVarInput
+    | ScheduleInput
+    | ListFile
+    | PathInput
+    | InputsFromStageOutputs
 )
+# What a stage's 'outputs' can list
+StageOutput = str | PathOutput | ListFile
 
 
 def is_flag_and_value(arg: str) -> bool:
@@ -632,15 +640,26 @@ class Stage(Model):
         description="Paths this stage depends on, which trigger a rerun when "
         "they change. Normally plain path strings; an object carrying a "
         "'path' is also accepted, an 'env-var' entry makes the stage "
-        "depend on an environment variable's value, and a 'schedule' entry "
-        "makes it run once per period, e.g., once a day.",
+        "depend on an environment variable's value, a 'schedule' entry "
+        "makes it run once per period, e.g., once a day, and a 'list-file' "
+        "entry names a file listing more of them.",
         json_schema_extra=_allow_null,
     )
     # TODO: Support database outputs
-    outputs: list[str | PathOutput] = Field(
+    outputs: list[StageOutput] = Field(
         default=[],
-        description="Paths this stage produces.",
+        description="Paths this stage produces. A 'list-file' entry names a "
+        "file listing more of them, which a stage after each item of an "
+        "iterated stage records.",
         json_schema_extra=_allow_null,
+    )
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files this stage reads, e.g., the functions "
+        "a MATLAB script calls, in a stage of its own that runs first, so "
+        "they needn't be listed in 'inputs'. Paths detect from those files "
+        "in place of what the stage runs. Detection reruns when the stage "
+        "or what it last detected changes.",
     )
     always_run: bool = Field(
         default=False,
@@ -1006,8 +1025,11 @@ class Stage(Model):
         """
         paths = []
         for i in self.inputs:
+            # What a list file lists, and the file or the part of it the
+            # stage depends on, are filled in as paths before compiling
             if isinstance(
-                i, (InputsFromStageOutputs, EnvVarInput, ScheduleInput)
+                i,
+                (InputsFromStageOutputs, EnvVarInput, ScheduleInput, ListFile),
             ):
                 continue
             path = i if isinstance(i, str) else i.path
@@ -2659,6 +2681,11 @@ class MystStage(Stage):
 
 class JsonToLatexStage(Stage):
     kind: Literal["json-to-latex"] = "json-to-latex"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     environment: str = "_system"
     command_name: str | None = Field(
         default=None,
@@ -2748,6 +2775,11 @@ class QuestionsToLatexStage(Stage):
     """
 
     kind: Literal["questions-to-latex"] = "questions-to-latex"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     environment: str = "_system"
     command_name: str = Field(
         default="questions",
@@ -2819,6 +2851,11 @@ class ReferencesCheckStage(Stage):
     """
 
     kind: Literal["references-check"] = "references-check"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     target_path: str = Field(
         description="What to check: a .tex or Markdown document, the PDF "
         "a stage builds from one, or a .bib file, whose every entry is "
@@ -3780,6 +3817,11 @@ class ManualStepStage(Stage):
     """
 
     kind: Literal["manual-step"] = "manual-step"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     message: str = Field(
         description=(
             "What to do, e.g., 'In Photoshop, export "
@@ -3802,7 +3844,7 @@ class ManualStepStage(Stage):
         for out in self.outputs:
             if isinstance(out, str):
                 outs.append({out: dict(persist=True)})
-            else:
+            elif isinstance(out, PathOutput):
                 outs.append(
                     {out.path: dict(cache=out.storage == "dvc", persist=True)}
                 )
@@ -4127,7 +4169,7 @@ class GoogleExportStage(Stage):
     # The kind of Google file it exports, as in ``calkit.google.FILE_KINDS``
     file_kind: ClassVar[str]
     url: str = Field(description="URL of the file.")
-    outputs: list[str | PathOutput] = Field(
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
         default=[],
         description="Files to export it to, by extension, e.g., a PDF.",
     )

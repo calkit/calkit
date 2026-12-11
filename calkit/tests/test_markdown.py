@@ -497,6 +497,18 @@ def test_expand_ck_info(tmp_path, monkeypatch):
     assert result.environment_sources["main"] == "README.md"
     spec = (tmp_path / ".calkit/envs/main/pyproject.toml").read_text()
     assert "numpy" in spec and "3.12" in spec
+    # A block's stage can detect its inputs, as one in calkit.yaml can
+    (tmp_path / "README.md").write_text(
+        "<!-- calkit environment name=main python=3.12 -->\n"
+        "- numpy\n\n"
+        "```python calkit stage name=demo detect_inputs=true\n"
+        "pass\n```\n"
+    )
+    stages = expand_ck_info(ck_info).ck_info["pipeline"]["stages"]
+    assert list(stages) == ["README.md/demo/detect-inputs", "README.md/demo"]
+    assert stages["README.md/demo"]["inputs"] == [
+        ".calkit/detected-inputs/README.md/demo.json"
+    ]
 
 
 def test_markdown_pdf(tmp_path, monkeypatch):

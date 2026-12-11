@@ -9,6 +9,7 @@ import logging
 import os
 import posixpath
 import re
+import shlex
 import sys
 import threading
 from collections.abc import Collection, Container, Iterator
@@ -291,7 +292,8 @@ def skip_stages(
 
     Keyed by Calkit stage name, which also covers the ``<name>@<item>``
     stages DVC makes from an iterated one and the stages generated from
-    one, e.g., a LaTeX stage's diffs. Only stages in the root ``dvc.yaml``
+    one, e.g., a LaTeX stage's diffs, or the one finding its inputs. Only
+    stages in the root ``dvc.yaml``
     match, so a subproject's stage of the same name isn't skipped. A
     skipped stage is frozen, so its own inputs aren't reproduced on its
     account, and isn't run or recorded in ``dvc.lock``, so it stays out of
@@ -319,6 +321,14 @@ def skip_stages(
             )
             if match:
                 reason = reasons.get(match.group(1))
+        if reason is None:
+            # One finding a stage's inputs or outputs names it when run
+            words = str(getattr(stage, "cmd", None) or "").split()
+            if words[:3] in (
+                ["calkit", "detect", "stage-inputs"],
+                ["calkit", "detect", "stage-outputs"],
+            ):
+                reason = reasons.get(shlex.split(stage.cmd)[3])
         return reason
 
     original_load = StageLoader.__dict__["load_stage"]

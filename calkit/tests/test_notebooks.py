@@ -754,11 +754,26 @@ def test_clean_all_in_pipeline(tmp_path, monkeypatch):
         "nbformat_minor": 5,
     }
     os.makedirs("pub")
-    for path in ["analysis.ipynb", "pub/index.ipynb", "shown.ipynb"]:
+    os.makedirs("figs")
+    for path in [
+        "analysis.ipynb",
+        "figs/a.ipynb",
+        "figs/b.ipynb",
+        "pub/index.ipynb",
+        "shown.ipynb",
+    ]:
         with open(path, "w") as f:
             json.dump(nb, f)
     stages = {
         "nb": {"kind": "jupyter-notebook", "notebook_path": "analysis.ipynb"},
+        # Each item of an iterated stage cleans its own notebook
+        "figs": {
+            "kind": "jupyter-notebook",
+            "notebook_path": "figs/{name}.ipynb",
+            "iterate_over": [
+                {"arg_name": "name", "values": [{"parameter": "names"}]}
+            ],
+        },
         # Quarto rendering a notebook with --execute writes its outputs back
         # into it, so it's cleaned too, from the stage's working directory
         "pub": {
@@ -773,9 +788,18 @@ def test_clean_all_in_pipeline(tmp_path, monkeypatch):
         "missing": {"kind": "quarto", "target_path": "gone.ipynb"},
     }
     cleaned = calkit.notebooks.clean_all_in_pipeline(
-        ck_info={"pipeline": {"stages": stages}}
+        ck_info={
+            "parameters": {"names": ["a", "b"]},
+            "pipeline": {"stages": stages},
+        }
     )
-    assert cleaned == ["analysis.ipynb", "pub/index.ipynb"]
+    assert cleaned == [
+        "analysis.ipynb",
+        "figs/a.ipynb",
+        "figs/b.ipynb",
+        "pub/index.ipynb",
+    ]
+    assert os.path.isfile(".calkit/notebooks/cleaned/figs/b.ipynb")
     with open(".calkit/notebooks/cleaned/pub/index.ipynb") as f:
         assert json.load(f)["cells"][0]["outputs"] == []
 

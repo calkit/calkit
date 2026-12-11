@@ -344,6 +344,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -381,6 +400,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -395,7 +417,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -443,6 +465,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -453,7 +478,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -999,6 +1024,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -1036,6 +1080,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -1050,7 +1097,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -1097,6 +1144,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -1107,7 +1157,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -2212,6 +2262,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -2249,6 +2318,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2263,7 +2335,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2311,6 +2383,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -2321,7 +2396,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -2460,6 +2535,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -2497,6 +2591,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2511,7 +2608,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2701,6 +2798,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -2738,6 +2854,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2752,7 +2871,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2942,6 +3061,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -2979,6 +3117,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2993,7 +3134,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3252,6 +3393,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -3289,6 +3449,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3303,7 +3466,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3603,6 +3766,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "dpi": {
           "anyOf": [
             {
@@ -3653,6 +3835,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3667,7 +3852,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3715,6 +3900,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -3725,7 +3913,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -3909,7 +4097,7 @@
     "InputsFromStageOutputs": {
       "properties": {
         "from_stage_outputs": {
-          "description": "Name of a stage whose outputs are inputs to this one.",
+          "description": "Name of a stage whose outputs are inputs to this one, including those listed in files. One item of an iterated stage can be named like 'stage@item', as for 'calkit run'.",
           "title": "From Stage Outputs",
           "type": "string"
         }
@@ -3954,6 +4142,25 @@
           "default": null,
           "description": "A description of what this stage does.",
           "title": "Description"
+        },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
         },
         "env_default_setup": {
           "default": "replace",
@@ -4008,6 +4215,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4022,7 +4232,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4224,6 +4434,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -4261,6 +4490,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4275,7 +4507,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4323,6 +4555,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4333,7 +4568,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -4547,6 +4782,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -4584,6 +4838,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4598,7 +4855,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4646,6 +4903,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4656,7 +4916,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -4822,6 +5082,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -4893,6 +5172,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4907,7 +5189,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4978,6 +5260,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4988,7 +5273,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "parameters": {
@@ -5142,6 +5427,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "diff_filter": {
           "anyOf": [
             {
@@ -5233,6 +5537,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -5247,7 +5554,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -5345,6 +5652,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -5355,7 +5665,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "pdf_storage": {
@@ -5595,6 +5905,42 @@
       "title": "LinearParams",
       "type": "object"
     },
+    "ListFile": {
+      "additionalProperties": false,
+      "description": "A file listing more of a stage's inputs or outputs, e.g., ones only\nthe code knows.\n\nA JSON or YAML file holds a list, each entry written as it would be in\nthe stage, a TOML file holds one under ``key``, and a ``.txt`` file\nholds a path per line. An iterated stage can name a file, or a key, for\neach item, so its items can read and make different files, which a DVC\nmatrix can't give them.\n\nWith ``key``, a stage depends on that part of the file, not all of it,\nunless another stage makes the file.",
+      "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the list is in a file holding more, with nested keys joined by dots, e.g., 'cases.{case}.inputs'.",
+          "title": "Key"
+        },
+        "kind": {
+          "const": "list-file",
+          "description": "Always 'list-file'.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the file, a JSON or YAML list, a TOML file with a list under 'key', or a '.txt' file with a path per line. An iterated stage can name one for each item, e.g., 'analysis/{case}/inputs.json'.",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "title": "ListFile",
+      "type": "object"
+    },
     "LookupTable": {
       "description": "A 1-D lookup table.",
       "properties": {
@@ -5779,6 +6125,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -5816,6 +6181,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -5830,7 +6198,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6038,6 +6406,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -6075,6 +6462,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -6089,7 +6479,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6137,6 +6527,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -6147,7 +6540,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "paths": {
@@ -6311,6 +6704,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -6357,6 +6769,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -6371,7 +6786,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6469,6 +6884,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -6479,7 +6897,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -6697,6 +7115,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -6733,6 +7170,9 @@
                   },
                   {
                     "$ref": "#/$defs/ScheduleInput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   },
                   {
                     "$ref": "#/$defs/PathInput"
@@ -6928,6 +7368,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_add_path": {
           "default": "merge",
           "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
@@ -6976,6 +7435,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -6990,7 +7452,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -7057,6 +7519,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -7067,7 +7532,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -7682,6 +8147,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_add_path": {
           "default": "merge",
           "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
@@ -7730,6 +8214,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -7744,7 +8231,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -7810,6 +8297,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -7820,7 +8310,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -7974,6 +8464,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -8011,6 +8520,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -8025,7 +8537,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -8073,6 +8585,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -8083,7 +8598,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -8347,6 +8862,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -8384,6 +8918,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -8398,7 +8935,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -8463,6 +9000,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -8473,7 +9013,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -9622,6 +10162,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "dpi": {
           "anyOf": [
             {
@@ -9672,6 +10231,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -9686,7 +10248,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -10080,6 +10642,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -10117,6 +10698,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -10131,7 +10715,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -10185,6 +10769,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -10195,7 +10782,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "procedure_name": {
@@ -10670,6 +11257,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -10714,6 +11320,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -10728,7 +11337,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -10776,6 +11385,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -10786,7 +11398,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -10934,6 +11546,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -10971,6 +11602,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -10985,7 +11619,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -11033,6 +11667,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -11043,7 +11680,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -11355,6 +11992,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -11392,6 +12048,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -11406,7 +12065,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -11687,6 +12346,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -11724,6 +12402,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -11738,7 +12419,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -11785,6 +12466,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -11795,7 +12479,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -12111,6 +12795,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -12149,6 +12852,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -12163,7 +12869,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -13131,6 +13837,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -13168,6 +13893,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -13182,7 +13910,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -13260,6 +13988,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -13270,7 +14001,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -13679,6 +14410,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -13716,6 +14466,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -13730,7 +14483,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -13777,6 +14530,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -13787,7 +14543,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -13942,6 +14698,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -13979,6 +14754,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -13993,7 +14771,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -14040,6 +14818,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -14050,7 +14831,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {
@@ -16134,6 +16915,25 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files this stage reads, e.g., the functions a MATLAB script calls, in a stage of its own that runs first, so they needn't be listed in 'inputs'. Paths detect from those files in place of what the stage runs. Detection reruns when the stage or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -16171,6 +16971,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -16185,7 +16988,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -16233,6 +17036,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -16243,7 +17049,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
           "title": "Outputs"
         },
         "requirements": {

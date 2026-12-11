@@ -290,6 +290,36 @@ class DateRangeIteration(Model):
         last = floor_period(last_day, count, unit)
         return unit, first, next_period(last, count, unit)
 
+    def shares_period_names(self, other: DateRangeIteration) -> bool:
+        """Whether a period of each range has the same name, as two ranges
+        of a unit can, or of days and half-months, both named by the day
+        they start.
+        """
+        from calkit.models.io import floor_period, next_period, parse_period
+
+        count, unit = parse_period(self.step)
+        other_count, other_unit = parse_period(other.step)
+        if unit != other_unit and {unit, other_unit} != {"day", "half-month"}:
+            return False
+        _, first, end = self.span
+        _, other_first, other_end = other.span
+        ends = [e for e in [end, other_end] if e is not None]
+        # Two ranges running on can't be checked period by period, so are
+        # taken to share one
+        if not ends:
+            return True
+        # A period of this range within both is named like one of the
+        # other's only if it starts one of the other's too
+        begin, stop = max(first, other_first), min(ends)
+        current = floor_period(begin, count, unit)
+        if current < begin:
+            current = next_period(current, count, unit)
+        while current < stop:
+            if floor_period(current, other_count, other_unit) == current:
+                return True
+            current = next_period(current, count, unit)
+        return False
+
     @cached_property
     def periods(self) -> list[dict[str, str]]:
         """Each period with at least one full day, as its name, its window

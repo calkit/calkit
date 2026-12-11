@@ -1341,12 +1341,36 @@ def test_stageiteration(monkeypatch, tmp_path):
             march | {"step": "1 day"},
         ],
     )
-    # Days and half-months are named alike, so they can't overlap either
-    with pytest.raises(ValidationError, match="overlap"):
-        StageIteration(
-            arg_name="m",
-            values=[march | {"step": "1 day"}, march | {"step": "half-month"}],
-        )
+    # Days and half-months are named alike, so can't both have a period
+    # starting on the same day
+    days = march | {"step": "1 day"}
+    halves = march | {"step": "half-month"}
+    for values in [
+        [days, halves],
+        [halves, days | {"start": "2026-02-20"}],
+        [
+            halves | {"stop": "today"},
+            days | {"start": "2026-03-15", "stop": "2026-03-20"},
+        ],
+        [
+            days | {"stop": "today"},
+            halves | {"start": "2027-01-10", "stop": "2027-02"},
+        ],
+    ]:
+        with pytest.raises(ValidationError, match="overlap"):
+            StageIteration(arg_name="m", values=values)
+    for values in [
+        [halves, days | {"start": "2026-03-02", "stop": "2026-03-03"}],
+        [
+            halves | {"stop": "today"},
+            days | {"start": "2026-03-16", "stop": "2026-03-20"},
+        ],
+        [
+            march | {"step": "2 days", "stop": "2026-03-02"},
+            march | {"step": "3 days", "stop": "2026-03-02"},
+        ],
+    ]:
+        StageIteration(arg_name="m", values=values)
     with pytest.raises(ValidationError):
         StageIteration(arg_name=["q", "x"], values=[stateful])
     # With two arg names, a date range gives each period's window, as can

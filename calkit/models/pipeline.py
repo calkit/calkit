@@ -307,24 +307,19 @@ class StageIteration(Model):
                 f"Values of '{self.arg_name}' must all be date ranges with "
                 "the same state_storage, or none may have one"
             )
-        # Each period is an item, so no two ranges can share one, nor can
-        # days and half-months, which are named alike. With two arg names,
-        # items are windows, named by their bounds instead.
-        spans = [
-            v.span
+        # Each period is an item, so no two ranges can share one's name.
+        # With two arg names, items are windows, named by their bounds
+        # instead.
+        ranges = [
+            v
             for v in self.values
             if isinstance(v, DateRangeIteration)
             and not v.used_arg_names
             and not isinstance(self.arg_name, list)
         ]
-        alike = {"day", "half-month"}
-        for n, (unit, first, end) in enumerate(spans):
-            for other_unit, other_first, other_end in spans[n + 1 :]:
-                if (
-                    (unit == other_unit or {unit, other_unit} == alike)
-                    and (other_end is None or first < other_end)
-                    and (end is None or other_first < end)
-                ):
+        for n, date_range in enumerate(ranges):
+            for other in ranges[n + 1 :]:
+                if date_range.shares_period_names(other):
                     raise ValueError(
                         f"Date ranges of '{self.arg_name}' overlap, so "
                         "they'd share periods"

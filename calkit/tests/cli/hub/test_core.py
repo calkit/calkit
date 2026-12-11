@@ -255,11 +255,24 @@ def test_cloud_login_in_ci(monkeypatch, capsys):
     errors.clear()
     hub_cli.login()
     assert "Authenticated successfully" in capsys.readouterr().out
+    # Including one that only works for a repo's projects
+    bound = "Token only works for pulling and pushing projects in o/r"
+    errors[:] = [HTTPError(f"403: {bound}")]
+    hub_cli.login()
+    out = capsys.readouterr().out
+    assert "Authenticated successfully" in out
+    assert f"\n{bound}\n" in out
+    assert not flows
     # Someone at a terminal can still log in, whatever CI is set to
     errors[:] = [ValueError("No token found")]
     monkeypatch.setattr("calkit.core.is_tty", lambda: True)
     hub_cli.login()
     assert flows == [1]
+    # As can a caller without one where CI is set to say it isn't
+    monkeypatch.setattr("calkit.core.is_tty", lambda: False)
+    monkeypatch.setenv("CI", "false")
+    hub_cli.login()
+    assert flows == [1, 1]
 
 
 def test_git_credential(monkeypatch):

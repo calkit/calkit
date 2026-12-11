@@ -208,7 +208,7 @@ def test_get_token_raises_when_no_credentials(monkeypatch):
         hub.get_token()
 
 
-def test_get_token_from_github_oidc(monkeypatch):
+def test_get_token_from_github_oidc(monkeypatch, caplog):
     base_url = hub.get_base_url()
     hub._tokens.pop(base_url, None)
     monkeypatch.setattr(hub, "_github_oidc_failures", {})
@@ -283,8 +283,14 @@ def test_get_token_from_github_oidc(monkeypatch):
     cfg.token = _make_jwt(time.time() - 10)
     third = _make_jwt(time.time() + 3600)
     hub_resps.append(DummyResp(200, {"access_token": third}))
-    assert hub.get_token() == third
-    # A token that hasn't expired is used as is, as is anyone's login
+    with caplog.at_level("WARNING", logger=hub.logger.name):
+        assert hub.get_token() == third
+    assert "Hub token has expired" in caplog.text
+    # A token that hasn't expired is used as is, even about to, since the
+    # login may be someone else's, as is anyone's login
+    hub._tokens.pop(base_url)
+    cfg.token = _make_jwt(time.time() + 10)
+    assert hub.get_token() == cfg.token
     hub._tokens.pop(base_url)
     cfg.token = "ckp_opaque"
     assert hub.get_token() == "ckp_opaque"
@@ -314,6 +320,26 @@ def test_get_token_from_github_oidc(monkeypatch):
     assert hub.get_token() == first
     assert base_url not in hub._github_oidc_failures
     hub._tokens.pop(base_url)
+    # Nothing is sent to a URL that could be read as two hosts, one of them
+    # the audience's, nor in the clear
+    n_calls = len(calls)
+    for url in [
+        r"https://evil.example\@api.calkit.io",
+        "https://user:pw@api.calkit.io",
+        "https://api.calkit.io/path",
+        "http://api.calkit.io",
+    ]:
+        monkeypatch.setenv("CALKIT_HUB_API_BASE_URL", url)
+        with pytest.raises(ValueError, match="No token found"):
+            hub.get_token()
+    assert len(calls) == n_calls
+    # A hub is asked as itself
+    monkeypatch.setenv("CALKIT_HUB_API_BASE_URL", "https://api.calkit.io/")
+    hub_resps.append(DummyResp(200, {"access_token": first}))
+    assert hub.get_token() == first
+    assert calls[-2][2]["params"] == {"audience": "calkit.io"}
+    assert calls[-1][1] == "https://api.calkit.io/login/github-oidc"
+    hub._tokens.pop("https://api.calkit.io/")
 
 
 def test_do_refresh_returns_new_token(monkeypatch):

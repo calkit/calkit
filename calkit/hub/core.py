@@ -6,6 +6,7 @@ import base64
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import threading
@@ -156,8 +157,18 @@ def _token_from_github_oidc(base_url: str) -> str | None:
     failure = _github_oidc_failures.get(base_url)
     if failure is not None and time.monotonic() < failure[0]:
         return None
+    # Only to a URL that's nothing but a host, which can't be read as two,
+    # e.g., with a backslash or a user in it, since the token GitHub issues
+    # works at whichever hub its audience names; and not in the clear
+    match = re.fullmatch(r"(https?)://([a-z0-9.-]+)(:\d+)?/?", base_url, re.I)
+    if match is None:
+        return None
+    host = match.group(2).lower()
+    local_hosts = ("localhost", "api.localhost", "127.0.0.1")
+    if match.group(1).lower() != "https" and host not in local_hosts:
+        return None
     # The hub expects its own domain as the audience
-    audience = (urlparse(base_url).hostname or "").removeprefix("api.")
+    audience = host.removeprefix("api.")
     try:
         resp = requests.get(
             request_url,
@@ -167,7 +178,7 @@ def _token_from_github_oidc(base_url: str) -> str | None:
         )
         resp.raise_for_status()
         resp = requests.post(
-            base_url + "/login/github-oidc",
+            base_url.rstrip("/") + "/login/github-oidc",
             headers={"Authorization": f"Bearer {resp.json()['value']}"},
             timeout=(10, 30),
         )
@@ -178,7 +189,7 @@ def _token_from_github_oidc(base_url: str) -> str | None:
             except Exception:
                 reason = resp.reason
             raise ValueError(f"{resp.status_code}: {reason}")
-        token = resp.json()["access_token"]
+        token: str = resp.json()["access_token"]
     except Exception as e:
         logger.debug("GitHub OIDC login failed: %s", e)
         _github_oidc_failures[base_url] = (time.monotonic() + 60, str(e))
@@ -450,7 +461,7 @@ def get_token() -> str:
     a hub link's session, the link, for its hub, then PAT
     (``token`` / ``CALKIT_TOKEN`` env var), then short-lived ``access_token``
     from device login, then, in GitHub Actions, a login through GitHub OIDC,
-    which also replaces a PAT that has expired.
+    which also replaces a ``token`` that's a JWT and has expired.
 
     For access tokens, expiry is read from the JWT ``exp`` claim and a refresh
     is attempted before the token expires.  Only one thread performs the
@@ -480,11 +491,17 @@ def get_token() -> str:
         cfg = config.read()
         # Prefer long-lived PAT if present (env var CALKIT_TOKEN or config),
         # unless it has expired and GitHub can vouch for the run instead,
-        # e.g., the run action's token in a run longer than it lasts
+        # e.g., the run action's token in a run longer than it lasts. Not
+        # before then, since the login may be someone else's.
         if cfg.token is not None:
-            if _token_is_expiring(cfg.token):
+            exp = _jwt_exp(cfg.token)
+            if exp is not None and time.time() >= exp:
                 new_token = _token_from_github_oidc(base_url)
                 if new_token is not None:
+                    logger.warning(
+                        "Hub token has expired; logged in through GitHub "
+                        "OIDC instead"
+                    )
                     return new_token
             _tokens[base_url] = cfg.token
             return cfg.token

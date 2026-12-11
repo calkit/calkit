@@ -5642,7 +5642,11 @@ def run(
         except OSError:
             return []
         for name, stage in stages.items():
-            if not name.endswith(suffix):
+            # One whose stage is skipped is skipped with it
+            if (
+                not name.endswith(suffix)
+                or name.removesuffix(suffix) in gated_stages
+            ):
                 continue
             if targets and (
                 (
@@ -5693,12 +5697,22 @@ def run(
             # place, as does every one when forced.
             res: int | None = 0
             pass_start = 0
-            find_targets = [] if dry or force else get_find_targets()
+            find_targets = (
+                [] if dry or force or not finds_paths else get_find_targets()
+            )
             if find_targets:
                 step("Finding stage inputs", "🔎")
                 files_before = read_pipeline_files()
-                res = _run_dvc_repro(["repro", "--single-item"] + find_targets)
+                res = _run_dvc_repro(
+                    ["repro", "--single-item"]
+                    + (["--keep-going"] if keep_going else [])
+                    + find_targets
+                )
                 ran_now, pass_start = get_stages_run_since(pass_start)
+                # Stages that don't wait on one that failed still run
+                if keep_going and res not in (0, None):
+                    failed = True
+                    res = 0
                 if res in (0, None) and ran_now:
                     try:
                         dvc_stages = compile_pipeline()

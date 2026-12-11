@@ -78,29 +78,51 @@ def detect_stage_inputs(
     def find(
         stage: dict, json_path: str, matlab_deps: dict[str, list[str]]
     ) -> set[str]:
-        # What it runs and makes are already accounted for
+        # What it runs is already accounted for
         skip = {json_path}
         for field in ("script_path", "notebook_path"):
             if stage.get(field):
                 skip.add(Path(stage[field]).as_posix())
-        for out_path in calkit.pipeline.get_own_paths(stage, "outputs"):
-            skip.add(Path(out_path).as_posix())
+        # What it makes, or reads back from a folder it makes, isn't an
+        # input, listed or not
+        own_outputs = calkit.pipeline.get_own_paths(stage, "outputs")
+        for list_file in calkit.pipeline.get_list_files(stage, "outputs"):
+            try:
+                listed_outputs = calkit.pipeline.read_listed_paths(
+                    list_file["path"], key=list_file.get("key")
+                )
+            except ValueError:
+                listed_outputs = None
+            own_outputs += [
+                e if isinstance(e, str) else e["path"]
+                for e in listed_outputs or []
+            ]
+        own_outputs = [posixpath.normpath(p) for p in own_outputs]
         inputs = set()
         found = []
-        if calkit.pipeline.get_detect_from_paths(stage):
-            # Files named are inputs themselves
-            for kind, path in get_scripts(stage):
-                inputs.add(Path(path).as_posix())
+        # What static analysis finds of MATLAB code is too little to count
+        # as the stage's inputs, so MATLAB not running fails this, as it
+        # would the stage
+        try:
+            if calkit.pipeline.get_detect_from_paths(stage):
+                # Files named are inputs themselves
+                for kind, path in get_scripts(stage):
+                    inputs.add(Path(path).as_posix())
+                    detected = calkit.detect.detect_io(
+                        stage | {"kind": kind, "script_path": path},
+                        matlab_deps=matlab_deps,
+                        matlab_fallback=False,
+                    )
+                    found += detected["inputs"]
+                    found += detected.get("external_inputs") or []
+            elif stage.get("detect_inputs"):
                 detected = calkit.detect.detect_io(
-                    stage | {"kind": kind, "script_path": path},
-                    matlab_deps=matlab_deps,
+                    stage, matlab_deps=matlab_deps, matlab_fallback=False
                 )
                 found += detected["inputs"]
                 found += detected.get("external_inputs") or []
-        elif stage.get("detect_inputs"):
-            detected = calkit.detect.detect_io(stage, matlab_deps=matlab_deps)
-            found += detected["inputs"]
-            found += detected.get("external_inputs") or []
+        except RuntimeError as e:
+            raise_error(f"Can't find inputs of stage '{stage_name}': {e}")
         for path in found:
             rel = Path(os.path.relpath(path) if os.path.isabs(path) else path)
             posix = rel.as_posix()
@@ -137,7 +159,15 @@ def detect_stage_inputs(
                         entry if isinstance(entry, str) else entry["path"]
                     ).as_posix()
                 )
-        return inputs - skip
+        return {
+            p
+            for p in inputs - skip
+            if not any(
+                posixpath.normpath(p) == out
+                or posixpath.normpath(p).startswith(out + "/")
+                for out in own_outputs
+            )
+        }
 
     def get_md5(path: str) -> str | None:
         # One a stage hasn't made yet is found again once it has
@@ -231,8 +261,6 @@ def detect_stage_inputs(
             )
             if kind == "matlab-script" and path not in paths:
                 paths.append(path)
-    # What static analysis finds instead is too little to count as the
-    # stage's inputs, so MATLAB not running fails this, as it would the stage
     try:
         matlab_deps: dict[tuple, dict[str, list[str]]] = {
             options: calkit.matlab.get_deps_from_matlab_files(
@@ -336,7 +364,8 @@ def detect_stage_outputs(
     if missing:
         raise_error(
             f"Item '{item_name}' of stage '{stage_name}' didn't make "
-            f"{', '.join(missing)}"
+            f"{', '.join(missing)}; if deleted since, run 'calkit run "
+            f"--force {stage_name}@{item_name}' to make it again"
         )
     typer.echo(
         f"Found {n_found} output(s) of item '{item_name}' of stage "

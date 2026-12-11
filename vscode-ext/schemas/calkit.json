@@ -4289,9 +4289,6 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
-                  },
-                  {
-                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4302,7 +4299,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
+          "description": "Paths this stage produces.",
           "title": "Outputs"
         },
         "requirements": {
@@ -6266,9 +6263,6 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
-                  },
-                  {
-                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -6279,7 +6273,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
+          "description": "Paths this stage produces.",
           "title": "Outputs"
         },
         "requirements": {
@@ -12119,9 +12113,6 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
-                  },
-                  {
-                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -12132,7 +12123,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
+          "description": "Paths this stage produces.",
           "title": "Outputs"
         },
         "requirements": {
@@ -12932,9 +12923,6 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
-                  },
-                  {
-                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -12945,7 +12933,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them, which a stage after each item of an iterated stage records.",
+          "description": "Paths this stage produces.",
           "title": "Outputs"
         },
         "requirements": {

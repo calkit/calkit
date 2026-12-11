@@ -2300,6 +2300,70 @@ def test_run_detects_inputs(tmp_dir):
     with open(".calkit/detected-inputs/read.json") as f:
         assert json.load(f) == {"inputs": []}
     assert get_stale() == []
+    # One deleted while still read is detected again, leaving the stage
+    # out of date, which DVC wouldn't for a missing input
+    with open("data.txt", "w") as f:
+        f.write("1")
+    with open("read.py", "w") as f:
+        f.write(
+            "with open('data.txt') as f:\n    text = f.read()\n"
+            "with open('read.txt', 'w') as f:\n    f.write(text)\n"
+        )
+    calkit_run()
+    assert "data.txt" in get_deps("read")
+    assert get_stale() == []
+    os.rename("data.txt", "moved.txt")
+    assert "read/detect-inputs" in get_stale()
+    os.rename("moved.txt", "data.txt")
+    assert get_stale() == []
+    # What a stage reads back from a folder it makes isn't an input
+    with open("read.py", "w") as f:
+        f.write(
+            "import os\n\nos.makedirs('made', exist_ok=True)\n"
+            "with open('made/data.csv', 'w') as f:\n    f.write('1')\n"
+            "with open('made/data.csv') as f:\n    text = f.read()\n"
+        )
+    ck_info["pipeline"]["stages"]["read"]["outputs"] = [
+        {"path": "made", "storage": "git"}
+    ]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    calkit_run()
+    with open(".calkit/detected-inputs/read.json") as f:
+        assert json.load(f) == {"inputs": []}
+    assert get_stale() == []
+    # A skipped stage's inputs aren't detected, and one whose detection
+    # fails doesn't stop the others when they're kept going
+    with open("bad.json", "w") as f:
+        json.dump({"x": 1}, f)
+    with open("ok.py", "w") as f:
+        f.write("with open('ok.txt', 'w') as f:\n    f.write('o')\n")
+    ck_info["pipeline"]["stages"]["read"]["inputs"] = [
+        {"kind": "list-file", "path": "bad.json"}
+    ]
+    ck_info["pipeline"]["stages"]["ok"] = {
+        "kind": "python-script",
+        "script_path": "ok.py",
+        "environment": "_system",
+        "outputs": [{"path": "ok.txt", "storage": "git"}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    out = subprocess.run(
+        ["calkit", "run", "--skip", "read"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "Running stage 'read/detect-inputs'" not in out
+    assert "Running stage 'ok'" in out
+    os.remove("ok.txt")
+    kept_going = subprocess.run(
+        ["calkit", "run", "--keep-going"], capture_output=True, text=True
+    )
+    assert kept_going.returncode != 0
+    assert "Running stage 'read/detect-inputs'" in kept_going.stdout
+    assert "Running stage 'ok'" in kept_going.stdout
     # A stage in a folder of its own is detected from there, with paths
     # relative to it, including ones outside it
     os.makedirs("analysis")

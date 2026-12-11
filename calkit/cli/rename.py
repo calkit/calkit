@@ -1055,6 +1055,19 @@ def rename_environment(
     def get_new_name(name: str) -> str:
         return item_renames.get(name, name)
 
+    def get_venv_prefixes() -> dict[str, str]:
+        """Where each venv without a prefix of its own is by default."""
+        others = {k: e for k, e in envs.items() if isinstance(e, dict)}
+        return {
+            name: calkit.environments.get_default_venv_prefix(
+                others, str(e["path"]), name
+            )
+            for name, e in others.items()
+            if e.get("kind") in ("venv", "uv-venv")
+            and not e.get("prefix")
+            and e.get("path")
+        }
+
     def edit_cmd(cmd: str) -> str:
         # Where Calkit's commands name it to run something in it
         cmd = _edit_calkit_args(
@@ -1122,7 +1135,7 @@ def rename_environment(
             ):
                 raise_error(f"Environment '{new}' already exists")
         references: list[tuple[str, str, str]] = []
-        envs_before = dict(envs)
+        prefixes_before = get_venv_prefixes()
         _rename_key(envs, old, new)
         references.append(("environments", old, new))
         # What's built for it is named after it unless it says otherwise,
@@ -1136,20 +1149,20 @@ def rename_environment(
                 if image is not None:
                     env["image"] = image
                     references.append((f"environments.{new}.image", "", image))
-        if (
-            isinstance(env, dict)
-            and env.get("kind") in ("venv", "uv-venv")
-            and not env.get("prefix")
-            and env.get("path")
-        ):
-            prefix = calkit.environments.get_default_venv_prefix(
-                envs_before, env["path"], old
-            )
-            if prefix != calkit.environments.get_default_venv_prefix(
-                dict(envs), env["path"], new
-            ):
-                env["prefix"] = prefix
-                references.append((f"environments.{new}.prefix", "", prefix))
+        # A venv's default prefix can be named after it, or depend on where
+        # the others' are, e.g., two with specs in one folder, so any that
+        # would move keeps where it is, until none would
+        changed = True
+        while changed:
+            changed = False
+            for name, prefix in get_venv_prefixes().items():
+                before = prefixes_before.get(old if name == new else name)
+                if before is not None and before != prefix:
+                    envs[name]["prefix"] = before
+                    references.append(
+                        (f"environments.{name}.prefix", "", before)
+                    )
+                    changed = True
         # Other environments using it
         switches = []
         for name, e in envs.items():

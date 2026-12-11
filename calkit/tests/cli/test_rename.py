@@ -598,3 +598,40 @@ def test_edit_calkit_args():
         "--filter-arg --env=py"
     )
     assert rename("grep -e py x.txt") == "grep -e py x.txt"
+
+
+def test_rename_environment_keeps_venv_prefixes(tmp_dir):
+    import calkit.environments
+
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    # Venvs with specs in one folder are each kept under their own names,
+    # so pinning one's prefix would free the folder's .venv for another
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {
+        name: {"kind": "uv-venv", "path": path}
+        for name, path in [
+            ("a", "env/a.txt"),
+            ("b", "env/b.txt"),
+            ("d", "other/d.txt"),
+        ]
+    }
+    calkit.save_calkit_info(ck_info)
+
+    def get_prefixes() -> list[str]:
+        envs = calkit.load_calkit_info()["environments"]
+        return [
+            e.get("prefix")
+            or calkit.environments.get_default_venv_prefix(
+                envs, e["path"], name
+            )
+            for name, e in envs.items()
+        ]
+
+    before = get_prefixes()
+    assert before[:2] == [".calkit/envs/a/.venv", ".calkit/envs/b/.venv"]
+    subprocess.check_call(["calkit", "mv", "env", "a", "x", "--no-commit"])
+    assert get_prefixes() == before
+    envs = calkit.load_calkit_info()["environments"]
+    assert list(envs) == ["x", "b", "d"]
+    assert "prefix" not in envs["d"]

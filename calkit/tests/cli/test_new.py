@@ -475,6 +475,67 @@ def test_new_publication(tmp_dir):
     # The article template needs nothing beyond its own .tex
     article_stage = ck_info["pipeline"]["stages"]["build-latex-article"]
     assert article_stage.get("inputs", []) == []
+    # The PNAS template brings its class, article type style, and
+    # bibliography, and its environment gets the TeX Live packages the class
+    # loads that a build may not detect
+    subprocess.check_call(
+        [
+            "calkit",
+            "new",
+            "publication",
+            "pnas-paper",
+            "--template",
+            "latex/pnas",
+            "--kind",
+            "journal-article",
+            "--title",
+            "A PNAS paper",
+            "--stage",
+            "build-pnas-paper",
+            "--environment",
+            "pnas-tex",
+            "--dep",
+            "figures/fig.pdf",
+        ]
+    )
+    for fname in [
+        "pnas-new.cls",
+        "pnasresearcharticle.sty",
+        "pnas-new.bst",
+        "jabbrv.sty",
+        "jabbrv-ltwa-all.ldf",
+        "jabbrv-ltwa-en.ldf",
+        "references.bib",
+        ".gitignore",
+    ]:
+        assert os.path.isfile(os.path.join("pnas-paper", fname))
+    with open("pnas-paper/paper.tex") as f:
+        pnas_tex = f.read()
+    assert "\\title{A PNAS paper}\n" in pnas_tex
+    assert "\\setboolean{displaywatermark}{false}" in pnas_tex
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["environments"]["pnas-tex"]["packages"] == [
+        "babel-english",
+        "helvetic",
+        "ragged2e",
+        "dvips",
+    ]
+    assert ck_info["publications"][-1]["path"] == "pnas-paper/paper.pdf"
+    stage = ck_info["pipeline"]["stages"]["build-pnas-paper"]
+    assert stage["environment"] == "pnas-tex"
+    assert stage["inputs"] == [
+        "figures/fig.pdf",
+        "pnas-paper/jabbrv-ltwa-all.ldf",
+        "pnas-paper/jabbrv-ltwa-en.ldf",
+        "pnas-paper/jabbrv.sty",
+        "pnas-paper/pnas-new.bst",
+        "pnas-paper/pnas-new.cls",
+        "pnas-paper/pnasresearcharticle.sty",
+        "pnas-paper/references.bib",
+    ]
+    assert "pnas-paper/paper.tex" in subprocess.check_output(
+        ["git", "ls-files", "pnas-paper"], text=True
+    )
 
 
 @pytest.mark.needs("npm", "bun")
@@ -573,6 +634,97 @@ def test_new_js_env(tmp_dir, monkeypatch):
     assert offered == ["bun"]
     assert not os.path.exists(".calkit/envs/b2")
     assert "b2" not in calkit.load_calkit_info()["environments"]
+
+
+def test_new_scheduler_env(tmp_dir, tmp_path, monkeypatch):
+    import calkit.core
+    import calkit.workspace as ws
+
+    subprocess.check_call(["calkit", "init"])
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    config_path = home / ".ssh" / "config"
+    # SSH is faked: a check passes once a connection has been opened, and
+    # an entry shares connections once written
+    opened: list[list[str]] = []
+    real_run = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if argv[0] != "ssh":
+            return real_run(argv, *args, **kwargs)
+        if "BatchMode=yes" not in argv:
+            opened.append(argv)
+            return subprocess.CompletedProcess(argv, 0)
+        if opened:
+            return subprocess.CompletedProcess(argv, 0)
+        raise subprocess.CalledProcessError(
+            255, argv, stderr=b"Permission denied (keyboard-interactive)."
+        )
+
+    def ssh_config(argv, **kwargs):
+        shared = config_path.is_file() and "ControlMaster" in (
+            config_path.read_text()
+        )
+        return f"user pete\ncontrolmaster {'auto' if shared else 'false'}\n".encode()
+
+    monkeypatch.setattr(ws.subprocess, "run", run)
+    monkeypatch.setattr(ws.subprocess, "check_output", ssh_config)
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
+    # This machine's scheduler isn't connected to, nor is one when asked
+    # not to
+    for kind, args in [
+        ("slurm-env", ["-n", "local"]),
+        ("pbs-env", ["-n", "skipped", "--host", "c2", "--no-check-host"]),
+    ]:
+        res = runner.invoke(app, ["new", kind, "--no-commit"] + args)
+        assert res.exit_code == 0, res.output
+    assert "Can't reach" not in res.output
+    # Without a terminal, one that can't be reached is still added, with a
+    # warning saying what to write and run
+    res = runner.invoke(
+        app,
+        ["new", "slurm-env", "-n", "cluster", "--host", "c1"]
+        + ["--no-commit"],
+    )
+    assert res.exit_code == 0, res.output
+    assert "Can't reach host 'c1' yet" in res.output
+    assert "Host c1" in res.output and "ControlMaster auto" in res.output
+    assert "HostName <address>" in res.output
+    assert "ssh c1" in res.output
+    assert calkit.load_calkit_info()["environments"]["cluster"] == {
+        "kind": "slurm",
+        "host": "c1",
+    }
+    assert not config_path.exists() and opened == []
+    # On a terminal, an entry sharing connections is offered, then opening
+    # one, and the check passes after
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    answers = iter(["y", "login.example.edu", "me", "y", "y"])
+    monkeypatch.setattr("builtins.input", lambda *a: next(answers))
+    res = runner.invoke(
+        app, ["new", "pbs-env", "-n", "c2", "--host", "c2", "--no-commit"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "Connected to 'c2'" in res.output
+    assert "ssh c2" in res.output
+    assert opened == [["ssh", "c2", "true"]]
+    written = config_path.read_text()
+    assert "Host c2\n    HostName login.example.edu\n    User me\n" in written
+    assert "ControlPath ~/.ssh/cm-%C" in written
+    if sys.platform != "win32":
+        assert oct(config_path.stat().st_mode)[-3:] == "600"
+    # An existing entry is left alone, and once connected nothing is asked
+    monkeypatch.setattr(
+        "builtins.input", lambda *a: pytest.fail("asked again")
+    )
+    res = runner.invoke(
+        app,
+        ["new", "pbs-env", "-n", "c2", "--host", "c2", "-f", "--no-commit"],
+    )
+    assert res.exit_code == 0, res.output
+    assert config_path.read_text() == written
 
 
 def test_new_uv_env(tmp_dir):
@@ -1181,10 +1333,18 @@ def test_new_latex_stage(tmp_dir):
         f.write("\\usepackage{mystyle}\n")
     with open("mystyle.sty", "w") as f:
         f.write("% nothing\n")
+    # What Calkit writes beside a document for calkit.sty isn't an input
+    os.makedirs("_calkit", exist_ok=True)
+    with open("calkit.sty", "w") as f:
+        f.write("% nothing\n")
+    with open("_calkit/values.tex", "w") as f:
+        f.write("% nothing\n")
     with open("paper2.tex", "w") as f:
         f.write(
             "\\documentclass{myclass}\n"
             "\\usepackage{graphicx}\n"
+            "\\usepackage{calkit}\n"
+            "\\input{_calkit/values}\n"
             "% \\includegraphics{figures/commented}\n"
             "\\bibliography{refs}\n"
             "\\includegraphics[width=0.5\\textwidth]{figures/fig}\n"

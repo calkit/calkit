@@ -93,7 +93,7 @@ stages:
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: 24f0d0febf4e82a63f9a0b459456c6e8
+      md5: b9afe68e1650015ba62bc6fb296af6de
       size: 11
     - path: data/calkit-projects/papers.csv
       hash: md5
@@ -114,14 +114,14 @@ stages:
     outs:
     - path: results/traction.json
       hash: md5
-      md5: 52aac78639e53c0fc4271fbe505c9d21
+      md5: f1aaba7d41ae5cbf9541bb8497b42fd1
       size: 539
   find-calkit-projects:
     cmd: uv run --locked --script scripts/find-calkit-projects.py
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: 24f0d0febf4e82a63f9a0b459456c6e8
+      md5: b9afe68e1650015ba62bc6fb296af6de
       size: 11
     - path: scripts/.python-version
       hash: md5
@@ -138,18 +138,18 @@ stages:
     outs:
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: 08046326db24e2aaf92cb45f2d534dcd
+      md5: e33c4f3341d9cc4b32d8fcfcf61c561e
       size: 12162
   find-calkit-papers:
     cmd: uv run --locked --script scripts/find-calkit-papers.py
     deps:
     - path: .calkit/local/current-periods/1-day-utc.txt
       hash: md5
-      md5: 24f0d0febf4e82a63f9a0b459456c6e8
+      md5: b9afe68e1650015ba62bc6fb296af6de
       size: 11
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: 08046326db24e2aaf92cb45f2d534dcd
+      md5: e33c4f3341d9cc4b32d8fcfcf61c561e
       size: 12162
     - path: scripts/.python-version
       hash: md5
@@ -176,33 +176,33 @@ stages:
     deps:
     - path: .calkit/env-locks/libreoffice
       hash: md5
-      md5: 84719113dcff5438d0e504c740bd953c.dir
-      size: 1252
-      nfiles: 2
+      md5: 6636cb0a62bb6158a691656f7bc1a741.dir
+      size: 626
+      nfiles: 1
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: ee4b1ea638678a6f9b2d19f1f7405490
-      size: 36369
+      md5: 7308cee6228e27fac6ab938c041ca253
+      size: 36368
     outs:
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 86d4d0e0a5f30ef1bad70bc9459cb0ee
-      size: 125632
+      md5: 9ab0da0bbb2fa0143a44d0d933f60d26
+      size: 125644
   latex-word-round-trip-figure:
     cmd: uv run --locked --script scripts/plot-latex-word-round-trip.py
     deps:
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: a600aa96aff8f97dac0b3420f72a8c39
-      size: 173483
+      md5: 4ad0ad9a45d9a77e70637e2c642cd826
+      size: 173667
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: a600aa96aff8f97dac0b3420f72a8c39
-      size: 173483
+      md5: 4ad0ad9a45d9a77e70637e2c642cd826
+      size: 173667
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 86d4d0e0a5f30ef1bad70bc9459cb0ee
-      size: 125632
+      md5: 9ab0da0bbb2fa0143a44d0d933f60d26
+      size: 125644
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -218,8 +218,8 @@ stages:
     outs:
     - path: docs/img/latex-word-round-trip.png
       hash: md5
-      md5: 73d8e438115987c98e008208a0656503
-      size: 257913
+      md5: b71f484a959dad15528fbbe63924f42c
+      size: 257911
   budget-2027:
     cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
       --supported=60 --indirect-rate=0
@@ -306,7 +306,7 @@ stages:
       size: 50359
     - path: docs/one-pager/main.md
       hash: md5
-      md5: 18a9d42050d7cd4cdb08b2039cfad8b8
+      md5: 3755100f6c0f946067c692461c3e0c06
       size: 4743
     - path: docs/one-pager/one-pager.lua
       hash: md5
@@ -322,13 +322,13 @@ stages:
       size: 2007
     - path: results/traction.json
       hash: md5
-      md5: 52aac78639e53c0fc4271fbe505c9d21
+      md5: f1aaba7d41ae5cbf9541bb8497b42fd1
       size: 539
     outs:
     - path: docs/one-pager/main.pdf
       hash: md5
-      md5: 1bdd1d34f3c2447f397daef916385bca
-      size: 176488
+      md5: 0bd103c1e51e9228c06d7c35266a673e
+      size: 176620
   research-flow:
     cmd: uv run --locked --script scripts/research-flow.py
     deps:
@@ -399,8 +399,8 @@ stages:
       size: 96885
     - path: calkit/latex.py
       hash: md5
-      md5: 32832ee1ff3468a4e583d5c414603d6e
-      size: 150572
+      md5: 168e5142cf03446de8e9441b7a71f4e5
+      size: 158173
     - path: examples/latex-word/calkit.yaml
       hash: md5
       md5: 5418b6db6baa797bf324104ac1103b3a
@@ -440,16 +440,16 @@ stages:
       size: 311
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: a600aa96aff8f97dac0b3420f72a8c39
-      size: 173483
+      md5: 4ad0ad9a45d9a77e70637e2c642cd826
+      size: 173667
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: a600aa96aff8f97dac0b3420f72a8c39
-      size: 173483
+      md5: 4ad0ad9a45d9a77e70637e2c642cd826
+      size: 173667
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: ee4b1ea638678a6f9b2d19f1f7405490
-      size: 36369
+      md5: 7308cee6228e27fac6ab938c041ca253
+      size: 36368
   latex-image-readme/sizes:
     cmd: calkit xenv -n pipeline --no-check -- python 
       .calkit/markdown/images/latex/README.md/sizes.py
@@ -460,8 +460,8 @@ stages:
       size: 1955
     - path: calkit/latex.py
       hash: md5
-      md5: 32832ee1ff3468a4e583d5c414603d6e
-      size: 150572
+      md5: 168e5142cf03446de8e9441b7a71f4e5
+      size: 158173
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -473,5 +473,5 @@ stages:
     outs:
     - path: images/latex/sizes.json
       hash: md5
-      md5: e98e2e9c4e620e7d82667127fdd60978
+      md5: f9bb81b3b1adabcf28600bf3fa1e2ab9
       size: 335

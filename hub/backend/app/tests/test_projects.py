@@ -1165,6 +1165,60 @@ def test_declared_paths_with_leading_dot_slash(
     assert pub.stage == "build-paper"
 
 
+def test_get_contents_with_reference_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        app.projects, "expand_dvc_lock_outs", lambda *a, **k: {}
+    )
+    project = _make_project()
+    repo_dir = tmp_path / "repo"
+    repo = git.Repo.init(repo_dir)
+    repo.git.config(["user.name", "CI Test"])
+    repo.git.config(["user.email", "ci-test@example.com"])
+    (repo_dir / "calkit.yaml").write_text(
+        "references:\n"
+        "  - path: references.bib\n"
+        "    files:\n"
+        "      smith2020: refs/smith2020.pdf\n"
+        "      jones2021: refs/jones2021.pdf\n"
+    )
+    (repo_dir / "references.bib").write_text("")
+    (repo_dir / "README.md").write_text("# Project\n")
+    (repo_dir / "refs").mkdir()
+    (repo_dir / "refs" / "smith2020.pdf").write_bytes(b"%PDF-1.4")
+    (repo_dir / "refs" / "jones2021.pdf").write_bytes(b"%PDF-1.4")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add references"])
+    # The root still lists the root, not a collection's last file
+    root = app.projects.get_contents_from_repo(project=project, repo=repo)
+    assert root.type == "dir"
+    assert root.path == ""
+    assert {item.name for item in root.dir_items or []} == {
+        "README.md",
+        "calkit.yaml",
+        "references.bib",
+        "refs",
+    }
+    # As does a folder
+    refs = app.projects.get_contents_from_repo(
+        project=project, repo=repo, path="refs"
+    )
+    assert refs.type == "dir"
+    by_name = {item.name: item for item in refs.dir_items or []}
+    assert set(by_name) == {"jones2021.pdf", "smith2020.pdf"}
+    ck_obj = by_name["smith2020.pdf"].calkit_object
+    assert ck_obj is not None
+    assert ck_obj["kind"] == "references item file"
+    assert ck_obj["key"] == "smith2020"
+    assert ck_obj["references_path"] == "references.bib"
+    # And a file is the one asked for
+    item = app.projects.get_contents_from_repo(
+        project=project, repo=repo, path="README.md"
+    )
+    assert item.path == "README.md"
+
+
 def test_get_notebook_from_repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

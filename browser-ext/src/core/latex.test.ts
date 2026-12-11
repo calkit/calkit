@@ -413,6 +413,32 @@ describe("getShownValue", () => {
     expect(getShownValue(12345.678, ".2e")).toBe("1.23e+04");
     expect(getShownValue(41.6, "d")).toBe("42");
     expect(getShownValue(1234567, ",")).toBe("1,234,567");
+    // Significant figures without exponents, padded where they're zeros
+    expect(getShownValue(868.37, ".2r")).toBe("870");
+    expect(getShownValue(0.0123, ".2r")).toBe("0.012");
+    expect(getShownValue(9.96, ".2r")).toBe("10");
+    expect(getShownValue(1, ".2r")).toBe("1.0");
+    expect(getShownValue(1234567, ",.2r")).toBe("1,200,000");
+    // Rounded half up from the digits Python's repr writes, as it does
+    expect(getShownValue(1.005, ".3r")).toBe("1.01");
+    expect(getShownValue(0.5, ".0r")).toBe("0.5");
+    // Written in full however far it is from 1, and as Python writes
+    // non-finite numbers and zeros
+    expect(getShownValue(1.23e-120, ".2r")).toBe(`0.${"0".repeat(119)}12`);
+    expect(getShownValue(Number.MAX_VALUE, ",.2r")).toBe(
+      `180${",000".repeat(102)}`,
+    );
+    expect(getShownValue(-0, ".2r")).toBe("-0.0");
+    expect(getShownValue(0, ".2r")).toBe("0");
+    expect(getShownValue(Infinity, ".2r")).toBe("inf");
+    expect(getShownValue(-Infinity, ".2r")).toBe("-inf");
+    expect(getShownValue(NaN, ".2r")).toBe("nan");
+    // Scientific notation as math, which LaTeX shows, in Unicode
+    expect(getShownValue(12345.678, ".2m")).toBe("1.23 × 10⁴");
+    expect(getShownValue(-0.000123456, ",.2m")).toBe("\u22121.23 × 10⁻⁴");
+    expect(getShownValue(1, "m")).toBe("1.000000 × 10⁰");
+    expect(getShownValue(1.5e17, ".1m")).toBe("1.5 × 10¹⁷");
+    expect(getShownValue(-Infinity, ".2m")).toBe("-inf");
   });
   test("falls back to six significant figures", () => {
     expect(getShownValue(0.4075738095238095, "")).toBe("0.407574");

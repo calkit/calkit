@@ -206,6 +206,14 @@ _UNSCALABLE_FONT_RE = re.compile(
 # The metrics of an EC or TC font, i.e., T1- or TS1-encoded Computer
 # Modern, among the files a build's recorder says it read
 _EC_FONT_TFM_RE = re.compile(r"[/\\]((?:ec|tc)[a-z]{2}\d{4})\.tfm")
+# pdfTeX's for a font's encoding or outlines its map names, e.g.,
+# "(file 8r.enc): cannot open encoding file for reading"
+_MISSING_FONT_PART_RE = re.compile(r"\(file ([^()\s]+\.\w+)\): cannot open")
+# babel's for a language whose definition file, e.g., english.ldf, isn't
+# installed
+_MISSING_BABEL_LANGUAGE_RE = re.compile(
+    r"Package babel Error: Unknown option '([A-Za-z]+)'"
+)
 
 
 def get_texmf_cache_dir(wdir: str | None = None) -> str:
@@ -342,11 +350,30 @@ def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
     Style and class files are named as they are; a font whose metrics are
     missing is named as its ``.tfm`` file, and one whose outlines are as
     its ``.pfb`` file, which is what finds the package providing it. One
-    fontspec loads by file name is named as that file. A font that can't be
-    expanded for want of outlines isn't named in the log, so it's taken to
-    be the first EC or TC font in ``fls``, the build's list of files read,
-    or ecrm1000 without one.
+    fontspec loads by file name is named as that file, as are the
+    encoding and outline files a font map names, and a language babel
+    has no definition for is named as its ``.ldf`` file. A font that
+    can't be expanded for want of outlines isn't named in the log, so it's
+    taken to be the first EC or TC font in ``fls``, the build's list of
+    files read, or ecrm1000 without one.
     """
+
+    # TeX wraps its log at 79 columns, which can split a message in two:
+    # bytes for pdfTeX, so a path like José's ends a line a character
+    # early, and characters for XeTeX and LuaTeX
+    def is_wrapped(line: str) -> bool:
+        # A byte that wasn't UTF-8 was read as one replacement character
+        n_bytes = len(line.encode("utf-8", "surrogateescape"))
+        n_bytes -= 2 * line.count("\ufffd")
+        return 79 in (len(line), n_bytes)
+
+    joined: list[list[str]] = []
+    for line in log.split("\n"):
+        if joined and is_wrapped(joined[-1][-1]):
+            joined[-1].append(line)
+        else:
+            joined.append([line])
+    log = "\n".join("".join(parts) for parts in joined)
     unscalable = []
     if _UNSCALABLE_FONT_RE.search(log):
         unscalable = _EC_FONT_TFM_RE.findall(fls or "")[:1]
@@ -359,26 +386,21 @@ def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
         + [f"{name}.pfb" for name in _MISSING_FONT_RE.findall(log)]
         + _MISSING_FONT_FILE_RE.findall(log)
         + [f"{name}.pfb" for name in unscalable]
+        + _MISSING_FONT_PART_RE.findall(log)
+        + [f"{name}.ldf" for name in _MISSING_BABEL_LANGUAGE_RE.findall(log)]
     )
     return list(dict.fromkeys(found))
 
 
-def find_named_tex_files(tex_file: str) -> list[str]:
-    """List the classes, packages, bibliography styles, and babel languages
-    a document names.
+def _read_tex_tree(tex_file: str, base_dir: str | None = None) -> list[str]:
+    """Read a TeX file and the files it inputs, without comments.
 
-    Read from the document and the files it inputs, so a missing package
-    can be found before compiling rather than one failed run at a time.
-    Names built from macros are skipped.
+    TeX resolves an input against the document's folder, ``base_dir``,
+    even in a class or package from another folder, which defaults to the
+    file's own.
     """
-    tex_dir = os.path.dirname(tex_file)
-    exts = {
-        "documentclass": ".cls",
-        "usepackage": ".sty",
-        "RequirePackage": ".sty",
-        "bibliographystyle": ".bst",
-    }
-    names: list[str] = []
+    tex_dir = os.path.dirname(tex_file) if base_dir is None else base_dir
+    texts = []
     queue = [tex_file]
     seen = {os.path.normpath(tex_file)}
     while queue:
@@ -387,27 +409,131 @@ def find_named_tex_files(tex_file: str) -> list[str]:
                 tex = _strip_comments(f.read())
         except OSError:
             continue
+        texts.append(tex)
+        for command, arg in _INPUT_RE.findall(tex):
+            if command not in ("input", "include", "subfile"):
+                continue
+            for raw in [n.strip() for n in arg.split(",")]:
+                if not raw or "#" in raw or "\\" in raw:
+                    continue
+                for name in (raw, raw + ".tex"):
+                    path = os.path.normpath(os.path.join(tex_dir, name))
+                    if path not in seen and os.path.isfile(path):
+                        seen.add(path)
+                        queue.append(path)
+    return texts
+
+
+def find_class_options(tex_file: str) -> list[str]:
+    """List the options a document gives its class.
+
+    Every package sees them, so a babel a journal's class loads without
+    options gets its languages from them, e.g.,
+    ``\\documentclass[british]{journal}``.
+    """
+    options = []
+    for tex in _read_tex_tree(tex_file):
+        for opts in re.findall(r"\\documentclass\s*\[([^\]]*)\]", tex):
+            options += [o.strip() for o in opts.split(",") if o.strip()]
+    return options
+
+
+# \setdefaultlanguage[variant=british]{english} and the like
+_POLYGLOSSIA_RE = re.compile(
+    r"\\set(?:default|main|other)languages?\s*(?:\[([^\]]*)\])?\s*"
+    r"\{([^}]*)\}"
+)
+# Polyglossia variants named differently from their hyphenation patterns
+_VARIANT_ALIASES = {"uk": "british", "us": "american"}
+
+
+def find_named_tex_files(
+    tex_file: str,
+    class_options: list[str] | None = None,
+    base_dir: str | None = None,
+) -> list[str]:
+    """List the classes, packages, bibliography styles, and babel and
+    polyglossia languages a document names.
+
+    Read from the document and the files it inputs, so a missing package
+    can be found before compiling rather than one failed run at a time.
+    Names built from macros are skipped.
+
+    ``class_options`` are the options the document gives its class, for a
+    class or package that loads babel without its own, since babel reads
+    them too. ``base_dir`` is the document's folder, which a class or
+    package from another folder resolves its inputs against.
+    """
+    exts = {
+        "documentclass": ".cls",
+        "usepackage": ".sty",
+        "RequirePackage": ".sty",
+        "bibliographystyle": ".bst",
+    }
+    names: list[str] = []
+    for tex in _read_tex_tree(tex_file, base_dir=base_dir):
         for command, arg in _INPUT_RE.findall(tex):
             for raw in [n.strip() for n in arg.split(",")]:
                 if not raw or "#" in raw or "\\" in raw:
                     continue
                 if command in exts:
                     names.append(raw + exts[command])
-                elif command in ("input", "include", "subfile"):
-                    for name in (raw, raw + ".tex"):
-                        path = os.path.normpath(os.path.join(tex_dir, name))
-                        if path not in seen and os.path.isfile(path):
-                            seen.add(path)
-                            queue.append(path)
-        # Each language babel loads is a file of its own, e.g., english.ldf
-        for opts in re.findall(
-            r"\\usepackage\s*\[([^\]]*)\]\s*\{\s*babel\s*\}", tex
+        # A class can build on another, e.g., a journal's on extarticle
+        for arg in re.findall(
+            r"\\LoadClass(?:WithOptions)?\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}", tex
         ):
+            if arg.strip() and "#" not in arg and "\\" not in arg:
+                names.append(arg.strip() + ".cls")
+        # Each language babel loads is a file of its own, e.g., english.ldf,
+        # given as its options, or the class's, which it reads too
+        loads = re.findall(
+            r"\\(?:usepackage|RequirePackage)\s*(?:\[([^\]]*)\])?\s*"
+            r"\{[^}]*\bbabel\b[^}]*\}",
+            tex,
+        )
+        babel_opts = loads + re.findall(
+            r"\\PassOptionsToPackage\s*\{([^}]*)\}\s*\{\s*babel\s*\}", tex
+        )
+        if loads:
+            babel_opts += re.findall(r"\\documentclass\s*\[([^\]]*)\]", tex)
+            babel_opts += [",".join(class_options or [])]
+        for opts in babel_opts:
             for opt in (o.strip() for o in opts.split(",")):
                 lang = opt.removeprefix("main=").strip()
                 if re.fullmatch(r"[A-Za-z]+", lang):
                     names.append(lang + ".ldf")
+        # And each polyglossia loads, e.g., gloss-english.ldf
+        for _, langs in _POLYGLOSSIA_RE.findall(tex):
+            for lang in (lang.strip() for lang in langs.split(",")):
+                if re.fullmatch(r"[A-Za-z]+", lang):
+                    names.append(f"gloss-{lang}.ldf")
     return list(dict.fromkeys(names))
+
+
+def find_language_variants(
+    tex_file: str, base_dir: str | None = None
+) -> list[str]:
+    """List the names of the polyglossia language variants a document
+    selects, as hyphenation patterns may be named.
+
+    ``\\setdefaultlanguage[variant=british]{english}`` loads
+    gloss-english.ldf, but hyphenates with British English's patterns,
+    which are named british, and a Swiss German variant's are named
+    swissgerman, so each variant is given as is and joined to its language.
+    ``base_dir`` is the document's folder, as for
+    :func:`find_named_tex_files`.
+    """
+    variants: list[str] = []
+    for tex in _read_tex_tree(tex_file, base_dir=base_dir):
+        for opts, langs in _POLYGLOSSIA_RE.findall(tex):
+            m = re.search(r"\bvariant\s*=\s*([A-Za-z]+)", opts)
+            if m is None:
+                continue
+            variant = _VARIANT_ALIASES.get(m.group(1), m.group(1))
+            for lang in (lang.strip() for lang in langs.split(",")):
+                if re.fullmatch(r"[A-Za-z]+", lang):
+                    variants += [variant, variant + lang]
+    return list(dict.fromkeys(variants))
 
 
 def _ref_dirname(ref: str) -> str:
@@ -619,10 +745,13 @@ _INPUT_COMMANDS: dict[str, list[str]] = {
     "documentclass": [".cls"],
     "usepackage": [".sty"],
     "RequirePackage": [".sty"],
+    # The PNAS class's way of loading the article type's style file
+    "templatetype": [".sty"],
     "bibliographystyle": [".bst"],
     "bibliography": [".bib"],
     "addbibresource": [".bib"],
     "input": [".tex"],
+    "InputIfFileExists": [".tex"],
     "include": [".tex"],
     "subfile": [".tex"],
     "includegraphics": _GRAPHICS_EXTS,
@@ -637,6 +766,23 @@ _SOURCE_EXTS = frozenset({".tex", ".cls", ".sty", ".clo", ".def", ".cfg"})
 _INPUT_RE = re.compile(
     r"\\(" + "|".join(_INPUT_COMMANDS) + r")\s*(?:\[[^\]]*\])*\s*\{([^}]*)\}"
 )
+
+
+def _macro_name_re(raw: str) -> re.Pattern[str] | None:
+    """Match the names of the files a name built from macros could be.
+
+    E.g., jabbrv loads ``jabbrv-ltwa-\\jabbrv@lang.ldf`` for the language
+    it's set to, which could be any ``jabbrv-ltwa-*.ldf``. Only a name in a
+    literal folder that starts with literal text is matched, since one like
+    ``\\jobname.aux`` could be any file.
+    """
+    folder, name = posixpath.split(raw)
+    if "\\" in folder:
+        return None
+    parts = re.split(r"\\[A-Za-z@]+", name)
+    if not parts[0]:
+        return None
+    return re.compile(".+".join(re.escape(part) for part in parts))
 
 
 def _strip_comments(tex: str) -> str:
@@ -688,7 +834,8 @@ def detect_inputs(
 
     Paths are returned relative to ``wdir`` -- the same frame as
     ``target_path`` and the rest of a stage's paths -- sorted, and with
-    the target itself excluded (it's already a dependency).
+    the target itself excluded (it's already a dependency), as are the
+    ``calkit.sty`` and ``_calkit`` folder Calkit writes beside it.
 
     ``is_output`` says if the file is created by a pipeline stage, taking paths
     in that frame. Such a figure is an input even before the stage first
@@ -701,27 +848,46 @@ def detect_inputs(
     # every package from TeX Live, with each extension TeX would try
     listings: dict[str, set[str]] = {}
 
-    def is_project_file(rel: str) -> bool:
-        folder, name = posixpath.split(rel)
+    def list_folder(folder: str) -> set[str]:
         if folder not in listings:
             try:
                 listings[folder] = set(os.listdir(base / folder))
             except OSError:
                 listings[folder] = set()
+        return listings[folder]
+
+    def is_project_file(rel: str) -> bool:
+        folder, name = posixpath.split(rel)
         # A DVC-tracked figure isn't in the working tree until it's pulled,
         # but its .dvc pointer is in Git, and it's every bit as much an
         # input as one stored directly
-        listed = listings[folder]
+        listed = list_folder(folder)
         if name in listed and (base / rel).is_file():
             return True
         return f"{name}.dvc" in listed
 
     root = posixpath.normpath(Path(target_path).as_posix())
+    # Calkit writes calkit.sty and _calkit beside the document for its build,
+    # so they're never the project's inputs
+    root_dir = posixpath.dirname(root)
+    managed_style = posixpath.join(root_dir, STYLE_FNAME)
+    managed_dir = posixpath.join(root_dir, COMPONENTS_DIR)
     found: set[str] = set()
     # Source files whose own inputs still need collecting, and everything
     # already visited, so a pair of files including each other terminates.
     queue = [root]
     seen = {root}
+
+    def add(rel: str) -> None:
+        if rel == managed_style or rel.startswith(managed_dir + "/"):
+            return
+        if rel != root:
+            found.add(rel)
+        is_source = posixpath.splitext(rel)[1] in _SOURCE_EXTS
+        if is_source and rel not in seen:
+            seen.add(rel)
+            queue.append(rel)
+
     while queue:
         current = queue.pop()
         try:
@@ -740,14 +906,33 @@ def detect_inputs(
         )
         for command, arg in _INPUT_RE.findall(tex):
             for raw in [n.strip() for n in arg.split(",")]:
-                # A macro's parameter, e.g., #1, or a name built from macros
-                # isn't a file
+                # A macro's parameter, e.g., #1, isn't a file
                 if (
                     not raw
                     or "#" in raw
-                    or "\\" in raw
                     or raw.startswith(("http://", "https://"))
                 ):
+                    continue
+                # A name built from macros could be any project file its
+                # literal parts match, so each one is an input
+                if "\\" in raw:
+                    pattern = _macro_name_re(raw)
+                    if pattern is None:
+                        continue
+                    for parent in parents:
+                        folder = posixpath.normpath(
+                            posixpath.join(parent, posixpath.dirname(raw))
+                        )
+                        if folder.startswith(".."):
+                            continue
+                        for name in sorted(list_folder(folder)):
+                            match = posixpath.normpath(
+                                posixpath.join(folder, name)
+                            )
+                            if pattern.fullmatch(name) and is_project_file(
+                                match
+                            ):
+                                add(match)
                     continue
                 # Names as written come first, and TeX doesn't add an
                 # extension to one already carrying one it would try
@@ -775,14 +960,8 @@ def detect_inputs(
                 )
                 if rel is None and is_output is not None:
                     rel = next((c for c in candidates if is_output(c)), None)
-                if rel is None:
-                    continue
-                if rel != root:
-                    found.add(rel)
-                is_source = posixpath.splitext(rel)[1] in _SOURCE_EXTS
-                if is_source and rel not in seen:
-                    seen.add(rel)
-                    queue.append(rel)
+                if rel is not None:
+                    add(rel)
     return sorted(found)
 
 

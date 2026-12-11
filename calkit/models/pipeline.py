@@ -45,6 +45,8 @@ from calkit.models.iteration import (
     ParameterIteration,
     ParametersType,
     RangeIteration,
+    TableRow,
+    format_dates,
     get_date_range_state_dir,
 )
 from calkit.models.requirements import RequirementType
@@ -210,7 +212,13 @@ class StageIteration(Model):
     """A model for the ``iterate_over`` key in a stage definition.
 
     If ``arg_name`` is a list, ``values`` also must be a list of lists with
-    each sublist the length of ``arg_name``.
+    each sublist the length of ``arg_name``, or, when it names two, date
+    ranges, whose periods' windows give its start and end.
+
+    Values can also be rows of a table, e.g., a site's name and location,
+    each with the same keys. A stage refers to a row's first value as,
+    e.g., ``{site}``, which also names its items, and to the others by
+    key, e.g., ``{site.lat}``.
     """
 
     arg_name: str | list[str] = Field(
@@ -225,7 +233,23 @@ class StageIteration(Model):
         | DateRangeIteration
         | ParameterIteration
         | list[int | float | str]
+        | TableRow
     ] = Field(description="Values over which to iterate.")
+    exclude: list[int | float | str | dict[str, int | float | str]] | None = (
+        Field(
+            default=None,
+            description="Items to leave out, each as the values an item "
+            "has, by arg name, from this iteration or another of the "
+            "stage's, e.g., {site: A, start: 2025-03-15}, or for a single "
+            "'arg_name', just its value. An item with all of an exclusion's "
+            "values is left out.",
+        )
+    )
+
+    @field_validator("values", "exclude", mode="before")
+    @classmethod
+    def _format_dates(cls, value: Any) -> Any:
+        return format_dates(value)
 
     @field_validator("values")
     @classmethod
@@ -237,11 +261,21 @@ class StageIteration(Model):
         if isinstance(arg_name, list):
             expected_length = len(arg_name)
             for i, value in enumerate(v):
+                # A date range's windows have a start and an end
+                if isinstance(value, DateRangeIteration):
+                    if expected_length != 2:
+                        raise ValueError(
+                            "A date range needs two arg names, for its "
+                            "windows' start and end"
+                        )
+                    if value.state_storage is not None:
+                        raise ValueError(
+                            "A date range keeping state needs a single "
+                            "arg_name, for its periods"
+                        )
+                    continue
                 # TODO: Support RangeIteration and ParameterIteration
-                if isinstance(
-                    value,
-                    (RangeIteration, DateRangeIteration, ParameterIteration),
-                ):
+                if isinstance(value, (RangeIteration, ParameterIteration)):
                     raise ValueError(
                         "Ranges and parameters are not allowed when "
                         "arg_name is a list"
@@ -273,22 +307,52 @@ class StageIteration(Model):
                 f"Values of '{self.arg_name}' must all be date ranges with "
                 "the same state_storage, or none may have one"
             )
-        # Each period is an item, so no two ranges can share one
-        spans = [
-            v.span for v in self.values if isinstance(v, DateRangeIteration)
+        # Each period is an item, so no two ranges can share one's name.
+        # With two arg names, items are windows, named by their bounds
+        # instead.
+        ranges = [
+            v
+            for v in self.values
+            if isinstance(v, DateRangeIteration)
+            and not v.used_arg_names
+            and not isinstance(self.arg_name, list)
         ]
-        for n, (unit, first, end) in enumerate(spans):
-            for other_unit, other_first, other_end in spans[n + 1 :]:
-                if (
-                    unit == other_unit
-                    and (other_end is None or first < other_end)
-                    and (end is None or other_first < end)
-                ):
+        for n, date_range in enumerate(ranges):
+            for other in ranges[n + 1 :]:
+                if date_range.shares_period_names(other):
                     raise ValueError(
                         f"Date ranges of '{self.arg_name}' overlap, so "
                         "they'd share periods"
                     )
+        if not isinstance(self.arg_name, list):
+            return self
+        for value in self.exclude or []:
+            if not isinstance(value, dict):
+                raise ValueError(
+                    f"Exclusions from '{self.arg_name}' must be mappings of "
+                    "arg names to values, since it names more than one"
+                )
         return self
+
+    @property
+    def used_arg_names(self) -> set[str]:
+        """The names of other args whose values its date ranges' bounds
+        use.
+        """
+        return {
+            name
+            for v in self.values
+            if isinstance(v, DateRangeIteration)
+            for name in v.used_arg_names
+        }
+
+    @property
+    def exclusions(self) -> list[dict[str, int | float | str]]:
+        """Each item to leave out, as the values it has, by arg name."""
+        return [
+            value if isinstance(value, dict) else {str(self.arg_name): value}
+            for value in self.exclude or []
+        ]
 
     @property
     def state_storage(self) -> str | None:
@@ -362,13 +426,28 @@ class StageIteration(Model):
         return state_dir
 
     def expand_values(
-        self, params: ParametersType | ExpandedParametersType
+        self,
+        params: ParametersType | ExpandedParametersType,
+        item: dict | None = None,
     ) -> list[int | float | str | dict[str, int | float | str]]:
-        vals = []
+        """The values, with ranges and parameters expanded, as mappings by
+        arg name if there's more than one, and with ``item``, the values of
+        an item's other args, filled into date ranges' bounds.
+        """
+        vals: list[int | float | str | dict[str, int | float | str]] = []
         if isinstance(self.arg_name, list):
             # Expand into a list of dictionaries, in which case the DVC arg
             # name must be auto-generated
             for vals_list in self.values:
+                if isinstance(vals_list, DateRangeIteration):
+                    date_range = (
+                        vals_list.fill(item) if item is not None else vals_list
+                    )
+                    vals += [
+                        dict(zip(self.arg_name, [p["start"], p["end"]]))
+                        for p in date_range.periods
+                    ]
+                    continue
                 if not isinstance(vals_list, list):
                     raise ValueError(
                         "Expected a list for vals_list, got "
@@ -378,15 +457,31 @@ class StageIteration(Model):
                 for n, name in enumerate(self.arg_name):
                     v[name] = vals_list[n]
                 vals.append(v)
-        else:
-            # arg_name is a string
-            for vals_i in self.values:
-                if isinstance(vals_i, ParameterIteration):
-                    vals += vals_i.values_from_params(params)
-                elif isinstance(vals_i, (RangeIteration, DateRangeIteration)):
-                    vals += vals_i.values
-                else:
-                    vals.append(vals_i)
+            return vals
+        # arg_name is a string
+        for vals_i in self.values:
+            if isinstance(vals_i, ParameterIteration):
+                vals += vals_i.values_from_params(params)
+            elif isinstance(vals_i, DateRangeIteration):
+                date_range = vals_i.fill(item) if item is not None else vals_i
+                vals += date_range.values
+            elif isinstance(vals_i, RangeIteration):
+                vals += vals_i.values
+            else:
+                vals.append(vals_i)  # type: ignore[arg-type]
+        # Rows are named by their first value, and filled in by key
+        rows = [v for v in vals if isinstance(v, dict)]
+        if rows and (
+            len(rows) < len(vals)
+            or any(
+                list(row)[:1] != list(rows[0])[:1] or set(row) != set(rows[0])
+                for row in rows
+            )
+        ):
+            raise ValueError(
+                f"Values of '{self.arg_name}' must all be rows with the same "
+                "keys, starting with the same one, or none can be"
+            )
         return vals
 
 
@@ -643,6 +738,40 @@ class Stage(Model):
             raise ValueError(
                 "Only one iteration of a stage can have a state_storage"
             )
+        return value
+
+    @field_validator("iterate_over")
+    @classmethod
+    def _known_arg_names(
+        cls, value: list[StageIteration] | None
+    ) -> list[StageIteration] | None:
+        arg_names = set()
+        for it in value or []:
+            names = (
+                it.arg_name if isinstance(it.arg_name, list) else [it.arg_name]
+            )
+            arg_names |= set(names)
+        for it in value or []:
+            for exclusion in it.exclusions:
+                unknown = set(exclusion) - arg_names
+                if unknown:
+                    raise ValueError(
+                        f"Exclusion {exclusion} names {sorted(unknown)}, "
+                        "which the stage doesn't iterate over"
+                    )
+        # A date range can use the values of iterations before its own
+        earlier: set[str] = set()
+        for it in value or []:
+            unknown = it.used_arg_names - earlier
+            if unknown:
+                raise ValueError(
+                    f"Date ranges of '{it.arg_name}' use {sorted(unknown)}, "
+                    "which no iteration before them names"
+                )
+            names = (
+                it.arg_name if isinstance(it.arg_name, list) else [it.arg_name]
+            )
+            earlier |= set(names)
         return value
 
     @model_validator(mode="before")
@@ -1870,11 +1999,8 @@ class LatexStage(Stage):
         # What it includes plainly, e.g., with \includegraphics, is as much
         # an input, e.g., a figure a stage exports, except the component
         # copies, which come after, so the order doesn't depend on whether
-        # they've been written yet
+        # they've been written yet, and which detection leaves out
         wdir = self.wdir or ""
-        doc_dir = posixpath.dirname(self.target_path)
-        style_path = posixpath.join(doc_dir, calkit.latex.STYLE_FNAME)
-        copies_dir = posixpath.join(doc_dir, calkit.latex.COMPONENTS_DIR)
         for rel in calkit.latex.detect_inputs(
             self.target_path,
             wdir=os.path.join(project_dir or "", wdir),
@@ -1885,10 +2011,6 @@ class LatexStage(Stage):
                 else lambda p: is_exact_output(posixpath.join(wdir, p))
             ),
         ):
-            if self._loads_calkit and (
-                rel == style_path or rel.startswith(copies_dir + "/")
-            ):
-                continue
             paths.append(posixpath.normpath(posixpath.join(wdir, rel)))
         self._component_paths = list(dict.fromkeys(paths))
         self._copied_paths = list(dict.fromkeys(copied))
@@ -3711,6 +3833,9 @@ class AppExportStage(Stage):
         description="The file to export from."
     )
     environment: str = "_system"
+    # The environment its app runs in, rather than from the system, if any,
+    # set when the pipeline is compiled
+    _app_env: str | None = PrivateAttr(default=None)
 
     @property
     def output_path(self) -> str:
@@ -3732,16 +3857,30 @@ class AppExportStage(Stage):
 
     def get_app_versions(self) -> dict[str, str | None]:
         # The app runs from the system, so nothing else says which version
-        # made the output
+        # made the output, or else in its environment, which is asked
+        import calkit
+        from calkit.environments import get_stage_app_env_name
         from calkit.export import exporters
 
+        env_name = None
+        if self.environment != "_system":
+            env_name = get_stage_app_env_name(
+                {"kind": self.kind, "environment": self.environment},
+                calkit.load_calkit_info().get("environments") or {},
+            )
         return {
-            e.name: e.version() for e in exporters() if e.kind == self.kind
+            e.name: e.version(env_name)
+            for e in exporters()
+            if e.kind == self.kind
         }
 
 
 class InkscapeExportStage(AppExportStage):
-    """A figure Inkscape exports from an SVG, e.g., a PNG or PDF."""
+    """A figure Inkscape exports from an SVG, e.g., a PNG or PDF.
+
+    Inkscape runs from the system, unless the stage is in an environment
+    with it, e.g., a Docker one, which it then runs in.
+    """
 
     kind: Literal["inkscape-export"] = "inkscape-export"
     source_path: RelativeChildPathString = Field(
@@ -3766,11 +3905,17 @@ class InkscapeExportStage(AppExportStage):
         )
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
+        if self._app_env is not None:
+            cmd += f" --env {quote_path_arg(self._app_env)}"
         return cmd
 
 
 class GimpExportStage(AppExportStage):
-    """A figure GIMP exports, flattened, from an XCF file, e.g., a PNG."""
+    """A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.
+
+    GIMP runs from the system, unless the stage is in an environment with
+    it, e.g., a Docker one, which it then runs in.
+    """
 
     kind: Literal["gimp-export"] = "gimp-export"
     source_path: RelativeChildPathString = Field(
@@ -3786,10 +3931,13 @@ class GimpExportStage(AppExportStage):
 
     @property
     def dvc_cmd(self) -> str:
-        return (
+        cmd = (
             f"calkit export gimp {quote_path_arg(self.source_path)} "
             f"-o {quote_path_arg(self.output_path)}"
         )
+        if self._app_env is not None:
+            cmd += f" --env {quote_path_arg(self._app_env)}"
+        return cmd
 
 
 class PptxExportStage(AppExportStage):
@@ -5031,7 +5179,8 @@ class Pipeline(Model):
                 calkit_yaml_stage["frozen"] = True
             if stage.iterate_over is not None:
                 calkit_yaml_stage["iterate_over"] = [
-                    it.model_dump() for it in stage.iterate_over
+                    it.model_dump(exclude_none=True)
+                    for it in stage.iterate_over
                 ]
             converted[name] = calkit_yaml_stage
         return converted

@@ -1510,6 +1510,7 @@ Options:
 | `--description`         | str       | no       |           | Description.                                                                                                                                                                                                            |
 | `--overwrite`, `-f`     | boolean   | no       | False     | Overwrite any existing environment with this name.                                                                                                                                                                      |
 | `--no-commit`           | boolean   | no       | False     | Do not commit changes.                                                                                                                                                                                                  |
+| `--no-check-host`       | boolean   | no       | False     | Don't check the host can be reached over SSH.                                                                                                                                                                           |
 
 <a id="subcommand-new-create-pbs-env"></a>
 
@@ -1535,6 +1536,7 @@ Options:
 | `--description`         | str       | no       |           | Description.                                                                                                                                                                                                            |
 | `--overwrite`, `-f`     | boolean   | no       | False     | Overwrite any existing environment with this name.                                                                                                                                                                      |
 | `--no-commit`           | boolean   | no       | False     | Do not commit changes.                                                                                                                                                                                                  |
+| `--no-check-host`       | boolean   | no       | False     | Don't check the host can be reached over SSH.                                                                                                                                                                           |
 
 <a id="subcommand-new-create-uv-venv"></a>
 
@@ -3778,10 +3780,11 @@ Arguments:
 
 Options:
 
-| Option           | Type | Required | Default | Description                            |
-| ---------------- | ---- | -------- | ------- | -------------------------------------- |
-| `--output`, `-o` | str  | yes      |         | File to export to, e.g., a PNG or PDF. |
-| `--dpi`          | int  | no       |         | Resolution of a PNG.                   |
+| Option           | Type | Required | Default | Description                                          |
+| ---------------- | ---- | -------- | ------- | ---------------------------------------------------- |
+| `--output`, `-o` | str  | yes      |         | File to export to, e.g., a PNG or PDF.               |
+| `--dpi`          | int  | no       |         | Resolution of a PNG.                                 |
+| `--env`, `-e`    | str  | no       |         | Environment to run Inkscape in (default the system). |
 
 <a id="subcommand-export-gimp"></a>
 
@@ -3803,9 +3806,10 @@ Arguments:
 
 Options:
 
-| Option           | Type | Required | Default | Description                             |
-| ---------------- | ---- | -------- | ------- | --------------------------------------- |
-| `--output`, `-o` | str  | yes      |         | File to export to, e.g., a PNG or TIFF. |
+| Option           | Type | Required | Default | Description                                      |
+| ---------------- | ---- | -------- | ------- | ------------------------------------------------ |
+| `--output`, `-o` | str  | yes      |         | File to export to, e.g., a PNG or TIFF.          |
+| `--env`, `-e`    | str  | no       |         | Environment to run GIMP in (default the system). |
 
 <a id="subcommand-export-pptx"></a>
 
@@ -4758,7 +4762,7 @@ Options:
 | `--arg`, `-a`      | list[str] | no       |         | Declare an explicit run argument for the container.                                                                                                               |
 | `--platform-build` | list[str] | no       |         | Platform to build the image for, as opposed to --platform, which is the one it's pulled and run as. Repeat for a multi-platform image, which requires a registry. |
 | `--registry`       | str       | no       |         | Registry prefix to push built images to and pull them from, e.g., 'ghcr.io/someone/some-project', or 'none' to disable.                                           |
-| `--lock-arch`      | list[str] | no       |         | Architecture to write an additional lock file for, alongside this machine's, e.g., 'amd64'.                                                                       |
+| `--lock-arch`      | list[str] | no       |         | Architecture to write an additional lock file for, alongside this machine's, or with --platform, the platform's, e.g., 'amd64'.                                   |
 | `--quiet`, `-q`    | boolean   | no       | False   | Be quiet.                                                                                                                                                         |
 | `--rebuild`        | boolean   | no       | False   | Build the image from scratch, pulling its base image, rather than reusing a cached or locked one.                                                                 |
 

@@ -11,7 +11,14 @@ import {
   type PipelineRun,
   type ProjectPipeline,
 } from "../core/types";
-import { clear, el, errorMessage, loading, STYLES } from "../core/ui";
+import {
+  clear,
+  el,
+  errorMessage,
+  loading,
+  mountOverlay,
+  STYLES,
+} from "../core/ui";
 import { type EditorItem } from "./editor";
 import { renderTerminalList, TERMINAL_LIST_STYLES } from "./terminals";
 import {
@@ -149,6 +156,24 @@ function renderStageCard(
       }),
     ]),
   ]);
+}
+
+/**
+ * The graph of what the paper shows and everything upstream of it in the
+ * project on this machine, as VS Code's connections view draws it.
+ */
+function openGraph(link: OverleafLinkPublic): void {
+  const overlay = mountOverlay({
+    id: "calkit-graph",
+    title: `Graph: ${linkKey(link)}`,
+  });
+  const query = new URLSearchParams({
+    project: linkKey(link),
+    overleaf: currentProjectId ?? "",
+  });
+  const frame = el("iframe", { class: "frame" });
+  frame.src = `${chrome.runtime.getURL("graph.html")}?${query}`;
+  overlay.viewport.append(frame);
 }
 
 export let railPipeline: {
@@ -645,6 +670,18 @@ export function drawRail(): void {
       renderWhere(link),
     ]),
   );
+  if (link.local_path) {
+    body.append(
+      el("div", { class: "actions" }, [
+        el("button", {
+          class: "action secondary",
+          text: "Graph",
+          title: "What the paper shows and what makes it",
+          onClick: () => openGraph(link),
+        }),
+      ]),
+    );
+  }
   // What's going on between the paper and its project
   const running = activeRun();
   const status =

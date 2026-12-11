@@ -607,7 +607,7 @@ runs:
         CALKIT_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
         CALKIT_DVC_TOKEN: ${{ inputs.dvc_token || steps.get-calkit-token.outputs.calkit-token }}
 
-    - run: calkit dvc pull
+    - run: calkit pull --no-git
       if: ${{ inputs.pull_dvc == 'true' }}
       shell: bash
       working-directory: ${{ inputs.working_directory }}

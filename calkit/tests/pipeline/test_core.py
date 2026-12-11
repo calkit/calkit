@@ -6122,6 +6122,11 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
                         "command": ["(exit 3)", "true || echo ran > c.txt"],
                         "environment": "_system",
                     },
+                    "one-item": {
+                        "kind": "shell-command",
+                        "command": ["cat <<EOF > f.txt\nhello\nEOF"],
+                        "environment": "_system",
+                    },
                     "errexit": {
                         "kind": "shell-command",
                         "command": [
@@ -6190,6 +6195,13 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
         )
     assert subprocess.run(stages["chain"]["cmd"], shell=True).returncode == 3
     assert not os.path.exists("c.txt")
+    # So does a list of one, which can span lines too
+    assert stages["one-item"]["cmd"] == (
+        "bash --noprofile --norc .calkit/stage-commands/one-item.sh"
+    )
+    subprocess.run(stages["one-item"]["cmd"], shell=True, check=True)
+    with open("f.txt") as f:
+        assert f.read() == "hello\n"
     # An item's own 'set -e' still stops it
     assert subprocess.run(stages["errexit"]["cmd"], shell=True).returncode
     assert not os.path.exists("e.txt")

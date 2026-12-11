@@ -3016,13 +3016,12 @@ class ShellCommandStage(Stage):
         DVC runs a stage's command through a shell, which on POSIX expands
         ``$VAR`` and backticks before anything the stage runs in, e.g., a
         container, a job, or the environment's setup. Run from a file, the
-        command is only read by the shell meant to run it. Several commands
-        always run from a file, since they span lines, which cmd.exe, the
-        shell DVC uses on Windows, doesn't pass on. Otherwise, iterated
-        stages keep the command inline, since their values are filled into
-        it.
+        command is only read by the shell meant to run it. A list always
+        runs from a file, since it can span lines, which cmd.exe, the shell
+        DVC uses on Windows, doesn't pass on. Otherwise, iterated stages keep
+        the command inline, since their values are filled into it.
         """
-        if len(self.commands) == 1:
+        if isinstance(self.command, str):
             if self.iterate_over is not None:
                 return None
             if "$" not in self.shell_command and "`" not in self.shell_command:

@@ -1098,6 +1098,23 @@ def test_find_named_tex_files(tmp_dir):
         "swiss",
         "swissgerman",
     ]
+    # A class in another folder inputs files from the document's, as TeX
+    # resolves them
+    os.makedirs("paper/styles")
+    with open("paper/styles/journal.cls", "w") as f:
+        f.write("\\input{languages}\n")
+    with open("paper/languages.tex", "w") as f:
+        f.write(
+            "\\RequirePackage[french]{babel}\n"
+            "\\setotherlanguage[variant=uk]{english}\n"
+        )
+    assert calkit.latex.find_named_tex_files(
+        "paper/styles/journal.cls", base_dir="paper"
+    ) == ["babel.sty", "french.ldf", "gloss-english.ldf"]
+    assert calkit.latex.find_language_variants(
+        "paper/styles/journal.cls", base_dir="paper"
+    ) == ["british", "britishenglish"]
+    assert calkit.latex.find_named_tex_files("paper/styles/journal.cls") == []
 
 
 def test_get_latexmk_programs(tmp_dir):

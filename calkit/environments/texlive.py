@@ -1457,16 +1457,22 @@ def add_document_packages(
             text=True,
         )
         return {
-            os.path.basename(line.strip()): os.path.abspath(
+            os.path.basename(line.strip()): norm(
                 os.path.join(tex_dir, line.strip())
             )
             for line in result.stdout.splitlines()
             if line.strip()
         }
 
+    def norm(fpath: str) -> str:
+        # One spelling of each path, so a file from the store is known by
+        # its prefix, e.g., on Windows, where kpsewhich may give a long
+        # name for a short one, or a drive letter in the other case
+        return os.path.normcase(os.path.realpath(fpath))
+
     lock_fpath = get_lock_fpath(env_name, env, wdir=wdir)
     tex_dir = os.path.dirname(tex_file) or "."
-    store_dir = os.path.abspath(get_store_dir())
+    store_dir = norm(get_store_dir())
     pkgs_dir = os.path.join(store_dir, "pkgs") + os.sep
     added_for: dict[str, str] = {}
     looked_up: set[str] = set()
@@ -1477,13 +1483,13 @@ def add_document_packages(
     # options for its languages too
     class_options = calkit.latex.find_class_options(tex_file)
     for _ in range(max_rounds):
-        scanned.update(os.path.abspath(f) for f in files)
+        scanned.update(norm(f) for f in files)
         names = list(
             dict.fromkeys(
                 name
                 for fpath in files
                 for name in calkit.latex.find_named_tex_files(
-                    fpath, class_options=class_options
+                    fpath, class_options=class_options, base_dir=tex_dir
                 )
                 if name not in looked_up
             )
@@ -1493,18 +1499,21 @@ def add_document_packages(
         variants = [
             v
             for fpath in files
-            for v in calkit.latex.find_language_variants(fpath)
+            for v in calkit.latex.find_language_variants(
+                fpath, base_dir=tex_dir
+            )
+            if v not in looked_up
         ]
-        if not names:
+        if not names and not variants:
             break
-        looked_up.update(names)
+        looked_up.update(names + variants)
         view_dir = check(env_name, env, wdir=wdir)
         lock = read_lock(lock_fpath)
         if lock is None:
             break
         if locked is None:
             locked = set(lock["packages"])
-        found = find_files(names)
+        found = find_files(names) if names else {}
         missing = [n for n in names if n not in found]
         owners = find_packages_for_files(lock, missing) if missing else {}
         # A language the environment has no patterns for, e.g., british,

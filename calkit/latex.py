@@ -377,9 +377,14 @@ def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def _read_tex_tree(tex_file: str) -> list[str]:
-    """Read a TeX file and the files it inputs, without comments."""
-    tex_dir = os.path.dirname(tex_file)
+def _read_tex_tree(tex_file: str, base_dir: str | None = None) -> list[str]:
+    """Read a TeX file and the files it inputs, without comments.
+
+    TeX resolves an input against the document's folder, ``base_dir``,
+    even in a class or package from another folder, which defaults to the
+    file's own.
+    """
+    tex_dir = os.path.dirname(tex_file) if base_dir is None else base_dir
     texts = []
     queue = [tex_file]
     seen = {os.path.normpath(tex_file)}
@@ -428,7 +433,9 @@ _VARIANT_ALIASES = {"uk": "british", "us": "american"}
 
 
 def find_named_tex_files(
-    tex_file: str, class_options: list[str] | None = None
+    tex_file: str,
+    class_options: list[str] | None = None,
+    base_dir: str | None = None,
 ) -> list[str]:
     """List the classes, packages, bibliography styles, and babel and
     polyglossia languages a document names.
@@ -439,7 +446,8 @@ def find_named_tex_files(
 
     ``class_options`` are the options the document gives its class, for a
     class or package that loads babel without its own, since babel reads
-    them too.
+    them too. ``base_dir`` is the document's folder, which a class or
+    package from another folder resolves its inputs against.
     """
     exts = {
         "documentclass": ".cls",
@@ -448,7 +456,7 @@ def find_named_tex_files(
         "bibliographystyle": ".bst",
     }
     names: list[str] = []
-    for tex in _read_tex_tree(tex_file):
+    for tex in _read_tex_tree(tex_file, base_dir=base_dir):
         for command, arg in _INPUT_RE.findall(tex):
             for raw in [n.strip() for n in arg.split(",")]:
                 if not raw or "#" in raw or "\\" in raw:
@@ -487,7 +495,9 @@ def find_named_tex_files(
     return list(dict.fromkeys(names))
 
 
-def find_language_variants(tex_file: str) -> list[str]:
+def find_language_variants(
+    tex_file: str, base_dir: str | None = None
+) -> list[str]:
     """List the names of the polyglossia language variants a document
     selects, as hyphenation patterns may be named.
 
@@ -495,9 +505,11 @@ def find_language_variants(tex_file: str) -> list[str]:
     gloss-english.ldf, but hyphenates with British English's patterns,
     which are named british, and a Swiss German variant's are named
     swissgerman, so each variant is given as is and joined to its language.
+    ``base_dir`` is the document's folder, as for
+    :func:`find_named_tex_files`.
     """
     variants: list[str] = []
-    for tex in _read_tex_tree(tex_file):
+    for tex in _read_tex_tree(tex_file, base_dir=base_dir):
         for opts, langs in _POLYGLOSSIA_RE.findall(tex):
             m = re.search(r"\bvariant\s*=\s*([A-Za-z]+)", opts)
             if m is None:

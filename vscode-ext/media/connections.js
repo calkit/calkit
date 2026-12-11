@@ -1,0 +1,860 @@
+// The connections view's page: draws the layouts it's sent as messages,
+// and reports clicks through acquireVsCodeApi's postMessage. A plain script,
+// loaded as is by VS Code's webview and the browser extension's page, which
+// gives it an acquireVsCodeApi of its own, and may leave out any of the
+// toolbar's buttons
+(function () {
+  // The layout's sizes, as the page that loads this gives them
+  const sizes = JSON.parse(document.body.dataset.sizes);
+  const BOX_WIDTH = sizes.boxWidth,
+    HEADER = sizes.header,
+    ROW = sizes.row,
+    SOURCE = sizes.source,
+    FRAME_TITLE = sizes.frameTitle,
+    ENV_TITLE = sizes.environmentTitle;
+  const NS = "http://www.w3.org/2000/svg";
+  // One 16-pixel line drawing per kind of component and part
+  const ICONS = {
+    script: "M6 5L3 8l3 3M10 5l3 3-3 3",
+    notebook:
+      "M5 2h7a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5zM5 2v12M3 5h2M3 8h2M3 11h2",
+    document: "M4 2h5l3 3v9H4zM9 2v3h3M6 8.5h4M6 11h4",
+    publication: "M4 2h5l3 3v9H4zM9 2v3h3M6 8.5h4M6 11h4",
+    presentation: "M2 3h12v8H2zM8 11v3M5.5 14h5",
+    export: "M8 2v8M5 7l3 3 3-3M3 13h10",
+    "manual-step":
+      "M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 14c0-3 2.2-4.5 5-4.5s5 1.5 5 4.5",
+    command: "M3 4l4 4-4 4M8.5 12H13",
+    figure:
+      "M2 3h12v10H2zM3 11.5l3.5-4 2.5 3 2-2 2 2.5M10.5 6.2a.6.6 0 1 0 0-.1",
+    table: "M2 3h12v10H2zM2 6.5h12M2 9.75h12M6.5 3v10",
+    value: "M6 3L5 13M11 3l-1 10M3 6.5h10.5M2.5 10H13",
+    "typed-number": "M6 3L5 13M11 3l-1 10M3 6.5h10.5M2.5 10H13",
+    dataset:
+      "M3 4.5c0-1.1 2.2-2 5-2s5 .9 5 2-2.2 2-5 2-5-.9-5-2zM3 4.5v7c0 1.1 2.2 2 5 2s5-.9 5-2v-7M3 8c0 1.1 2.2 2 5 2s5-.9 5-2",
+    file: "M4 2h5l3 3v9H4zM9 2v3h3",
+  };
+  const SYSTEMS = {
+    github: "GitHub",
+    git: "Git remote",
+    "calkit-hub": "Calkit Hub",
+    dvc: "DVC remote",
+    overleaf: "Overleaf",
+    powerpoint: "PowerPoint",
+    "google-slides": "Google Slides",
+    "google-drawings": "Google Drawings",
+    "google-docs": "Google Docs",
+    "google-sheets": "Google Sheets",
+    inkscape: "Inkscape",
+    gimp: "GIMP",
+    word: "Word",
+  };
+  const vscode =
+    typeof acquireVsCodeApi === "function"
+      ? acquireVsCodeApi()
+      : { postMessage: function () {} };
+  const viewport = document.getElementById("viewport");
+  const tooltip = document.getElementById("tooltip");
+  const svg = document.getElementById("svg");
+  const canvas = document.getElementById("canvas");
+  const status = document.getElementById("status");
+  const message = document.getElementById("message");
+  let layout = null,
+    scale = 1,
+    tx = 0,
+    ty = 0,
+    fitted = false,
+    nextMissing = 0;
+  function el(name, attrs, parent, text) {
+    const node = document.createElementNS(NS, name);
+    for (const key in attrs || {}) {
+      node.setAttribute(key, attrs[key]);
+    }
+    if (text !== undefined) {
+      node.textContent = text;
+    }
+    if (parent) {
+      parent.appendChild(node);
+    }
+    return node;
+  }
+  // Shorten a label to fit, keeping its start
+  function shorten(text, max) {
+    return text.length > max ? text.slice(0, max - 1) + "\u2026" : text;
+  }
+  // Draw a kind's icon with its top left corner at a point, which selects
+  // what it stands for when clicked
+  function drawIcon(kind, x, y, parent, onClick, title) {
+    const g = el(
+      "g",
+      { class: "icon " + kind, transform: "translate(" + x + "," + y + ")" },
+      parent,
+    );
+    el("rect", { class: "hit", x: -2, y: -2, width: 20, height: 20 }, g);
+    el("path", { d: ICONS[kind] || ICONS.file }, g);
+    el("title", {}, g, title);
+    g.addEventListener("click", function (event) {
+      event.stopPropagation();
+      onClick();
+    });
+    return g;
+  }
+  function post(type, id) {
+    vscode.postMessage({ type: type, id: id });
+  }
+  function apply() {
+    canvas.setAttribute(
+      "transform",
+      "translate(" + tx + "," + ty + ") scale(" + scale + ")",
+    );
+  }
+  function fitView() {
+    if (!layout || !layout.width) {
+      return;
+    }
+    const w = viewport.clientWidth,
+      h = viewport.clientHeight;
+    scale = Math.min(1, w / layout.width, h / layout.height);
+    tx = Math.max(0, (w - layout.width * scale) / 2);
+    ty = Math.max(0, (h - layout.height * scale) / 2);
+    apply();
+  }
+  function center(x, y) {
+    tx = viewport.clientWidth / 2 - x * scale;
+    ty = viewport.clientHeight / 2 - y * scale;
+    apply();
+  }
+  // Light up the wires at something, and whatever is at their other ends
+  function light(id, on) {
+    canvas.querySelectorAll(".wire").forEach(function (wire) {
+      const ends = [wire.dataset.source, wire.dataset.target];
+      if (ends.indexOf(id) < 0) {
+        return;
+      }
+      wire.classList.toggle("lit", on);
+      ends.forEach(function (end) {
+        const row = canvas.querySelector(
+          '.row[data-id="' + CSS.escape(end) + '"]',
+        );
+        if (row) {
+          row.classList.toggle("lit", on);
+        }
+      });
+    });
+  }
+  // Light up the outputs kept in some storage, or the environments whose
+  // images a registry holds
+  function lightStored(frame, on) {
+    canvas.querySelectorAll(".row").forEach(function (row) {
+      if ((frame.storages || []).indexOf(row.dataset.storage) >= 0) {
+        row.classList.toggle("lit", on);
+      }
+    });
+    canvas.querySelectorAll(".frame.environment").forEach(function (env) {
+      if (
+        (frame.environments || []).indexOf(env.dataset.id.split("@")[0]) >= 0
+      ) {
+        env.classList.toggle("lit", on);
+      }
+    });
+  }
+  // Show lines of text beside the pointer while it's over something
+  function showTip(node, lines) {
+    node.addEventListener("mousemove", function (event) {
+      tooltip.textContent = "";
+      lines.forEach(function (line) {
+        const div = document.createElement(line.code ? "code" : "div");
+        div.textContent = line.text;
+        if (line.strong) {
+          div.className = "strong";
+        }
+        tooltip.appendChild(div);
+      });
+      tooltip.hidden = false;
+      const rect = viewport.getBoundingClientRect();
+      tooltip.style.left =
+        Math.min(event.clientX + 14, rect.right - tooltip.offsetWidth - 8) +
+        "px";
+      tooltip.style.top =
+        Math.min(event.clientY + 14, rect.bottom - tooltip.offsetHeight - 8) +
+        "px";
+    });
+    node.addEventListener("mouseleave", function () {
+      tooltip.hidden = true;
+    });
+  }
+  // Let a connection be drawn from a port to a document, which shows what
+  // the port stands for there
+  let drawing = null;
+  function makeConnectable(port, owner, id, x, y) {
+    owner.classList.add("connectable");
+    // Easier to grab than the dot
+    const grip = el("circle", { class: "grip", cx: x, cy: y, r: 9 }, owner);
+    el("title", {}, grip, "Drag to document to show there");
+    grip.addEventListener("mousedown", function (event) {
+      event.stopPropagation();
+      event.preventDefault();
+      drawing = {
+        id: id,
+        x: x,
+        y: y,
+        path: el("path", { class: "wire drawing" }, canvas),
+      };
+      canvas.classList.add("connecting");
+    });
+  }
+  function getAcceptingBox(event) {
+    const over = document.elementFromPoint(event.clientX, event.clientY);
+    return over && over.closest ? over.closest(".box.accepts") : null;
+  }
+  function hover(node, id) {
+    node.addEventListener("mouseenter", function () {
+      light(id, true);
+    });
+    node.addEventListener("mouseleave", function () {
+      light(id, false);
+    });
+  }
+  function draw() {
+    canvas.textContent = "";
+    const empty = layout.boxes.length === 0;
+    svg.toggleAttribute("hidden", empty);
+    message.textContent = empty ? "No pipeline stages yet" : "";
+    status.textContent = empty
+      ? ""
+      : layout.nMissing > 0
+      ? layout.nMissing + " missing origin"
+      : "All origins defined";
+    status.classList.toggle("missing", layout.nMissing > 0);
+    const frameById = {};
+    layout.frames.forEach(function (frame) {
+      frameById[frame.id] = frame;
+    });
+    // What a place outside the project holds, and the commands that send
+    // things there
+    function describe(frame) {
+      const name = SYSTEMS[frame.kind] || frame.label || frame.kind;
+      const lines = [
+        {
+          text:
+            name +
+            (frame.label && frame.label !== name ? ": " + frame.label : ""),
+          strong: true,
+        },
+      ];
+      if (frame.holds) {
+        lines.push({ text: frame.holds });
+      }
+      (frame.files || []).forEach(function (file) {
+        lines.push({ text: "To push: " + file });
+      });
+      (frame.commands || []).forEach(function (command, i) {
+        if (i === 0) {
+          lines.push({ text: "Sent by" });
+        }
+        lines.push({ text: command, code: true });
+      });
+      return lines;
+    }
+    // The project, with the environments its components run in
+    layout.frames.forEach(function (frame) {
+      if (frame.role !== "project" && frame.role !== "environment") {
+        return;
+      }
+      const g = el(
+        "g",
+        { class: "frame " + frame.role + (frame.remote ? " remote" : "") },
+        canvas,
+      );
+      g.dataset.id = frame.id;
+      el(
+        "rect",
+        { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+        g,
+      );
+      if (frame.role === "project") {
+        el(
+          "text",
+          { x: frame.x + 14, y: frame.y + FRAME_TITLE / 2 + 2 },
+          g,
+          "Local Calkit project",
+        );
+        return;
+      }
+      const title = el(
+        "text",
+        { x: frame.x + 10, y: frame.y + ENV_TITLE / 2 + 1 },
+        g,
+        shorten(frame.label, 22),
+      );
+      el("title", {}, title, "Environment " + frame.label);
+      el(
+        "text",
+        {
+          class: "kind",
+          x: frame.x + frame.width - 10,
+          y: frame.y + ENV_TITLE / 2 + 1,
+          "text-anchor": "end",
+        },
+        g,
+        frame.kind + (frame.remote ? " · remote" : ""),
+      );
+    });
+    layout.wires.forEach(function (wire) {
+      const bend = Math.max(40, (wire.x2 - wire.x1) / 2);
+      const d =
+        "M" +
+        wire.x1 +
+        "," +
+        wire.y1 +
+        " C" +
+        (wire.x1 + bend) +
+        "," +
+        wire.y1 +
+        " " +
+        (wire.x2 - bend) +
+        "," +
+        wire.y2 +
+        " " +
+        wire.x2 +
+        "," +
+        wire.y2;
+      const path = el(
+        "path",
+        {
+          class:
+            "wire" +
+            (wire.sync ? " sync" : "") +
+            (wire.store ? " store" : "") +
+            (wire.pending ? " pending" : ""),
+          d: d,
+        },
+        canvas,
+      );
+      path.dataset.source = wire.source;
+      path.dataset.target = wire.target;
+      if (!wire.sync && !wire.store) {
+        return;
+      }
+      // Wide enough to point at, and saying what the sync has left to do
+      const target =
+        frameById[wire.store ? wire.target : wire.target.split("|")[0]];
+      const hit = el("path", { class: "hit", d: d }, canvas);
+      if (target) {
+        showTip(hit, describe(target));
+      }
+      if (wire.label) {
+        const label = el(
+          "text",
+          {
+            class: "wire-label" + (wire.pending ? " pending" : ""),
+            x: (wire.x1 + wire.x2) / 2,
+            y: (wire.y1 + wire.y2) / 2 - 9,
+            "text-anchor": "middle",
+          },
+          canvas,
+          wire.label,
+        );
+        if (target) {
+          showTip(label, describe(target));
+        }
+      }
+    });
+    // Where a document with no copy on Overleaf yet can be linked to one
+    layout.frames.forEach(function (frame) {
+      if (frame.role !== "link") {
+        return;
+      }
+      const g = el("g", { class: "frame link " + frame.kind }, canvas);
+      el(
+        "rect",
+        { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+        g,
+      );
+      el(
+        "text",
+        { class: "title", x: frame.x + 14, y: frame.y + 15 },
+        g,
+        "+ Link to Overleaf",
+      );
+      el(
+        "text",
+        { class: "kind", x: frame.x + 14, y: frame.y + 32 },
+        g,
+        shorten(frame.label || "", 36),
+      );
+      showTip(g, [
+        {
+          text:
+            "Push " +
+            frame.label +
+            " and what it shows to new or existing Overleaf project",
+          strong: true,
+        },
+        { text: "Sent by" },
+        { text: "calkit overleaf link <folder> --new", code: true },
+      ]);
+      g.addEventListener("click", function () {
+        post("link", frame.id.slice(5));
+      });
+    });
+    // What's outside the project: systems holding copies, and storage
+    layout.frames.forEach(function (frame) {
+      if (frame.role !== "copy" && frame.role !== "storage") {
+        return;
+      }
+      const name = SYSTEMS[frame.kind] || frame.label || frame.kind;
+      const g = el(
+        "g",
+        { class: "frame " + frame.role + " " + frame.kind },
+        canvas,
+      );
+      g.dataset.id = frame.id;
+      el(
+        "rect",
+        { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+        g,
+      );
+      const titleY =
+        frame.role === "storage" ? frame.y + 15 : frame.y + FRAME_TITLE / 2 + 2;
+      const title = el(
+        "text",
+        {
+          class: "title" + (frame.url ? " link" : ""),
+          x: frame.x + 14,
+          y: titleY,
+        },
+        g,
+        name + (frame.url ? " ↗" : ""),
+      );
+      if (frame.url) {
+        title.addEventListener("click", function () {
+          post("openSystem", frame.id);
+        });
+      }
+      showTip(frame.role === "storage" ? g : title, describe(frame));
+      if (frame.role !== "storage") {
+        return;
+      }
+      // Named for the project there, which opens it, or else what it holds
+      const sub = el(
+        "text",
+        {
+          class: "kind" + (frame.url && frame.label ? " link" : ""),
+          x: frame.x + 14,
+          y: frame.y + 32,
+        },
+        g,
+        shorten(frame.label || frame.holds || "", 36),
+      );
+      if (frame.url && frame.label) {
+        sub.addEventListener("click", function () {
+          post("openSystem", frame.id);
+        });
+      }
+      // Light up what's kept there
+      g.addEventListener("mouseenter", function () {
+        lightStored(frame, true);
+      });
+      g.addEventListener("mouseleave", function () {
+        lightStored(frame, false);
+      });
+    });
+    // What the project is for, each lighting up its evidence
+    layout.questions.forEach(function (q) {
+      const state = q.answered ? "answered" : "open";
+      const g = el("g", { class: "question " + state }, canvas);
+      el("rect", { x: q.x, y: q.y, width: q.width, height: q.height }, g);
+      el(
+        "path",
+        {
+          class: "mark",
+          transform: "translate(" + (q.x + 8) + "," + (q.y + 6) + ")",
+          d: "M5.5 6a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.6M8 12.2v.1",
+        },
+        g,
+      );
+      q.lines.forEach(function (line, i) {
+        el(
+          "text",
+          { class: "label", x: q.x + 28, y: q.y + 14 + i * 15 },
+          g,
+          line,
+        );
+      });
+      el(
+        "text",
+        { class: "kind", x: q.x + 28, y: q.y + q.height - 11 },
+        g,
+        state +
+          " · " +
+          (q.nEvidence ? q.nEvidence + " evidence" : "no evidence"),
+      );
+      showTip(
+        g,
+        [{ text: q.question, strong: true }].concat(
+          q.hypothesis ? [{ text: "Hypothesis: " + q.hypothesis }] : [],
+          q.answer ? [{ text: "Answer: " + q.answer }] : [],
+        ),
+      );
+      const show = function (on) {
+        q.evidence.forEach(function (id) {
+          const node = canvas.querySelector(
+            '.row[data-id="' +
+              CSS.escape(id) +
+              '"], .box[data-id="' +
+              CSS.escape(id) +
+              '"]',
+          );
+          if (node) {
+            node.classList.toggle("lit", on);
+          }
+          light(id, on);
+        });
+      };
+      g.addEventListener("mouseenter", function () {
+        show(true);
+      });
+      g.addEventListener("mouseleave", function () {
+        show(false);
+      });
+      g.addEventListener("click", function () {
+        post("question", q.id);
+      });
+    });
+    layout.boxes.forEach(function (box) {
+      const isSource = box.role === "source";
+      // A copy opens in the system holding it, and folds with its original
+      const inFrame = box.frame !== undefined;
+      const name = inFrame ? SYSTEMS[box.frame.split(":")[0]] || box.frame : "";
+      const pick = function (id) {
+        return function () {
+          inFrame ? post("openSystem", box.frame) : post("select", id);
+        };
+      };
+      const verb = function (row) {
+        return inFrame
+          ? "Open in " + name + ": "
+          : row && row.missing
+          ? "Define origin of "
+          : "Open ";
+      };
+      const g = el(
+        "g",
+        {
+          class:
+            "box " +
+            box.role +
+            (isSource && box.nMissing ? " missing" : "") +
+            (box.unchecked ? " unchecked" : ""),
+        },
+        canvas,
+      );
+      g.dataset.id = box.id;
+      el(
+        "rect",
+        { x: box.x, y: box.y, width: box.width, height: box.height },
+        g,
+      );
+      const headerY = box.y + (isSource ? SOURCE : HEADER) / 2;
+      const system = box.system ? SYSTEMS[box.system] || box.system : "";
+      const tag = isSource
+        ? box.nMissing
+          ? "missing origin"
+          : box.unchecked
+          ? "unchecked"
+          : box.origin || ""
+        : system;
+      if (isSource && box.originDescription) {
+        showTip(
+          g,
+          [
+            { text: "Imported from " + box.originDescription, strong: true },
+          ].concat(
+            box.unchecked
+              ? [{ text: "Can't be checked without URL, DOI, or project path" }]
+              : [],
+          ),
+        );
+      }
+      drawIcon(
+        box.kind,
+        box.x + (isSource ? 10 : 22),
+        headerY - 8,
+        g,
+        pick(box.id),
+        verb() + box.kind.replace("-", " ") + " " + box.label,
+      );
+      const label = el(
+        "text",
+        { class: "label", x: box.x + (isSource ? 32 : 44), y: headerY },
+        g,
+        shorten(box.label, tag ? (isSource ? 15 : 17) : 24),
+      );
+      el("title", {}, label, box.label);
+      label.addEventListener("click", pick(box.id));
+      el(
+        "text",
+        {
+          class: system && !isSource ? "system" : "kind",
+          x: box.x + box.width - 10,
+          y: headerY,
+          "text-anchor": "end",
+        },
+        g,
+        tag,
+      );
+      hover(g, box.id);
+      if (box.accepts) {
+        g.classList.add("accepts");
+      }
+      if (isSource) {
+        // What isn't made here can be shown in a document too
+        const port = el(
+          "circle",
+          { class: "port", cx: box.x + box.width, cy: headerY, r: 4 },
+          g,
+        );
+        makeConnectable(port, g, box.id, box.x + box.width, headerY);
+        return;
+      }
+      const toggle = el(
+        "text",
+        { class: "toggle", x: box.x + 10, y: headerY },
+        g,
+        box.collapsed ? "\u25B8" : "\u25BE",
+      );
+      toggle.addEventListener("click", function () {
+        post("toggle", inFrame ? box.id.slice(box.frame.length + 1) : box.id);
+      });
+      if (box.collapsed) {
+        const parts = [box.summary];
+        if (box.nMissing) {
+          parts.push(box.nMissing + " missing origin");
+        }
+        el(
+          "text",
+          {
+            class: "summary" + (box.nMissing ? " missing" : ""),
+            x: box.x + 26,
+            y: box.y + HEADER + 6,
+          },
+          g,
+          parts.filter(Boolean).join(" \u00B7 "),
+        );
+        return;
+      }
+      if (box.rows.length) {
+        el(
+          "line",
+          {
+            class: "divider",
+            x1: box.x,
+            x2: box.x + box.width,
+            y1: box.y + HEADER,
+            y2: box.y + HEADER,
+          },
+          g,
+        );
+      }
+      box.rows.forEach(function (row) {
+        const out = row.role === "output";
+        const r = el(
+          "g",
+          { class: "row " + row.role + (row.missing ? " missing" : "") },
+          g,
+        );
+        r.dataset.id = row.id;
+        if (row.storage && !inFrame) {
+          r.dataset.storage = row.storage;
+        }
+        const y = row.y + ROW / 2;
+        // Wide enough to click anywhere on the line
+        el(
+          "rect",
+          {
+            x: box.x,
+            y: row.y,
+            width: box.width,
+            height: ROW,
+            fill: "transparent",
+            stroke: "none",
+          },
+          r,
+        );
+        if (row.role !== "typed-numbers") {
+          const port = el(
+            "circle",
+            { class: "port", cx: out ? box.x + box.width : box.x, cy: y, r: 4 },
+            r,
+          );
+          if (out && !inFrame) {
+            makeConnectable(port, r, row.id, box.x + box.width, y);
+          }
+        }
+        const what = row.kind.replace("-", " ") + " " + row.label;
+        drawIcon(
+          row.kind,
+          out ? box.x + box.width - 28 : box.x + 12,
+          y - 8,
+          r,
+          pick(row.id),
+          row.role === "typed-numbers"
+            ? "List typed numbers"
+            : verb(row) + what,
+        );
+        const text = el(
+          "text",
+          {
+            class: "label",
+            x: out ? box.x + box.width - 34 : box.x + 34,
+            y: y,
+            "text-anchor": out ? "end" : "start",
+          },
+          r,
+          shorten(row.label, row.missing ? 16 : 26),
+        );
+        el("title", {}, text, row.label);
+        if (row.missing) {
+          el(
+            "text",
+            {
+              class: "kind",
+              x: box.x + box.width - 10,
+              y: y,
+              "text-anchor": "end",
+            },
+            r,
+            "missing origin",
+          );
+        }
+        r.addEventListener("click", pick(row.id));
+        hover(r, row.id);
+      });
+    });
+    if (!fitted) {
+      fitted = true;
+      fitView();
+    }
+  }
+  window.addEventListener("message", function (event) {
+    const msg = event.data || {};
+    if (msg.type === "layout") {
+      layout = msg.layout;
+      draw();
+    }
+    if (msg.type === "error") {
+      svg.setAttribute("hidden", "");
+      status.textContent = "";
+      message.textContent = msg.message;
+    }
+  });
+  document.getElementById("expand-all")?.addEventListener("click", function () {
+    post("expandAll");
+  });
+  document
+    .getElementById("collapse-all")
+    ?.addEventListener("click", function () {
+      post("collapseAll");
+    });
+  document.getElementById("refresh")?.addEventListener("click", function () {
+    post("refresh");
+  });
+  document.getElementById("add")?.addEventListener("click", function () {
+    post("add");
+  });
+  document.getElementById("fit")?.addEventListener("click", fitView);
+  // Step through what's missing an origin
+  status.addEventListener("click", function () {
+    const missing = canvas.querySelectorAll(".row.missing, .box.missing");
+    if (!missing.length) {
+      return;
+    }
+    const box = missing[nextMissing++ % missing.length].getBBox();
+    center(box.x + box.width / 2, box.y + box.height / 2);
+  });
+  viewport.addEventListener(
+    "wheel",
+    function (event) {
+      event.preventDefault();
+      const rect = viewport.getBoundingClientRect();
+      const x = event.clientX - rect.left,
+        y = event.clientY - rect.top;
+      const next = Math.min(
+        3,
+        Math.max(0.15, scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1)),
+      );
+      tx = x - (x - tx) * (next / scale);
+      ty = y - (y - ty) * (next / scale);
+      scale = next;
+      apply();
+    },
+    { passive: false },
+  );
+  let drag = null;
+  viewport.addEventListener("mousedown", function (event) {
+    drag = { x: event.clientX - tx, y: event.clientY - ty };
+    viewport.classList.add("dragging");
+  });
+  window.addEventListener("mousemove", function (event) {
+    if (drawing) {
+      const rect = viewport.getBoundingClientRect();
+      const x = (event.clientX - rect.left - tx) / scale,
+        y = (event.clientY - rect.top - ty) / scale;
+      const bend = Math.max(40, Math.abs(x - drawing.x) / 2);
+      drawing.path.setAttribute(
+        "d",
+        "M" +
+          drawing.x +
+          "," +
+          drawing.y +
+          " C" +
+          (drawing.x + bend) +
+          "," +
+          drawing.y +
+          " " +
+          (x - bend) +
+          "," +
+          y +
+          " " +
+          x +
+          "," +
+          y,
+      );
+      canvas.querySelectorAll(".box.over").forEach(function (box) {
+        box.classList.remove("over");
+      });
+      const target = getAcceptingBox(event);
+      if (target) {
+        target.classList.add("over");
+      }
+      return;
+    }
+    if (!drag) {
+      return;
+    }
+    tx = event.clientX - drag.x;
+    ty = event.clientY - drag.y;
+    apply();
+  });
+  window.addEventListener("mouseup", function (event) {
+    if (drawing) {
+      const target = getAcceptingBox(event);
+      drawing.path.remove();
+      canvas.classList.remove("connecting");
+      canvas.querySelectorAll(".box.over").forEach(function (box) {
+        box.classList.remove("over");
+      });
+      if (target) {
+        vscode.postMessage({
+          type: "connect",
+          id: drawing.id,
+          target: target.dataset.id,
+        });
+      }
+      drawing = null;
+    }
+    drag = null;
+    viewport.classList.remove("dragging");
+  });
+})();

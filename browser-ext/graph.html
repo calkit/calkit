@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Calkit graph</title>
+  </head>
+  <body>
+    <div id="toolbar">
+      <span id="status">Loading</span>
+      <button id="scope" hidden></button>
+      <button id="expand-all">Expand all</button>
+      <button id="collapse-all">Collapse all</button>
+      <button id="fit">Fit</button>
+      <button id="refresh">Refresh</button>
+    </div>
+    <div id="tooltip" hidden></div>
+    <div id="viewport">
+      <div id="message"></div>
+      <svg id="svg" hidden><g id="canvas"></g></svg>
+    </div>
+    <script type="module" src="./src/overleaf/graph/graph.ts"></script>
+  </body>
+</html>

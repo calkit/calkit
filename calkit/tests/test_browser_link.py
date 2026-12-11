@@ -131,6 +131,13 @@ def test_get_reply(tmp_path, monkeypatch):
     ]:
         reply = get_reply({"type": "projects.find", "project": project})
         assert not reply["ok"] and "owner/name" in reply["error"]
+    # Its components and their connections, as 'calkit describe
+    # connections' gives them
+    reply = get_reply({"type": "project.connections", "project": "me/near"})
+    assert reply["ok"], reply
+    assert {"nodes", "edges"} <= set(reply["result"])
+    reply = get_reply({"type": "project.connections", "project": "me/gone"})
+    assert reply["error"] == "me/gone isn't on this machine"
     # Opening one runs 'calkit open project', which says what went wrong,
     # and never clones
     reply = get_reply({"type": "project.open", "project": "me/gone", "id": 3})

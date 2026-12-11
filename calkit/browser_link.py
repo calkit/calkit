@@ -323,6 +323,9 @@ def get_reply(msg: dict) -> dict:
     - ``publication.source``: a LaTeX file in a folder synced with
       Overleaf, as it is here, to map a line SyncTeX gives for a PDF built
       here to the same line in Overleaf's copy.
+    - ``project.connections``: a checkout's components and the
+      connections between them, as ``calkit describe connections`` gives
+      them.
     - ``project.originSuggestions``: what likely makes a file with no
       origin, e.g., a notebook that writes it, for someone to confirm.
     - ``folder.choose``: a folder chosen in this machine's own dialog,
@@ -548,6 +551,14 @@ def get_result(msg: dict) -> Any:
         if not paths:
             raise ValueError(f"{owner}/{name} isn't on this machine")
         result = get_printed_numbers(paths[0])
+    elif kind == "project.connections":
+        from calkit.connections import get_project_graph
+
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = get_project_graph(paths[0])
     elif kind == "project.addCellOutput":
         from calkit.notebooks import add_cell_outputs
 

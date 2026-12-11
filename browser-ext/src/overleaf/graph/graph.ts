@@ -75,10 +75,28 @@ async function load(): Promise<void> {
 }
 
 /** Open a file in the project on this machine, saying why if it can't. */
-function openLocally(path: string): void {
-  askLocal({ type: "project.open", project, path }).catch((e) => {
+/**
+ * Open a file in the project on this machine, in the app it's edited in,
+ * e.g., slides in PowerPoint, if it has one, or else the editor, saying why
+ * if it can't.
+ */
+async function openLocally(path: string, inApp = false): Promise<void> {
+  try {
+    if (inApp) {
+      try {
+        await askLocal({ type: "project.openInApp", project, path });
+        return;
+      } catch (e) {
+        // Calkit here from before it could, which opens it in the editor
+        if (!(e instanceof Error && /unknown request type/i.test(e.message))) {
+          throw e;
+        }
+      }
+    }
+    await askLocal({ type: "project.open", project, path });
+  } catch (e) {
     status.textContent = e instanceof Error ? e.message : String(e);
-  });
+  }
 }
 
 setViewHandler((msg) => {
@@ -97,7 +115,7 @@ setViewHandler((msg) => {
     }
     draw();
   } else if (msg.type === "question") {
-    openLocally("calkit.yaml");
+    void openLocally("calkit.yaml");
   } else if (msg.type === "openSystem") {
     const url = graph.systems?.find((s) => s.id === msg.id)?.url;
     // Only web pages, since the address comes from the project
@@ -115,7 +133,8 @@ setViewHandler((msg) => {
         ? node.id
         : undefined);
     if (path) {
-      openLocally(path);
+      // A component made in another app, e.g., slides exported to a figure
+      void openLocally(path, node?.role === "component" && !!node.system);
     }
   }
 });

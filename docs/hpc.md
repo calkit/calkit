@@ -129,7 +129,8 @@ and `--no-check-host` skips the check.
 
 <!-- TODO: needs human review -->
 
-`calkit run` checks each host once, before running anything,
+`calkit run` checks each host once for each account and SSH key it logs in
+with, before running anything,
 when a stage that submits jobs there would run,
 so it doesn't connect for stages that are up to date.
 At a terminal it offers the same setup,

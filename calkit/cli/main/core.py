@@ -5289,14 +5289,23 @@ def run(
             except Exception:
                 # Without knowing, assume they would
                 would_run = set(on_clusters)
-            hosts: dict[str, tuple[str, dict, list[str]]] = {}
+            # A host is checked once per account and key it's logged in to
+            # with, since one may be let in where another isn't
+            hosts: dict[tuple[str, ...], tuple[str, dict, list[str]]] = {}
             for cluster_stage in sorted(would_run):
                 machine_name, machine = on_clusters[cluster_stage]
-                cluster_host = os.path.expandvars(str(machine.get("host")))
-                if cluster_host not in hosts:
-                    hosts[cluster_host] = (machine_name, machine, [])
-                hosts[cluster_host][2].append(cluster_stage)
-            for cluster_host, (machine_name, machine, names) in hosts.items():
+                connection = tuple(
+                    os.path.expandvars(str(machine.get(field) or ""))
+                    for field in ("host", "user", "ssh_key")
+                )
+                if connection not in hosts:
+                    hosts[connection] = (machine_name, machine, [])
+                hosts[connection][2].append(cluster_stage)
+            for connection, (machine_name, machine, names) in hosts.items():
+                ssh_host, ssh_user, _ = connection
+                cluster_host = (
+                    f"{ssh_user}@{ssh_host}" if ssh_user else ssh_host
+                )
                 step(f"Checking connection to {cluster_host}", "🔌")
                 try:
                     # Only connecting is checked, so where the workspace

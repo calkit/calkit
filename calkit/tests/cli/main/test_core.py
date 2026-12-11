@@ -4016,12 +4016,11 @@ def test_run_concurrent_scheduler_stage_with_mock(tmp_dir):
     assert "sweep@3" in queue
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="Fakes ssh with a shell script"
-)
-def test_run_checks_cluster_host(tmp_dir, tmp_path_factory):
-    # SSH is faked, failing as a host asking for a second factor would,
-    # with what it's asked logged, and HOME is somewhere else
+def _fake_ssh(tmp_path_factory, refused: str = "*") -> tuple[dict, Path]:
+    """An environment whose ssh, with what it's asked logged, refuses
+    connections whose arguments match a shell pattern, as a host asking
+    for a second factor would, and lets the rest in, and whose HOME is
+    somewhere else."""
     fake = tmp_path_factory.mktemp("fake")
     ssh_log = fake / "ssh.log"
     ssh_path = fake / "bin" / "ssh"
@@ -4030,8 +4029,10 @@ def test_run_checks_cluster_host(tmp_dir, tmp_path_factory):
         "#!/bin/sh\n"
         f'echo "$*" >> "{ssh_log}"\n'
         'case " $* " in *" -G "*) printf "user me\\n"; exit 0;; esac\n'
-        'echo "Permission denied (keyboard-interactive)." >&2\n'
-        "exit 255\n"
+        f'case " $* " in {refused})\n'
+        '  echo "Permission denied (keyboard-interactive)." >&2\n'
+        "  exit 255;;\n"
+        "esac\n"
     )
     ssh_path.chmod(0o755)
     (fake / "home").mkdir()
@@ -4046,6 +4047,14 @@ def test_run_checks_cluster_host(tmp_dir, tmp_path_factory):
         "GIT_COMMITTER_NAME": "t",
         "GIT_COMMITTER_EMAIL": "t@t",
     }
+    return env, ssh_log
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
+def test_run_checks_cluster_host(tmp_dir, tmp_path_factory):
+    env, ssh_log = _fake_ssh(tmp_path_factory)
     subprocess.check_call(["calkit", "init"], env=env)
     ck_info = {
         "environments": {"cluster": {"kind": "slurm", "host": "c1"}},
@@ -4106,6 +4115,52 @@ def test_run_checks_cluster_host(tmp_dir, tmp_path_factory):
         text=True,
     )
     assert "Can't reach host" not in res.stdout + res.stderr
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
+def test_run_checks_each_cluster_login(tmp_dir, tmp_path_factory):
+    # A host that lets one account or key in needn't let in another, so
+    # each is checked, and this one refuses connections with a key
+    env, ssh_log = _fake_ssh(tmp_path_factory, refused='*" -i "*')
+    subprocess.check_call(["calkit", "init"], env=env)
+    environments = {
+        "as-me": {"kind": "slurm", "host": "c1"},
+        "as-other": {"kind": "slurm", "host": "c1", "user": "other"},
+        "with-key": {"kind": "slurm", "host": "c1", "ssh_key": "~/k"},
+    }
+    stages = {
+        name: {
+            "kind": "shell-command",
+            "command": f"echo hi > {name}.txt",
+            "environment": env_name,
+            "outputs": [{"path": f"{name}.txt", "storage": "git"}],
+        }
+        for name, env_name in [
+            ("a", "as-me"),
+            ("b", "as-other"),
+            ("c", "with-key"),
+        ]
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {"environments": environments, "pipeline": {"stages": stages}}, f
+        )
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    assert "Can't reach host 'c1' to submit stage 'c'" in (
+        res.stdout + res.stderr
+    )
+    key = os.path.join(env["HOME"], "k")
+    checks = ssh_log.read_text().splitlines()
+    assert [c for c in checks if "BatchMode=yes" in c] == [
+        "-o BatchMode=yes -o ConnectTimeout=10 c1 true",
+        "-o BatchMode=yes -o ConnectTimeout=10 other@c1 true",
+        f"-o BatchMode=yes -o ConnectTimeout=10 -i {key} c1 true",
+    ]
 
 
 @skipif_windows_mock_scheduler

@@ -8,6 +8,8 @@
 % modified from "unsrt.bst"
 % April 2019: Bold article volume numbers, ignore issue numbers, move publication year to end, abbreviate journal names.
 % August 2021: Issue warning if an @article is missing the volume field.
+% December 2026 (Calkit): Print a DOI as a link, since pnas-new.cls defines
+% \doi to set the paper's own DOI, which hid a thesis's.
 % BibTeX standard bibliography style `unsrt'
 	% version 0.99a for BibTeX versions 0.99a or later, LaTeX version 2.09.
 	% Copyright (C) 1985, all rights reserved.
@@ -116,7 +118,7 @@ FUNCTION {format.url}
 FUNCTION {format.doi}
 { doi empty$
     { "" }
-    { new.block "\doi{" doi * "}" * }
+    { new.block "\url{https://doi.org/" doi * "}" * }
   if$
 }
 

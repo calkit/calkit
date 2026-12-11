@@ -119,3 +119,92 @@ def test_list_results(tmp_dir):
     assert results["results/kernels.csv"]["detected"] is True
     # A directory result exists too
     assert results["results/runs"]["exists"] is True
+
+
+def test_format_with_spec():
+    from calkit.results import (
+        SpecFormatter,
+        format_with_spec,
+        get_unicode_math,
+        split_math,
+    )
+
+    # r is significant figures without exponents, where g would switch
+    assert format(868.37, ".2g") == "8.7e+02"
+    for value, spec, text in [
+        (868.37, ".2r", "870"),
+        (0.0123, ".2r", "0.012"),
+        (1.78, ".2r", "1.8"),
+        (165.15, ".2r", "170"),
+        (1234567, ",.2r", "1,200,000"),
+        (-868.37, "+.3r", "-868"),
+        (868.37, "+.3r", "+868"),
+        (0.123456, "r", "0.123456"),
+        # Zeros that are significant are kept, and zero is as written
+        (1.0, ".2r", "1.0"),
+        (170, ".4r", "170.0"),
+        (0.0, ".2r", "0.0"),
+        (0, ".2r", "0"),
+        # Rounding up to a power of 10 doesn't add a figure
+        (9.96, ".2r", "10"),
+        (99.5, ".2r", "100"),
+        # Half up from the digits as written, as calkit.sty rounds
+        (125, ".2r", "130"),
+        (2.675, ".3r", "2.68"),
+        (0.995, ".2r", "1.0"),
+        # Written in full however far it is from 1, and an integer from its
+        # own digits, which a float can't hold
+        (1.23e-120, ".2r", "0." + "0" * 119 + "12"),
+        (1.7976931348623157e308, ",.2r", "180" + ",000" * 102),
+        (1249999999999999999, ".2r", "1200000000000000000"),
+        # Non-finite numbers and zeros are as Python writes them
+        (float("inf"), ".2r", "inf"),
+        (float("-inf"), ".2r", "-inf"),
+        (float("nan"), "+.2r", "+nan"),
+        (-0.0, "+.2r", "-0.0"),
+        # m is scientific notation as e writes it, but as math
+        (12345.678, ".2m", r"$1.23 \times 10^{4}$"),
+        (-0.000123456, "+.2m", r"$-1.23 \times 10^{-4}$"),
+        (1.5e17, "+,.1m", r"$+1.5 \times 10^{17}$"),
+        (1, ".2m", r"$1.00 \times 10^{0}$"),
+        (3.0, "m", r"$3.000000 \times 10^{0}$"),
+        (float("nan"), "+.2m", "+nan"),
+        # A space for a sign is outside the math
+        (1.0, " .1m", r" $1.0 \times 10^{0}$"),
+        # Other specs are Python's
+        (868.37, ".2f", "868.37"),
+        ("text", "", "text"),
+    ]:
+        assert format_with_spec(value, spec) == text, (value, spec)
+    # Or as Unicode text, for what doesn't read Markdown's math
+    for value, spec, text in [
+        (12345.678, ".2m", "1.23 × 10⁴"),
+        (-0.000123456, ".2m", "\u22121.23 × 10⁻⁴"),
+        (1.5e17, "+.1m", "+1.5 × 10¹⁷"),
+        (float("-inf"), ".2m", "-inf"),
+    ]:
+        assert format_with_spec(value, spec, "unicode") == text, value
+    # Or marked, to tell from dollar signs in a template's text
+    marked = SpecFormatter("marked").format("${:.1m} USD", 868.37)
+    assert split_math(marked) == [
+        ("$", False),
+        (r"8.7 \times 10^{2}", True),
+        (" USD", False),
+    ]
+    assert get_unicode_math(r"-8.7 \times 10^{-2}") == "\u22128.7 × 10⁻²"
+    # Math isn't padded, since a fill could read as its sign, e.g., -
+    for value, spec in [
+        ("text", ".2r"),
+        ("text", ".2m"),
+        (1.0, "->12.2m"),
+        (1.0, "012.2m"),
+        (1.0, "^9m"),
+    ]:
+        with pytest.raises(ValueError):
+            format_with_spec(value, spec)
+    assert SpecFormatter().format("{value:.2r} kg/h", value=868.37) == (
+        "870 kg/h"
+    )
+    assert SpecFormatter("unicode").format("{:.1m} kg/h", 868.37) == (
+        "8.7 × 10² kg/h"
+    )

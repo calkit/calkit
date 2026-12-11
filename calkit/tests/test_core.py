@@ -1456,6 +1456,187 @@ def test_ryaml_keeps_how_prose_was_wrapped() -> None:
         assert calkit.ryaml.load(buf.getvalue()) == calkit.ryaml.load(source)
 
 
+def test_move_path_references() -> None:
+    import io
+
+    assert calkit.get_moved_path("a/b.csv", "a/b.csv", "c.csv") == "c.csv"
+    assert calkit.get_moved_path("a/b.csv", "a", "x/y") == "x/y/b.csv"
+    assert calkit.get_moved_path("ab/c.csv", "a", "x") is None
+    assert calkit.get_moved_path("a", "a/b.csv", "c.csv") is None
+    text = """\
+# The project
+title: Moves
+datasets:
+  - path: data/raw.csv
+    title: Raw data, with a title long enough that it would be wrapped if it were folded
+  - path: data/imported.csv
+    imported_from:
+      project: someone/else
+      path: data/raw.csv
+figures:
+  - path: "figures/plot.png"
+    stage: plot
+references:
+  - path: refs.bib
+    files:
+      smith2020: data/raw.csv
+showcase:
+  - figure: figures/plot.png
+  - text: data/raw.csv
+environments:
+  py:
+    kind: venv
+    path: data/requirements.txt
+  box:
+    kind: docker
+    image: x
+    wdir: data
+questions:
+  - question: Does it work?
+    evidence:
+      - path: data/raw.csv
+      - path: data/raw.csv
+        git_ref: v1
+releases:
+  v1:
+    kind: project
+    path: data
+overleaf_sync:
+  data:
+    url: https://www.overleaf.com/project/1
+    push_paths:
+      - raw.csv
+pipeline:
+  stages:
+    plot:
+      kind: python-script
+      script_path: scripts/plot.py
+      environment: py
+      description: Plots data/raw.csv
+      args: [--input, data/raw.csv, --mode, data]
+      iterate_over:
+        - arg_name: path
+          values: [data/raw.csv]
+      inputs:
+        - data/raw.csv  # The raw data
+        - path: data/other.csv
+        - from_stage_outputs: other
+      outputs:
+        - path: data/{n}.csv
+          ignore: [raw.csv]
+        - figures/plot.png
+    nb:
+      kind: jupyter-notebook
+      notebook_path: nb.ipynb
+      environment: py
+      cell_outputs:
+        - kind: table
+          output_path: data/table.csv
+    sub:
+      kind: shell-command
+      command: cat raw.csv
+      environment: _system
+      wdir: data
+      inputs: [raw.csv, ../scripts/plot.py]
+"""
+    ck_info = calkit.ryaml.load(text)
+    changes = calkit.move_path_references(ck_info, "data", "inputs")
+    assert [(c.location, c.old, c.new) for c in changes] == [
+        ("pipeline.stages.plot.args[1]", "data/raw.csv", "inputs/raw.csv"),
+        ("pipeline.stages.plot.inputs[0]", "data/raw.csv", "inputs/raw.csv"),
+        (
+            "pipeline.stages.plot.inputs[1].path",
+            "data/other.csv",
+            "inputs/other.csv",
+        ),
+        (
+            "pipeline.stages.plot.outputs[0].path",
+            "data/{n}.csv",
+            "inputs/{n}.csv",
+        ),
+        (
+            "pipeline.stages.nb.cell_outputs[0].output_path",
+            "data/table.csv",
+            "inputs/table.csv",
+        ),
+        ("pipeline.stages.sub.wdir", "data", "inputs"),
+        (
+            "environments.py.path",
+            "data/requirements.txt",
+            "inputs/requirements.txt",
+        ),
+        ("datasets[0].path", "data/raw.csv", "inputs/raw.csv"),
+        ("datasets[1].path", "data/imported.csv", "inputs/imported.csv"),
+        ("references[0].files.smith2020", "data/raw.csv", "inputs/raw.csv"),
+        ("questions[0].evidence[0].path", "data/raw.csv", "inputs/raw.csv"),
+        ("overleaf_sync", "data", "inputs"),
+    ]
+    # Only the paths changed, with comments, quotes, and long lines kept
+    buf = io.StringIO()
+    calkit.ryaml.dump(ck_info, buf)
+    expected = text
+    for old, new in [
+        (
+            "- path: data/raw.csv\n    title",
+            "- path: inputs/raw.csv\n    title",
+        ),
+        ("path: data/imported.csv", "path: inputs/imported.csv"),
+        ("smith2020: data/raw.csv", "smith2020: inputs/raw.csv"),
+        ("path: data/requirements", "path: inputs/requirements"),
+        ("evidence:\n      - path: data", "evidence:\n      - path: inputs"),
+        ("overleaf_sync:\n  data:", "overleaf_sync:\n  inputs:"),
+        ("[--input, data/raw.csv", "[--input, inputs/raw.csv"),
+        # ruamel keeps the comment's column
+        ("- data/raw.csv  # The", "- inputs/raw.csv # The"),
+        ("path: data/other.csv", "path: inputs/other.csv"),
+        ("path: data/{n}.csv", "path: inputs/{n}.csv"),
+        ("output_path: data/table", "output_path: inputs/table"),
+        ("wdir: data\n      inputs", "wdir: inputs\n      inputs"),
+    ]:
+        assert old in expected
+        expected = expected.replace(old, new)
+    assert buf.getvalue() == expected
+    # A file in a stage's working directory is relative to it, as is a push
+    # path to its synced folder
+    ck_info = calkit.ryaml.load(text)
+    changes = calkit.move_path_references(
+        ck_info, "data/raw.csv", "data/in/raw.csv"
+    )
+    stages = ck_info["pipeline"]["stages"]
+    assert stages["sub"]["inputs"] == ["in/raw.csv", "../scripts/plot.py"]
+    assert stages["plot"]["iterate_over"][0]["values"] == ["data/raw.csv"]
+    assert stages["plot"]["outputs"][0]["ignore"] == ["raw.csv"]
+    assert ck_info["overleaf_sync"]["data"]["push_paths"] == ["in/raw.csv"]
+    assert ck_info["showcase"][1]["text"] == "data/raw.csv"
+    assert len(changes) == 7
+    # A quoted path stays quoted
+    ck_info = calkit.ryaml.load(text)
+    calkit.move_path_references(ck_info, "figures/plot.png", "figures/a.png")
+    buf = io.StringIO()
+    calkit.ryaml.dump(ck_info, buf)
+    assert '- path: "figures/a.png"' in buf.getvalue()
+    assert "  - figure: figures/a.png" in buf.getvalue()
+    assert stages["plot"]["outputs"][1] == "figures/plot.png"
+    assert (
+        ck_info["pipeline"]["stages"]["plot"]["outputs"][1] == "figures/a.png"
+    )
+    # A stage's paths outside its wdir are still reached once it moves, as
+    # are a synced folder's
+    ck_info = calkit.ryaml.load(text)
+    ck_info["overleaf_sync"]["data"]["push_paths"].append("../refs.bib")
+    calkit.move_path_references(ck_info, "data", "nested/data")
+    stages = ck_info["pipeline"]["stages"]
+    assert stages["sub"]["wdir"] == "nested/data"
+    assert stages["sub"]["inputs"] == ["raw.csv", "../../scripts/plot.py"]
+    assert ck_info["overleaf_sync"]["nested/data"]["push_paths"] == [
+        "raw.csv",
+        "../../refs.bib",
+    ]
+    # Moving what nothing refers to changes nothing
+    ck_info = calkit.ryaml.load(text)
+    assert calkit.move_path_references(ck_info, "dat", "x") == []
+
+
 def test_update_readme_content():
     import calkit
 

@@ -196,6 +196,28 @@ relock the environment, which resolves and rebuilds it from the spec:
 calkit update env --name {env-name} --lock
 ```
 
+<!-- TODO: needs human review -->
+
+## Renaming an environment
+
+To rename an environment, use `calkit rename environment`,
+or `calkit mv env` for short, e.g.:
+
+```sh
+calkit rename env py analysis
+```
+
+This updates what refers to it in `calkit.yaml`,
+i.e., the stages using it, including as part of another,
+e.g., `cluster:py`, other environments, and notebooks.
+Its lock is moved, and the runs of the stages using it are updated in
+`dvc.lock` and `.calkit/stage-runs.json`,
+so they don't run again.
+A Docker image named after the environment keeps its name,
+by setting `image` to it, so it isn't built again.
+The changes are committed, unless `--no-commit` is passed,
+and `--dry-run` shows what would change without changing anything.
+
 ## Inspecting environment paths
 
 To see where an environment's specification and lock file live, use:

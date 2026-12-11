@@ -510,6 +510,137 @@ def test_ck_components(tmp_dir):
     assert os.path.isfile("more/calkit.sty")
 
 
+def test_move_references():
+    text = r"""\documentclass{article}
+\usepackage{calkit}
+\begin{document}
+\ckfigure[width=\linewidth]{ figures/plot }
+\ckvalue[.2f]{analysis.ipynb}{slope}
+\cktable{tables/fit.csv}
+\includegraphics[width=1in]{../figures/plot}
+\includegraphics{../figures/plot.png}
+\includegraphics{../figures/other}
+\input{sections/intro}
+\bibliography{refs, more}
+% \includegraphics{../figures/plot.pdf}
+\end{document}
+"""
+    dirs = [("paper", "paper")]
+    new, changes = calkit.latex.move_references(
+        text, "figures/plot.pdf", "figures/fit.pdf", dirs
+    )
+    assert new == text.replace("{ figures/plot }", "{ figures/fit }").replace(
+        "{../figures/plot}", "{../figures/fit}"
+    ).replace("{../figures/plot.pdf}", "{../figures/fit.pdf}")
+    assert changes == [
+        ("figures/plot", "figures/fit"),
+        ("../figures/plot", "../figures/fit"),
+        ("../figures/plot.pdf", "../figures/fit.pdf"),
+    ]
+    # A file's extension is written once it changes, and a name without
+    # one isn't for the file moving if TeX finds another first
+    new, _ = calkit.latex.move_references(
+        text,
+        "figures/plot.png",
+        "figures/plot.svg",
+        dirs,
+        exists=lambda p: p in {"figures/plot.pdf", "figures/plot.png"},
+    )
+    assert "\\includegraphics{../figures/plot.svg}" in new
+    assert "{ figures/plot }" in new
+    assert "{../figures/plot}" in new
+    # A folder, a notebook values are cited from, an input, and one of a
+    # list of names
+    new, _ = calkit.latex.move_references(text, "figures", "figs", dirs)
+    assert new.count("figs/") == 5
+    new, _ = calkit.latex.move_references(
+        text, "analysis.ipynb", "notebooks/analysis.ipynb", dirs
+    )
+    assert "\\ckvalue[.2f]{notebooks/analysis.ipynb}{slope}" in new
+    new, _ = calkit.latex.move_references(
+        text, "paper/sections/intro.tex", "paper/intro.tex", dirs
+    )
+    assert "\\input{intro}" in new
+    new, _ = calkit.latex.move_references(
+        text, "paper/more.bib", "paper/bib/more.bib", dirs
+    )
+    assert "\\bibliography{refs, bib/more}" in new
+    # A document moved to another folder keeps reaching what moved
+    new, _ = calkit.latex.move_references(
+        text, "tables/fit.csv", "tables/fits.csv", [("paper", "")]
+    )
+    assert "\\cktable{tables/fits.csv}" in new
+    new, _ = calkit.latex.move_references(
+        text, "figures/other.png", "figs/other.png", [("paper", "")]
+    )
+    assert "\\includegraphics{figs/other}" in new
+    # A file TeX finds in an earlier folder is the one referred to
+    nested = [("paper", "paper"), ("paper/sections", "paper/sections")]
+    for name in ["plot", "plot.png"]:
+        source = f"\\includegraphics{{{name}}}\n"
+        new, changes = calkit.latex.move_references(
+            source,
+            "paper/sections/plot.png",
+            "paper/sections/fig.png",
+            nested,
+            exists=lambda p: p in {"paper/plot.pdf", "paper/plot.png"},
+        )
+        assert (new, changes) == (source, [])
+    new, _ = calkit.latex.move_references(
+        "\\includegraphics{plot}\n",
+        "paper/sections/plot.png",
+        "paper/sections/fig.png",
+        nested,
+        exists=lambda p: p == "paper/sections/plot.png",
+    )
+    assert new == "\\includegraphics{fig}\n"
+    # Moving the folder TeX looks in points at what didn't move from there,
+    # with what can't be pointed at collected
+    source = (
+        "\\documentclass{pnas-new}\n"
+        "\\usepackage{graphicx}\n"
+        "\\includegraphics{../figures/plot.pdf}\n"
+        "\\includegraphics{../figures/missing}\n"
+        "\\input{sections/intro}\n"
+    )
+    files = {
+        "figures/plot.pdf",
+        "paper/sections/intro.tex",
+        "paper/pnas-new.cls",
+    }
+    unresolved: list[str] = []
+    new, _ = calkit.latex.move_references(
+        source,
+        "paper",
+        "docs/paper",
+        [("paper", "docs/paper")],
+        exists=lambda p: p in files,
+        unresolved=unresolved,
+    )
+    assert new == source.replace("{../figures/plot", "{../../figures/plot")
+    assert unresolved == ["../figures/missing"]
+    # As does moving the document by itself, with its PDF at once, but not
+    # to a class beside it, which TeX finds by name
+    unresolved = []
+    new, _ = calkit.latex.move_references(
+        source,
+        "paper/main.tex",
+        "main.tex",
+        [("paper", "")],
+        exists=lambda p: p in files,
+        also=[("paper/main.pdf", "main.pdf")],
+        unresolved=unresolved,
+    )
+    assert new == source.replace("{../figures/plot", "{figures/plot").replace(
+        "{sections/", "{paper/sections/"
+    )
+    assert unresolved == ["pnas-new", "../figures/missing"]
+    assert calkit.latex.move_references(text, "figure", "x", dirs) == (
+        text,
+        [],
+    )
+
+
 def test_include_figure(tmp_dir):
     os.makedirs("paper/sections")
     with open("paper/main.tex", "w") as f:

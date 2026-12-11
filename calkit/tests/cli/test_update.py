@@ -936,11 +936,16 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
             f.write("name: my-project\ntitle: My project\n")
         git("add", "-A")
         git("commit", "-q", "-m", "Start")
+        # Where it came from, e.g., its template or a kit's project, isn't
+        # where it pushes
+        if not scaffold:
+            git("remote", "add", "upstream", "https://github.com/a/tpl.git")
         remote["url"] = make_remote(scaffold=scaffold)
         result = runner.invoke(update_app, ["hub", "--create-repo"])
         assert result.exit_code == 0, result.output
         # The hub is asked not to scaffold, since there's history to push
         assert posted[-1]["empty_repo"] is True
+        assert posted[-1]["git_repo_url"] is None
         # Whatever the hub did, the first push goes through without force
         git("push", "-q", "origin", "main")
         assert git("rev-parse", "HEAD") == git(

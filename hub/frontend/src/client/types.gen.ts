@@ -246,6 +246,32 @@ export type BodyProjectsPostProjectFigure = {
 }
 
 /**
+ * Body_projects-post_project_from_kit
+ */
+export type BodyProjectsPostProjectFromKit = {
+  /**
+   * File
+   */
+  file: Blob | File
+  /**
+   * Name
+   */
+  name?: string | null
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Is Public
+   */
+  is_public?: boolean
+}
+
+/**
  * Body_projects-post_project_google_file_figure
  */
 export type BodyProjectsPostProjectGoogleFileFigure = {
@@ -3694,6 +3720,58 @@ export type Notification = {
    * Created
    */
   created?: string
+}
+
+/**
+ * OAuthApproval
+ */
+export type OAuthApproval = {
+  /**
+   * Client Id
+   */
+  client_id: string
+  /**
+   * Redirect Uri
+   */
+  redirect_uri: string
+  /**
+   * Code Challenge
+   */
+  code_challenge: string
+  /**
+   * Code Challenge Method
+   */
+  code_challenge_method?: string
+  /**
+   * State
+   */
+  state?: string | null
+  /**
+   * Scope
+   */
+  scope?: string | null
+  /**
+   * Resource
+   */
+  resource?: string | null
+  /**
+   * Approve
+   */
+  approve?: boolean
+}
+
+/**
+ * OAuthApprovalResponse
+ */
+export type OAuthApprovalResponse = {
+  /**
+   * Redirect Url
+   */
+  redirect_url: string
+  /**
+   * Client Name
+   */
+  client_name: string
 }
 
 /**
@@ -8182,6 +8260,10 @@ export type UserAdminPublic = {
    */
   created: string
   /**
+   * Account Name
+   */
+  account_name: string
+  /**
    * Github Username
    */
   github_username: string | null
@@ -8270,6 +8352,10 @@ export type UserPublic = {
    * Created
    */
   created: string
+  /**
+   * Account Name
+   */
+  account_name: string
   /**
    * Github Username
    */
@@ -9349,6 +9435,10 @@ export type UserAdminPublicWritable = {
    */
   created: string
   /**
+   * Account Name
+   */
+  account_name: string
+  /**
    * Github Username
    */
   github_username: string | null
@@ -9403,6 +9493,10 @@ export type UserPublicWritable = {
    * Created
    */
   created: string
+  /**
+   * Account Name
+   */
+  account_name: string
   /**
    * Github Username
    */
@@ -9931,6 +10025,33 @@ export type PostLoginDeviceTokenResponses = {
 
 export type PostLoginDeviceTokenResponse =
   PostLoginDeviceTokenResponses[keyof PostLoginDeviceTokenResponses]
+
+export type PostOauthApproveData = {
+  body: OAuthApproval
+  path?: never
+  query?: never
+  url: "/oauth/approve"
+}
+
+export type PostOauthApproveErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostOauthApproveError =
+  PostOauthApproveErrors[keyof PostOauthApproveErrors]
+
+export type PostOauthApproveResponses = {
+  /**
+   * Successful Response
+   */
+  200: OAuthApprovalResponse
+}
+
+export type PostOauthApproveResponse =
+  PostOauthApproveResponses[keyof PostOauthApproveResponses]
 
 export type ReadUsersData = {
   body?: never
@@ -12098,6 +12219,39 @@ export type PostProjectUploadResponses = {
 
 export type PostProjectUploadResponse =
   PostProjectUploadResponses[keyof PostProjectUploadResponses]
+
+export type PostProjectFromKitData = {
+  body: BodyProjectsPostProjectFromKit
+  headers?: {
+    /**
+     * Content-Length
+     */
+    "content-length"?: number | null
+  }
+  path?: never
+  query?: never
+  url: "/projects/from-kit"
+}
+
+export type PostProjectFromKitErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectFromKitError =
+  PostProjectFromKitErrors[keyof PostProjectFromKitErrors]
+
+export type PostProjectFromKitResponses = {
+  /**
+   * Successful Response
+   */
+  200: ProjectPublic
+}
+
+export type PostProjectFromKitResponse =
+  PostProjectFromKitResponses[keyof PostProjectFromKitResponses]
 
 export type GetFeaturedProjectsData = {
   body?: never

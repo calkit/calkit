@@ -163,8 +163,9 @@ def new_project(
             "-t",
             help=(
                 "Template from which to derive the project: a hub project "
-                "as 'owner/project' or its hub URL, or a Git URL on any "
-                "host, e.g., 'https://github.com/owner/repo/dir'."
+                "as 'owner/project' or its hub URL, a Git URL on any "
+                "host, e.g., 'https://github.com/owner/repo/dir', or a "
+                "file with a kit embedded, e.g., 'fig.calkit.png'."
             ),
         ),
     ] = None,
@@ -192,6 +193,7 @@ def new_project(
         NoSuchPathError,
     )
 
+    import calkit.kits
     from calkit.cli.update import update_devcontainer
     from calkit.dvc import run_dvc_command
 
@@ -221,6 +223,14 @@ def new_project(
     abs_path = os.path.abspath(path)
     if template and os.path.exists(abs_path):
         raise_error("Must specify a new directory if using --template")
+    # A file with a kit, e.g., a figure someone shared, is a template whose
+    # project is unpacked rather than cloned
+    kit = None
+    if template and os.path.isfile(template):
+        try:
+            kit = calkit.kits.get_embedded_kit(template)
+        except ValueError as e:
+            raise_error(str(e))
     try:
         repo = calkit.git.get_repo(abs_path)
     except (InvalidGitRepositoryError, NoSuchPathError):
@@ -317,9 +327,14 @@ def new_project(
         name = name.replace(" ", "-")
     typer.echo(f"Creating project {name}")
     if title is None:
-        title = typer.prompt("Enter a title (ex: 'My research project')")
+        title = typer.prompt(
+            "Enter a title (ex: 'My research project')",
+            default=kit.manifest.source.title if kit is not None else None,
+        )
     typer.echo(f"Using title: {title}")
-    if hub is not None:
+    # A kit's project is made on this machine, then connected to the hub
+    # below
+    if hub is not None and kit is None:
         # The hub should allow None, which will allow us to post just the name
         # NOTE: This will fail if the user hasn't logged into the hub
         # in 6 months, since their GitHub refresh token stored is expired
@@ -487,64 +502,114 @@ def new_project(
         return
     # If using a template, clone it first
     if template:
-        template_name, template_git_url, template_subdir = _parse_template(
-            template, calkit.hub.get_hub_url()
-        )
-        if template_git_url is None:
-            project = "/".join(template_name.split("/")[:2])
-            # A template this package knows about carries its own repo URL,
-            # so the common case needs no hub: no request, no login, and it
-            # still works offline once the repo is reachable.
-            known = calkit.templates.find_project_template(project)
-            if known is not None:
-                if verbose:
-                    typer.echo(f"Using known template {project}")
-                template_git_url = known.git_repo_url
-            else:
-                typer.echo(f"Fetching Git repo URL for {project} from the hub")
-                try:
-                    template_git_url = calkit.hub.get(f"/projects/{project}")[
-                        "git_repo_url"
-                    ]
-                except Exception as e:
-                    raise_error(
-                        f"Could not fetch project {project} from the hub "
-                        f"({e}); for a repo not on the hub, pass its URL, "
-                        f"e.g., https://github.com/{template_name}"
-                    )
-        if template_subdir is None:
-            # Now clone it
-            subprocess.run(["git", "clone", template_git_url, abs_path])
-            # Templates should always have DVC initialized, so no need to do
-            # that
-            repo = calkit.git.get_repo(abs_path)
-            git_rev = repo.git.rev_parse("HEAD")
-            # Rename origin remote as upstream
-            typer.echo("Renaming template remote as upstream")
-            repo.git.remote(["rename", "origin", "upstream"])
-        else:
-            # Only part of the repo is the template, so clone it somewhere
-            # else and copy that directory out
-            import tempfile
+        derived_from: dict | None = None
+        if kit is not None:
+            import configparser
 
-            with tempfile.TemporaryDirectory() as tmpdir:
-                clone_path = os.path.join(tmpdir, "template")
-                subprocess.run(
-                    ["git", "clone", template_git_url, clone_path],
-                    check=True,
-                )
-                git_rev = calkit.git.get_repo(clone_path).git.rev_parse("HEAD")
-                src_path = os.path.join(clone_path, template_subdir)
-                if not os.path.isdir(src_path):
-                    raise_error(
-                        f"Template '{template_name}' has no directory "
-                        f"'{template_subdir}'"
-                    )
-                shutil.copytree(src_path, abs_path, dirs_exist_ok=True)
-            typer.echo("Initializing Git repository")
-            subprocess.run(["git", "init", "-q"], cwd=abs_path)
+            template_name = os.path.basename(template)
+            try:
+                calkit.kits.unpack(template, abs_path)
+            except ValueError as e:
+                raise_error(str(e))
             repo = calkit.git.get_repo(abs_path)
-            repo.git.remote(["add", "upstream", template_git_url])
+            # Its storage is its source project's, kept as upstream, like
+            # its Git remotes, so files left out of it can still be pulled
+            kit_dvc_config = configparser.ConfigParser(interpolation=None)
+            kit_dvc_config.read(os.path.join(abs_path, ".dvc", "config"))
+            dvc_remotes = [
+                m.group(1)
+                for section in kit_dvc_config.sections()
+                if (m := re.fullmatch(r"'remote \"(.+)\"'", section))
+            ]
+            for n, remote_name in enumerate(dvc_remotes):
+                result = run_dvc_command(
+                    [
+                        "remote",
+                        "rename",
+                        remote_name,
+                        "upstream" if n == 0 else f"upstream-{remote_name}",
+                    ],
+                    cwd=abs_path,
+                )
+                if result != 0:
+                    warn(f"Failed to rename DVC remote {remote_name}")
+            if dvc_remotes:
+                run_dvc_command(["remote", "default", "--unset"], cwd=abs_path)
+            # Someone else's kit is recorded as what this project derives
+            # from, while one of the user's own is their work carried on
+            if calkit.kits.from_users_project(kit):
+                typer.echo("Kit is from one of your projects")
+            else:
+                derived_from = calkit.kits.get_derived_from(kit, template)
+                typer.echo(f"Deriving from {derived_from['project']}")
+        else:
+            template_name, template_git_url, template_subdir = _parse_template(
+                template, calkit.hub.get_hub_url()
+            )
+            if template_git_url is None:
+                project = "/".join(template_name.split("/")[:2])
+                # A template this package knows about carries its own repo URL,
+                # so the common case needs no hub: no request, no login, and it
+                # still works offline once the repo is reachable.
+                known = calkit.templates.find_project_template(project)
+                if known is not None:
+                    if verbose:
+                        typer.echo(f"Using known template {project}")
+                    template_git_url = known.git_repo_url
+                else:
+                    typer.echo(
+                        f"Fetching Git repo URL for {project} from the hub"
+                    )
+                    try:
+                        template_git_url = calkit.hub.get(
+                            f"/projects/{project}"
+                        )["git_repo_url"]
+                    except Exception as e:
+                        raise_error(
+                            f"Could not fetch project {project} from the hub "
+                            f"({e}); for a repo not on the hub, pass its URL, "
+                            f"e.g., https://github.com/{template_name}"
+                        )
+            if template_subdir is None:
+                # Now clone it
+                subprocess.run(["git", "clone", template_git_url, abs_path])
+                # Templates should always have DVC initialized, so no need to do
+                # that
+                repo = calkit.git.get_repo(abs_path)
+                git_rev = repo.git.rev_parse("HEAD")
+                # Rename origin remote as upstream
+                typer.echo("Renaming template remote as upstream")
+                repo.git.remote(["rename", "origin", "upstream"])
+            else:
+                # Only part of the repo is the template, so clone it somewhere
+                # else and copy that directory out
+                import tempfile
+
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    clone_path = os.path.join(tmpdir, "template")
+                    subprocess.run(
+                        ["git", "clone", template_git_url, clone_path],
+                        check=True,
+                    )
+                    git_rev = calkit.git.get_repo(clone_path).git.rev_parse(
+                        "HEAD"
+                    )
+                    src_path = os.path.join(clone_path, template_subdir)
+                    if not os.path.isdir(src_path):
+                        raise_error(
+                            f"Template '{template_name}' has no directory "
+                            f"'{template_subdir}'"
+                        )
+                    shutil.copytree(src_path, abs_path, dirs_exist_ok=True)
+                typer.echo("Initializing Git repository")
+                subprocess.run(["git", "init", "-q"], cwd=abs_path)
+                repo = calkit.git.get_repo(abs_path)
+                repo.git.remote(["add", "upstream", template_git_url])
+            derived_from = dict(
+                project=template_name,
+                git_repo_url=template_git_url,
+                git_rev=git_rev,
+            )
         # Set git repo URL if provided
         if git_repo_url:
             typer.echo("Setting origin remote URL")
@@ -556,12 +621,9 @@ def new_project(
             title=title,
             description=description,
             git_repo_url=git_repo_url,
-            derived_from=dict(
-                project=template_name,
-                git_repo_url=template_git_url,
-                git_rev=git_rev,
-            ),
         )
+        if derived_from is not None:
+            ck_info["derived_from"] = derived_from
         # The template's questions are kept: an example template's question,
         # its evidence, and the stages that produce it are the working
         # example, and a new project reproduces the same answer from the
@@ -597,30 +659,33 @@ def new_project(
             )
         with open(readme_fpath, "w", encoding="utf-8", newline="\n") as f:
             f.write(readme_txt)
-        # Update DVC remote
-        # TODO: This will fail because we don't know this user's account name
-        typer.echo("Updating Calkit DVC remote")
-        try:
-            calkit.dvc.configure_remote(wdir=abs_path)
-        except ValueError:
-            warn(
-                "Could not update Calkit DVC remote since "
-                "no Git repo URL was provided"
-            )
-            warn(
-                "You will need to manually run `git remote add origin` "
-                "and `calkit config remote`"
-            )
-            result = run_dvc_command(
-                ["remote", "remove", "calkit", "-q"],
-                cwd=abs_path,
-            )
-            if result != 0:
-                warn("Failed to remove DVC remote")
-        try:
-            calkit.dvc.set_remote_auth(wdir=abs_path)
-        except Exception:
-            warn("Could not set authentication for Calkit DVC remote")
+        # A kit's project has no storage of its own until it's connected
+        # to a hub, which is how it gets a Git remote too
+        if kit is None or git_repo_url:
+            # Update DVC remote
+            # TODO: This will fail because we don't know this user's account name
+            typer.echo("Updating Calkit DVC remote")
+            try:
+                calkit.dvc.configure_remote(wdir=abs_path)
+            except ValueError:
+                warn(
+                    "Could not update Calkit DVC remote since "
+                    "no Git repo URL was provided"
+                )
+                warn(
+                    "You will need to manually run `git remote add origin` "
+                    "and `calkit config remote`"
+                )
+                result = run_dvc_command(
+                    ["remote", "remove", "calkit", "-q"],
+                    cwd=abs_path,
+                )
+                if result != 0:
+                    warn("Failed to remove DVC remote")
+            try:
+                calkit.dvc.set_remote_auth(wdir=abs_path)
+            except Exception:
+                warn("Could not set authentication for Calkit DVC remote")
         # Before adding, so what's committed is normalized by the rules
         calkit.write_eol_rules(abs_path)
         # Commit this stuff to Git
@@ -629,6 +694,23 @@ def new_project(
         if repo.git.diff("--staged"):
             repo.git.commit(["-m", f"Create new project from {template_name}"])
         calkit.record_project_path(abs_path)
+        if kit is not None and hub is not None:
+            from calkit.cli.main.core import push
+            from calkit.cli.update import update_hub
+
+            cwd = os.getcwd()
+            os.chdir(abs_path)
+            try:
+                update_hub(
+                    hub=calkit.hub.get_hub_url(),
+                    public=public,
+                    create_repo=git_repo_url is None,
+                    no_commit=bool(no_commit),
+                )
+                if not no_commit:
+                    push(no_docker=True)
+            finally:
+                os.chdir(cwd)
         typer.echo(success_message)
         return
     os.makedirs(abs_path, exist_ok=True)

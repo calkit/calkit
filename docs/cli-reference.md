@@ -953,18 +953,18 @@ Arguments:
 
 Options:
 
-| Option                       | Type    | Required | Default | Description                                                                                                                                                                                                 |
-| ---------------------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--name`, `-n`               | str     | no       |         | Project name. Will be inferred as kebab-cased directory name if not provided.                                                                                                                               |
-| `--title`                    | str     | no       |         | Project title.                                                                                                                                                                                              |
-| `--description`              | str     | no       |         | Project description.                                                                                                                                                                                        |
-| `--hub`, `--cloud`           | str     | no       |         | Create this project on a Calkit hub (and GitHub). Optionally takes a hub URL; bare --hub (or the special value 'default') uses the default_hub config value, else calkit.io. --cloud is a deprecated alias. |
-| `--public`                   | boolean | no       | False   | Create as a public project if --hub is selected.                                                                                                                                                            |
-| `--git-url`                  | str     | no       |         | Git repo URL. Usually https://github.com/{your_name}/{project_name}.                                                                                                                                        |
-| `--template`, `--from`, `-t` | str     | no       |         | Template from which to derive the project: a hub project as 'owner/project' or its hub URL, or a Git URL on any host, e.g., 'https://github.com/owner/repo/dir'.                                            |
-| `--no-commit`                | boolean | no       |         | Do not commit changes to Git.                                                                                                                                                                               |
-| `--overwrite`, `-f`          | boolean | no       | False   | Overwrite project if one already exists.                                                                                                                                                                    |
-| `--verbose`                  | boolean | no       | False   | Print verbose output.                                                                                                                                                                                       |
+| Option                       | Type    | Required | Default | Description                                                                                                                                                                                                          |
+| ---------------------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`               | str     | no       |         | Project name. Will be inferred as kebab-cased directory name if not provided.                                                                                                                                        |
+| `--title`                    | str     | no       |         | Project title.                                                                                                                                                                                                       |
+| `--description`              | str     | no       |         | Project description.                                                                                                                                                                                                 |
+| `--hub`, `--cloud`           | str     | no       |         | Create this project on a Calkit hub (and GitHub). Optionally takes a hub URL; bare --hub (or the special value 'default') uses the default_hub config value, else calkit.io. --cloud is a deprecated alias.          |
+| `--public`                   | boolean | no       | False   | Create as a public project if --hub is selected.                                                                                                                                                                     |
+| `--git-url`                  | str     | no       |         | Git repo URL. Usually https://github.com/{your_name}/{project_name}.                                                                                                                                                 |
+| `--template`, `--from`, `-t` | str     | no       |         | Template from which to derive the project: a hub project as 'owner/project' or its hub URL, a Git URL on any host, e.g., 'https://github.com/owner/repo/dir', or a file with a kit embedded, e.g., 'fig.calkit.png'. |
+| `--no-commit`                | boolean | no       |         | Do not commit changes to Git.                                                                                                                                                                                        |
+| `--overwrite`, `-f`          | boolean | no       | False   | Overwrite project if one already exists.                                                                                                                                                                             |
+| `--verbose`                  | boolean | no       | False   | Print verbose output.                                                                                                                                                                                                |
 
 <a id="subcommand-new-create-figure-fig"></a>
 
@@ -3054,6 +3054,7 @@ Describe things.
 | [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                            |
 | [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                             |
 | [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                  |
+| [`kit`](#subcommand-describe-desc-kit)                              | Describe the kit embedded in a file.                               |
 | [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.      |
 
 <a id="subcommand-describe-desc-system"></a>
@@ -3186,6 +3187,32 @@ Usage:
 ```text
 calkit describe|desc connections [OPTIONS]
 ```
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-kit"></a>
+
+#### `calkit describe|desc kit`
+
+Describe the kit embedded in a file.
+
+Says which project and commit the file came from, which stage made it, whether the file is unchanged since, and what the kit holds. Fails if the file has no kit, so this also checks for one.
+
+Usage:
+
+```text
+calkit describe|desc kit [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                |
+| -------- | ---- | -------- | ------- | -------------------------- |
+| `path`   | str  | yes      |         | Path of a file with a kit. |
 
 Options:
 

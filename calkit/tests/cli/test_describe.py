@@ -435,3 +435,35 @@ def test_describe_file(kit_project, tmp_path):
         res = runner.invoke(app, ["describe", "file", path])
         assert res.exit_code != 0
         assert message in res.stdout + str(res.stderr)
+
+
+def test_describe_kit(kit_project, tmp_path):
+    import calkit.kits
+
+    runner = CliRunner()
+    kit_path = str(tmp_path / "fig.png")
+    calkit.kits.write_copy(
+        "figures/fig.png", kit_path, up_to_date=True, max_size=1000
+    )
+    # A file with a kit is described as 'describe file' does
+    res = runner.invoke(app, ["describe", "kit", kit_path])
+    assert res.exit_code == 0, res.stdout
+    assert (
+        res.stdout == runner.invoke(app, ["describe", "file", kit_path]).stdout
+    )
+    assert "figures/fig.png from kit-test at" in res.stdout
+    assert "Made by stage: make" in res.stdout
+    res = runner.invoke(app, ["describe", "kit", kit_path, "--json"])
+    assert res.exit_code == 0, res.stdout
+    assert json.loads(res.stdout)["calkit"]["artifact"]["stage"] == "make"
+    # One without a kit is an error, even in its project, as are missing
+    # files and folders
+    for args, message in [
+        (["figures/fig.png"], "figures/fig.png has no kit"),
+        (["figures/fig.png", "--json"], "figures/fig.png has no kit"),
+        (["nope.png"], "doesn't exist"),
+        (["data"], "is a folder"),
+    ]:
+        res = runner.invoke(app, ["describe", "kit", *args])
+        assert res.exit_code == 1
+        assert message in res.stdout + str(res.stderr)

@@ -432,6 +432,57 @@ export const Body_projects_post_project_figureSchema = {
   title: "Body_projects-post_project_figure",
 } as const
 
+export const Body_projects_post_project_from_kitSchema = {
+  properties: {
+    file: {
+      type: "string",
+      format: "binary",
+      title: "File",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    is_public: {
+      type: "boolean",
+      title: "Is Public",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["file"],
+  title: "Body_projects-post_project_from_kit",
+} as const
+
 export const Body_projects_post_project_google_file_figureSchema = {
   properties: {
     file: {
@@ -6213,6 +6264,85 @@ export const NotificationSchema = {
   title: "Notification",
   description:
     "In-app notification delivered to a user when a comment is posted on\ntheir project (or a project they collaborate on).\n\nDesigned to be lightweight: no fan-out to external services here.\n``link`` stores a frontend URL (e.g., ``/owner/project/publications?path=…``)\nso the notification can deep-link directly to the relevant item.",
+} as const
+
+export const OAuthApprovalSchema = {
+  properties: {
+    client_id: {
+      type: "string",
+      title: "Client Id",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+    code_challenge: {
+      type: "string",
+      title: "Code Challenge",
+    },
+    code_challenge_method: {
+      type: "string",
+      title: "Code Challenge Method",
+      default: "S256",
+    },
+    state: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "State",
+    },
+    scope: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Scope",
+    },
+    resource: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Resource",
+    },
+    approve: {
+      type: "boolean",
+      title: "Approve",
+      default: true,
+    },
+  },
+  type: "object",
+  required: ["client_id", "redirect_uri", "code_challenge"],
+  title: "OAuthApproval",
+} as const
+
+export const OAuthApprovalResponseSchema = {
+  properties: {
+    redirect_url: {
+      type: "string",
+      title: "Redirect Url",
+    },
+    client_name: {
+      type: "string",
+      title: "Client Name",
+    },
+  },
+  type: "object",
+  required: ["redirect_url", "client_name"],
+  title: "OAuthApprovalResponse",
 } as const
 
 export const OnboardingFlagPostSchema = {
@@ -14141,6 +14271,10 @@ export const UserAdminPublicSchema = {
       format: "date-time",
       title: "Created",
     },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
     github_username: {
       anyOf: [
         {
@@ -14197,6 +14331,7 @@ export const UserAdminPublicSchema = {
     "email",
     "id",
     "created",
+    "account_name",
     "github_username",
     "email_verified",
     "can_link_machines",
@@ -14312,6 +14447,10 @@ export const UserPublicSchema = {
       format: "date-time",
       title: "Created",
     },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
     github_username: {
       anyOf: [
         {
@@ -14358,6 +14497,7 @@ export const UserPublicSchema = {
     "email",
     "id",
     "created",
+    "account_name",
     "github_username",
     "email_verified",
     "can_link_machines",
@@ -16244,6 +16384,10 @@ export const UserAdminPublicWritableSchema = {
       format: "date-time",
       title: "Created",
     },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
     github_username: {
       anyOf: [
         {
@@ -16300,6 +16444,7 @@ export const UserAdminPublicWritableSchema = {
     "email",
     "id",
     "created",
+    "account_name",
     "github_username",
     "email_verified",
     "can_link_machines",
@@ -16349,6 +16494,10 @@ export const UserPublicWritableSchema = {
       format: "date-time",
       title: "Created",
     },
+    account_name: {
+      type: "string",
+      title: "Account Name",
+    },
     github_username: {
       anyOf: [
         {
@@ -16395,6 +16544,7 @@ export const UserPublicWritableSchema = {
     "email",
     "id",
     "created",
+    "account_name",
     "github_username",
     "email_verified",
     "can_link_machines",

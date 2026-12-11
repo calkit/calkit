@@ -315,6 +315,11 @@ class User(UserBase, table=True):
 
     @computed_field
     @property
+    def account_name(self) -> str:
+        return self.account.name
+
+    @computed_field
+    @property
     def github_username(self) -> str | None:
         return self.account.github_name
 
@@ -335,6 +340,7 @@ class User(UserBase, table=True):
 class UserPublic(UserBase):
     id: uuid.UUID
     created: datetime
+    account_name: str
     github_username: str | None
     email_verified: bool
     can_link_machines: bool
@@ -798,6 +804,9 @@ class RefreshToken(SQLModel, table=True):
     # When it was exchanged for a new one, after which it only works for a
     # short grace period, and using it later ends its session
     rotated_at: datetime | None = Field(default=None)
+    # Where its access tokens work, if not everywhere, e.g., 'mcp' for an
+    # MCP client's, which a rotation carries over
+    scope: str | None = Field(default=None, max_length=64)
     # Relationships
     user: "User" = Relationship(back_populates="refresh_tokens")
 

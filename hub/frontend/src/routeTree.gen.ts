@@ -20,6 +20,7 @@ import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as LayoutRouteImport } from './routes/_layout'
 import { Route as LoginIndexRouteImport } from './routes/login/index'
 import { Route as LayoutIndexRouteImport } from './routes/_layout/index'
+import { Route as OauthAuthorizeRouteImport } from './routes/oauth/authorize'
 import { Route as LoginDeviceRouteImport } from './routes/login/device'
 import { Route as JoinTokenRouteImport } from './routes/join/$token'
 import { Route as AuthZoteroRouteImport } from './routes/auth/zotero'
@@ -109,6 +110,11 @@ const LayoutIndexRoute = LayoutIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => LayoutRoute,
+} as any)
+const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
+  id: '/oauth/authorize',
+  path: '/oauth/authorize',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const LoginDeviceRoute = LoginDeviceRouteImport.update({
   id: '/login/device',
@@ -368,6 +374,7 @@ export interface FileRoutesByFullPath {
   '/auth/zotero': typeof AuthZoteroRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/': typeof LayoutIndexRoute
   '/login': typeof LoginIndexRoute
   '/$accountName': typeof LayoutAccountNameIndexRoute
@@ -419,6 +426,7 @@ export interface FileRoutesByTo {
   '/auth/zotero': typeof AuthZoteroRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/': typeof LayoutIndexRoute
   '/login': typeof LoginIndexRoute
   '/$accountName': typeof LayoutAccountNameIndexRoute
@@ -470,6 +478,7 @@ export interface FileRoutesById {
   '/auth/zotero': typeof AuthZoteroRoute
   '/join/$token': typeof JoinTokenRoute
   '/login/device': typeof LoginDeviceRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/_layout/': typeof LayoutIndexRoute
   '/login/': typeof LoginIndexRoute
   '/_layout/$accountName/': typeof LayoutAccountNameIndexRoute
@@ -524,6 +533,7 @@ export interface FileRouteTypes {
     | '/auth/zotero'
     | '/join/$token'
     | '/login/device'
+    | '/oauth/authorize'
     | '/'
     | '/login'
     | '/$accountName'
@@ -575,6 +585,7 @@ export interface FileRouteTypes {
     | '/auth/zotero'
     | '/join/$token'
     | '/login/device'
+    | '/oauth/authorize'
     | '/'
     | '/login'
     | '/$accountName'
@@ -625,6 +636,7 @@ export interface FileRouteTypes {
     | '/auth/zotero'
     | '/join/$token'
     | '/login/device'
+    | '/oauth/authorize'
     | '/_layout/'
     | '/login/'
     | '/_layout/$accountName/'
@@ -672,6 +684,7 @@ export interface RootRouteChildren {
   AuthZoteroRoute: typeof AuthZoteroRoute
   JoinTokenRoute: typeof JoinTokenRoute
   LoginDeviceRoute: typeof LoginDeviceRoute
+  OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   LoginIndexRoute: typeof LoginIndexRoute
 }
 
@@ -739,6 +752,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof LayoutIndexRouteImport
       parentRoute: typeof LayoutRoute
+    }
+    '/oauth/authorize': {
+      id: '/oauth/authorize'
+      path: '/oauth/authorize'
+      fullPath: '/oauth/authorize'
+      preLoaderRoute: typeof OauthAuthorizeRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/login/device': {
       id: '/login/device'
@@ -1196,6 +1216,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthZoteroRoute: AuthZoteroRoute,
   JoinTokenRoute: JoinTokenRoute,
   LoginDeviceRoute: LoginDeviceRoute,
+  OauthAuthorizeRoute: OauthAuthorizeRoute,
   LoginIndexRoute: LoginIndexRoute,
 }
 export const routeTree = rootRouteImport

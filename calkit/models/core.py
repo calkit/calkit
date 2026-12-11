@@ -2100,8 +2100,20 @@ class OverleafSync(Model):
 
 class DerivedFromProject(Model):
     project: str
-    git_repo_url: str
-    git_rev: str
+    # A kit from a project with no remote, or no commit, names neither
+    git_repo_url: str | None = None
+    git_rev: str | None = None
+    kit_artifact_path: str | None = Field(
+        default=None,
+        description=(
+            "Path of the artifact whose kit the project was started from, "
+            "if it was."
+        ),
+    )
+    kit_sha256: str | None = Field(
+        default=None,
+        description="SHA-256 of that kit, which identifies its record tag.",
+    )
 
 
 class ProjectStatus(Model):

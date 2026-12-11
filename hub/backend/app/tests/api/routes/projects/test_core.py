@@ -7469,3 +7469,281 @@ def test_project_storage_follows_project(
         )
         assert response.status_code == 200
         delete_objects.assert_not_called()
+
+
+def test_post_project_from_kit(
+    client: TestClient, db: Session, tmp_path, monkeypatch
+) -> None:
+    import subprocess
+    import sys
+
+    import calkit
+    import calkit.kits
+
+    suffix = uuid.uuid4().hex[:8]
+    user = users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"kit-{suffix}@example.com",
+            password="testpassword123",
+            account_name=f"kit{suffix}",
+            github_username=f"kit{suffix}",
+        ),
+    )
+    headers = authentication_token_from_email(
+        client=client, email=user.email, db=db
+    )
+    for who in ["AUTHOR", "COMMITTER"]:
+        monkeypatch.setenv(f"GIT_{who}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@test.com")
+    # A source project whose one stage makes a page from DVC-tracked data
+    src = tmp_path / "src"
+    (src / "scripts").mkdir(parents=True)
+    (src / "data").mkdir()
+    (src / "scripts" / "make.py").write_text(
+        "import os\n"
+        "os.makedirs('figures', exist_ok=True)\n"
+        "n = len(open('data/raw.csv').read().splitlines())\n"
+        "open('figures/page.html', 'w').write("
+        "f'<!DOCTYPE html><html><body>{n}</body></html>')\n"
+    )
+    (src / "data" / "raw.csv").write_text(
+        "x,y\n" + "".join(f"{i},{i * i}\n" for i in range(100))
+    )
+    ryaml.dump(
+        {
+            "name": "kit-src",
+            "title": "Kit source",
+            "pipeline": {
+                "stages": {
+                    "make": {
+                        "kind": "command",
+                        "environment": "_system",
+                        "command": f"{sys.executable} scripts/make.py",
+                        "inputs": ["scripts/make.py", "data/raw.csv"],
+                        "outputs": ["figures/page.html"],
+                    }
+                }
+            },
+        },
+        src / "calkit.yaml",
+    )
+    for cmd in [
+        ["git", "init", "-q"],
+        [
+            "git",
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/someone/kit-src.git",
+        ],
+        ["dvc", "init", "-q"],
+        ["dvc", "config", "core.analytics", "false"],
+        [
+            "dvc",
+            "remote",
+            "add",
+            "-d",
+            "calkit",
+            "https://api.calkit.io/projects/someone/kit-src/dvc",
+        ],
+        ["git", "add", "calkit.yaml", "scripts", ".dvc", ".dvcignore"],
+        ["git", "commit", "-qm", "init"],
+        [sys.executable, "-m", "calkit", "add", "--to", "dvc", "data/raw.csv"],
+        ["git", "commit", "-qm", "Add data"],
+        [sys.executable, "-m", "calkit", "run"],
+        ["git", "add", "."],
+        ["git", "commit", "-qm", "Run"],
+    ]:
+        subprocess.check_call(cmd, cwd=src)
+    commit_sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=src, text=True
+    ).strip()
+    raw_md5 = calkit.kits.hashlib.md5(
+        (src / "data" / "raw.csv").read_bytes()
+    ).hexdigest()
+
+    def make_kit(fname: str) -> bytes:
+        monkeypatch.chdir(src)
+        out = tmp_path / fname
+        calkit.kits.write_copy("figures/page.html", str(out), up_to_date=True)
+        return out.read_bytes()
+
+    others_kit = make_kit("others.html")
+    subprocess.check_call(
+        [
+            "git",
+            "remote",
+            "set-url",
+            "origin",
+            f"https://github.com/kit{suffix}/kit-src.git",
+        ],
+        cwd=src,
+    )
+    own_kit = make_kit("own.html")
+    repos: dict[str, git.Repo] = {}
+    pushed: list[str] = []
+
+    def get_repo(project, **kwargs):
+        if project.name not in repos:
+            path = tmp_path / "clones" / project.name
+            path.mkdir(parents=True)
+            repos[project.name] = git.Repo.init(path)
+            repos[project.name].create_remote("origin", project.git_repo_url)
+        return repos[project.name]
+
+    def post(content: bytes, data: dict):
+        with (
+            patch(
+                "app.api.routes.projects.core.users.get_github_token",
+                return_value="gh-token",
+            ),
+            patch(
+                "app.api.routes.projects.core.requests.get",
+                return_value=SimpleNamespace(
+                    status_code=404, json=lambda: {}, text=""
+                ),
+            ),
+            patch(
+                "app.api.routes.projects.core.requests.post",
+                side_effect=lambda url, json, headers: SimpleNamespace(
+                    status_code=201,
+                    json=lambda: {
+                        "html_url": (
+                            f"https://github.com/kit{suffix}/{json['name']}"
+                        )
+                    },
+                ),
+            ),
+            patch(
+                "app.api.routes.projects.core.get_repo", side_effect=get_repo
+            ),
+            patch("app.api.routes.projects.core.push_and_expire"),
+            patch("app.api.routes.projects.core.seed_shared_read_clone"),
+            patch(
+                "app.api.routes.projects.core.put_project_objects",
+                side_effect=lambda target, owner, name, objects: pushed.extend(
+                    key for key, _ in objects
+                ),
+            ),
+        ):
+            return client.post(
+                "/projects/from-kit",
+                headers=headers,
+                data=data,
+                files={"file": ("page.html", content, "text/html")},
+            )
+
+    # Someone else's kit: name and title come from it, and the new project
+    # says where it came from
+    resp = post(others_kit, {})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["name"] == "kit-src"
+    assert resp.json()["title"] == "Kit source"
+    repo = repos["kit-src"]
+    ck_info = ryaml.load(Path(repo.working_dir, "calkit.yaml"))
+    assert ck_info["owner"] == f"kit{suffix}"
+    assert ck_info["name"] == "kit-src"
+    assert ck_info["git_repo_url"] == f"https://github.com/kit{suffix}/kit-src"
+    derived_from = ck_info["derived_from"]
+    assert derived_from["project"] == "someone/kit-src"
+    assert derived_from["git_repo_url"] == (
+        "https://github.com/someone/kit-src.git"
+    )
+    assert derived_from["git_rev"] == commit_sha
+    assert derived_from["kit_artifact_path"] == "figures/page.html"
+    assert derived_from["kit_sha256"] == (
+        calkit.kits.hashlib.sha256(
+            calkit.kits.read(str(tmp_path / "others.html")).kit
+        ).hexdigest()
+    )
+    assert repo.head.commit.message.startswith(
+        f"Unpack kit from page.html ({commit_sha[:7]})"
+    )
+    tracked = repo.git.ls_files().splitlines()
+    assert "scripts/make.py" in tracked
+    assert "data/raw.csv.dvc" in tracked
+    assert "dvc.lock" in tracked
+    assert "data/raw.csv" not in tracked
+    assert f"files/md5/{raw_md5[:2]}/{raw_md5[2:]}" in pushed
+    dvc_config = Path(repo.working_dir, ".dvc", "config").read_text()
+    assert "someone/kit-src/dvc" in dvc_config
+    assert "upstream" in dvc_config
+    assert repo.is_dirty(untracked_files=True) is False
+    # One of the user's own, judged by its GitHub repo: no derived_from
+    resp = post(own_kit, {"name": f"own-{suffix}", "title": "Mine"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["title"] == "Mine"
+    ck_info = ryaml.load(
+        Path(repos[f"own-{suffix}"].working_dir, "calkit.yaml")
+    )
+    assert "derived_from" not in ck_info
+    assert ck_info["name"] == f"own-{suffix}"
+    # A file with no kit creates nothing
+    n_repos = len(repos)
+    resp = post(b"<html></html>", {"name": f"nokit-{suffix}"})
+    assert resp.status_code == 400, resp.text
+    assert "kit" in resp.json()["detail"]
+    assert len(repos) == n_repos
+    assert (
+        db.exec(
+            select(Project).where(Project.name == f"nokit-{suffix}")
+        ).first()
+        is None
+    )
+    # Nor does a name the hub won't take
+    resp = post(own_kit, {"name": "ab"})
+    assert resp.status_code == 400, resp.text
+    assert "name" in resp.json()["detail"]
+    assert len(repos) == n_repos
+
+
+def test_put_project_contents(tmp_path) -> None:
+    import io
+
+    from fastapi import UploadFile
+
+    from app.api.routes.projects.core import put_project_contents
+
+    repo = git.Repo.init(tmp_path / "repo")
+    project = SimpleNamespace(file_locks=[])
+
+    def put(path: str):
+        with (
+            patch(
+                "app.api.routes.projects.core.app.projects.get_project",
+                return_value=project,
+            ),
+            patch("app.api.routes.projects.core.get_repo", return_value=repo),
+            patch("app.api.routes.projects.core.push_and_expire") as push,
+        ):
+            item = put_project_contents(
+                owner_name="someone",
+                project_name="proj",
+                path=path,
+                file=UploadFile(file=io.BytesIO(b"hi\n"), filename="x"),
+                session=MagicMock(),
+                current_user=MagicMock(),
+                message=None,
+            )
+        return item, push
+
+    for path in [
+        ".git/hooks/post-commit",
+        "sub/.git/config",
+        "../outside.txt",
+        "a/../../outside.txt",
+        "/etc/passwd",
+        "",
+    ]:
+        with pytest.raises(HTTPException) as e:
+            put(path)
+        assert e.value.status_code == 400
+    assert not (tmp_path / "outside.txt").exists()
+    assert not (tmp_path / "repo" / ".git" / "hooks" / "post-commit").exists()
+    item, push = put("notes/hello.txt")
+    assert item.path == "notes/hello.txt"
+    push.assert_called_once()
+    assert (
+        repo.head.commit.message.strip() == "Upload notes/hello.txt from web"
+    )

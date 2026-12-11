@@ -7,6 +7,7 @@ from app.api.routes import (
     feedback,
     login,
     machines,
+    mcp,
     misc,
     orgs,
     projects,
@@ -20,6 +21,7 @@ api_router = APIRouter()
 api_router.include_router(accounts.router, tags=["accounts"])
 api_router.include_router(analytics.router, tags=["analytics"])
 api_router.include_router(login.router, tags=["login"])
+api_router.include_router(mcp.router, tags=["mcp"])
 api_router.include_router(users.router, tags=["users"])
 api_router.include_router(misc.router, tags=["misc"])
 api_router.include_router(projects.router, tags=["projects"])

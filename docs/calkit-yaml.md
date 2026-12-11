@@ -275,11 +275,13 @@ Keys above whose type is a named object, like `Figure`, hold the properties desc
 
 #### `DerivedFromProject`
 
-| Parameter      | Type | Required | Default | Description |
-| -------------- | ---- | -------- | ------- | ----------- |
-| `project`      | str  | yes      |         |             |
-| `git_repo_url` | str  | yes      |         |             |
-| `git_rev`      | str  | yes      |         |             |
+| Parameter           | Type        | Required | Default | Description                                                             |
+| ------------------- | ----------- | -------- | ------- | ----------------------------------------------------------------------- |
+| `project`           | str         | yes      |         |                                                                         |
+| `git_repo_url`      | str \| None | no       | null    |                                                                         |
+| `git_rev`           | str \| None | no       | null    |                                                                         |
+| `kit_artifact_path` | str \| None | no       | null    | Path of the artifact whose kit the project was started from, if it was. |
+| `kit_sha256`        | str \| None | no       | null    | SHA-256 of that kit, which identifies its record tag.                   |
 
 #### `RangeIteration`
 

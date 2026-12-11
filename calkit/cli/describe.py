@@ -402,6 +402,113 @@ def describe_connections(
             )
 
 
+def _echo_kit_description(
+    path: str, kit: calkit.kits.EmbeddedKit, as_json: bool = False
+) -> None:
+    """Print what a file's kit says about it: where it came from, what made
+    it, whether it's unchanged since, and what the kit holds.
+    """
+    import dataclasses
+
+    import calkit.kits
+
+    manifest = kit.manifest
+    # In its source project, what's changed there since matters most,
+    # e.g., whether something someone pointed out is already fixed
+    try:
+        changes = calkit.kits.get_source_changes(kit)
+    except Exception as e:
+        warn(f"Couldn't compare with this project: {e}", err=as_json)
+        changes = None
+    if as_json:
+        echo_json(
+            {
+                "path": path,
+                "calkit": manifest.model_dump(
+                    exclude_none=True, by_alias=True
+                ),
+                "calkit_size": len(kit.kit),
+                "artifact_unchanged": kit.artifact_unchanged,
+                "matches_pipeline": kit.matches_pipeline,
+                "this_project": None
+                if changes is None
+                else dataclasses.asdict(changes),
+            }
+        )
+        return
+    source = manifest.source
+    where = source.name or "project"
+    if source.commit_sha:
+        where += f" at {source.commit_sha[:7]}"
+    remote = source.git_remotes.get("origin") or next(
+        iter(source.git_remotes.values()), None
+    )
+    if remote:
+        where += f" ({remote})"
+    typer.echo(f"{manifest.artifact.path} from {where}")
+    hub_url = calkit.kits.get_hub_file_url(manifest)
+    if hub_url:
+        typer.echo(f"On hub: {hub_url}")
+    typer.echo(f"Made by stage: {manifest.artifact.stage}")
+    if not kit.artifact_unchanged:
+        typer.echo(typer.style("Modified since kit was created", fg="red"))
+    elif kit.matches_pipeline is False:
+        typer.echo(typer.style("Doesn't match pipeline's output", fg="red"))
+    else:
+        typer.echo("Unchanged since kit was created")
+    if not source.up_to_date:
+        typer.echo(typer.style("Pipeline was out of date", fg="yellow"))
+    if source.uncommitted_paths:
+        typer.echo(
+            typer.style(
+                "Uncommitted changes: " + ", ".join(source.uncommitted_paths),
+                fg="yellow",
+            )
+        )
+    for gap in manifest.provenance_gaps:
+        typer.echo(typer.style(gap.message, fg="yellow"))
+    if not manifest.provenance_gaps:
+        typer.echo("Provenance defined for all inputs")
+    if changes is not None:
+        echo_source_changes(changes, manifest.artifact.path)
+    left_out = [f for f in manifest.files if not f.included]
+    typer.echo(
+        f"Calkit: {len(kit.kit) / 1e3:.0f} KB, "
+        f"{len(manifest.files) - len(left_out)} file"
+        + "s" * (len(manifest.files) - len(left_out) != 1)
+        + (f", {len(left_out)} left out" if left_out else "")
+    )
+    for f in manifest.files:
+        mark = " " if f.included else "-"
+        typer.echo(f"  {mark} {f.path} ({f.size:,} bytes)")
+    if left_out:
+        typer.echo("  (- left out; pull or remake after 'calkit open kit')")
+
+
+@describe_app.command(name="kit")
+def describe_kit(
+    path: Annotated[str, typer.Argument(help="Path of a file with a kit.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe the kit embedded in a file.
+
+    Says which project and commit the file came from, which stage made it,
+    whether the file is unchanged since, and what the kit holds. Fails if
+    the file has no kit, so this also checks for one.
+    """
+    import calkit.kits
+
+    if os.path.isdir(path):
+        raise_error(f"{path} is a folder")
+    try:
+        kit = calkit.kits.get_embedded_kit(path)
+    except ValueError as e:
+        raise_error(str(e))
+    _echo_kit_description(path, kit, as_json=as_json)
+
+
 @describe_app.command(name="file")
 def describe_file(
     path: Annotated[str, typer.Argument(help="Path of a file.")],
@@ -416,8 +523,6 @@ def describe_file(
     embedded in it, if it has one, so this works for a file shared from
     another project; otherwise, describes it as part of this project.
     """
-    import dataclasses
-
     import calkit.kits
     import calkit.pipeline
     import calkit.provenance
@@ -432,82 +537,7 @@ def describe_file(
         raise_error(f"Can't read calkit: {e}")
     # A file with a kit is described by it, wherever it is
     if kit is not None:
-        manifest = kit.manifest
-        # In its source project, what's changed there since matters most,
-        # e.g., whether something someone pointed out is already fixed
-        try:
-            changes = calkit.kits.get_source_changes(kit)
-        except Exception as e:
-            warn(f"Couldn't compare with this project: {e}", err=as_json)
-            changes = None
-        if as_json:
-            echo_json(
-                {
-                    "path": path,
-                    "calkit": manifest.model_dump(
-                        exclude_none=True, by_alias=True
-                    ),
-                    "calkit_size": len(kit.kit),
-                    "artifact_unchanged": kit.artifact_unchanged,
-                    "matches_pipeline": kit.matches_pipeline,
-                    "this_project": None
-                    if changes is None
-                    else dataclasses.asdict(changes),
-                }
-            )
-            return
-        source = manifest.source
-        where = source.name or "project"
-        if source.commit_sha:
-            where += f" at {source.commit_sha[:7]}"
-        remote = source.git_remotes.get("origin") or next(
-            iter(source.git_remotes.values()), None
-        )
-        if remote:
-            where += f" ({remote})"
-        typer.echo(f"{manifest.artifact.path} from {where}")
-        hub_url = calkit.kits.get_hub_file_url(manifest)
-        if hub_url:
-            typer.echo(f"On hub: {hub_url}")
-        typer.echo(f"Made by stage: {manifest.artifact.stage}")
-        if not kit.artifact_unchanged:
-            typer.echo(typer.style("Modified since kit was created", fg="red"))
-        elif kit.matches_pipeline is False:
-            typer.echo(
-                typer.style("Doesn't match pipeline's output", fg="red")
-            )
-        else:
-            typer.echo("Unchanged since kit was created")
-        if not source.up_to_date:
-            typer.echo(typer.style("Pipeline was out of date", fg="yellow"))
-        if source.uncommitted_paths:
-            typer.echo(
-                typer.style(
-                    "Uncommitted changes: "
-                    + ", ".join(source.uncommitted_paths),
-                    fg="yellow",
-                )
-            )
-        for gap in manifest.provenance_gaps:
-            typer.echo(typer.style(gap.message, fg="yellow"))
-        if not manifest.provenance_gaps:
-            typer.echo("Provenance defined for all inputs")
-        if changes is not None:
-            echo_source_changes(changes, manifest.artifact.path)
-        left_out = [f for f in manifest.files if not f.included]
-        typer.echo(
-            f"Calkit: {len(kit.kit) / 1e3:.0f} KB, "
-            f"{len(manifest.files) - len(left_out)} file"
-            + "s" * (len(manifest.files) - len(left_out) != 1)
-            + (f", {len(left_out)} left out" if left_out else "")
-        )
-        for f in manifest.files:
-            mark = " " if f.included else "-"
-            typer.echo(f"  {mark} {f.path} ({f.size:,} bytes)")
-        if left_out:
-            typer.echo(
-                "  (- left out; pull or remake after 'calkit open kit')"
-            )
+        _echo_kit_description(path, kit, as_json=as_json)
         return
     # Otherwise it has to be part of this project
     try:

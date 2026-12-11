@@ -24,7 +24,9 @@ EMAIL_VERIFICATION_LINK_HOURS = 24
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 ALGORITHM = "HS256"
-SCOPES = ["dvc"]
+# An access token with a scope only works where that scope is asked for:
+# 'dvc' at the DVC remote's routes, 'mcp' at the MCP server
+SCOPES = ["dvc", "mcp"]
 
 
 @lru_cache(maxsize=1)

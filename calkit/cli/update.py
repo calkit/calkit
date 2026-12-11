@@ -2414,8 +2414,12 @@ def is_connected_to_hub() -> bool:
     """
     import calkit.dvc
 
+    # Upstream remotes are where the project came from, not its own
     try:
-        has_git_remote = bool(calkit.git.get_repo().remotes)
+        has_git_remote = any(
+            not calkit.git.is_upstream_remote(r.name)
+            for r in calkit.git.get_repo().remotes
+        )
     except Exception:
         return False
     if not has_git_remote:
@@ -2427,6 +2431,7 @@ def is_connected_to_hub() -> bool:
     return any(
         calkit.dvc.detect_calkit_remote_type(name, url) is not None
         for name, url in remotes.items()
+        if not calkit.git.is_upstream_remote(name)
     )
 
 
@@ -2445,7 +2450,12 @@ def get_repo_url_and_path(
     try:
         repo = calkit.git.get_repo()
         top_dir = repo.working_tree_dir
-        remotes = list(repo.remotes)
+        # Not where it came from, e.g., its template
+        remotes = [
+            r
+            for r in repo.remotes
+            if not calkit.git.is_upstream_remote(r.name)
+        ]
     except Exception:
         top_dir = None
         remotes = []
@@ -2748,7 +2758,7 @@ def update_hub(
     if isinstance(resp, dict) and resp.get("git_repo_url"):
         git_repo_url = resp["git_repo_url"]
         repo = calkit.git.get_repo()
-        if not repo.remotes:
+        if all(calkit.git.is_upstream_remote(r.name) for r in repo.remotes):
             typer.echo(f"Adding Git remote: {git_repo_url}")
             repo.git.remote(["add", "origin", git_repo_url])
         ck_info["git_repo_url"] = git_repo_url

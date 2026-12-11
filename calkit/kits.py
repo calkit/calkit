@@ -1089,7 +1089,9 @@ def read(path: str) -> EmbeddedKit | None:
     return EmbeddedKit(kit=kit, artifact=artifact, manifest=read_manifest(kit))
 
 
-def unpack(path: str, dest_dir: str) -> EmbeddedKit:
+def unpack(
+    path: str, dest_dir: str, max_size: int = MAX_UNPACKED_SIZE
+) -> EmbeddedKit:
     """Unpack the kit embedded in a file into a new project in
     ``dest_dir``, with the artifact in place and everything committed.
 
@@ -1097,7 +1099,7 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
     written: every file must be one its manifest lists as included, with
     the same SHA-256, at a path that stays in the project and out of its
     Git and DVC internals, and it must not unpack to more than
-    ``MAX_UNPACKED_SIZE``. The artifact, which is written from outside the
+    ``max_size`` bytes. The artifact, which is written from outside the
     manifest's checks, must be something the stage it names makes, and not
     a file the kit carries. The source project's remotes are added as Git
     remotes prefixed with ``upstream``, so its history can be fetched.
@@ -1169,7 +1171,7 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
             if rel_path in files:
                 raise KitError(f"Kit has {rel_path} twice")
             max_entry = min(
-                MAX_UNPACKED_SIZE - total_size,
+                max_size - total_size,
                 max(
                     1_000_000,
                     MAX_COMPRESSION_RATIO * max(info.compress_size, 1),
@@ -1404,6 +1406,83 @@ def get_source_owner_and_name(manifest: Manifest) -> tuple[str, str]:
         if match:
             return match.group(1), match.group(2)
     return "", manifest.source.name or ""
+
+
+def from_users_project(kit: EmbeddedKit, ask_hub: bool = True) -> bool:
+    """Whether a kit came from one of the user's own projects, i.e., it
+    was made from a checkout on this machine, which keeps its record tag,
+    or the hub it names, if it's the one this machine uses, lets the user
+    write to its project.
+
+    Anything that can't be checked, e.g., a hub that can't be reached or
+    one the user isn't logged in to, counts as someone else's.
+    """
+    from urllib.parse import urlparse
+
+    import calkit
+    import calkit.hub
+
+    owner, name = get_source_owner_and_name(kit.manifest)
+    if not re.fullmatch(r"[\w.-]+", name or "") or (
+        owner and not re.fullmatch(r"[\w.-]+", owner)
+    ):
+        return False
+    for checkout in calkit.get_project_checkouts(name, owner=owner):
+        try:
+            changes = get_source_changes(kit, checkout)
+        except Exception:
+            continue
+        if changes is not None and changes.tag_name is not None:
+            return True
+    hub_url = kit.manifest.source.hub_url
+    if not ask_hub or not owner or not hub_url:
+        return False
+    parsed = urlparse(hub_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    # Only the hub this machine is logged in to, since its token is the one
+    # sent
+    try:
+        api_url = calkit.hub.get_api_url(f"{parsed.scheme}://{parsed.netloc}")
+        if api_url.rstrip("/") != calkit.hub.get_base_url().rstrip("/"):
+            return False
+        project = calkit.hub.get(
+            f"/projects/{owner}/{name}", max_retries=1, allow_login=False
+        )
+    except Exception:
+        return False
+    return project.get("current_user_access") in ("write", "admin", "owner")
+
+
+def get_derived_from(kit: EmbeddedKit, path: str) -> dict:
+    """Get the ``derived_from`` entry for a project started from the kit
+    in the file at ``path``, saying which project, commit, and artifact it
+    came from.
+    """
+    manifest = kit.manifest
+    owner, name = get_source_owner_and_name(manifest)
+    remotes = manifest.source.git_remotes
+    # Only one others can reach, not a path on the machine that made it
+    git_repo_url = next(
+        (
+            url
+            for url in [remotes.get("origin"), *remotes.values()]
+            if url and re.match(r"(https://|git@)[\w.-]+[/:]", url)
+        ),
+        None,
+    )
+    derived_from: dict[str, str | None] = dict(
+        project=(
+            f"{owner}/{name}"
+            if owner and name
+            else name or os.path.splitext(os.path.basename(path))[0]
+        ),
+        git_repo_url=git_repo_url,
+        git_rev=manifest.source.commit_sha,
+        kit_artifact_path=manifest.artifact.path,
+        kit_sha256=hashlib.sha256(kit.kit).hexdigest(),
+    )
+    return {k: v for k, v in derived_from.items() if v is not None}
 
 
 @dataclasses.dataclass

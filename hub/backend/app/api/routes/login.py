@@ -66,20 +66,24 @@ REFRESH_ROTATION_GRACE_SECONDS = 60
 
 
 def _make_tokens(
-    user_id,
+    user_id: uuid.UUID,
     description: str | None = None,
     interactive: bool = False,
     session_id: uuid.UUID | None = None,
+    scope: str | None = None,
 ) -> tuple[str, str, RefreshToken]:
     """Create a paired short-lived access token and long-lived refresh token.
 
     Both name the sign-in session they belong to, which a rotation carries
-    over, so it can be checked, and ended, as one.
+    over, so it can be checked, and ended, as one. With a ``scope``, the
+    access token only works where that scope is asked for, and so does
+    every one the refresh token is later exchanged for.
     """
     session_id = session_id or uuid.uuid4()
     access_token = security.create_access_token(
         subject=user_id,
         expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+        scope=scope,
         add_payload={"sid": str(session_id)},
     )
     raw_refresh = generate_refresh_token()
@@ -91,6 +95,7 @@ def _make_tokens(
         description=description,
         session_id=session_id,
         interactive=interactive,
+        scope=scope,
     )
     return access_token, raw_refresh, refresh_db
 
@@ -211,6 +216,7 @@ def refresh_access_token(
         description=refresh_db.description,
         interactive=refresh_db.interactive,
         session_id=refresh_db.session_id,
+        scope=refresh_db.scope,
     )
     session.add(new_refresh_db)
     session.commit()

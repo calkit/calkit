@@ -5219,9 +5219,15 @@ def test_exclusions_keep_item_names(tmp_dir):
             ["a", "b", "n"],
         ),
         ({"arg_name": "site", "values": sites}, ["site", "n"]),
+        # An argument may have any name, including one Calkit could use
+        (
+            {"arg_name": ["_name", "m"], "values": [["A", 1], ["A", 2]]},
+            ["_name", "m", "n"],
+        ),
     ]:
         n = {"arg_name": "n", "values": [1, 2]}
         everything = dvc_items([first, n])
+        assert len(everything) == 4
         assert dvc_items([first, n | {"exclude": [3]}]) == everything
         left = dvc_items([first, n | {"exclude": [2]}])
         assert len(left) == len(everything) / 2

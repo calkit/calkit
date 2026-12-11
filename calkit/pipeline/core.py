@@ -562,9 +562,18 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
     return True
 
 
-# Where an item of a matrix made one table keeps its name; see
-# get_iteration_matrix
-_ITEM_NAME_KEY = "_name"
+class _NamedRow(dict):
+    """A row of a matrix made one table, with the name its item has with
+    none left out; see get_iteration_matrix.
+
+    The name is kept apart from the row's values, since any key, e.g.,
+    ``_name``, can be an argument's.
+    """
+
+    def __init__(self, values: dict, item_name: str):
+        super().__init__(values)
+        self.item_name = item_name
+
 
 _TABLE_ITEM_RE = re.compile(r"\$\{item\._arg\d+\.([^}]+)\}")
 
@@ -613,13 +622,10 @@ def _name_table_items(
     # Items of a matrix made one table already have names; see
     # get_iteration_matrix
     rows = matrix.get("_arg0") or []
-    if list(matrix) == ["_arg0"] and all(_ITEM_NAME_KEY in r for r in rows):
-        named = {
-            r[_ITEM_NAME_KEY]: {
-                k: v for k, v in r.items() if k != _ITEM_NAME_KEY
-            }
-            for r in rows
-        }
+    if list(matrix) == ["_arg0"] and all(
+        isinstance(r, _NamedRow) for r in rows
+    ):
+        named = {r.item_name: dict(r) for r in rows}
         return {"foreach": named, "do": body}, {}
     items: dict[str, dict] = {}
     renames: dict[str, str] = {}
@@ -712,7 +718,7 @@ def get_iteration_matrix(
     items are left out, an iteration's values are mappings, or its date
     ranges depend on another's values, none of which DVC can do. Then the
     matrix is one table, ``_arg0``, of the items, each keeping the name it
-    has with none left out under ``_ITEM_NAME_KEY``, so leaving one out
+    has with none left out, as a ``_NamedRow``, so leaving one out
     renames, and reruns, none of the rest. ``params`` are the project's,
     with ranges expanded.
     """
@@ -775,8 +781,10 @@ def get_iteration_matrix(
 
     # Each with its own mappings, or YAML would write them as aliases
     rows = [
-        {k: dict(v) if isinstance(v, dict) else v for k, v in row.items()}
-        | {_ITEM_NAME_KEY: item_name}
+        _NamedRow(
+            {k: dict(v) if isinstance(v, dict) else v for k, v in row.items()},
+            item_name=item_name,
+        )
         for row, item_name in zip(rows, names)
         if not any(
             all(has(row, name, value) for name, value in exclusion.items())

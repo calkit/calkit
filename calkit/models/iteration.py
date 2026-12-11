@@ -371,7 +371,11 @@ class ParameterIteration(Model):
             raise ValueError("Parameter iteration must be over a list")
         vals: list = []
         for val in param_value:
-            if isinstance(val, dict) and ("kind" in val or "range" in val):
+            # A row can have a column named 'range', so only a mapping
+            # there marks a range written nested, as before ranges had kinds
+            if isinstance(val, dict) and (
+                "kind" in val or isinstance(val.get("range"), dict)
+            ):
                 range_iter = RangeIteration.model_validate(val)
                 vals += range_iter.values
             elif isinstance(val, dict):

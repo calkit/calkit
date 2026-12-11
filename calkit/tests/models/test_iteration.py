@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from calkit.models.iteration import (
     DateRangeIteration,
+    ParameterIteration,
     RangeIteration,
     get_date_range_state_dir,
 )
@@ -25,6 +26,25 @@ def test_rangeiteration():
     assert RangeIteration.model_validate(nested).values == [0, 1, 2]
     with pytest.raises(ValidationError):
         RangeIteration.model_validate({"start": 0, "stop": 3})
+
+
+def test_parameteriteration():
+    sites = ParameterIteration(parameter="sites")
+    # A row can have a column named 'range', while a mapping there is still
+    # a range written nested
+    params = {
+        "sites": [
+            {"name": "A", "range": 5},
+            {"range": {"start": 0, "stop": 2}},
+            {"kind": "range", "start": 7, "stop": 8},
+        ]
+    }
+    assert sites.values_from_params(params) == [
+        {"name": "A", "range": 5},
+        0,
+        1,
+        7,
+    ]
 
 
 def test_daterangeiteration(monkeypatch):

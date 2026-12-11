@@ -20,10 +20,11 @@ import {
   ProjectFiles,
   updateAll,
 } from "../core/sync";
+import { isContentPath } from "../core/paths";
 import { getExtension, TABLE_EXTENSIONS, type Component } from "../core/tags";
 import { formatValue, parseResults } from "../core/values";
 import { PowerPointHost } from "../powerpoint/host";
-import { button, debounce, el, errorMessage } from "./ui";
+import { button, debounce, el, errorMessage, isDarkColor } from "./ui";
 
 const RESULT_EXTENSIONS = [".json", ".yaml", ".yml", ".toml"];
 const FIGURE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".pdf"];
@@ -83,46 +84,54 @@ function renderStatus(): void {
     return;
   }
   node.replaceChildren(
-    ...(state.status ? [el("div", { text: state.status })] : []),
-    ...state.errors.map((e) => el("div", { class: "error", text: e })),
+    ...(state.status
+      ? [el("div", { class: "notice", text: state.status })]
+      : []),
+    ...state.errors.map((e) => el("div", { class: "notice error", text: e })),
   );
+}
+
+function signOut(): void {
+  state.client.signOut();
+  state.email = null;
+  render();
 }
 
 function render(): void {
   const missing = state.host.getMissingSupport();
   if (missing) {
-    app.replaceChildren(el("p", { class: "error", text: missing }));
+    app.replaceChildren(
+      el("div", { class: "welcome" }, [
+        el("p", { class: "error", text: missing }),
+      ]),
+    );
     return;
   }
   if (!state.email) {
-    app.replaceChildren(renderSignIn(), el("div", { id: "status" }));
+    app.replaceChildren(renderSignIn());
     renderStatus();
     return;
   }
-  const header = el("div", { class: "row header" }, [
-    el("span", { class: "muted", text: state.email }),
-    button(
-      "Sign out",
-      () => {
-        state.client.signOut();
-        state.email = null;
-        render();
-      },
-      { class: "link" },
-    ),
+  const account = el("div", { class: "row" }, [
+    el("span", { class: "account muted", text: state.email }),
+    el("span", { class: "spacer" }),
+    button("Sign out", signOut, { class: "link" }),
   ]);
   if (!state.project) {
     app.replaceChildren(
-      header,
+      el("div", { class: "top" }, [account, el("div", { id: "status" })]),
       renderProjectPicker(),
-      el("div", { id: "status" }),
     );
     renderStatus();
     return;
   }
   const project = state.project;
   const projectRow = el("div", { class: "row" }, [
-    el("strong", { text: `${project.owner}/${project.name}` }),
+    el("span", {
+      class: "project-name",
+      text: `${project.owner}/${project.name}`,
+      title: `${project.owner}/${project.name}`,
+    }),
     button(
       "Change",
       async () => {
@@ -132,18 +141,26 @@ function render(): void {
       },
       { class: "link" },
     ),
+    el("span", { class: "spacer" }),
+    button("Sign out", signOut, { class: "link", title: state.email }),
   ]);
-  const update = button("Update all", () =>
-    act("Updating", async () => {
-      const report = await updateAll(
-        state.host,
-        new ProjectFiles(state.client, project),
-      );
-      setStatus(
-        `Updated ${report.nUpdated} of ${report.nLinked}`,
-        report.errors,
-      );
-    }),
+  const update = button(
+    "Update all",
+    () =>
+      act("Updating", async () => {
+        const report = await updateAll(
+          state.host,
+          new ProjectFiles(state.client, project),
+        );
+        setStatus(
+          `Updated ${report.nUpdated} of ${report.nLinked}`,
+          report.errors,
+        );
+      }),
+    {
+      class: "primary",
+      title: "Update linked figures, values, and tables in this deck",
+    },
   );
   const tabs = el(
     "div",
@@ -155,17 +172,22 @@ function render(): void {
           state.tab = tab;
           render();
         },
-        { class: tab === state.tab ? "tab active" : "tab", role: "tab" },
+        {
+          class: tab === state.tab ? "tab active" : "tab",
+          role: "tab",
+          "aria-selected": String(tab === state.tab),
+        },
       ),
     ),
   );
   const panel = el("div", { class: "panel" });
   app.replaceChildren(
-    header,
-    projectRow,
-    update,
-    el("div", { id: "status" }),
-    tabs,
+    el("div", { class: "top" }, [
+      projectRow,
+      update,
+      el("div", { id: "status" }),
+      tabs,
+    ]),
     panel,
   );
   renderStatus();
@@ -181,60 +203,76 @@ function render(): void {
 
 function renderSignIn(): HTMLElement {
   let cancelled = false;
-  return el("div", { class: "stack" }, [
+  const cancel = button(
+    "Cancel",
+    () => {
+      cancelled = true;
+    },
+    { class: "link", hidden: "" },
+  );
+  return el("div", { class: "welcome" }, [
+    el("img", { src: "/icons/calkit-64.png", alt: "" }),
+    el("h1", { text: "Calkit" }),
     el("p", {
-      text: "Put a Calkit project's figures, values, and tables in slides, and keep them up to date.",
+      text: "Put a project's figures, values, and tables in slides, and keep them up to date.",
     }),
-    button("Sign in", () =>
-      act("Approve sign-in in your browser", async () => {
-        cancelled = false;
-        const user = await state.client.signIn(
-          (url) => Office.context.ui.openBrowserWindow(url),
-          () => cancelled,
-        );
-        state.email = user.email;
-        render();
-        return "";
-      }),
-    ),
     button(
-      "Cancel",
-      () => {
-        cancelled = true;
-      },
-      { class: "link" },
+      "Sign in",
+      () =>
+        act("Approve sign-in in your browser", async () => {
+          cancelled = false;
+          cancel.hidden = false;
+          try {
+            const user = await state.client.signIn(
+              (url) => Office.context.ui.openBrowserWindow(url),
+              () => cancelled,
+            );
+            state.email = user.email;
+          } finally {
+            cancel.hidden = true;
+          }
+          render();
+          return "";
+        }),
+      { class: "primary" },
     ),
+    cancel,
+    el("div", { id: "status" }),
   ]);
 }
 
 function renderProjectPicker(): HTMLElement {
   const list = el("div", { class: "list" });
+  const message = el("div", { class: "empty", text: "Loading" });
   const search = el("input", {
     type: "search",
     placeholder: "Search projects",
   });
   const load = async () => {
-    list.replaceChildren(el("div", { class: "muted", text: "Loading" }));
+    message.textContent = "Loading";
+    message.hidden = false;
+    list.replaceChildren();
     try {
       const projects = await state.client.listProjects(search.value.trim());
+      message.hidden = projects.length > 0;
+      message.textContent = "No projects";
       list.replaceChildren(
-        ...(projects.length
-          ? projects.map((p) =>
-              button(
-                `${p.owner_account_name}/${p.name}`,
-                async () => {
-                  state.project = getProjectRef(p);
-                  await state.host.setProject(state.project);
-                  render();
-                },
-                { class: "item", title: p.title },
-              ),
-            )
-          : [el("div", { class: "muted", text: "No projects" })]),
+        ...projects.map((p) =>
+          listItem(
+            p.title || p.name,
+            `${p.owner_account_name}/${p.name}`,
+            async () => {
+              state.project = getProjectRef(p);
+              await state.host.setProject(state.project);
+              render();
+            },
+          ),
+        ),
       );
     } catch (e) {
+      message.hidden = true;
       list.replaceChildren(
-        el("div", { class: "error", text: errorMessage(e) }),
+        el("div", { class: "error list-item", text: errorMessage(e) }),
       );
     }
   };
@@ -243,10 +281,32 @@ function renderProjectPicker(): HTMLElement {
     debounce(() => void load()),
   );
   void load();
-  return el("div", { class: "stack" }, [
-    el("label", { text: "Select project" }),
+  return el("div", { class: "panel" }, [
+    el("div", { class: "section-label", text: "Select project" }),
     search,
+    message,
     list,
+  ]);
+}
+
+/** A list row that opens something, showing a title and a path under it. */
+function listItem(
+  title: string,
+  path: string,
+  onClick: () => void | Promise<void>,
+): HTMLElement {
+  const node = el("button", { type: "button", class: "list-item" }, [
+    itemText(title, path),
+    el("span", { class: "chevron", text: "›", "aria-hidden": "true" }),
+  ]);
+  node.addEventListener("click", () => void onClick());
+  return node;
+}
+
+function itemText(title: string, path: string): HTMLElement {
+  return el("span", { class: "text" }, [
+    el("span", { class: "title", text: title }),
+    ...(title === path ? [] : [el("span", { class: "path mono", text: path })]),
   ]);
 }
 
@@ -263,6 +323,7 @@ function renderFigures(
   files: ProjectFiles,
 ): void {
   const grid = el("div", { class: "grid" });
+  const message = el("div", { class: "empty", text: "Loading" });
   const search = el("input", { type: "search", placeholder: "Search figures" });
   const card = (fig: Figure) => {
     const ext = getExtension(fig.path);
@@ -274,32 +335,38 @@ function renderFigures(
             alt: fig.title,
           })
         : el("div", { class: "placeholder", text: ext.slice(1).toUpperCase() }),
-      el("div", { class: "card-title", text: fig.title || fig.path }),
-      usable
-        ? button("Insert", () =>
-            insert(files, {
-              kind: "figure",
-              path: fig.path,
-              key: null,
-              format: null,
+      el("div", { class: "card-body" }, [
+        el("div", { class: "card-title", text: fig.title || fig.path }),
+        usable
+          ? button(
+              "Insert",
+              () =>
+                insert(files, {
+                  kind: "figure",
+                  path: fig.path,
+                  key: null,
+                  format: null,
+                }),
+              { class: "small" },
+            )
+          : el("div", {
+              class: "muted card-title",
+              text: ext === ".svg" ? "SVG: export to PNG or PDF" : "Can't show",
             }),
-          )
-        : el("div", {
-            class: "muted",
-            text: ext === ".svg" ? "SVG: export to PNG or PDF" : "Can't show",
-          }),
+      ]),
     ]);
   };
   const load = async () => {
-    grid.replaceChildren(el("div", { class: "muted", text: "Loading" }));
+    message.textContent = "Loading";
+    message.hidden = false;
+    grid.replaceChildren();
     try {
       const page = await state.client.listFigures(project, search.value.trim());
-      grid.replaceChildren(
-        ...(page.items.length
-          ? page.items.map(card)
-          : [el("div", { class: "muted", text: "No figures" })]),
-      );
+      message.hidden = page.items.length > 0;
+      message.textContent = "No figures";
+      grid.replaceChildren(...page.items.map(card));
     } catch (e) {
+      message.hidden = true;
       grid.replaceChildren(
         el("div", { class: "error", text: errorMessage(e) }),
       );
@@ -309,46 +376,78 @@ function renderFigures(
     "input",
     debounce(() => void load()),
   );
-  panel.replaceChildren(search, grid);
+  panel.replaceChildren(search, message, grid);
   void load();
 }
 
-/** Files of some kinds, those the project declares first, then the rest. */
+interface FileItem {
+  path: string;
+  title: string;
+}
+
+interface FileGroups {
+  declared: FileItem[];
+  others: FileItem[];
+}
+
+/** Files of some kinds: those the project declares, and the rest worth showing. */
 async function listFiles(
   project: ProjectRef,
-  declared: Array<{ path: string; title: string }>,
+  declared: FileItem[],
   extensions: string[],
-): Promise<Array<{ path: string; title: string }>> {
-  const seen = new Set(declared.map((d) => d.path));
+): Promise<FileGroups> {
+  const unique = [...new Map(declared.map((d) => [d.path, d])).values()];
+  const seen = new Set(unique.map((d) => d.path));
   let others: string[] = [];
   try {
     others = (await state.client.listPaths(project)).filter(
-      (p) => extensions.includes(getExtension(p)) && !seen.has(p),
+      (p) =>
+        extensions.includes(getExtension(p)) &&
+        !seen.has(p) &&
+        isContentPath(p),
     );
   } catch {
     // The declared ones are enough to work with
   }
-  return [
-    ...declared.filter((d) => extensions.includes(getExtension(d.path))),
-    ...others.map((p) => ({ path: p, title: p })),
-  ];
+  return {
+    declared: unique.filter((d) => extensions.includes(getExtension(d.path))),
+    others: others.sort().map((p) => ({ path: p, title: getFileName(p) })),
+  };
 }
 
-function filterList(
-  list: HTMLElement,
-  items: Array<{ path: string; title: string }>,
+function getFileName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** Show files matching a search, the declared ones first, under labels. */
+function showFileGroups(
+  container: HTMLElement,
+  groups: FileGroups,
   search: string,
-  row: (item: { path: string; title: string }) => HTMLElement,
+  declaredLabel: string,
+  emptyText: string,
+  row: (item: FileItem) => HTMLElement,
 ): void {
   const q = search.toLowerCase();
-  const shown = items.filter(
-    (i) =>
-      i.path.toLowerCase().includes(q) || i.title.toLowerCase().includes(q),
-  );
-  list.replaceChildren(
+  const matches = (i: FileItem) =>
+    i.path.toLowerCase().includes(q) || i.title.toLowerCase().includes(q);
+  const sections: Array<[string, FileItem[]]> = [
+    [declaredLabel, groups.declared.filter(matches)],
+    ["Other files", groups.others.filter(matches)],
+  ];
+  const shown = sections.filter(([, items]) => items.length > 0);
+  container.replaceChildren(
     ...(shown.length
-      ? shown.map(row)
-      : [el("div", { class: "muted", text: "None" })]),
+      ? shown.flatMap(([label, items]) => [
+          el("div", { class: "section-label", text: label }),
+          el("div", { class: "list" }, items.map(row)),
+        ])
+      : [
+          el("div", {
+            class: "empty",
+            text: search ? "No matches" : emptyText,
+          }),
+        ]),
   );
 }
 
@@ -357,90 +456,144 @@ function renderValues(
   project: ProjectRef,
   files: ProjectFiles,
 ): void {
-  const search = el("input", { type: "search", placeholder: "Search results" });
-  const list = el("div", { class: "list" });
-  const detail = el("div", { class: "stack" });
-  const showFile = async (path: string) => {
-    detail.replaceChildren(el("div", { class: "muted", text: "Loading" }));
+  const search = el("input", { type: "search", placeholder: "Search files" });
+  const sections = el("div", { class: "panel-sections" }, [
+    el("div", { class: "empty", text: "Loading" }),
+  ]);
+  const showList = () => panel.replaceChildren(search, sections);
+  const showFile = async (item: FileItem) => {
+    const back = button("‹ Files", showList, { class: "link" });
+    const head = el("div", { class: "text" }, [
+      el("span", { class: "title", text: item.title }),
+      ...(item.title === item.path
+        ? []
+        : [el("span", { class: "path mono", text: item.path })]),
+    ]);
+    panel.replaceChildren(
+      back,
+      head,
+      el("div", { class: "empty", text: "Loading" }),
+    );
+    let leaves: ReturnType<typeof listLeaves>;
     try {
-      const leaves = listLeaves(parseResults(await files.getText(path), path));
-      const format = el("input", {
-        type: "text",
-        placeholder: "Format, e.g., .2f",
-      });
-      const rows = el("div", { class: "list" });
-      const draw = () => {
-        const fmt = format.value.trim() || null;
-        rows.replaceChildren(
-          ...leaves.map((leaf) => {
-            let shown: string;
-            try {
-              shown = formatValue(leaf.value, fmt);
-            } catch (e) {
-              shown = errorMessage(e);
-            }
-            const component: Component = {
-              kind: "value",
-              path,
-              key: leaf.key,
-              format: fmt,
-            };
-            return el("div", { class: "value-row" }, [
-              el("div", { class: "value-key", text: leaf.key }),
-              el("div", { class: "value-text", text: shown }),
-              el("div", { class: "row" }, [
-                button("Insert", () => insert(files, component)),
-                button(
-                  "In text",
-                  () =>
-                    act("Inserting", async () => {
-                      await insertMarker(state.host, component);
-                      return "Filled when Calkit updates or exports the deck";
-                    }),
-                  {
-                    title:
-                      "Insert in the selected text, filled in by 'calkit office update-pptx' or the pipeline",
-                  },
-                ),
-              ]),
-            ]);
-          }),
-        );
-      };
-      format.addEventListener("input", debounce(draw, 150));
-      draw();
-      detail.replaceChildren(el("strong", { text: path }), format, rows);
-    } catch (e) {
-      detail.replaceChildren(
-        el("div", { class: "error", text: errorMessage(e) }),
+      leaves = listLeaves(
+        parseResults(await files.getText(item.path), item.path),
       );
+    } catch (e) {
+      panel.replaceChildren(
+        back,
+        head,
+        el("div", { class: "notice error", text: errorMessage(e) }),
+      );
+      return;
     }
+    const keySearch = el("input", {
+      type: "search",
+      placeholder: "Search keys",
+    });
+    const format = el("input", {
+      type: "text",
+      class: "mono",
+      placeholder: "Format, e.g., .2f",
+      title: "Python format spec, e.g., .2f, .1%, or ,.0f",
+    });
+    const rows = el("div", { class: "list" });
+    const message = el("div", { class: "empty" });
+    const draw = () => {
+      const fmt = format.value.trim() || null;
+      const q = keySearch.value.trim().toLowerCase();
+      const shown = leaves.filter((l) => l.key.toLowerCase().includes(q));
+      message.hidden = shown.length > 0;
+      message.textContent = leaves.length ? "No matches" : "No values";
+      rows.hidden = shown.length === 0;
+      rows.replaceChildren(
+        ...shown.map((leaf) => {
+          let text: string;
+          let bad = false;
+          try {
+            text = formatValue(leaf.value, fmt);
+          } catch (e) {
+            text = errorMessage(e);
+            bad = true;
+          }
+          const component: Component = {
+            kind: "value",
+            path: item.path,
+            key: leaf.key,
+            format: fmt,
+          };
+          return el("div", { class: "list-item" }, [
+            el("span", { class: "text" }, [
+              el("span", { class: "value-key mono", text: leaf.key }),
+              el("span", {
+                class: bad ? "value-text error" : "value-text",
+                text,
+              }),
+            ]),
+            el("div", { class: "actions" }, [
+              button("Insert", () => insert(files, component), {
+                class: "small",
+                title: "Insert as a text box",
+                ...(bad ? { disabled: "" } : {}),
+              }),
+              button(
+                "In text",
+                () =>
+                  act("Inserting", async () => {
+                    await insertMarker(state.host, component);
+                    return "Filled when Calkit updates or exports the deck";
+                  }),
+                {
+                  class: "small",
+                  title:
+                    "Insert at the cursor in selected text, filled by 'calkit office update-pptx' or the pipeline",
+                  ...(bad ? { disabled: "" } : {}),
+                },
+              ),
+            ]),
+          ]);
+        }),
+      );
+    };
+    keySearch.addEventListener("input", debounce(draw, 150));
+    format.addEventListener("input", debounce(draw, 150));
+    draw();
+    panel.replaceChildren(
+      back,
+      head,
+      el("div", { class: "row" }, [keySearch, format]),
+      message,
+      rows,
+    );
   };
-  panel.replaceChildren(search, list, detail);
-  list.replaceChildren(el("div", { class: "muted", text: "Loading" }));
+  showList();
   void (async () => {
     try {
       const results = await state.client.listResults(project);
-      const declared = [
-        ...new Map(
-          results.map((r) => [r.path, { path: r.path, title: r.title }]),
-        ).values(),
-      ];
-      const items = await listFiles(project, declared, RESULT_EXTENSIONS);
-      const row = (item: { path: string; title: string }) =>
-        button(
-          item.title === item.path ? item.path : `${item.title} (${item.path})`,
-          () => showFile(item.path),
-          { class: "item" },
-        );
-      filterList(list, items, "", row);
-      search.addEventListener(
-        "input",
-        debounce(() => filterList(list, items, search.value, row)),
+      const groups = await listFiles(
+        project,
+        results.map((r) => ({
+          path: r.path,
+          title: r.title || getFileName(r.path),
+        })),
+        RESULT_EXTENSIONS,
       );
+      const row = (item: FileItem) =>
+        listItem(item.title, item.path, () => showFile(item));
+      const draw = () =>
+        showFileGroups(
+          sections,
+          groups,
+          search.value.trim(),
+          "Results",
+          "No results files",
+          row,
+        );
+      draw();
+      search.addEventListener("input", debounce(draw, 150));
     } catch (e) {
-      list.replaceChildren(
-        el("div", { class: "error", text: errorMessage(e) }),
+      sections.replaceChildren(
+        el("div", { class: "notice error", text: errorMessage(e) }),
       );
     }
   })();
@@ -452,48 +605,78 @@ function renderTables(
   files: ProjectFiles,
 ): void {
   const search = el("input", { type: "search", placeholder: "Search tables" });
-  const list = el("div", { class: "list" });
-  panel.replaceChildren(search, list);
-  list.replaceChildren(el("div", { class: "muted", text: "Loading" }));
+  const sections = el("div", { class: "panel-sections" }, [
+    el("div", { class: "empty", text: "Loading" }),
+  ]);
+  panel.replaceChildren(search, sections);
   void (async () => {
     try {
       const tables = await state.client.listTables(project);
-      const items = await listFiles(
+      const groups = await listFiles(
         project,
-        tables.map((t) => ({ path: t.path, title: t.title })),
+        tables.map((t) => ({
+          path: t.path,
+          title: t.title || getFileName(t.path),
+        })),
         TABLE_EXTENSIONS,
       );
-      const row = (item: { path: string; title: string }) =>
-        el("div", { class: "row item-row" }, [
-          el("span", {
-            text:
-              item.title === item.path
-                ? item.path
-                : `${item.title} (${item.path})`,
-          }),
-          button("Insert", () =>
-            insert(files, {
-              kind: "table",
-              path: item.path,
-              key: null,
-              format: null,
-            }),
+      const row = (item: FileItem) =>
+        el("div", { class: "list-item" }, [
+          itemText(item.title, item.path),
+          button(
+            "Insert",
+            () =>
+              insert(files, {
+                kind: "table",
+                path: item.path,
+                key: null,
+                format: null,
+              }),
+            { class: "small" },
           ),
         ]);
-      filterList(list, items, "", row);
-      search.addEventListener(
-        "input",
-        debounce(() => filterList(list, items, search.value, row)),
-      );
+      const draw = () =>
+        showFileGroups(
+          sections,
+          groups,
+          search.value.trim(),
+          "Tables",
+          "No CSV or TSV files",
+          row,
+        );
+      draw();
+      search.addEventListener("input", debounce(draw, 150));
     } catch (e) {
-      list.replaceChildren(
-        el("div", { class: "error", text: errorMessage(e) }),
+      sections.replaceChildren(
+        el("div", { class: "notice error", text: errorMessage(e) }),
       );
     }
   })();
 }
 
+/** Match Office's theme, or else the system's, light or dark. */
+function applyTheme(): void {
+  const root = document.documentElement;
+  const theme = Office.context.officeTheme;
+  if (theme?.bodyBackgroundColor) {
+    root.dataset.theme = isDarkColor(theme.bodyBackgroundColor)
+      ? "dark"
+      : "light";
+    root.style.setProperty("--bg", theme.bodyBackgroundColor);
+    if (theme.bodyForegroundColor) {
+      root.style.setProperty("--fg", theme.bodyForegroundColor);
+    }
+    return;
+  }
+  const dark = window.matchMedia("(prefers-color-scheme: dark)");
+  root.dataset.theme = dark.matches ? "dark" : "light";
+}
+
 Office.onReady(async () => {
+  applyTheme();
+  window
+    .matchMedia("(prefers-color-scheme: dark)")
+    .addEventListener("change", applyTheme);
   const client = new HubClient(
     getServingHub(window.location, import.meta.env.VITE_API_URL),
     window.localStorage,

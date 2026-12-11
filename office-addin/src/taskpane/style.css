@@ -1,130 +1,366 @@
-/* The task pane's look: compact, in the system font, like Office's own panes. */
+/* The task pane's look: Fluent-like, in the system font, following Office's light or dark theme. */
 :root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --fg: #242424;
+  --muted: #616161;
+  --subtle: #f5f5f5;
+  --hover: #ebebeb;
+  --pressed: #e0e0e0;
+  --border: #d1d1d1;
+  --accent: #0f6cbd;
+  --accent-hover: #115ea3;
+  --accent-fg: #ffffff;
+  --error: #b10e1c;
+  --error-bg: #fdf3f4;
+  --focus: #000000;
+  --radius: 4px;
   font-family:
     "Segoe UI",
     -apple-system,
     BlinkMacSystemFont,
+    system-ui,
     sans-serif;
   font-size: 13px;
-  color: #201f1e;
+  line-height: 1.35;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #292929;
+  --fg: #f0f0f0;
+  --muted: #adadad;
+  --subtle: #333333;
+  --hover: #3d3d3d;
+  --pressed: #474747;
+  --border: #525252;
+  --accent: #479ef5;
+  --accent-hover: #62abf5;
+  --accent-fg: #0a0a0a;
+  --error: #f1707b;
+  --error-bg: #3b1a1d;
+  --focus: #ffffff;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  background: var(--bg);
+  color: var(--fg);
 }
 body {
   margin: 0;
-  padding: 10px;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 button {
   font: inherit;
-  padding: 4px 10px;
-  border: 1px solid #8a8886;
-  border-radius: 2px;
-  background: #fff;
+  color: var(--fg);
+  padding: 4px 12px;
+  min-height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
   cursor: pointer;
+  white-space: nowrap;
 }
 button:hover {
-  background: #f3f2f1;
+  background: var(--hover);
+}
+button:active {
+  background: var(--pressed);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+button.primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+button.small {
+  min-height: 24px;
+  padding: 1px 8px;
+  font-size: 12px;
 }
 button.link {
   border: none;
   background: none;
-  color: #0f6cbd;
-  padding: 0 4px;
+  color: var(--accent);
+  padding: 0 2px;
+  min-height: 0;
+}
+button.link:hover {
+  text-decoration: underline;
 }
 input {
   font: inherit;
-  padding: 4px 6px;
-  border: 1px solid #8a8886;
-  border-radius: 2px;
+  color: var(--fg);
+  background: var(--bg);
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-bottom-color: var(--muted);
+  border-radius: var(--radius);
   width: 100%;
   box-sizing: border-box;
 }
-.stack,
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 8px 0;
+input:focus {
+  outline: none;
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 4px;
+}
+input::placeholder {
+  color: var(--muted);
+}
+.muted {
+  color: var(--muted);
+}
+.mono {
+  font-family: "Cascadia Mono", Consolas, Menlo, monospace;
+  font-size: 12px;
 }
 .row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
-  margin: 6px 0;
 }
-.header {
-  margin-top: 0;
+.spacer {
+  flex: 1;
 }
-.muted {
-  color: #605e5c;
+
+/* The bar on top: project, account, updating, and tabs. */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  padding: 10px 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
 }
-.error {
-  color: #a4262c;
-  margin: 4px 0;
+.project-name {
+  font-weight: 600;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-#status {
-  min-height: 18px;
-  margin: 6px 0;
+.account {
+  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tabs {
   display: flex;
-  gap: 2px;
-  border-bottom: 1px solid #c8c6c4;
-  margin: 8px 0;
+  gap: 16px;
 }
 .tab {
   border: none;
-  border-bottom: 2px solid transparent;
   border-radius: 0;
+  background: none;
+  padding: 6px 0 8px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+.tab:hover,
+.tab:active {
+  background: none;
+  color: var(--fg);
 }
 .tab.active {
-  border-bottom-color: #0f6cbd;
+  color: var(--fg);
   font-weight: 600;
+  border-bottom-color: var(--accent);
 }
-.item {
-  text-align: left;
+.panel,
+.panel-sections {
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.item-row span {
+
+/* Status and errors, under the update button. */
+#status:empty {
+  display: none;
+}
+#status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.notice {
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: var(--subtle);
   overflow-wrap: anywhere;
 }
+.notice.error {
+  color: var(--error);
+  background: var(--error-bg);
+}
+.error {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+/* Lists of projects, files, and values. */
+.section-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.list > * + * {
+  border-top: 1px solid var(--border);
+}
+.list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  min-height: 0;
+  width: 100%;
+  border: none;
+  border-radius: 0;
+  text-align: left;
+  white-space: normal;
+}
+div.list-item {
+  box-sizing: border-box;
+}
+.text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.title {
+  overflow-wrap: anywhere;
+}
+.path {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.chevron {
+  color: var(--muted);
+  font-size: 16px;
+}
+.empty {
+  color: var(--muted);
+  padding: 4px 0;
+}
+
+/* Figures, as cards with their previews. */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: 8px;
-  margin: 8px 0;
 }
 .card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  border: 1px solid #e1dfdd;
-  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.card:hover {
+  border-color: var(--muted);
 }
 .card img,
 .placeholder {
   width: 100%;
-  height: 90px;
+  height: 96px;
   object-fit: contain;
-  background: #faf9f8;
+  /* Figures are mostly drawn for white paper, so show them on it. */
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
 }
 .placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #605e5c;
+  color: #616161;
+  font-weight: 600;
+}
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  flex: 1;
 }
 .card-title {
   font-size: 12px;
   overflow-wrap: anywhere;
+  flex: 1;
 }
-.value-row {
-  border-bottom: 1px solid #edebe9;
-  padding-bottom: 4px;
-}
+
+/* A results file's values. */
 .value-key {
-  font-family: Consolas, Menlo, monospace;
-  font-size: 12px;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .value-text {
   font-weight: 600;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.value-text.error {
+  font-weight: 400;
+  font-size: 12px;
+}
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Signing in and selecting a project. */
+.welcome {
+  padding: 32px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+.welcome img {
+  width: 48px;
+  height: 48px;
+}
+.welcome h1 {
+  font-size: 18px;
+  margin: 0;
+}
+.welcome p {
+  margin: 0;
+  color: var(--muted);
+}
+.welcome .primary {
+  min-width: 140px;
+}
+.welcome #status {
+  align-self: stretch;
 }

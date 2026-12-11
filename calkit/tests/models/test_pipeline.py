@@ -1480,16 +1480,22 @@ def test_shellcommandstage():
         shell="zsh",
         iterate_over=[StageIteration(arg_name="x", values=["1", "2"])],
     )
+    check = (
+        'calkit_status=$?; [ "$calkit_status" -eq 0 ] || exit "$calkit_status"'
+    )
     assert s.shell_command == (
-        '{ python a.py {x}\n} && { python b.py --name "{x}.csv"\n}'
+        "{ python a.py {x}\n}\n"
+        + check
+        + '\n{ python b.py --name "{x}.csv"\n}'
     )
     assert s.to_dvc()["cmd"] == (
         "calkit xenv -n py --no-check -- zsh -f .calkit/stage-commands/b.sh "
         '"{x}"'
     )
     assert s.get_command_file_content() == (
-        "eval '{ python a.py '\"${1}\"'\n"
-        '} && { python b.py --name "\'"${1}"\'.csv"\n}\'\n'
+        "eval '{ python a.py '\"${1}\"'\n}\n"
+        + check
+        + '\n{ python b.py --name "\'"${1}"\'.csv"\n}\'\n'
     )
     # A value the items don't have can't be filled in
     with pytest.raises(ValidationError):

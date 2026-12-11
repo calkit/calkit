@@ -6119,7 +6119,15 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
                     },
                     "chain": {
                         "kind": "shell-command",
-                        "command": ["false", "true || echo ran > c.txt"],
+                        "command": ["(exit 3)", "true || echo ran > c.txt"],
+                        "environment": "_system",
+                    },
+                    "errexit": {
+                        "kind": "shell-command",
+                        "command": [
+                            "set -e; false; echo ran > e.txt",
+                            "echo ran > e.txt",
+                        ],
                         "environment": "_system",
                     },
                     "chain-state": {
@@ -6169,14 +6177,22 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
     with open("b.txt") as f:
         assert f.read().startswith("1 ")
     # Several commands run from a file, since they span lines, and stop at
-    # the first that fails, each keeping its own boundaries
+    # the first that fails, with its status, each keeping its own boundaries
     assert stages["chain"]["cmd"] == (
         "bash --noprofile --norc .calkit/stage-commands/chain.sh"
     )
     with open(".calkit/stage-commands/chain.sh") as f:
-        assert f.read() == "{ false\n} && { true || echo ran > c.txt\n}\n"
-    assert subprocess.run(stages["chain"]["cmd"], shell=True).returncode
+        assert f.read() == (
+            "{ (exit 3)\n}\n"
+            'calkit_status=$?; [ "$calkit_status" -eq 0 ] || '
+            'exit "$calkit_status"\n'
+            "{ true || echo ran > c.txt\n}\n"
+        )
+    assert subprocess.run(stages["chain"]["cmd"], shell=True).returncode == 3
     assert not os.path.exists("c.txt")
+    # An item's own 'set -e' still stops it
+    assert subprocess.run(stages["errexit"]["cmd"], shell=True).returncode
+    assert not os.path.exists("e.txt")
     # They share one shell, and a trailing semicolon, comment, or heredoc
     # ends with its command
     subprocess.run(stages["chain-state"]["cmd"], shell=True, check=True)

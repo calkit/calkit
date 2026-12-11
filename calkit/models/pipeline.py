@@ -2931,11 +2931,13 @@ NORC_ARGS = {"bash": " --noprofile --norc", "zsh": " -f", "sh": ""}
 
 def join_shell_commands(commands: list[str]) -> str:
     """Join commands into text a shell runs in order, stopping at the first
-    that fails.
+    that fails, with its exit status.
 
     Each is put in a brace group that ends on its own line, so it keeps its
     own boundaries, e.g., a trailing comment, a heredoc, or an ``||``, and
     they all run in one shell, so, e.g., a ``cd`` carries on to the next.
+    Each group is a statement of its own, checked after it runs, rather
+    than chained with ``&&``, which would turn off ``set -e`` inside it.
 
     Parameters
     ----------
@@ -2949,7 +2951,11 @@ def join_shell_commands(commands: list[str]) -> str:
     """
     if len(commands) == 1:
         return commands[0]
-    return " && ".join("{ " + c.rstrip() + "\n}" for c in commands)
+    check = (
+        '\ncalkit_status=$?; [ "$calkit_status" -eq 0 ] || '
+        'exit "$calkit_status"\n'
+    )
+    return check.join("{ " + c.rstrip() + "\n}" for c in commands)
 
 
 class ShellCommandStage(Stage):

@@ -50,9 +50,10 @@ function decode(data: string): Uint8Array {
 
 /** Start the shell, then show what it prints and send what's typed. */
 async function run(): Promise<void> {
-  let id: string;
+  // Sent as its own field, since askLocal numbers each request by its id
+  let shell: string;
   try {
-    ({ id } = await askLocal<{ id: string }>({
+    ({ id: shell } = await askLocal<{ id: string }>({
       type: "shell.open",
       project,
       cols: terminal.cols,
@@ -67,7 +68,7 @@ async function run(): Promise<void> {
   let typing = Promise.resolve();
   terminal.onData((data) => {
     typing = typing
-      .then(() => askLocal({ type: "shell.write", id, data }))
+      .then(() => askLocal({ type: "shell.write", shell, data }))
       .then(() => undefined)
       .catch(() => undefined);
   });
@@ -80,19 +81,19 @@ async function run(): Promise<void> {
     fit.fit();
     void askLocal({
       type: "shell.resize",
-      id,
+      shell,
       cols: terminal.cols,
       rows: terminal.rows,
     }).catch(() => undefined);
   }).observe(document.body);
   window.addEventListener("pagehide", () => {
-    void askLocal({ type: "shell.close", id }).catch(() => undefined);
+    void askLocal({ type: "shell.close", shell }).catch(() => undefined);
   });
   let reportedAt = 0;
   for (;;) {
     try {
       const read = await askLocal<{ data: string; exited: boolean }>(
-        { type: "shell.read", id },
+        { type: "shell.read", shell },
         READ_TIMEOUT_MS,
       );
       if (read.data) {

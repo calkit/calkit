@@ -559,15 +559,15 @@ def get_result(msg: dict) -> Any:
             msg.get("command"),
         )
     elif kind == "shell.read":
-        result = read_shell(msg.get("id"))
+        result = read_shell(msg.get("shell"))
     elif kind == "shell.write":
-        write_shell(msg.get("id"), msg.get("data"))
+        write_shell(msg.get("shell"), msg.get("data"))
         result = {}
     elif kind == "shell.resize":
-        resize_shell(msg.get("id"), msg.get("cols"), msg.get("rows"))
+        resize_shell(msg.get("shell"), msg.get("cols"), msg.get("rows"))
         result = {}
     elif kind == "shell.close":
-        close_shell(msg.get("id"))
+        close_shell(msg.get("shell"))
         result = {}
     elif kind == "project.printedNumbers":
         owner, name = split_project(msg.get("project"))

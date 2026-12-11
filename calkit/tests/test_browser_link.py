@@ -1938,48 +1938,66 @@ def test_get_policy_blocks(tmp_path, monkeypatch):
 def test_shells(tmp_path, monkeypatch):
     import base64
 
-    from calkit.browser_link import (
-        close_shell,
-        open_shell,
-        read_shell,
-        resize_shell,
-        write_shell,
-    )
+    from calkit.browser_link import get_reply
 
     monkeypatch.setenv("SHELL", "/bin/sh")
     monkeypatch.setattr(
         calkit.browser_link, "get_login_shell_env", lambda: None
     )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_checkout_paths",
+        lambda owner, name: [str(tmp_path)],
+    )
+    n_asked = 0
+
+    def ask(kind: str, **fields) -> dict:
+        # Through the messages the browser sends, each numbered by its id,
+        # as the extension numbers them
+        nonlocal n_asked
+        n_asked += 1
+        reply = get_reply({"type": kind, "id": n_asked, **fields})
+        assert reply["id"] == n_asked
+        if not reply["ok"]:
+            raise ValueError(reply["error"])
+        return reply["result"]
+
     # Started in the project, with a command typed in but not run
-    opened = open_shell(str(tmp_path), 80, 24, "echo typed")
+    shell = ask(
+        "shell.open",
+        project="me/proj",
+        cols=80,
+        rows=24,
+        command="echo typed",
+    )["id"]
     output = ""
 
     def read_until(text: str) -> None:
         nonlocal output
         for _ in range(50):
-            read = read_shell(opened["id"])
+            read = ask("shell.read", shell=shell)
             output += base64.b64decode(read["data"]).decode(errors="replace")
             if text in output or read["exited"]:
                 return
 
-    write_shell(opened["id"], "-$((40 + 2))\n")
+    ask("shell.write", shell=shell, data="-$((40 + 2))\n")
     read_until("typed-42")
     assert "typed-42" in output
-    write_shell(opened["id"], "pwd; stty size\n")
+    ask("shell.write", shell=shell, data="pwd; stty size\n")
     read_until(str(tmp_path.resolve()).split("/")[-1])
     assert str(tmp_path.resolve()) in output or str(tmp_path) in output
-    resize_shell(opened["id"], 100, 30)
+    ask("shell.resize", shell=shell, cols=100, rows=30)
     output = ""
-    write_shell(opened["id"], "stty size\n")
+    ask("shell.write", shell=shell, data="stty size\n")
     read_until("30 100")
     assert "30 100" in output
     with pytest.raises(ValueError):
-        resize_shell(opened["id"], 0, 30)
+        ask("shell.resize", shell=shell, cols=0, rows=30)
     # Exiting ends it, and it's gone after
-    write_shell(opened["id"], "exit\n")
+    ask("shell.write", shell=shell, data="exit\n")
     for _ in range(50):
-        if read_shell(opened["id"]).get("exited"):
+        if ask("shell.read", shell=shell).get("exited"):
             break
     with pytest.raises(ValueError, match="closed"):
-        read_shell(opened["id"])
-    close_shell(opened["id"])
+        ask("shell.read", shell=shell)
+    ask("shell.close", shell=shell)

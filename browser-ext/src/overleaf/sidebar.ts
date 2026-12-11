@@ -52,7 +52,13 @@ export let railStyle: HTMLStyleElement | null = null;
 const RAIL_PANE_ID = "calkit-rail-pane";
 // Whether Calkit's tab is the one showing in Overleaf's sidebar
 export let railOpen = false;
-let railPane: { host: HTMLElement; body: HTMLElement } | null = null;
+// What's redrawn, and the terminals' list after it, which isn't, since a
+// click whose button is moved between press and release is lost
+let railPane: {
+  host: HTMLElement;
+  body: HTMLElement;
+  terminals: HTMLElement;
+} | null = null;
 // The component opened in the sidebar, kept through redraws, which come
 // with every edit
 let railCard: { key: string; element: HTMLElement } | null = null;
@@ -494,9 +500,10 @@ function placeRailPane(): void {
     const root = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     style.textContent = STYLES + RAIL_STYLES + TERMINAL_LIST_STYLES;
-    const body = el("div", { class: "rail" });
-    root.append(style, body);
-    railPane = { host, body };
+    const body = el("div");
+    const terminals = el("div");
+    root.append(style, el("div", { class: "rail" }, [body, terminals]));
+    railPane = { host, body, terminals };
     drawRail();
   }
   if (railPane.host.parentElement !== content) {
@@ -601,6 +608,10 @@ export function drawRail(): void {
   }
   const body = clear(railPane.body);
   const link = currentLink;
+  const terminals = link?.local_path ? renderTerminalList(link) : null;
+  if (railPane.terminals.firstChild !== terminals) {
+    railPane.terminals.replaceChildren(...(terminals ? [terminals] : []));
+  }
   if (!link) {
     body.append(
       el("div", {
@@ -836,8 +847,5 @@ export function drawRail(): void {
     for (const run of runs.slice(0, 5)) {
       body.append(renderRunItem(link, run));
     }
-  }
-  if (link.local_path) {
-    body.append(renderTerminalList(link));
   }
 }

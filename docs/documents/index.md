@@ -8,7 +8,8 @@ The pages in this section cover each tool:
 [LaTeX](../latex.md), with [Overleaf](../overleaf.md) and a
 [round trip through Word](../tutorials/latex-word.md),
 [Quarto](../quarto.md),
-and [Office](../tutorials/office.md).
+[Office](../tutorials/office.md),
+and [PowerPoint](../powerpoint.md).
 This page covers what they share, and where they differ.
 
 ## Citing project components
@@ -34,6 +35,9 @@ so `calkit run` builds it after the stages that produce those,
 and again whenever one changes.
 A Word document's stage depends on the document and the inputs declared
 for it.
+A PowerPoint deck's export stage depends on the files its shapes are
+[linked to](../powerpoint.md#linking-shapes-to-the-project),
+also found by reading it.
 
 ## Environments
 

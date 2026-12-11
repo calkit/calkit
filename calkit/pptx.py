@@ -774,9 +774,11 @@ def update_components(
     return done
 
 
-def get_linked_paths(path: str, project_dir: str | None = None) -> list[str]:
-    """The project files a deck's shapes are linked to, relative to the
-    project, in the order they're shown, or none if it can't be read.
+def get_linked_components(
+    path: str, project_dir: str | None = None
+) -> list[Component]:
+    """The figures, values, and tables a deck's shapes are linked to, in
+    the order they're shown, each once, or none if it can't be read.
 
     Read again only when the deck's size or time changes, since the
     pipeline asks before every run and status check.
@@ -798,19 +800,38 @@ def get_linked_paths(path: str, project_dir: str | None = None) -> list[str]:
     if not isinstance(cache, dict):
         cache = {}
     entry = cache.get(path)
-    if isinstance(entry, dict) and entry.get("signature") == signature:
-        return list(entry.get("paths") or [])
+    if (
+        isinstance(entry, dict)
+        and entry.get("signature") == signature
+        and isinstance(entry.get("components"), list)
+    ):
+        try:
+            return [Component(**c) for c in entry["components"]]
+        except TypeError:
+            pass
     try:
         shapes = Presentation(full_path).get_linked_shapes()
     except Exception:
         # Exporting says what's wrong
         shapes = []
-    paths = list(dict.fromkeys(s.component.path for s in shapes))
-    cache[path] = {"signature": signature, "paths": paths}
+    components = list(dict.fromkeys(s.component for s in shapes))
+    cache[path] = {
+        "signature": signature,
+        "components": [dataclasses.asdict(c) for c in components],
+    }
     try:
         os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
         with open(cache_fpath, "w", encoding="utf-8") as f:
             json.dump(cache, f, sort_keys=True)
     except OSError:
         pass
-    return paths
+    return components
+
+
+def get_linked_paths(path: str, project_dir: str | None = None) -> list[str]:
+    """The project files a deck's shapes are linked to, relative to the
+    project, in the order they're shown, or none if it can't be read.
+    """
+    return list(
+        dict.fromkeys(c.path for c in get_linked_components(path, project_dir))
+    )

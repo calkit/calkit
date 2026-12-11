@@ -217,9 +217,6 @@ its position, width, and style.
   Updating the deck itself is asked for:
   `calkit office update-pptx`, with the deck closed,
   or the add-in's update, with it open.
-
-<!-- TODO: needs human review -->
-
 - **In the project graph.**
   `calkit.connections` shows what a deck is linked to the way it shows
   what a LaTeX document shows: each link is an input with its kind and

@@ -4234,6 +4234,67 @@ def test_run_checks_only_clusters_in_run(tmp_dir, tmp_path_factory):
 @pytest.mark.skipif(
     sys.platform == "win32", reason="Fakes ssh with a shell script"
 )
+def test_run_checks_subproject_cluster_host(tmp_dir, tmp_path_factory):
+    # A subproject whose stages run with this project's is checked before
+    # this project's stages run too
+    env, ssh_log = _fake_ssh(tmp_path_factory)
+    subprocess.check_call(["calkit", "init"], env=env)
+    os.makedirs("sub")
+    with open("sub/calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {"cluster": {"kind": "slurm", "host": "c1"}},
+                "pipeline": {
+                    "stages": {
+                        "there": {
+                            "kind": "shell-command",
+                            "command": "echo hi > there.txt",
+                            "environment": "cluster",
+                            "outputs": [
+                                {"path": "there.txt", "storage": "git"}
+                            ],
+                        }
+                    }
+                },
+            },
+            f,
+        )
+    with open("calkit.yaml") as f:
+        ck_info = calkit.ryaml.load(f) or {}
+    ck_info["subprojects"] = [{"path": "sub"}]
+    ck_info["pipeline"] = {
+        "stages": {
+            "here": {
+                "kind": "shell-command",
+                "command": "echo hi > here.txt",
+                "environment": "_system",
+                "outputs": [{"path": "here.txt", "storage": "git"}],
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    assert "Can't reach host 'c1' to submit stage 'sub:there'" in (
+        res.stdout + res.stderr
+    )
+    assert not os.path.exists("here.txt")
+    # Nor is it checked by a run that doesn't reach it
+    ssh_log.unlink()
+    res = subprocess.run(
+        ["calkit", "run", "here"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert os.path.exists("here.txt")
+    assert not ssh_log.exists()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
 def test_run_checks_each_cluster_login(tmp_dir, tmp_path_factory):
     # A host that lets one account or key in needn't let in another, so
     # each is checked, and this one refuses connections with a key

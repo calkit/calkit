@@ -5434,6 +5434,32 @@ def run(
         )
         and machine[1].get("kind") in SCHEDULER_KINDS
     }
+    # As are those of subprojects that run with this project, rather than
+    # from a DVC repo of their own, named as DVC names them here, and shown
+    # as Calkit does
+    shown_as: dict[str, str] = {}
+    for sp_wdir, sp_info in calkit.iter_projects(ck_info=ck_info):
+        sp = Path(sp_wdir).as_posix()
+        parts = sp.split("/")
+        if sp == "." or any(
+            os.path.isdir(os.path.join(*parts[:i], ".dvc"))
+            for i in range(1, len(parts) + 1)
+        ):
+            continue
+        try:
+            with calkit.in_project(sp_wdir):
+                sp_machines = calkit.pipeline.get_stage_machines(
+                    calkit.markdown.expand_ck_info(sp_info).ck_info
+                )
+        except Exception:
+            # Its stages are left to fail as they're submitted, if they do
+            continue
+        for sp_stage, sp_machine in sp_machines.items():
+            if sp_machine[1].get("kind") in SCHEDULER_KINDS:
+                on_clusters[f"{sp}/dvc.yaml:{sp_stage}"] = sp_machine
+                shown_as[f"{sp}/dvc.yaml:{sp_stage}"] = (
+                    calkit.qualify_with_project(sp, sp_stage)
+                )
     if on_clusters and not dry and not _mock_enabled():
         # Only those the run reaches, as its targets and selectors, e.g.,
         # --downstream, decide
@@ -5503,7 +5529,8 @@ def run(
                 raise_error(
                     f"Can't reach host '{cluster_host}' to submit "
                     f"{'stages' if len(names) > 1 else 'stage'} "
-                    f"{', '.join(repr(n) for n in names)}: {e}"
+                    f"{', '.join(repr(shown_as.get(n, n)) for n in names)}: "
+                    f"{e}"
                 )
     failed = False
     # Run isolated subproject stage targets directly inside their directories.

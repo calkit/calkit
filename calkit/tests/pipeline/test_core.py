@@ -5654,6 +5654,8 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     # Of those, the ones skipped because their machine couldn't be reached
     # are said to be
     assert unreachable == {"far-away"}
+    # Which can be found without checking anything
+    assert calkit.pipeline.get_stage_machines(ck_info) == machines
     assert "picks no environment" in gated["no-pick"]
     # Those skipped for requirements are kept with them, to be offered, and
     # say where that's done, unless it's the machine itself that's wrong

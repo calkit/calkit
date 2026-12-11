@@ -1453,7 +1453,9 @@ def add_document_packages(
         # of one name, e.g., \usepackage{a/lang,b/lang}
         env_vars = get_run_env_vars(view_dir)
 
-        def kpsewhich(args: list[str]) -> list[str]:
+        def kpsewhich(args: list[str]) -> list[tuple[str, str]]:
+            # Each file's name as kpsewhich gives it, since normalizing a
+            # path on Windows lowercases it, and its normalized path
             result = subprocess.run(
                 get_run_cmd(["kpsewhich", *args], env_vars),
                 cwd=tex_dir,
@@ -1462,21 +1464,21 @@ def add_document_packages(
                 text=True,
             )
             return [
-                norm(os.path.join(tex_dir, line.strip()))
+                (
+                    os.path.basename(line.strip()),
+                    norm(os.path.join(tex_dir, line.strip())),
+                )
                 for line in result.stdout.splitlines()
                 if line.strip()
             ]
 
         bare = [name for name in names if "/" not in name]
-        files = {
-            os.path.basename(fpath): fpath
-            for fpath in (kpsewhich(bare) if bare else [])
-        }
+        files = dict(kpsewhich(bare) if bare else [])
         for name in names:
             if "/" in name:
                 found_paths = kpsewhich([name])
                 if found_paths:
-                    files[name] = found_paths[0]
+                    files[name] = found_paths[0][1]
         return files
 
     def norm(fpath: str) -> str:
@@ -1527,7 +1529,9 @@ def add_document_packages(
         if lock is None:
             break
         if locked is None:
-            locked = set(lock["packages"])
+            # Compared with names from normalized paths, which are
+            # lowercase on Windows, e.g., Asana-Math's
+            locked = {os.path.normcase(name) for name in lock["packages"]}
         found = find_files(names) if names else {}
         missing = [n for n in names if n not in found]
         owners = find_packages_for_files(lock, missing) if missing else {}

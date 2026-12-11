@@ -1121,6 +1121,80 @@ def test_add(tmp_dir):
     assert "src/new.py" not in staged
 
 
+def test_add_office_files(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("presentations/old")
+    for name, content in {
+        "conference-1.pptx": "fake deck",
+        "~$conference-1.pptx": "owner",
+        "notes.txt": "Notes",
+        "old/.~lock.talk.odp#": "lock",
+    }.items():
+        with open(os.path.join("presentations", name), "w") as f:
+            f.write(content)
+    repo = git.Repo()
+    # A lock file named explicitly is ignored rather than added
+    out = subprocess.check_output(
+        ["calkit", "add", "presentations/~$conference-1.pptx"], text=True
+    )
+    assert "Automatically ignoring ~$*" in out
+    staged_before = calkit.git.get_staged_files()
+    assert ".gitignore" in staged_before
+    assert not [p for p in staged_before if p.startswith("presentations")]
+    # A small directory's files are sized up one by one
+    out = subprocess.check_output(
+        ["calkit", "add", "--dry-run", "presentations"], text=True
+    )
+    assert (
+        "Would add presentations/conference-1.pptx to DVC (per extension)"
+    ) in out
+    assert "Would add presentations/notes.txt to Git" in out
+    assert "Would ignore .~lock.*#" in out
+    assert "Would add presentations to Git" not in out
+    assert calkit.git.get_staged_files() == staged_before
+    # A rule written after .gitignore is visited is still staged
+    subprocess.check_call(["calkit", "add", ".gitignore", "presentations"])
+    assert ".~lock.*#" in repo.git.show(":.gitignore").splitlines()
+    staged = calkit.git.get_staged_files()
+    assert "presentations/notes.txt" in staged
+    assert "presentations/conference-1.pptx.dvc" in staged
+    assert "presentations/conference-1.pptx" not in staged
+    assert not [p for p in staged if "~" in p]
+    assert os.path.join(
+        "presentations", "conference-1.pptx"
+    ) in calkit.dvc.list_paths(recursive=True)
+    with open(".gitignore") as f:
+        lines = f.read().splitlines()
+    assert lines.count("~$*") == 1
+    assert lines.count(".~lock.*#") == 1
+    repo.git.commit("-qm", "Add presentations")
+    assert not repo.untracked_files
+    # Once the directory is in Git, a new deck in it still goes to DVC
+    with open("presentations/conference-2.pptx", "w") as f:
+        f.write("another fake deck")
+    with open("presentations/notes.txt", "w") as f:
+        f.write("More notes")
+    # Saving it still names it in the message, its files being split up
+    subprocess.check_call(
+        ["calkit", "save", "presentations", "-M", "--no-push"]
+    )
+    assert repo.head.commit.message.strip() == "Update presentations"
+    committed = repo.git.show("--name-only", "--format=", "HEAD").split()
+    assert "presentations/notes.txt" in committed
+    assert "presentations/conference-2.pptx.dvc" in committed
+    assert "presentations/conference-2.pptx" not in committed
+    # One named again once its rule exists is skipped, and it's named in a
+    # directory since Click on Windows expands a leading tilde
+    with open("presentations/~$report.docx", "w") as f:
+        f.write("owner")
+    out = subprocess.check_output(
+        ["calkit", "add", "presentations/~$report.docx"], text=True
+    )
+    assert "Skipping presentations/~$report.docx since it's ignored" in out
+    staged = calkit.git.get_staged_files()
+    assert "presentations/~$report.docx" not in staged
+
+
 def test_add_pipeline_output_storage(tmp_dir):
     """Test that ``add`` respects pipeline output storage settings.
 
@@ -2446,7 +2520,100 @@ def test_save(tmp_dir):
         os.rename(".git-moved", ".git")
 
 
-def test_save_ignores_nested_notebook_checkpoints(tmp_dir):
+def test_save_missing_path(tmp_dir):
+    # A path that isn't in the workspace shouldn't abort the save: the files
+    # that are there still get committed, and the missing one gets reported
+    subprocess.check_call(["calkit", "init"])
+    with open("present.txt", "w") as f:
+        f.write("sup")
+    out = subprocess.check_output(
+        [
+            "calkit",
+            "save",
+            "present.txt",
+            "not-there.txt",
+            "-m",
+            "Add present",
+            "--no-push",
+        ],
+        text=True,
+    )
+    assert "No changes staged for not-there.txt; skipping" in out
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Add present"
+    assert "present.txt" in repo.git.show("--name-only", "--format=", "HEAD")
+    # Bookkeeping staged for one requested path can't double as staging for
+    # another one, or a missing path next to a DVC-ish save goes unreported
+    with open(".gitignore", "a") as f:
+        f.write("# unrelated\n")
+    subprocess.check_call(["git", "add", ".gitignore"])
+    with open("second.txt", "w") as f:
+        f.write("more")
+    out = subprocess.check_output(
+        [
+            "calkit",
+            "save",
+            "second.txt",
+            "also-missing.txt",
+            "-m",
+            "Add second",
+            "--no-push",
+        ],
+        text=True,
+    )
+    assert "No changes staged for also-missing.txt; skipping" in out
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Add second"
+    assert "second.txt" in repo.git.show("--name-only", "--format=", "HEAD")
+    # When no requested path staged anything, every one of them is named
+    # rather than only the generic no-changes message
+    out = subprocess.check_output(
+        [
+            "calkit",
+            "save",
+            "gone-a.txt",
+            "gone-b.txt",
+            "-m",
+            "Nothing to save",
+            "--no-push",
+        ],
+        text=True,
+    )
+    assert "No changes staged for gone-a.txt; skipping" in out
+    assert "No changes staged for gone-b.txt; skipping" in out
+    assert git.Repo().head.commit.message.strip() == "Add second"
+    # A pipeline output's change is its record in dvc.lock
+    with open("dvc.yaml", "w") as f:
+        f.write(
+            "stages:\n"
+            "  make:\n"
+            "    cmd: python -c \"open('out.txt', 'w').write('hi')\"\n"
+            "    outs:\n"
+            "      - out.txt\n"
+        )
+    subprocess.check_call(["git", "add", "dvc.yaml"])
+    subprocess.check_call(["git", "commit", "-qm", "Add pipeline"])
+    subprocess.check_call(["dvc", "repro", "-q"])
+    out = subprocess.check_output(
+        [
+            "calkit",
+            "save",
+            "out.txt",
+            "gone-c.txt",
+            "-m",
+            "Run pipeline",
+            "--no-push",
+        ],
+        text=True,
+    )
+    assert "No changes staged for out.txt" not in out
+    assert "No changes staged for gone-c.txt; skipping" in out
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Run pipeline"
+    assert "dvc.lock" in repo.git.show("--name-only", "--format=", "HEAD")
+
+
+def test_save_ignores_nested_auto_ignored_files(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     os.makedirs("notebooks/.ipynb_checkpoints")
     with open("notebooks/fade.ipynb", "w") as f:
@@ -2456,15 +2623,26 @@ def test_save_ignores_nested_notebook_checkpoints(tmp_dir):
             os.path.join("notebooks/.ipynb_checkpoints", name), "w"
         ) as f:
             f.write("{}")
+    # Lock files Office and LibreOffice keep beside open documents
+    os.makedirs("talks/old")
+    for name in ["~$deck.pptx", "old/~$talk.pptx", "old/.~lock.notes.odt#"]:
+        with open(os.path.join("talks", name), "w") as f:
+            f.write("owner")
+    with open("talks/notes.md", "w") as f:
+        f.write("Notes")
     subprocess.check_call(
         ["calkit", "save", "-am", "Add notebook", "--no-push"]
     )
     repo = git.Repo()
     assert repo.git.ls_files("notebooks/fade.ipynb")
     assert not repo.git.ls_files("notebooks/.ipynb_checkpoints")
+    assert repo.git.ls_files("talks") == "talks/notes.md"
+    assert not repo.untracked_files
     with open(".gitignore") as f:
         lines = f.read().splitlines()
     assert lines.count("notebooks/.ipynb_checkpoints/") == 1
+    assert lines.count("~$*") == 1
+    assert lines.count(".~lock.*#") == 1
 
 
 def test_save_data_not_in_cache(tmp_dir):
@@ -6782,6 +6960,39 @@ def test_run_records_app_version(tmp_dir):
         record = json.load(f)["export-setup"]
     assert record["requirements"] == {"apps": {"inkscape": "1.3.2"}}
     assert record["system"]["os"] == platform.system()
+    # In an environment, including one that depends on an item's values,
+    # the app runs there, and its version is asked there
+    with open("requirements.txt", "w") as f:
+        f.write("")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {
+                    "py": {"kind": "uv-venv", "path": "requirements.txt"}
+                },
+                "pipeline": {
+                    "stages": {
+                        "export-setup": {
+                            "kind": "inkscape-export",
+                            "source_path": "setup.svg",
+                            "environment": "{env}",
+                            "iterate_over": [
+                                {"arg_name": "env", "values": ["py"]}
+                            ],
+                            "outputs": ["setup-{env}.png"],
+                        }
+                    }
+                },
+            },
+            f,
+        )
+    subprocess.check_call(["calkit", "run"], env=env)
+    with open("dvc.yaml") as f:
+        assert "--env" in f.read()
+    assert os.path.isfile("setup-py.png")
+    with open(STAGE_RUNS_FPATH) as f:
+        record = json.load(f)["export-setup@py"]
+    assert record["requirements"]["apps"]["inkscape"] == "1.3.2"
 
 
 def test_clone_data_not_available(tmp_dir, monkeypatch):

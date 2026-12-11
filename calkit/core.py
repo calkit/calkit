@@ -599,6 +599,9 @@ AUTO_IGNORE_PREFIXES = [
 # Directories ignored wherever they are in the project, e.g., the
 # checkpoints Jupyter writes next to each notebook
 AUTO_IGNORE_DIR_NAMES = [".ipynb_checkpoints", "__pycache__", "node_modules"]
+# File names ignored wherever they are, each by one .gitignore line, e.g.,
+# the lock files Office and LibreOffice keep beside a document that's open
+AUTO_IGNORE_NAME_PATTERNS = ["~$*", ".~lock.*#"]
 
 
 def get_auto_ignore_path(path: str) -> str | None:
@@ -606,8 +609,10 @@ def get_auto_ignore_path(path: str) -> str | None:
     ignores automatically.
 
     A file in a directory that's always ignored gives that directory, so it
-    takes one line of ``.gitignore`` however many files it holds.
+    takes one line of ``.gitignore`` however many files it holds, and one
+    whose name matches a pattern that's always ignored gives that pattern.
     """
+    from fnmatch import fnmatchcase
     from pathlib import Path
 
     path = Path(path).as_posix()
@@ -615,6 +620,9 @@ def get_auto_ignore_path(path: str) -> str | None:
     for n, part in enumerate(parts[:-1]):
         if part in AUTO_IGNORE_DIR_NAMES:
             return "/".join(parts[: n + 1]) + "/"
+    for pattern in AUTO_IGNORE_NAME_PATTERNS:
+        if fnmatchcase(parts[-1], pattern):
+            return pattern
     if (
         any(path.endswith(s) for s in AUTO_IGNORE_SUFFIXES)
         or any(path.startswith(p) for p in AUTO_IGNORE_PREFIXES)

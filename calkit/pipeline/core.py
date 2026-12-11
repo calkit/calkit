@@ -14,8 +14,9 @@ from pydantic import BaseModel, Field, computed_field, field_validator
 
 import calkit
 import calkit.file_parts
-from calkit.models.iteration import expand_project_parameters
+from calkit.models.iteration import expand_project_parameters, fill_item_values
 from calkit.models.pipeline import (
+    AppExportStage,
     InputsFromStageOutputs,
     LatexStage,
     MatlabStage,
@@ -23,6 +24,7 @@ from calkit.models.pipeline import (
     Pipeline,
     ShellCommandStage,
     Stage,
+    StageIteration,
     compile_output_template,
     is_flag_and_value,
 )
@@ -560,6 +562,19 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
     return True
 
 
+class _NamedRow(dict):
+    """A row of a matrix made one table, with the name its item has with
+    none left out; see get_iteration_matrix.
+
+    The name is kept apart from the row's values, since any key, e.g.,
+    ``_name``, can be an argument's.
+    """
+
+    def __init__(self, values: dict, item_name: str):
+        super().__init__(values)
+        self.item_name = item_name
+
+
 _TABLE_ITEM_RE = re.compile(r"\$\{item\._arg\d+\.([^}]+)\}")
 
 
@@ -591,9 +606,27 @@ def _name_table_items(
     """
     from dvc.parsing.interpolate import to_str
 
+    def unnest(obj: Any) -> Any:
+        if isinstance(obj, str):
+            return _TABLE_ITEM_RE.sub(r"${item.\1}", obj)
+        if isinstance(obj, list):
+            return [unnest(o) for o in obj]
+        if isinstance(obj, dict):
+            return {unnest(k): unnest(v) for k, v in obj.items()}
+        return obj
+
     matrix = dvc_stage.get("matrix")
     if not matrix or not any(_is_table_key(k, v) for k, v in matrix.items()):
         return dvc_stage, {}
+    body = {k: unnest(v) for k, v in dvc_stage.items() if k != "matrix"}
+    # Items of a matrix made one table already have names; see
+    # get_iteration_matrix
+    rows = matrix.get("_arg0") or []
+    if list(matrix) == ["_arg0"] and all(
+        isinstance(r, _NamedRow) for r in rows
+    ):
+        named = {r.item_name: dict(r) for r in rows}
+        return {"foreach": named, "do": body}, {}
     items: dict[str, dict] = {}
     renames: dict[str, str] = {}
     keys = list(matrix)
@@ -606,7 +639,13 @@ def _name_table_items(
         for key, (i, value) in zip(keys, combination):
             if _is_table_key(key, matrix[key]):
                 old_fragments.append(f"{key}{i}")
-                row = [to_str(v) for v in value.values()]
+                # A mapping value, e.g., a site's, is named by its first
+                row = [
+                    to_str(next(iter(v.values()), ""))
+                    if isinstance(v, dict)
+                    else to_str(v)
+                    for v in value.values()
+                ]
                 new_fragments.append("-".join(v for v in row if v))
                 for col, v in value.items():
                     if col in item:
@@ -623,18 +662,156 @@ def _name_table_items(
             return dvc_stage, {}
         items[name] = item
         renames["-".join(old_fragments)] = name
-
-    def unnest(obj: Any) -> Any:
-        if isinstance(obj, str):
-            return _TABLE_ITEM_RE.sub(r"${item.\1}", obj)
-        if isinstance(obj, list):
-            return [unnest(o) for o in obj]
-        if isinstance(obj, dict):
-            return {unnest(k): unnest(v) for k, v in obj.items()}
-        return obj
-
-    body = {k: unnest(v) for k, v in dvc_stage.items() if k != "matrix"}
     return {"foreach": items, "do": body}, renames
+
+
+def _get_item_names(matrix: dict[str, list]) -> list[str]:
+    """The name of each item of a matrix, in the order DVC crosses them, as
+    compiling names them: by their values, or where a table's would be
+    ambiguous, as DVC does, e.g., ``_arg01-2``.
+    """
+    from dvc.parsing.interpolate import to_str
+
+    named, _ = _name_table_items({"matrix": matrix})
+    if "foreach" in named:
+        return list(named["foreach"])
+    keys = list(matrix)
+    return [
+        "-".join(
+            f"{key}{i}" if isinstance(value, (dict, list)) else to_str(value)
+            for key, (i, value) in zip(keys, combination)
+        )
+        for combination in itertools.product(
+            *[list(enumerate(matrix[k])) for k in keys]
+        )
+    ]
+
+
+class _MappingReference:
+    """How a stage refers to an item's mapping value in DVC, e.g., to a
+    site's first value as ``{site}`` and to its ``lat`` as ``{site.lat}``.
+
+    Any name a row can have, e.g., ``_path``, refers to its value, so the
+    reference keeps nothing under a name a row could use.
+    """
+
+    def __init__(self, path: str, keys: list[str]) -> None:
+        self.__dict__["__ref__"] = (path, keys)
+
+    def __format__(self, spec: str) -> str:
+        path, keys = _get_mapping_ref(self)
+        first = f".{keys[0]}" if keys else ""
+        return f"${{item.{path}{first}}}"
+
+    def __getattribute__(self, name: str) -> Any:
+        if name.startswith("__") and name.endswith("__"):
+            return object.__getattribute__(self, name)
+        path, keys = _get_mapping_ref(self)
+        if keys and name not in keys:
+            arg_name = path.rsplit(".", 1)[-1]
+            raise AttributeError(f"'{arg_name}' has no '{name}'")
+        return f"${{item.{path}.{name}}}"
+
+
+def _get_mapping_ref(ref: _MappingReference) -> tuple[str, list[str]]:
+    """A mapping reference's path in the item and the mapping's keys."""
+    path, keys = object.__getattribute__(ref, "__dict__")["__ref__"]
+    return str(path), list(keys)
+
+
+def get_iteration_matrix(
+    iterations: list[StageIteration], params: dict | None = None
+) -> tuple[dict[str, list], dict[str, Any]]:
+    """A stage's iterations as a DVC matrix, and how to refer to each arg
+    name's value in an item, to format the stage with, e.g.,
+    ``${item._arg1.start}``.
+
+    Each iteration is a key of the matrix, which DVC crosses, unless some
+    items are left out, an iteration's values are mappings, or its date
+    ranges depend on another's values, none of which DVC can do. Then the
+    matrix is one table, ``_arg0``, of the items, each keeping the name it
+    has with none left out, as a ``_NamedRow``, so leaving one out
+    renames, and reruns, none of the rest. ``params`` are the project's,
+    with ranges expanded.
+    """
+    params = params or {}
+    matrix: dict[str, list] = {}
+    paths: dict[str, str] = {}
+    mapping_keys: dict[str, list[str]] = {}
+    dependent = set()
+    tuple_keys = set()
+    for n, iteration in enumerate(iterations):
+        if isinstance(iteration.arg_name, list):
+            key = f"_arg{n}"
+            tuple_keys.add(key)
+            paths |= {name: f"{key}.{name}" for name in iteration.arg_name}
+        else:
+            key = iteration.arg_name
+            paths[key] = key
+        if iteration.used_arg_names:
+            dependent.add(key)
+            matrix[key] = []
+            continue
+        matrix[key] = iteration.expand_values(params=params)
+        values = matrix[key]
+        if key not in tuple_keys and values and isinstance(values[0], dict):
+            mapping_keys[key] = list(values[0])
+    exclusions = [e for it in iterations for e in it.exclusions]
+    if not exclusions and not mapping_keys and not dependent:
+        return matrix, {
+            name: f"${{item.{path}}}" for name, path in paths.items()
+        }
+    # Crossed one iteration at a time, for those using earlier values
+    rows: list[dict] = [{}]
+    for iteration, key in zip(iterations, list(matrix)):
+        crossed = []
+        for row in rows:
+            values = (
+                iteration.expand_values(params=params, item=row)
+                if key in dependent
+                else matrix[key]
+            )
+            for value in values:
+                if key in tuple_keys and isinstance(value, dict):
+                    crossed.append(row | value)
+                else:
+                    crossed.append(row | {key: value})
+        rows = crossed
+    # Named as they are with none left out: crossed, unless DVC can't cross
+    # them anyway
+    names = _get_item_names(
+        {"_arg0": rows} if mapping_keys or dependent else matrix
+    )
+
+    def has(row: dict, name: str, value: Any) -> bool:
+        if name not in row:
+            return False
+        own = row[name]
+        if isinstance(own, dict):
+            own = next(iter(own.values()), None)
+        return own == value or str(own) == str(value)
+
+    # Each with its own mappings, or YAML would write them as aliases
+    rows = [
+        _NamedRow(
+            {k: dict(v) if isinstance(v, dict) else v for k, v in row.items()},
+            item_name=item_name,
+        )
+        for row, item_name in zip(rows, names)
+        if not any(
+            all(has(row, name, value) for name, value in exclusion.items())
+            for exclusion in exclusions
+        )
+    ]
+    references: dict[str, Any] = {}
+    for name in paths:
+        if name in mapping_keys:
+            references[name] = _MappingReference(
+                f"_arg0.{name}", mapping_keys[name]
+            )
+        else:
+            references[name] = f"${{item._arg0.{name}}}"
+    return {"_arg0": rows}, references
 
 
 def get_iteration_items(
@@ -647,15 +824,13 @@ def get_iteration_items(
     """
     from dvc.parsing.interpolate import to_str
 
-    from calkit.models.pipeline import StageIteration
-
-    matrix = {}
-    for n, raw in enumerate(stage.get("iterate_over") or []):
-        iteration = StageIteration.model_validate(raw)
-        key = f"_arg{n}" if isinstance(iteration.arg_name, list) else None
-        matrix[key or str(iteration.arg_name)] = iteration.expand_values(
-            params=expand_project_parameters(params or {})
-        )
+    iterations = [
+        StageIteration.model_validate(raw)
+        for raw in stage.get("iterate_over") or []
+    ]
+    matrix, _ = get_iteration_matrix(
+        iterations, params=expand_project_parameters(params or {})
+    )
     if not matrix:
         return {}
     named, _ = _name_table_items({"matrix": matrix})
@@ -678,34 +853,6 @@ def get_iteration_items(
                 values[key] = value
         items["-".join(fragments)] = values
     return items
-
-
-def fill_item_values(obj: Any, values: dict) -> Any:
-    """Fill an item's values into strings, e.g., ``{engine}``, in ``obj``.
-
-    Only the item's own names are filled in, so other braces, e.g., awk's
-    or a shell's ``${HOME}``, stay as they are.
-    """
-    from dvc.parsing.interpolate import to_str
-
-    if isinstance(obj, str):
-        return re.sub(
-            r"\{(\w+)\}",
-            lambda m: (
-                to_str(values[m.group(1)])
-                if m.group(1) in values
-                else m.group(0)
-            ),
-            obj,
-        )
-    if isinstance(obj, list):
-        return [fill_item_values(o, values) for o in obj]
-    if isinstance(obj, dict):
-        return {
-            fill_item_values(k, values): fill_item_values(v, values)
-            for k, v in obj.items()
-        }
-    return obj
 
 
 def get_stage_items(
@@ -763,7 +910,7 @@ def get_stage_items(
     }
     for field, value in fields.items():
         check_quoted(value, field)
-    used = set(re.findall(r"\{(\w+)\}", json.dumps(fields, default=str)))
+    used = set(re.findall(r"\{(\w+)[.}]", json.dumps(fields, default=str)))
     if not used & arg_names:
         return {stage_name: stage}
     return {
@@ -815,19 +962,36 @@ def _expand_matrix(input_dict: dict[str, list]) -> list[dict]:
     # This handles cases where list-of-lists iterations produce dictionaries as
     # values, by concatenating parent and child keys (e.g., "parent.child")
     # so all permutations are represented as flat dictionaries
-    final_list = []
-    for item in list_of_dicts:
-        keys = list(item.keys())
-        vals = list(item.values())
-        vd = {}
-        for key, val in zip(keys, vals):
-            if isinstance(val, dict):
-                for k, v in val.items():
-                    vd[f"{key}.{k}"] = v
-            else:
-                vd[key] = val
-        final_list.append(vd)
-    return final_list
+    return [_flatten_item(item) for item in list_of_dicts]
+
+
+def _flatten_item(item: dict, prefix: str = "") -> dict:
+    """An item's values by their full names, e.g., ``_arg0.site.lat``, as a
+    stage refers to them as ``${item._arg0.site.lat}``.
+    """
+    flat: dict[str, Any] = {}
+    for key, value in item.items():
+        if isinstance(value, dict):
+            flat |= _flatten_item(value, prefix=f"{prefix}{key}.")
+        else:
+            flat[f"{prefix}{key}"] = value
+    return flat
+
+
+def _expand_matrix_path(path: str, matrix: dict[str, list]) -> list[str]:
+    """Get the paths a matrix stage's path takes, one per item."""
+    if "${item." not in path:
+        return [path]
+    # A dict keeps their order while dropping duplicates
+    paths: dict[str, None] = {}
+    for item in _expand_matrix(matrix):
+        item_path = path
+        for var_name, var_val in item.items():
+            item_path = item_path.replace(
+                f"${{item.{var_name}}}", str(var_val)
+            )
+        paths[item_path] = None
+    return list(paths)
 
 
 def _paths_overlap(a: str, b: str) -> bool:
@@ -934,6 +1098,7 @@ def collapse_dvc_stages(
             # A hand-written foreach over scalars has no named fields
             if not all(isinstance(r, dict) for r in replacements):
                 replacements = [{}]
+            replacements = [_flatten_item(r) for r in replacements]
             stage_cfg = stage_cfg.get("do", {})
         else:
             matrix = stage_cfg.get("matrix")
@@ -3533,6 +3698,7 @@ def to_dvc(
         get_env_input_paths,
         get_env_lock_fpath,
         get_guest_envs,
+        get_stage_app_env_name,
         get_switch_options,
         resolve_env_var,
         write_switch_env_lock,
@@ -4053,6 +4219,14 @@ def to_dvc(
                 == "matlab-docker"
                 for env_name in env_names
             )
+        # An app that exports runs in the stage's environment, if it's in
+        # one, as each item's is when it depends on their values
+        if isinstance(stage, AppExportStage):
+            item_env = (stage._item_environments or [stage.environment])[0]
+            if get_stage_app_env_name(
+                {"kind": stage.kind, "environment": item_env}, environments
+            ):
+                stage._app_env = stage.inner_environment
         if (
             isinstance(stage, MatlabStage)
             and stage.finds_matlab
@@ -4076,26 +4250,16 @@ def to_dvc(
                     stacklevel=2,
                 )
         dvc_stage = stage.to_dvc()
+        # For formatting an iterated stage's paths for DVC
+        format_dict: dict[str, Any] = {}
         # Check if this stage iterates, which means we should create a matrix
         # stage
         if stage.iterate_over is not None:
-            # Process a list of iterations into a DVC matrix stage
-            # Initialize a DVC matrix
-            dvc_matrix = {}
-            # Initialize a dict for doing string formatting on the DVC stage
-            format_dict = {}
-            for n, iteration in enumerate(stage.iterate_over):
-                arg_name = iteration.arg_name
-                exp_vals = iteration.expand_values(params=project_params)
-                if isinstance(arg_name, list):
-                    dvc_arg_name = f"_arg{n}"
-                    for arg_name_i in arg_name:
-                        item_string = f"${{item.{dvc_arg_name}.{arg_name_i}}}"
-                        format_dict[arg_name_i] = item_string
-                else:
-                    dvc_arg_name = arg_name
-                    format_dict[arg_name] = f"${{item.{arg_name}}}"
-                dvc_matrix[dvc_arg_name] = exp_vals
+            # Process a list of iterations into a DVC matrix stage, and
+            # format the DVC stage to refer to its items' values
+            dvc_matrix, format_dict = get_iteration_matrix(
+                stage.iterate_over, params=project_params
+            )
             try:
                 cmd = dvc_stage["cmd"]
                 cmd = cmd.format(**format_dict)
@@ -4214,44 +4378,67 @@ def to_dvc(
             sched_log = stage.scheduler_log_output
             if sched_log is not None:
                 outputs.append(sched_log)
+
             # Build the set of current DVC output paths so we can detect stale
             # .gitignore entries from the previous version of the stage,
             # including synthesized outputs like LaTeX PDFs
-            current_out_paths = set(calkit.dvc.out_paths_from_stage(dvc_stage))
+            # An iterated stage's paths are templates, so each item's is
+            # what Git sees
+            def get_out_paths(dvc_stage: dict) -> list[str]:
+                return [
+                    p
+                    for path in calkit.dvc.out_paths_from_stage(dvc_stage)
+                    for p in _expand_matrix_path(
+                        path, dvc_stage.get("matrix") or {}
+                    )
+                ]
+
+            current_out_paths = set(get_out_paths(dvc_stage))
             # If this stage already existed, un-ignore any outputs that have
             # been renamed or removed so .gitignore does not accumulate stale
             # entries (e.g., after a capitalization change in the path)
             old_stage = existing_dvc_stages.get(stage_name, {})
-            for old_path in calkit.dvc.out_paths_from_stage(old_stage):
+            for old_path in get_out_paths(old_stage):
                 if old_path not in current_out_paths:
                     calkit.git.ensure_path_is_not_ignored(
                         repo, path=_repo_rel(old_path)
                     )
             # Deal with any gitignore changes necessary
             for out in outputs:
-                if isinstance(out, PathOutput) and out.storage is None:
-                    calkit.git.ensure_path_is_ignored(
-                        repo, path=_repo_rel(out.path)
+                if not isinstance(out, PathOutput):
+                    continue
+                if stage.iterate_over is not None:
+                    out_paths = _expand_matrix_path(
+                        out.path.format(**format_dict),
+                        dvc_stage.get("matrix") or {},
                     )
-                elif isinstance(out, PathOutput) and out.storage == "git":
-                    calkit.git.ensure_path_is_not_ignored(
-                        repo, path=_repo_rel(out.path)
-                    )
-                    if out.path.endswith(".ipynb"):
-                        # A notebook stage's storage is declared here, in the
-                        # pipeline, so a clean filter installed in the clone
-                        # (nbstripout) must not overrule it by stripping the
-                        # outputs back out on the way into Git. That would
-                        # commit bytes that don't match what DVC hashed, with
-                        # nothing showing as modified locally.
-                        calkit.git.ensure_path_is_not_filtered(
-                            repo, path=_repo_rel(out.path)
+                else:
+                    out_paths = [out.path]
+                for out_path in out_paths:
+                    if out.storage is None:
+                        calkit.git.ensure_path_is_ignored(
+                            repo, path=_repo_rel(out_path)
                         )
-                elif isinstance(out, PathOutput) and out.storage == "dvc-zip":
-                    calkit.git.ensure_path_is_ignored(
-                        repo, path=_repo_rel(out.path)
-                    )
-                    calkit.dvc.zip.add(out.path, is_stage_output=True)
+                    elif out.storage == "git":
+                        calkit.git.ensure_path_is_not_ignored(
+                            repo, path=_repo_rel(out_path)
+                        )
+                        if out_path.endswith(".ipynb"):
+                            # A notebook stage's storage is declared here, in
+                            # the pipeline, so a clean filter installed in the
+                            # clone (nbstripout) must not overrule it by
+                            # stripping the outputs back out on the way into
+                            # Git. That would commit bytes that don't match
+                            # what DVC hashed, with nothing showing as
+                            # modified locally.
+                            calkit.git.ensure_path_is_not_filtered(
+                                repo, path=_repo_rel(out_path)
+                            )
+                    elif out.storage == "dvc-zip":
+                        calkit.git.ensure_path_is_ignored(
+                            repo, path=_repo_rel(out_path)
+                        )
+                        calkit.dvc.zip.add(out_path, is_stage_output=True)
         # What's left out of outputs, by DVC, and by Git for those it stores
         for out in stage.outputs or []:
             if isinstance(out, PathOutput) and out.ignore:
@@ -4295,19 +4482,9 @@ def to_dvc(
                         # in which case this output could become a list of
                         # outputs
                         if "${item." in out:
-                            extra_outs = []
-                            dvc_matrix = dvc_stages[i.from_stage_outputs][
-                                "matrix"
-                            ]
-                            replacements = _expand_matrix(dvc_matrix)
-                            for r in replacements:
-                                out_i = out
-                                for var_name, var_val in r.items():
-                                    out_i = out_i.replace(
-                                        f"${{item.{var_name}}}",
-                                        str(var_val),
-                                    )
-                                extra_outs.append(out_i)
+                            extra_outs = _expand_matrix_path(
+                                out, dvc_stages[i.from_stage_outputs]["matrix"]
+                            )
                             for out_i in extra_outs:
                                 stage_output_paths.append(out_i)
                                 if out_i not in dvc_stages[stage_name]["deps"]:

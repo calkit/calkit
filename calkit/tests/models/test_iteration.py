@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from calkit.models.iteration import (
     DateRangeIteration,
+    ParameterIteration,
     RangeIteration,
     get_date_range_state_dir,
 )
@@ -25,6 +26,25 @@ def test_rangeiteration():
     assert RangeIteration.model_validate(nested).values == [0, 1, 2]
     with pytest.raises(ValidationError):
         RangeIteration.model_validate({"start": 0, "stop": 3})
+
+
+def test_parameteriteration():
+    sites = ParameterIteration(parameter="sites")
+    # A row can have a column named 'range', while a mapping there is still
+    # a range written nested
+    params = {
+        "sites": [
+            {"name": "A", "range": 5},
+            {"range": {"start": 0, "stop": 2}},
+            {"kind": "range", "start": 7, "stop": 8},
+        ]
+    }
+    assert sites.values_from_params(params) == [
+        {"name": "A", "range": 5},
+        0,
+        1,
+        7,
+    ]
 
 
 def test_daterangeiteration(monkeypatch):
@@ -72,6 +92,16 @@ def test_daterangeiteration(monkeypatch):
     w = periods(start="2026-W45", step="1 week")
     assert [p["start"] for p in w] == ["2026-11-02", "2026-11-09"]
     assert periods(start="2026-08", step="2 months")[0]["period"] == "2026-07"
+    # Half-months start on the 1st and 15th, and are named as they start
+    h = periods(start="2024-12-01", stop="2025-01-20", step="half-month")
+    assert [(p["period"], p["start"], p["end"]) for p in h] == [
+        ("2024-12-01", "2024-12-01", "2024-12-15"),
+        ("2024-12-15", "2024-12-15", "2025-01-01"),
+        ("2025-01-01", "2025-01-01", "2025-01-15"),
+        ("2025-01-15", "2025-01-15", "2025-01-20"),
+    ]
+    two = periods(start="2026-02-20", stop="2026-04", step="2 half-months")
+    assert [p["start"] for p in two] == ["2026-02-20", "2026-03-01"]
     # Days start in the range's time zone, where it can still be yesterday
     monkeypatch.setenv("CALKIT_NOW", "2026-11-10T02:00:00Z")
     la = periods(start="2026-11", timezone="America/Los_Angeles")
@@ -110,6 +140,18 @@ def test_daterangeiteration(monkeypatch):
         datetime.datetime(2026, 3, 1),
         datetime.datetime(2026, 5, 1),
     )
+    # Bounds can use an item's other values, read once they're filled in
+    per_site = DateRangeIteration.model_validate(
+        {"kind": "date-range", "start": "{site.start}", "stop": "{end}"}
+    )
+    assert per_site.used_arg_names == {"site", "end"}
+    site = {"name": "A", "start": "2026-01-15"}
+    filled = per_site.fill({"site": site, "end": "2026-03"})
+    assert filled.values == ["2026-01", "2026-02"]
+    with pytest.raises(ValidationError, match="can't keep state"):
+        DateRangeIteration.model_validate(
+            {"kind": "date-range", "start": "{s}", "state_storage": "git"}
+        )
     # A stage's name becomes the state's path, which can't leave the project
     assert get_date_range_state_dir("one/pdf", "git") == (
         ".calkit/date-ranges/one/pdf"

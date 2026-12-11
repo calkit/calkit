@@ -1800,6 +1800,16 @@ def test_get_auto_ignore_path():
     )
     assert calkit.get_auto_ignore_path("notebooks/fade.ipynb") is None
     assert calkit.get_auto_ignore_path("notes/.ipynb_checkpoints.md") is None
+    # Office and LibreOffice lock files take one line wherever they are
+    assert calkit.get_auto_ignore_path("~$paper.docx") == "~$*"
+    assert calkit.get_auto_ignore_path("talks/a/~$deck.pptx") == "~$*"
+    assert (
+        calkit.get_auto_ignore_path("data/.~lock.results.xlsx#") == ".~lock.*#"
+    )
+    assert calkit.get_auto_ignore_path("talks/deck.pptx") is None
+    assert calkit.get_auto_ignore_path("notes/a~$b.txt") is None
+    assert calkit.get_auto_ignore_path("~$dir/deck.pptx") is None
+    assert calkit.get_auto_ignore_path("data/.~lock.results.xlsx") is None
 
 
 def _git(*args: str, cwd: str = ".") -> str:

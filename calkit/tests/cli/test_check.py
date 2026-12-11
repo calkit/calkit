@@ -2644,6 +2644,144 @@ def test_check_references(tmp_dir):
     assert "ghost" in result.stdout + result.stderr
 
 
+def test_check_publication(tmp_dir: Path) -> None:
+    os.makedirs(".calkit/notebooks/outputs/fit.ipynb")
+    with open(".calkit/notebooks/outputs/fit.ipynb/values.json", "w") as f:
+        json.dump({"slope": 0.5609, "serr": 0.0543, "n": 41}, f)
+    os.makedirs("results")
+    with open("results/summary.json", "w") as f:
+        json.dump(
+            {"peak": {"rate": 1250.57, "unc": 235.85}, "mean": 868.37}, f
+        )
+    calkit.ryaml.dump(
+        {
+            "publications": [
+                {"path": "paper/main.pdf", "kind": "journal-article"}
+            ],
+            "pipeline": {
+                "stages": {
+                    "fit": {
+                        "kind": "jupyter-notebook",
+                        "notebook_path": "fit.ipynb",
+                        "cell_outputs": [
+                            {
+                                "kind": "value",
+                                "cell_id": "a",
+                                "variable_name": "slope",
+                            }
+                        ],
+                    },
+                    "summarize": {
+                        "kind": "python-script",
+                        "script_path": "summarize.py",
+                        "outputs": ["results/summary.json", "results/b.json"],
+                    },
+                    "build-paper": {
+                        "kind": "latex",
+                        "target_path": "paper/main.tex",
+                    },
+                }
+            },
+        },
+        Path("calkit.yaml"),
+    )
+    os.makedirs("paper")
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "The slope is 0.56 $\\pm$ 0.05, from 41 windows.\n"
+            "Emissions peaked at 1,250 $\\pm$ 235 in 2026.\n"
+            "A permit allows 47, see Fig.~2.\n"
+            "\\input{results}\n"
+            "\\end{document}\n"
+        )
+    with open("paper/results.tex", "w") as f:
+        f.write("The mean was 868.\n")
+    # With no path, each publication's LaTeX source is checked, and a
+    # likely mismatch fails
+    result = subprocess.run(
+        ["calkit", "check", "publication"],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"COLUMNS": "200"},
+    )
+    assert result.returncode == 1
+    assert "Mismatch" in result.stdout
+    assert "235.85, which rounds to 236" in result.stdout
+    assert "\\ckvalue[.2f]{fit.ipynb}{slope}" in result.stdout
+    assert "paper/results.tex:1:14" in result.stdout
+    assert "Not built yet, so not matched against: results/b.json" in (
+        result.stdout
+    )
+    # A publication's PDF is checked through the source it's built from
+    out = subprocess.run(
+        ["calkit", "check", "pub", "paper/main.pdf", "--json"],
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 1
+    (check,) = json.loads(out.stdout)
+    assert check["document"] == "paper/main.tex"
+    assert check["sources"] == ["paper/main.tex", "paper/results.tex"]
+    numbers = {n["text"]: n for n in check["numbers"]}
+    assert list(numbers) == ["0.56", "0.05", "41", "1,250", "235", "47", "868"]
+    assert numbers["0.56"]["status"] == "matches"
+    # An uncertainty beside a matched value matches from the same file
+    assert numbers["0.05"]["suggestion"] == "\\ckvalue[.2f]{fit.ipynb}{serr}"
+    assert numbers["41"]["suggestion"] == "\\ckvalue[d]{fit.ipynb}{n}"
+    assert numbers["1,250"]["suggestion"] == (
+        "\\ckvalue[round-mode=figures,round-precision=3]"
+        "{results/summary.json}{peak.rate}"
+    )
+    assert numbers["235"]["status"] == "mismatch"
+    assert numbers["235"]["shown"] == "236"
+    assert numbers["47"]["status"] == "no-source"
+    assert numbers["868"]["candidates"][0]["key"] == "mean"
+    # Fixing the mismatch leaves matches, which only fail when strict
+    with open("paper/main.tex") as f:
+        tex = f.read()
+    with open("paper/main.tex", "w") as f:
+        f.write(tex.replace("235", "236"))
+    assert subprocess.run(["calkit", "check", "pub"]).returncode == 0
+    assert subprocess.run(["calkit", "check", "pub", "--strict"]).returncode
+    # Only clear matches are replaced: 41 could be a count by chance
+    subprocess.check_call(["calkit", "check", "pub", "--fix"])
+    with open("paper/main.tex") as f:
+        tex = f.read()
+    assert "\\usepackage{calkit}\n\\begin{document}" in tex
+    assert (
+        "The slope is \\ckvalue[.2f]{fit.ipynb}{slope} $\\pm$ "
+        "\\ckvalue[.2f]{fit.ipynb}{serr}, from 41 windows."
+    ) in tex
+    assert "\\ckvalue[.0f]{results/summary.json}{peak.unc} in 2026" in tex
+    with open("paper/results.tex") as f:
+        assert f.read() == (
+            "The mean was \\ckvalue[.0f]{results/summary.json}{mean}.\n"
+        )
+    (check,) = json.loads(
+        subprocess.check_output(
+            ["calkit", "check", "pub", "--json"], text=True
+        )
+    )
+    assert [n["text"] for n in check["numbers"]] == ["41", "47"]
+    # Only LaTeX can be checked, and without a path there must be a
+    # publication to check
+    with open("notes.md", "w") as f:
+        f.write("0.56\n")
+    result = subprocess.run(
+        ["calkit", "check", "pub", "notes.md"], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "Can only check LaTeX documents" in result.stderr
+    calkit.ryaml.dump({}, Path("calkit.yaml"))
+    result = subprocess.run(
+        ["calkit", "check", "pub"], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "No publications" in result.stderr
+
+
 def test_check_storage_stage_output_dvc_file(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     with open("fig.png", "w") as f:

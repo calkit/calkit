@@ -619,10 +619,13 @@ _INPUT_COMMANDS: dict[str, list[str]] = {
     "documentclass": [".cls"],
     "usepackage": [".sty"],
     "RequirePackage": [".sty"],
+    # The PNAS class's way of loading the article type's style file
+    "templatetype": [".sty"],
     "bibliographystyle": [".bst"],
     "bibliography": [".bib"],
     "addbibresource": [".bib"],
     "input": [".tex"],
+    "InputIfFileExists": [".tex"],
     "include": [".tex"],
     "subfile": [".tex"],
     "includegraphics": _GRAPHICS_EXTS,
@@ -637,6 +640,23 @@ _SOURCE_EXTS = frozenset({".tex", ".cls", ".sty", ".clo", ".def", ".cfg"})
 _INPUT_RE = re.compile(
     r"\\(" + "|".join(_INPUT_COMMANDS) + r")\s*(?:\[[^\]]*\])*\s*\{([^}]*)\}"
 )
+
+
+def _macro_name_re(raw: str) -> re.Pattern[str] | None:
+    """Match the names of the files a name built from macros could be.
+
+    E.g., jabbrv loads ``jabbrv-ltwa-\\jabbrv@lang.ldf`` for the language
+    it's set to, which could be any ``jabbrv-ltwa-*.ldf``. Only a name in a
+    literal folder that starts with literal text is matched, since one like
+    ``\\jobname.aux`` could be any file.
+    """
+    folder, name = posixpath.split(raw)
+    if "\\" in folder:
+        return None
+    parts = re.split(r"\\[A-Za-z@]+", name)
+    if not parts[0]:
+        return None
+    return re.compile(".+".join(re.escape(part) for part in parts))
 
 
 def _strip_comments(tex: str) -> str:
@@ -702,17 +722,20 @@ def detect_inputs(
     # every package from TeX Live, with each extension TeX would try
     listings: dict[str, set[str]] = {}
 
-    def is_project_file(rel: str) -> bool:
-        folder, name = posixpath.split(rel)
+    def list_folder(folder: str) -> set[str]:
         if folder not in listings:
             try:
                 listings[folder] = set(os.listdir(base / folder))
             except OSError:
                 listings[folder] = set()
+        return listings[folder]
+
+    def is_project_file(rel: str) -> bool:
+        folder, name = posixpath.split(rel)
         # A DVC-tracked figure isn't in the working tree until it's pulled,
         # but its .dvc pointer is in Git, and it's every bit as much an
         # input as one stored directly
-        listed = listings[folder]
+        listed = list_folder(folder)
         if name in listed and (base / rel).is_file():
             return True
         return f"{name}.dvc" in listed
@@ -728,6 +751,17 @@ def detect_inputs(
     # already visited, so a pair of files including each other terminates.
     queue = [root]
     seen = {root}
+
+    def add(rel: str) -> None:
+        if rel == managed_style or rel.startswith(managed_dir + "/"):
+            return
+        if rel != root:
+            found.add(rel)
+        is_source = posixpath.splitext(rel)[1] in _SOURCE_EXTS
+        if is_source and rel not in seen:
+            seen.add(rel)
+            queue.append(rel)
+
     while queue:
         current = queue.pop()
         try:
@@ -746,14 +780,33 @@ def detect_inputs(
         )
         for command, arg in _INPUT_RE.findall(tex):
             for raw in [n.strip() for n in arg.split(",")]:
-                # A macro's parameter, e.g., #1, or a name built from macros
-                # isn't a file
+                # A macro's parameter, e.g., #1, isn't a file
                 if (
                     not raw
                     or "#" in raw
-                    or "\\" in raw
                     or raw.startswith(("http://", "https://"))
                 ):
+                    continue
+                # A name built from macros could be any project file its
+                # literal parts match, so each one is an input
+                if "\\" in raw:
+                    pattern = _macro_name_re(raw)
+                    if pattern is None:
+                        continue
+                    for parent in parents:
+                        folder = posixpath.normpath(
+                            posixpath.join(parent, posixpath.dirname(raw))
+                        )
+                        if folder.startswith(".."):
+                            continue
+                        for name in sorted(list_folder(folder)):
+                            match = posixpath.normpath(
+                                posixpath.join(folder, name)
+                            )
+                            if pattern.fullmatch(name) and is_project_file(
+                                match
+                            ):
+                                add(match)
                     continue
                 # Names as written come first, and TeX doesn't add an
                 # extension to one already carrying one it would try
@@ -781,16 +834,8 @@ def detect_inputs(
                 )
                 if rel is None and is_output is not None:
                     rel = next((c for c in candidates if is_output(c)), None)
-                if rel is None or rel == managed_style:
-                    continue
-                if rel.startswith(managed_dir + "/"):
-                    continue
-                if rel != root:
-                    found.add(rel)
-                is_source = posixpath.splitext(rel)[1] in _SOURCE_EXTS
-                if is_source and rel not in seen:
-                    seen.add(rel)
-                    queue.append(rel)
+                if rel is not None:
+                    add(rel)
     return sorted(found)
 
 

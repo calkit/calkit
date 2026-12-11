@@ -279,6 +279,7 @@ DVC handles:
 | `calkit save`                   | Auto-add, commit, and push (Git + DVC)                  |
 | `calkit commit -m "msg"`        | Commit all tracked changes (Git + DVC)                  |
 | `calkit add <file>`             | Add a file to version control                           |
+| `calkit mv path <src> <dst>`    | Move a file or folder, updating what refers to it       |
 | `calkit check env --name <env>` | Verify an environment matches its spec                  |
 | `calkit new`                    | Create new project objects (notebook, dataset, etc.)    |
 | `calkit new question "<text>"`  | Record a research question                              |

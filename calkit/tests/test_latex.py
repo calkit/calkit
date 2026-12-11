@@ -510,6 +510,76 @@ def test_ck_components(tmp_dir):
     assert os.path.isfile("more/calkit.sty")
 
 
+def test_move_references():
+    text = r"""\documentclass{article}
+\usepackage{calkit}
+\begin{document}
+\ckfigure[width=\linewidth]{ figures/plot }
+\ckvalue[.2f]{analysis.ipynb}{slope}
+\cktable{tables/fit.csv}
+\includegraphics[width=1in]{../figures/plot}
+\includegraphics{../figures/plot.png}
+\includegraphics{../figures/other}
+\input{sections/intro}
+\bibliography{refs, more}
+% \includegraphics{../figures/plot.pdf}
+\end{document}
+"""
+    dirs = [("paper", "paper")]
+    new, changes = calkit.latex.move_references(
+        text, "figures/plot.pdf", "figures/fit.pdf", dirs
+    )
+    assert new == text.replace("{ figures/plot }", "{ figures/fit }").replace(
+        "{../figures/plot}", "{../figures/fit}"
+    ).replace("{../figures/plot.pdf}", "{../figures/fit.pdf}")
+    assert changes == [
+        ("figures/plot", "figures/fit"),
+        ("../figures/plot", "../figures/fit"),
+        ("../figures/plot.pdf", "../figures/fit.pdf"),
+    ]
+    # A file's extension is written once it changes, and a name without
+    # one isn't for the file moving if TeX finds another first
+    new, _ = calkit.latex.move_references(
+        text,
+        "figures/plot.png",
+        "figures/plot.svg",
+        dirs,
+        exists=lambda p: p in {"figures/plot.pdf", "figures/plot.png"},
+    )
+    assert "\\includegraphics{../figures/plot.svg}" in new
+    assert "{ figures/plot }" in new
+    assert "{../figures/plot}" in new
+    # A folder, a notebook values are cited from, an input, and one of a
+    # list of names
+    new, _ = calkit.latex.move_references(text, "figures", "figs", dirs)
+    assert new.count("figs/") == 5
+    new, _ = calkit.latex.move_references(
+        text, "analysis.ipynb", "notebooks/analysis.ipynb", dirs
+    )
+    assert "\\ckvalue[.2f]{notebooks/analysis.ipynb}{slope}" in new
+    new, _ = calkit.latex.move_references(
+        text, "paper/sections/intro.tex", "paper/intro.tex", dirs
+    )
+    assert "\\input{intro}" in new
+    new, _ = calkit.latex.move_references(
+        text, "paper/more.bib", "paper/bib/more.bib", dirs
+    )
+    assert "\\bibliography{refs, bib/more}" in new
+    # A document moved to another folder keeps reaching what moved
+    new, _ = calkit.latex.move_references(
+        text, "tables/fit.csv", "tables/fits.csv", [("paper", "")]
+    )
+    assert "\\cktable{tables/fits.csv}" in new
+    new, _ = calkit.latex.move_references(
+        text, "figures/other.png", "figs/other.png", [("paper", "")]
+    )
+    assert "\\includegraphics{figs/other}" in new
+    assert calkit.latex.move_references(text, "figure", "x", dirs) == (
+        text,
+        [],
+    )
+
+
 def test_include_figure(tmp_dir):
     os.makedirs("paper/sections")
     with open("paper/main.tex", "w") as f:

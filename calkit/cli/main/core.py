@@ -82,6 +82,7 @@ from calkit.cli.office import office_app
 from calkit.cli.open_ import open_app
 from calkit.cli.overleaf import overleaf_app
 from calkit.cli.quarto import quarto_app
+from calkit.cli.rename import rename_app
 from calkit.cli.scheduler import scheduler_app
 from calkit.cli.show import show_app
 from calkit.cli.sync import sync_app
@@ -97,6 +98,11 @@ app = typer.Typer(
 app.add_typer(config_app, name="config", help="Configure Calkit.")
 app.add_typer(new_app, name="new|create", help="Create a new Calkit object.")
 app.add_typer(delete_app, name="delete|rm", help="Delete a Calkit object.")
+app.add_typer(
+    rename_app,
+    name="rename|mv",
+    help="Rename things, updating what refers to them.",
+)
 app.add_typer(
     notebooks_app,
     name="notebooks|nb",

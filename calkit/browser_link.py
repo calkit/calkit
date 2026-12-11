@@ -2537,10 +2537,11 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     the hub does, committed here.
 
     An app that can do it as the pipeline runs does, unless another is
-    named; otherwise it's a manual step. Without ``save`` set false, it's
-    added; with it, only shown. A file the stage needs that isn't in Git
-    yet, e.g., a Photoshop file, is committed with it, or stored with DVC
-    if it's too big for Git.
+    named; otherwise it's a manual step. A slide deck's stage exports its
+    first slide, or every one with ``all_slides``. Without ``save`` set
+    false, it's added; with it, only shown. A file the stage needs that
+    isn't in Git yet, e.g., a Photoshop file, is committed with it, or
+    stored with DVC if it's too big for Git.
     """
     import subprocess
 
@@ -2554,6 +2555,9 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     app = msg.get("app") or None
     exporter = calkit.export.exporter_for(source, output, app=app)
     stage = calkit.export.export_stage(source, output, app=app)
+    # A deck's own PDF, rather than a figure on one of its slides
+    if msg.get("all_slides") and stage.get("kind") == "pptx-export":
+        stage["outputs"] = [output]
     name = calkit.export.export_stage_name(output)
     out = {
         "name": name,

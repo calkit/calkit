@@ -1792,6 +1792,19 @@ def test_record_origin_and_add_export_stage(tmp_path, monkeypatch):
         "kind": "system",
         "requirements": ["libreoffice"],
     }
+    # A figure is its first slide, unless the whole deck is asked for
+    assert res["stage"]["outputs"] == [
+        {"path": "figures/setup.pdf", "slide": 1}
+    ]
+    res = add_export_stage(
+        str(project),
+        {
+            "source": "drawings/setup.pptx",
+            "output": "drawings/setup.pdf",
+            "all_slides": True,
+        },
+    )
+    assert res["stage"]["outputs"] == ["drawings/setup.pdf"]
     # One too big for Git is stored with DVC
     (project / "drawings" / "big.psd").write_bytes(b"0" * 1_000_001)
     res = add_export_stage(

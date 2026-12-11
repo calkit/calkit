@@ -1620,6 +1620,18 @@ pipeline:
     assert (
         ck_info["pipeline"]["stages"]["plot"]["outputs"][1] == "figures/a.png"
     )
+    # A stage's paths outside its wdir are still reached once it moves, as
+    # are a synced folder's
+    ck_info = calkit.ryaml.load(text)
+    ck_info["overleaf_sync"]["data"]["push_paths"].append("../refs.bib")
+    calkit.move_path_references(ck_info, "data", "nested/data")
+    stages = ck_info["pipeline"]["stages"]
+    assert stages["sub"]["wdir"] == "nested/data"
+    assert stages["sub"]["inputs"] == ["raw.csv", "../../scripts/plot.py"]
+    assert ck_info["overleaf_sync"]["nested/data"]["push_paths"] == [
+        "raw.csv",
+        "../../refs.bib",
+    ]
     # Moving what nothing refers to changes nothing
     ck_info = calkit.ryaml.load(text)
     assert calkit.move_path_references(ck_info, "dat", "x") == []

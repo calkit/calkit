@@ -682,3 +682,37 @@ pipeline:
     out = subprocess.check_output(["calkit", "status"], text=True)
     assert "Pipeline is up to date." in out
     assert subprocess.check_output(["git", "status", "--short"]) == b""
+
+
+def test_rename_path_moves_wdir(tmp_dir):
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "fit": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "wdir": "analysis",
+                "command": "cat ../data.csv > fit.txt",
+                "inputs": ["../data.csv"],
+                "outputs": ["fit.txt"],
+            }
+        }
+    }
+    calkit.save_calkit_info(ck_info)
+    os.makedirs("analysis")
+    with open("data.csv", "w") as f:
+        f.write("x\n")
+    # Its inputs outside it still point at them, and its command, which
+    # isn't changed, is pointed out
+    out = subprocess.check_output(
+        ["calkit", "mv", "path", "analysis", "nested/analysis", "-f"],
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert "Stage 'fit' runs in nested/analysis now" in out
+    stage = calkit.load_calkit_info()["pipeline"]["stages"]["fit"]
+    assert stage["wdir"] == "nested/analysis"
+    assert stage["inputs"] == ["../../data.csv"]
+    assert stage["outputs"] == ["fit.txt"]

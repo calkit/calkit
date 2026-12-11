@@ -614,6 +614,16 @@ def rename_path(
                     f"Stage '{name}' has {src_path} in its command; change "
                     "it if it refers to what moved"
                 )
+            # Its paths in calkit.yaml are rebased, but not those its
+            # command and code use
+            new_wdir = (new_stages.get(name) or {}).get("wdir") or ""
+            if wdir and posixpath.dirname(
+                posixpath.normpath(str(new_wdir))
+            ) != posixpath.dirname(posixpath.normpath(wdir)):
+                hints.append(
+                    f"Stage '{name}' runs in {new_wdir} now, so check the "
+                    "paths outside it that its command and code use"
+                )
             new_args = (new_stages.get(name) or {}).get("args") or []
             for arg, new_arg in zip(stage.get("args") or [], new_args):
                 if arg == new_arg and isinstance(arg, str):

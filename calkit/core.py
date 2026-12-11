@@ -1184,7 +1184,8 @@ def move_path_references(
     or under it, to where they are after it moves to ``dst``, in place.
 
     A stage's paths are relative to its ``wdir``, and an Overleaf push path
-    to its synced folder, as they're written. A templated path, e.g., an
+    to its synced folder, as they're written, so moving either changes the
+    paths outside it too, e.g., ``../data.csv``. A templated path, e.g., an
     iterated stage's ``results/{n}.csv``, matches only by what's written
     literally, e.g., when ``results`` moves.
 
@@ -1249,8 +1250,11 @@ def move_path_references(
             return None
         full = posixpath.normpath(posixpath.join(base, raw))
         moved = get_moved_path(full, src, dst)
-        if moved is None:
+        # What didn't move is still where it was, so is written from where
+        # it's relative to now, e.g., '../data.csv' from a moved wdir
+        if moved is None and new_base == base:
             return None
+        moved = full if moved is None else moved
         new = posixpath.relpath(moved, new_base) if new_base else moved
         if raw.endswith("/") and not new.endswith("/"):
             new += "/"

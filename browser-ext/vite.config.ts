@@ -10,7 +10,7 @@ export default defineConfig({
     outDir: resolve(__dirname, "dist"),
     emptyOutDir: true,
     sourcemap: true,
-    target: "chrome114",
+    target: ["chrome121", "firefox140"],
     // No <link rel="modulepreload"> hints. The viewer page is loaded in a
     // frame on a host page, where Chrome refuses to use a preload fetched
     // in the page's world for a module the extension's world imports --
@@ -18,6 +18,9 @@ export default defineConfig({
     // weight that only shows up as a console error. The chunk still
     // loads normally when the entry imports it.
     modulePreload: false,
+    // pdf.js puts the review page's script over Vite's 500 kB default, which
+    // matters for a site's download, not a script loaded from the extension
+    chunkSizeWarningLimit: 1000,
     rollupOptions: {
       // The pages live at the root so they're served from
       // chrome-extension://<id>/popup.html rather than a path under src/,
@@ -27,7 +30,8 @@ export default defineConfig({
         popup: resolve(__dirname, "popup.html"),
         options: resolve(__dirname, "options.html"),
         viewer: resolve(__dirname, "viewer.html"),
-        background: resolve(__dirname, "src/background/index.ts"),
+        review: resolve(__dirname, "review.html"),
+        worker: resolve(__dirname, "src/worker/index.ts"),
       },
       output: {
         entryFileNames: "[name].js",

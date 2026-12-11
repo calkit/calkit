@@ -227,11 +227,57 @@ The content is also cached as a dependency of the stage,
 so editing the block by hand makes the stage stale rather than leaving the
 file quietly claiming something untrue.
 
+<!-- TODO: needs human review -->
+
+## Images from Google Workspace
+
+An image exported from a Google Slides, Drawings, Docs, or Sheets file
+is kept up to date by naming the file's URL in a comment just before it:
+
+```markdown
+<!-- calkit google-drawings-export https://docs.google.com/drawings/d/.../edit -->
+
+![Setup](img/setup.png)
+```
+
+The comment names the kind of stage that exports the image,
+which is the file's app:
+`google-slides-export`, `google-drawings-export`, `google-docs-export`,
+or `google-sheets-export`.
+Calkit adds that stage,
+named for the image, e.g., `README.md/setup`,
+and that stage goes out of date when the file is edited in Google.
+The image's extension says the format, e.g., a drawing can be exported to
+PNG, JPEG, SVG, or PDF.
+Its path is relative to the Markdown file, as with the image itself.
+
+- Images are kept in Git, so they show wherever the file is rendered,
+  e.g., on GitHub; add `storage=dvc` to keep one with DVC instead,
+  or `storage=none` to leave it untracked.
+- Images from the same Google file are exported by one stage.
+  Give the comment a `name` to call that stage something else.
+- The image can be a link, e.g., to the Google file,
+  or an HTML `<img>` tag.
+- A presentation's URL open at a slide, i.e., ending in
+  `#slide=id.<slide ID>` as it is in the address bar,
+  or a `slide=<slide ID>`,
+  exports that slide alone, cropped to what's drawn on it,
+  to a PNG or PDF.
+
+In VS Code, the Markdown preview has an **Edit in Google Drawings** link
+under each of these images, and the editor has one above the comment.
+Once you've made your edit and come back to VS Code, the image is
+exported again and the preview shows it.
+
+See [Google Workspace integration](../google-workspace.md) for connecting
+your Google account, which exporting needs.
+
 ## File-level settings
 
 `inputs`, `always_run`, `frozen`, and `scheduler` set on the `markdown`
-stage in `calkit.yaml` apply to every stage the file declares
+stage in `calkit.yaml` apply to every stage the file's code blocks declare
 (a block's own `inputs` are added to the file's).
+`always_run` and `frozen` apply to its images from Google Workspace too.
 `outputs`, `iterate_over`, and `wdir` are not supported on the file as a
 whole; declare them on the blocks.
 
@@ -251,21 +297,122 @@ and the prose refers to values in it by key, between a pair of markers
 that are invisible when rendered:
 
 ```md
-The RMS is <!-- calkit value key=rms path=results.json format="{:.4f}" -->0.2933<!-- /calkit value -->
-over <!-- calkit value key=n path=results.json -->401<!-- /calkit value --> samples.
+The RMS is <!-- ckvalue results.json rms .4f -->0.2933<!-- /ckvalue -->
+over <!-- ckvalue results.json n -->401<!-- /ckvalue --> samples.
 ```
 
+A marker reads like a call: a results file, a key, and optionally a
+format.
+A value quoted from a reference uses `ckrefval` with its citation key and
+name instead, e.g.,
+`<!-- ckrefval liu2025 noise-sigma .2f -->0.10<!-- /ckrefval -->`; see
+[quoting values from references](../references.md#quoting-values-from-references).
+
+<!-- TODO: needs human review --> The spelling matches [`\ckvalue`](../latex.md) in LaTeX, so the
+
+two sides of a project look the same.
 After every run, the text between each pair is rewritten from the results
 file, so the file says what was actually computed.
+
+<!-- TODO: needs human review -->
+
+Results files can be JSON, YAML, or TOML, read by their extension.
+In a project without a pipeline, e.g., one whose results are imported,
+`calkit update markdown` makes the same update.
 Keys can be dotted to reach into nested objects and lists, e.g.,
 `fit.coeffs.0`.
-`format` is a Python format string applied to the value,
-e.g., `format="{:.2%}"` or `format="{value:,}"`;
+The format is a Python format spec like `.2%`, or a whole replacement
+field like `{value:,}`, quoted if it holds spaces;
 without one, numbers read exactly as the results file has them.
-A `calkit values path=results.json` directive sets the results file for
-every marker after it, so a file drawing on one results file needn't name
-it each time.
 Markers inside fenced code are examples and are left alone.
+
+### Arguments, positionally or by name
+
+The three arguments behave like a Python call's: positional in the order
+above, or given by name, or positional ones first and then named. These
+are the same value:
+
+```md
+<!-- ckvalue metrics rms .4f -->0.2933<!-- /ckvalue -->
+<!-- ckvalue metrics rms format=.4f -->0.2933<!-- /ckvalue -->
+<!-- ckvalue name=metrics key=rms format=.4f -->0.2933<!-- /ckvalue -->
+```
+
+The first argument is `path` or `name`, which fill the same slot. Giving
+it positionally leaves Calkit to tell which it is: a declared result's
+name wins, and anything else is read as a path. Naming it says outright,
+so `path=metrics` is a file called `metrics` even when a result is named
+that, and `name=metrics` fails if no result has the name rather than
+looking for a file.
+
+Filling a slot twice, putting a positional argument after a named one, or
+naming an argument that is not one of the three is an error, so a mistake
+is reported rather than quietly dropped.
+
+### Naming a result instead of its path
+
+A marker can name a result the project declares rather than its path:
+
+```yaml
+results:
+  - name: metrics
+    path: results.json
+    stage: analysis
+```
+
+```md
+The RMS is <!-- ckvalue metrics rms .4f -->0.2933<!-- /ckvalue -->.
+```
+
+The name is shorter than the path, so repeating it on every marker costs
+less than it saves, and it keeps each marker self-contained: what a value
+comes from is readable where the value is, not inferred from something
+above it.
+It also survives the file being renamed, and says which stage produces
+the number.
+
+### Many values from one file
+
+<!-- TODO: needs human review -->
+
+A `calkit values` block sets the results file for the markers inside it,
+so each needs only its key:
+
+```md
+<!-- calkit values path=results.json -->
+
+The RMS is <!-- ckvalue rms .4f -->0.2933<!-- /ckvalue -->
+over <!-- ckvalue key=n -->401<!-- /ckvalue --> samples.
+
+<!-- /calkit values -->
+```
+
+Inside a block, a marker naming no source takes the block's, with its
+key given by name or as its only positional argument.
+One that names its own source keeps it.
+A block has to be ended with `/calkit values`, so where it stops is
+written down rather than guessed.
+
+### The longer form
+
+<!-- TODO: needs human review -->
+
+Markers can also be written with every argument named, with `format=` as a
+whole replacement field rather than a bare spec:
+
+```md
+The RMS is <!-- calkit value key=rms path=results.json format="{:.4f}" -->0.2933<!-- /calkit value -->
+```
+
+In a `calkit values` block, `path=` can be left out.
+
+### Formats in brackets
+
+<!-- TODO: needs human review -->
+
+A marker written with its format in brackets, as LaTeX's `\ckvalue[.4f]`
+takes one, e.g., `<!-- ckvalue[.4f] metrics rms -->`, has the format moved
+after the key whenever its value is updated.
 
 ## Running
 

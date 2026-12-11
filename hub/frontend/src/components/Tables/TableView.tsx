@@ -60,7 +60,7 @@ import TexText from "../Common/TexText"
 // Rendering every row of a large table locks the page up for seconds, and
 // nobody reads past the first screenful anyway -- searching and sorting are
 // how you get to a specific row, and both run over the full set.
-const MAX_RENDERED_ROWS = 500
+export const MAX_RENDERED_ROWS = 500
 
 interface TableViewProps {
   table: Table
@@ -76,6 +76,8 @@ interface TableViewProps {
   onSearchChange?: (value: string | undefined) => void
   sort?: string
   onSortChange?: (spec: string | undefined) => void
+  /** The number shown for the first row, for one page of a longer table. */
+  firstRowNumber?: number
   hiddenColumns?: string
   onHiddenColumnsChange?: (spec: string | undefined) => void
 }
@@ -92,6 +94,7 @@ export default function TableView({
   onSortChange,
   hiddenColumns: hiddenColumnsParam,
   onHiddenColumnsChange,
+  firstRowNumber = 1,
 }: TableViewProps) {
   const borderColor = useColorModeValue("gray.200", "gray.600")
   const headBg = useColorModeValue("gray.50", "gray.700")
@@ -519,7 +522,7 @@ export default function TableView({
                   onClick={() => selectCell(row.index, null, false)}
                   title="Highlight this row"
                 >
-                  {row.index}
+                  {row.index + firstRowNumber - 1}
                 </Td>
                 {visibleColumns.map((cellIndex) => {
                   const cell = row.cells[cellIndex] ?? ""

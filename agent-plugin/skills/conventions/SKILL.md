@@ -58,25 +58,43 @@ Every pipeline stage must reference a named environment defined in
 `environments`. Calkit enforces this to ensure reproducibility. Supported
 kinds:
 
-| Kind      | Spec file                               |
-| --------- | --------------------------------------- |
-| `uv`      | `pyproject.toml` (with `uv.lock`)       |
-| `uv-venv` | `requirements.txt`                      |
-| `venv`    | `requirements.txt`                      |
-| `conda`   | `environment.yml`                       |
-| `pixi`    | `pixi.toml`                             |
-| `docker`  | (image name, no local spec file needed) |
-| `renv`    | `renv.lock`                             |
-| `julia`   | `Project.toml`                          |
-| `matlab`  | (no spec file)                          |
-| `ssh`     | (remote host config)                    |
-| `slurm`   | (HPC cluster config)                    |
+| Kind      | Spec file                                 |
+| --------- | ----------------------------------------- |
+| `uv`      | `pyproject.toml` (with `uv.lock`)         |
+| `uv-venv` | `requirements.txt`                        |
+| `venv`    | `requirements.txt`                        |
+| `conda`   | `environment.yml`                         |
+| `pixi`    | `pixi.toml`                               |
+| `docker`  | (image name, no local spec file needed)   |
+| `texlive` | (TeX Live packages, listed in the env)    |
+| `renv`    | `renv.lock`                               |
+| `julia`   | `Project.toml`                            |
+| `npm`     | `package.json` (with `package-lock.json`) |
+| `bun`     | `package.json` (with `bun.lock`)          |
+| `matlab`  | (no spec file)                            |
+| `ssh`     | (remote host config)                      |
+| `slurm`   | (HPC cluster config)                      |
 
 For Python, default to a `uv` project environment, created with
 `calkit new uv-env -n <name> <packages>`, which writes `pyproject.toml` and
 `uv.lock`; set the Python version with `--python`, which becomes
 `requires-python`. Use `uv-venv` only for a project that already has a
 `requirements.txt` it should keep.
+
+<!-- TODO: needs human review -->
+
+For LaTeX, default to a `texlive` environment, created with
+`calkit new texlive-env`, which needs no Docker. A build adds the packages
+a document needs to the environment's lock.
+
+<!-- TODO: needs human review -->
+
+For Mermaid diagrams, use a `mermaid-export` stage, added with
+`calkit new mermaid-stage -n <name> --source <file>.mmd -o <file>.pdf`,
+which creates an npm environment with the Mermaid CLI, rather than Docker.
+For a specific font, set `fontFamily` to its family name, e.g., `Charis SIL`,
+in the diagram; the stage then requires it, and a project-level `font`
+requirement with that name and its files' `path` lets Calkit install it.
 
 Example environment definitions:
 
@@ -86,9 +104,9 @@ environments:
     kind: uv
     path: pyproject.toml
 
-  texlive:
-    kind: docker
-    image: texlive/texlive:latest-full
+  tex:
+    kind: texlive
+    release: 2025
 
   r-env:
     kind: renv
@@ -123,6 +141,54 @@ See the `calkit.yaml` schema for details.
 The most common stage kinds are `python-script`, `shell-script`, `shell-command`,
 `jupyter-notebook`.
 
+<!-- TODO: needs human review -->
+
+### LaTeX documents
+
+A document built by a `latex` stage includes pipeline outputs by their
+path in the project with the `calkit` package:
+
+```latex
+\usepackage{calkit}
+...
+The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
+\ckfigure[width=0.7\linewidth]{figures/plot.png}
+\cktable{tables/summary.tex}
+```
+
+The stage depends on everything included this way, so don't add
+`json-to-latex` or `map-paths` stages, or list those files in `inputs`.
+
+<!-- TODO: needs human review -->
+
+### Values, figures, and tables from notebook cells
+
+A `jupyter-notebook` stage can save values, figures, and tables from its
+cells, so the notebook doesn't need to write files.
+Offer this to anyone who'd rather not add `json.dump` or `savefig` calls.
+Add them with `calkit nb add-output`, which stores them under the stage's
+`cell_outputs` by cell ID.
+Read IDs from the `.ipynb`, or use `--cell-index`, which adds IDs if the
+notebook has none.
+
+```sh
+calkit nb add-output analysis.ipynb value --cell-id 3f9a1c2e --variable-name k_25 --variable-name k_35
+calkit nb add-output analysis.ipynb figure --cell-id 8b77d0aa --variable-name fig --output-path figures/fit.pdf
+calkit nb add-output analysis.ipynb table --cell-id 1d2e4c0b --variable-name df --output-path tables/rates.tex
+calkit nb outputs analysis.ipynb --json
+```
+
+Cite a value with the notebook's path, e.g.,
+`\ckvalue[.3f]{analysis.ipynb}{k_25}`, or `{rates.25C}` for a key in a
+dict.
+Cite figures and tables by their paths.
+Each output is saved right after its cell runs,
+so if a later cell changes the variable, the saved one doesn't change.
+Outputs are only saved when the pipeline runs the notebook,
+so run `calkit run` after adding them.
+`calkit nb remove-output` stops saving one.
+Don't also list a saved figure or table in the stage's `outputs`.
+
 ### Outputs: Git vs. DVC storage
 
 By default, outputs are stored with DVC (large file storage). Use
@@ -136,6 +202,9 @@ outputs:
   - path: results/summary.txt
     storage: git
     delete_before_run: false # don't delete before re-running
+  - path: results/runs
+    storage: git
+    ignore: ["*.log"] # neither stored nor part of the output
 ```
 
 ### Declaring dependencies between stages
@@ -197,24 +266,30 @@ DVC handles:
 
 ## Key CLI commands
 
-| Command                         | What it does                                           |
-| ------------------------------- | ------------------------------------------------------ |
-| `calkit run`                    | Run the pipeline (skips unchanged stages)              |
-| `calkit run --force`            | Force re-run all stages                                |
-| `calkit status`                 | Show which stages are stale                            |
-| `calkit xr <file>`              | Auto-detect stage type, env, I/O, add to pipeline      |
-| `calkit xenv -n <env> -- <cmd>` | Run a command in a named environment                   |
-| `calkit push`                   | Push Git commits and DVC-tracked files to remotes      |
-| `calkit pull`                   | Pull latest code and data                              |
-| `calkit save`                   | Auto-add, commit, and push (Git + DVC)                 |
-| `calkit commit -m "msg"`        | Commit all tracked changes (Git + DVC)                 |
-| `calkit add <file>`             | Add a file to version control                          |
-| `calkit check env --name <env>` | Verify an environment matches its spec                 |
-| `calkit new`                    | Create new project objects (notebook, dataset, etc.)   |
-| `calkit new question "<text>"`  | Record a research question                             |
-| `calkit list questions`         | List questions with what each has and lacks            |
-| `calkit show question <n>`      | Show a question with its answer rendered from evidence |
-| `calkit check questions`        | Check answers against current evidence                 |
+| Command                         | What it does                                            |
+| ------------------------------- | ------------------------------------------------------- |
+| `calkit run`                    | Run the pipeline (skips unchanged stages)               |
+| `calkit run --force`            | Force re-run all stages                                 |
+| `calkit status`                 | Show which stages are stale                             |
+| `calkit xr <file>`              | Auto-detect stage type, env, I/O, add to pipeline       |
+| `calkit xenv -n <env> -- <cmd>` | Run a command in a named environment                    |
+| `calkit shell -e <env>`         | Open an interactive shell with an environment activated |
+| `calkit push`                   | Push Git commits and DVC-tracked files to remotes       |
+| `calkit pull`                   | Pull latest code and data                               |
+| `calkit save`                   | Auto-add, commit, and push (Git + DVC)                  |
+| `calkit commit -m "msg"`        | Commit all tracked changes (Git + DVC)                  |
+| `calkit add <file>`             | Add a file to version control                           |
+| `calkit check env --name <env>` | Verify an environment matches its spec                  |
+| `calkit new`                    | Create new project objects (notebook, dataset, etc.)    |
+| `calkit new question "<text>"`  | Record a research question                              |
+| `calkit list questions`         | List questions with what each has and lacks             |
+| `calkit show question <n>`      | Show a question with its answer rendered from evidence  |
+| `calkit check questions`        | Check answers against current evidence                  |
+| `calkit describe file <file>`   | What made a file, whether it's reproducible             |
+| `calkit new kit <file>`         | Copy of a figure or document with a kit embedded        |
+| `calkit check kit <file>`       | Unpack, rerun, and check the file comes out the same    |
+| `calkit open kit <file> <dir>`  | Unpack a kit's project and open it; `--unpack-only`     |
+| `calkit list kits`              | List kits created from this project                     |
 
 ## `calkit xr`: The fastest path to a reproducible stage
 
@@ -269,6 +344,33 @@ See the Calkit docs on questions for the full evidence schema.
 - `.calkit/`: Calkit's internal directory—commit its contents unless they
   are large generated files
 
+## Papers synced with Overleaf
+
+<!-- TODO: needs human review -->
+
+A folder listed under `overleaf_sync` in `calkit.yaml` is linked to an
+Overleaf project, where coauthors write.
+After changing anything a paper shows, e.g., a figure, table, or value,
+coauthors only see it once it's run, saved, and synced.
+Unless the user has already said how they want this done,
+ask whether to finish with:
+
+```bash
+calkit run --save --overleaf
+```
+
+This syncs with Overleaf, runs the pipeline, saves the project,
+and syncs again, so coauthors see the update.
+It's a good default for anyone who doesn't want fine-grained control over
+their commit history.
+If the user would rather make their own commits,
+run `calkit run` and leave saving and syncing to them.
+Don't copy outputs to Overleaf or edit them there by hand.
+Don't edit a linked paper's source unless the user asks,
+since coauthors may be writing in it,
+and sync first with `calkit overleaf sync` when they do ask,
+so their latest changes are kept.
+
 ## Provenance
 
 Calkit's data model emphasizes provenance.
@@ -278,3 +380,24 @@ inputs and process definition.
 Imported artifacts should have attribution.
 Primary artifacts should have attestation, including AI-generated content,
 though the human is considered the author and AI is noted with a `with_ai` field.
+
+## Sharing figures and documents
+
+<!-- TODO: needs human review -->
+
+When a figure, PDF, SVG, or HTML page is going to a person, e.g., pasted into
+a chat or emailed, offer to share a copy made with `calkit new kit <file>`
+rather than the bare file.
+The copy carries a kit: the stages, scripts, environments, and small data
+that make it, so the recipient can run `calkit describe file` on it to see how it
+was made, `calkit open kit <copy> <dir>` to get a project, and
+`calkit check kit` to check it reproduces.
+As an agent, use `--unpack-only`, so no editor opens.
+Ask before creating one from a private project, since everything in the
+kit goes with the file; `calkit describe file <copy>` lists what's in it.
+When given a file from someone else, run `calkit describe file` on it before
+reasoning about where it came from.
+When someone comments on a shared copy, e.g., that a figure looks off, run
+`calkit describe file <copy>` in the project it came from: it says whether the
+file has been remade since, and which commits changed its pipeline, so you
+can tell whether it's already fixed.

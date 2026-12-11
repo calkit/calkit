@@ -6,11 +6,13 @@ import json
 import logging
 import os
 import posixpath
+import re
 import threading
 import time
+import uuid
 from collections import OrderedDict
 from copy import deepcopy
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, cast
 
 import git
 import requests
@@ -18,9 +20,11 @@ import sqlalchemy
 import yaml
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, and_, or_, select
+from sqlmodel import Session, and_, col, or_, select
 
+import app.github
 import app.users
+import calkit.google
 from app.config import settings
 from calkit.notebooks import (
     MARIMO_DETECT_N_BYTES,
@@ -45,15 +49,17 @@ from app.core import (
     params_from_url,
     utcnow,
 )
+from app.db import engine
 from app.dvc import (
     expand_dvc_lock_outs,
-    get_data_fpath_for_md5,
+    find_md5_object,
     read_dvc_dir_cached,
 )
 from app.git import (
     RepoTree,
     get_ck_info_from_repo,
     get_dvc_pipeline_from_repo,
+    get_project_dir,
     get_repo_tree_for_ref,
 )
 from app.models import (
@@ -65,16 +71,23 @@ from app.models import (
     Org,
     OverleafLink,
     Project,
+    ProjectDvcPush,
+    ProjectGoogleFile,
+    ProjectGoogleFileGrant,
     Publication,
     User,
     UserOrgMembership,
     UserProjectAccess,
 )
-from app.models.core import ROLE_IDS
+from app.models.core import ROLE_IDS, SUBPROJECT_SEP
 from app.pipeline import find_stage_for_path
 from app.storage import (
+    ProjectStorage,
+    get_internal_storage,
     get_object_fs,
     get_object_url,
+    get_project_object_url,
+    get_project_storage_locations,
     make_data_fpath,
     remove_gcs_content_type,
 )
@@ -200,6 +213,33 @@ def _resolve_github_collaborator_access(
     project.current_user_access = permissions
 
 
+def find_project(
+    session: Session, owner_name: str, address: str
+) -> Project | None:
+    """Return the project at *address* of the account *owner_name*, without
+    checking anyone's access.
+
+    A subproject's address joins the names down its chain, e.g.,
+    'paper~figs', so the top-level project is found by its name and each
+    subproject by its name within the one before.
+    """
+    top_name, *sub_names = address.lower().split(SUBPROJECT_SEP)
+    project = session.exec(
+        select(Project)
+        .where(Project.owner_account.has(name=owner_name.lower()))
+        .where(sqlalchemy.func.lower(Project.name) == top_name)
+    ).first()
+    for sub_name in sub_names:
+        if project is None:
+            return None
+        project = session.exec(
+            select(Project)
+            .where(Project.superproject_id == project.id)
+            .where(sqlalchemy.func.lower(Project.subproject_name) == sub_name)
+        ).first()
+    return project
+
+
 def get_project(
     session: Session,
     owner_name: str,
@@ -209,6 +249,12 @@ def get_project(
     min_access_level: Literal["read", "write", "admin", "owner"] | None = None,
 ) -> Project:
     """Fetch a project by owner and name."""
+    levels: list[Literal["read", "write", "admin", "owner"]] = [
+        "read",
+        "write",
+        "admin",
+        "owner",
+    ]
     if current_user is None:
         user_name = "anonymous"
     else:
@@ -216,23 +262,61 @@ def get_project(
     logger.info(
         f"Fetching project {owner_name}/{project_name} for {user_name}"
     )
-    query = (
-        select(Project)
-        .where(Project.owner_account.has(name=owner_name.lower()))
-        .where(sqlalchemy.func.lower(Project.name) == project_name.lower())
-    )
-    project = session.exec(query).first()
+    project = find_project(session, owner_name, project_name)
     if project is None and if_not_exists == "error":
         logger.info(f"Project {owner_name}/{project_name} does not exist")
         raise HTTPException(404)
-    if (
-        min_access_level is not None
-        and current_user is None
-        and not project.is_public
-    ):
+    # Whoever has access to a subproject's top-level project has the same
+    # access to it
+    if project is not None and project.superproject_id is not None:
+        access = get_project(
+            session=session,
+            owner_name=owner_name,
+            project_name=project.root.address,
+            current_user=current_user,
+            min_access_level=min_access_level,
+        ).current_user_access
+        # But a submodule nested in it is a repo of its own, which can be
+        # named without being readable, so beyond reading a public one, it's
+        # only as far as GitHub lets each user
+        if project.path is None and access is not None:
+            repo_access: Literal["read", "write", "admin", "owner"] | None = (
+                None
+            )
+            if current_user is not None:
+                project.current_user_access = None
+                _resolve_github_collaborator_access(
+                    session, project, current_user
+                )
+                repo_access = project.current_user_access
+            if repo_access not in levels:
+                repo_access = (
+                    "read"
+                    if project.github_repo
+                    and app.github.repo_is_public(project.github_repo)
+                    else None
+                )
+            access = (
+                None
+                if repo_access is None
+                else levels[
+                    min(levels.index(access), levels.index(repo_access))
+                ]
+            )
+        project.current_user_access = access
+        if access is None:
+            if current_user is not None or min_access_level is not None:
+                raise HTTPException(403)
+        elif min_access_level is not None and levels.index(
+            access
+        ) < levels.index(min_access_level):
+            raise HTTPException(403)
+        return project
+    is_public = project.is_public
+    if min_access_level is not None and current_user is None and not is_public:
         raise HTTPException(403, "User is not authenticated")
-    if current_user is None and project.is_public:
-        project.current_user_access = "read"
+    if current_user is None:
+        project.current_user_access = "read" if is_public else None
     elif current_user is not None:
         # Compute access, not keeping one worked out for whoever this
         # instance was last fetched for in the same session
@@ -267,7 +351,7 @@ def get_project(
                 _resolve_github_collaborator_access(
                     session, project, current_user
                 )
-        if project.is_public and project.current_user_access is None:
+        if is_public and project.current_user_access is None:
             project.current_user_access = "read"
         if project.current_user_access is None:
             raise HTTPException(403)
@@ -283,6 +367,72 @@ def get_project(
             if user_has_level < min_level:
                 raise HTTPException(403)
     return project
+
+
+def get_storage_locations_for_project(
+    project: Project,
+) -> list[ProjectStorage]:
+    """Get every storage a project's DVC objects may be in, in lookup order.
+
+    Uses the session the project was loaded in, so this must run on that
+    session's thread.
+    """
+    state = sqlalchemy.inspect(project, raiseerr=False)
+    session = state.session if state is not None else None
+    if session is None:
+        # Not from the database, so it can only use the hub's own storage
+        return [get_internal_storage()]
+    return get_project_storage_locations(cast(Session, session), project)
+
+
+def find_out_object(
+    project: Project,
+    dvc_out: dict[str, Any],
+    storage_locations: list[ProjectStorage] | None = None,
+) -> tuple[ProjectStorage, str] | None:
+    """Where a DVC output's bytes sit in storage, or None if not pushed.
+
+    An output imported from another Calkit project is a pointer whose
+    ``remote`` names that project (``calkit:owner/project``) and is
+    ``push: false``, so its bytes only ever live in the source project's
+    storage locations. That is where such a lookup goes; anything else is
+    looked up in ``storage_locations``, which default to this project's.
+    """
+    md5 = dvc_out.get("md5")
+    if not md5:
+        return None
+    remote = str(dvc_out.get("remote") or "")
+    if remote.startswith("calkit:") and "/" in remote:
+        owner_name, project_name = remote[len("calkit:") :].split("/", 1)
+        # A session of its own, since this may run on a worker thread
+        with Session(engine) as session:
+            try:
+                source: Project | None = get_project(
+                    session=session,
+                    owner_name=owner_name,
+                    project_name=project_name,
+                )
+            except HTTPException:
+                source = None
+            source_storage_locations = (
+                get_storage_locations_for_project(source)
+                if source is not None
+                else [get_internal_storage()]
+            )
+            return find_md5_object(
+                owner_name=owner_name,
+                project_name=project_name,
+                md5=md5,
+                storage_locations=source_storage_locations,
+            )
+    if storage_locations is None:
+        storage_locations = get_storage_locations_for_project(project)
+    return find_md5_object(
+        owner_name=project.owner_account_name,
+        project_name=project.address,
+        md5=md5,
+        storage_locations=storage_locations,
+    )
 
 
 def dvc_outputs_from_tree(project: Project, tree: RepoTree) -> dict[str, dict]:
@@ -389,21 +539,16 @@ def read_project_file(
             current_user=current_user,
             min_access_level="read",
         )
-    fs = get_object_fs()
-    fpath = app.dvc.object_fpath_for_out(
-        owner_name=project.owner_account_name,
-        project_name=project.name,
-        dvc_out=out,
-        fs=fs,
-    )
-    if fpath is None:
+    found = find_out_object(project=project, dvc_out=out)
+    if found is None:
         where = (
             f"{remote[len('calkit:') :]}'s storage"
             if remote.startswith("calkit:")
             else "storage"
         )
         raise HTTPException(404, f"'{path}' has not been pushed to {where}")
-    with fs.open(fpath, "rb") as f:
+    obj_storage, fpath = found
+    with obj_storage.fs.open(fpath, "rb") as f:
         data = bytes(f.read(max_bytes + 1))
     if len(data) > max_bytes:
         raise HTTPException(413, f"'{path}' is too large to read")
@@ -450,7 +595,7 @@ def read_app_file(
     if checked_dir is None or checked_rel is None or not checked_rel:
         return None
     dir_path, rel_path = checked_dir, checked_rel
-    tree = get_repo_tree_for_ref(repo, ref)
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
     full_path = posixpath.join(dir_path, rel_path) if dir_path else rel_path
     if tree.is_file(full_path):
         # A symlink pointing out of the tree reads whatever it targets on
@@ -458,12 +603,13 @@ def read_app_file(
         if tree.is_symlink(full_path) and not tree.is_safe_symlink(full_path):
             logger.warning(
                 f"Unsafe symlink detected in {project.owner_account_name}/"
-                f"{project.name} at {full_path}"
+                f"{project.address} at {full_path}"
             )
             return None
         return tree.read_bytes(full_path)
     owner_name = project.owner_account_name
-    project_name = project.name
+    project_name = project.address
+    storage_locations = get_storage_locations_for_project(project)
     # dvc.lock outs are expanded per file and cached on the bytes of
     # dvc.lock, so the whole app resolves out of one cached mapping. Only a
     # directory tracked with `dvc add` needs the pointer-file scan below,
@@ -479,16 +625,19 @@ def read_app_file(
         md5 = out.get("md5", "")
         if not md5.endswith(".dir"):
             return None
-        dir_fpath = get_data_fpath_for_md5(
+        dir_obj = find_md5_object(
             owner_name=owner_name,
             project_name=project_name,
             md5=md5,
+            storage_locations=storage_locations,
         )
         # The .dir object is a JSON list of {"md5": ..., "relpath": ...},
         # which is how we map a request path onto the object holding its
         # bytes. Reads of it are cached by object path.
         entries = (
-            read_dvc_dir_cached(dir_fpath) if dir_fpath is not None else None
+            read_dvc_dir_cached(dir_obj[0].fs, dir_obj[1])
+            if dir_obj is not None
+            else None
         )
         md5_by_relpath = {
             e.get("relpath"): e.get("md5")
@@ -501,16 +650,15 @@ def read_app_file(
     # object, which is a listing rather than anything servable
     if not file_md5 or file_md5.endswith(".dir"):
         return None
-    fs = get_object_fs()
-    file_fpath = get_data_fpath_for_md5(
+    file_obj = find_md5_object(
         owner_name=owner_name,
         project_name=project_name,
         md5=file_md5,
-        fs=fs,
+        storage_locations=storage_locations,
     )
-    if file_fpath is None:
+    if file_obj is None:
         return None
-    with fs.open(file_fpath, "rb") as f:
+    with file_obj[0].fs.open(file_obj[1], "rb") as f:
         return f.read()
 
 
@@ -522,8 +670,759 @@ def get_contents_from_repo(
 ) -> ContentsItem:
     return get_contents_from_tree(
         project=project,
-        tree=get_repo_tree_for_ref(repo, ref),
+        tree=get_repo_tree_for_ref(repo, ref, path=project.path),
         path=path,
+    )
+
+
+def normalize_project_path(path: str | None) -> str | None:
+    """Return a project's folder in its repo as a POSIX path, or None for
+    the repo root.
+
+    Raises ``ValueError`` for a path that isn't a folder inside the repo.
+    """
+    if path is None:
+        return None
+    path = path.strip().replace("\\", "/")
+    if path.startswith("/"):
+        raise ValueError("Project path must be relative to the repo root")
+    path = posixpath.normpath(path) if path else "."
+    if path == ".":
+        return None
+    if {"..", ".git"} & set(path.split("/")):
+        raise ValueError(f"Project path '{path}' isn't a folder in the repo")
+    return path
+
+
+def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
+    """Return every project backed by the repo at *git_repo_url*, e.g., a
+    project at its root and others in its subfolders.
+
+    Not a submodule nested under a project, which is that project's, maybe
+    another owner's, rather than the repo's.
+    """
+    url = git_repo_url.lower().removesuffix(".git")
+    return list(
+        session.exec(
+            select(Project)
+            .where(
+                sqlalchemy.func.lower(Project.git_repo_url).in_(
+                    [url, f"{url}.git"]
+                )
+            )
+            .where(
+                or_(
+                    col(Project.superproject_id).is_(None),
+                    col(Project.path).is_not(None),
+                )
+            )
+        ).all()
+    )
+
+
+def top_level_clause() -> Any:
+    """Return a SQL predicate for projects that aren't nested in another,
+    i.e., the ones listed as an owner's projects.
+    """
+    return col(Project.superproject_id).is_(None)
+
+
+def get_subproject_entries(
+    project_path: str | None, ck_info: dict
+) -> list[tuple[str, dict]]:
+    """Return each subproject *ck_info* lists, as its folder from the top
+    of the repo and its entry, for the project at *project_path*.
+
+    A subproject is inside its superproject's folder, so one listed outside
+    it, e.g., with ``..``, is left out.
+    """
+    entries: list[tuple[str, dict]] = []
+    for sub in ck_info.get("subprojects") or []:
+        entry = sub if isinstance(sub, dict) else {"path": sub}
+        sub_path = entry.get("path")
+        if not isinstance(sub_path, str):
+            continue
+        try:
+            full = normalize_project_path(
+                posixpath.join(project_path or "", sub_path)
+            )
+        except ValueError:
+            continue
+        if full is None or (
+            project_path is not None
+            and not full.startswith(project_path + "/")
+        ):
+            continue
+        entries.append((full, entry))
+    return entries
+
+
+def get_submodule_urls(repo: git.Repo, sha: str) -> dict[str, str]:
+    """Return the URL of each Git submodule of *repo* at *sha*, by its
+    folder from the top of the repo.
+    """
+    try:
+        config = repo.git.config(
+            "--blob",
+            f"{sha}:.gitmodules",
+            "--get-regexp",
+            r"^submodule\..*\.(path|url)$",
+        )
+    except git.GitCommandError:
+        return {}
+    submodules: dict[str, dict[str, str]] = {}
+    for line in config.splitlines():
+        key, _, value = line.partition(" ")
+        section, _, field = key.rpartition(".")
+        submodules.setdefault(section, {})[field] = value.strip()
+    return {
+        posixpath.normpath(sub["path"]): sub["url"]
+        for sub in submodules.values()
+        if sub.get("path") and sub.get("url")
+    }
+
+
+def get_submodule_subprojects(
+    session: Session,
+    project: Project,
+    ck_info: dict[str, Any],
+    submodule_urls: dict[str, str],
+) -> list[tuple[str, Project]]:
+    """Return each subproject *ck_info* lists that's a Git submodule whose
+    repo is a project of its own on the hub, with its folder.
+
+    That project keeps its own access, so it's looked up when it's shown
+    rather than nested, which lets more than one project list it. A
+    submodule whose repo isn't on the hub is nested instead.
+    """
+    from app.github import parse_github_repo
+
+    found: list[tuple[str, Project]] = []
+    for full, _ in get_subproject_entries(project.path, ck_info):
+        url = submodule_urls.get(full)
+        if url is None:
+            continue
+        key = parse_github_repo(url)
+        other = next(
+            (
+                p
+                for p in get_repo_projects(
+                    session, f"https://github.com/{key}" if key else url
+                )
+                if p.path is None and p.superproject_id is None
+            ),
+            None,
+        )
+        if other is None or other.id == project.id:
+            continue
+        found.append((full, other))
+    return found
+
+
+def has_stored_objects(session: Session, project: Project) -> bool:
+    """Whether *project* has DVC objects that nesting it, or making it
+    top-level, would leave behind, since they're stored under its top-level
+    project's name, unless its storage is its own.
+    """
+    if project.superproject_id is not None:
+        # Mixed in with its top-level project's, so known only by its pushes
+        return (
+            session.exec(
+                select(ProjectDvcPush.id).where(
+                    ProjectDvcPush.project_id == project.id
+                )
+            ).first()
+            is not None
+        )
+    for storage in get_project_storage_locations(session, project):
+        if storage.is_dedicated:
+            continue
+        base = storage.fs._strip_protocol(
+            storage.make_project_path(
+                project.owner_account_name, project.address
+            )
+        )
+        try:
+            if storage.fs.ls(base):
+                return True
+        except FileNotFoundError:
+            continue
+        except Exception as e:
+            # Can't tell, so it's left where it is
+            logger.info(f"Can't list {base}: {e}")
+            return True
+    return False
+
+
+def link_subprojects(
+    session: Session,
+    project: Project,
+    ck_info: dict[str, Any],
+    submodule_urls: dict[str, str] | None = None,
+) -> list[str]:
+    """Nest under *project* each project on a folder of its repo that
+    *ck_info* lists under ``subprojects`` and isn't nested in it yet, e.g.,
+    one added as a project of its own before it was listed.
+
+    The row stays, so its id and data do, and its name becomes its name
+    within *project*, which no other subproject of *project* may use. One
+    nested in a project deeper in the repo, which lists it too, stays there.
+    Submodules, in *submodule_urls* by folder, aren't nested, since they're
+    their own repos. Returns why each listed project wasn't nested.
+    """
+    urls = submodule_urls or {}
+    listed = {
+        full
+        for full, _ in get_subproject_entries(project.path, ck_info)
+        if full not in urls
+    }
+    depth = len(project.path or "")
+    not_nested: list[str] = []
+    changed = False
+    for other in get_repo_projects(session, project.git_repo_url):
+        if (
+            other.id == project.id
+            or other.path not in listed
+            or other.superproject_id == project.id
+        ):
+            continue
+        current = other.superproject
+        if current is not None and len(current.path or "") > depth:
+            continue
+        own_name = other.subproject_name or other.name
+        assert own_name is not None
+        taken = session.exec(
+            select(Project)
+            .where(Project.superproject_id == project.id)
+            .where(
+                sqlalchemy.func.lower(Project.subproject_name)
+                == own_name.lower()
+            )
+        ).first()
+        if taken is not None:
+            not_nested.append(
+                f"{other.path}: '{own_name}' is already a subproject of "
+                f"'{project.address}'"
+            )
+            continue
+        if current is None and has_stored_objects(session, other):
+            not_nested.append(
+                f"{other.path}: has DVC objects stored as '{own_name}', so "
+                f"it isn't nested in '{project.address}'"
+            )
+            continue
+        other.superproject_id = project.id
+        other.subproject_name = own_name
+        other.name = None
+        session.add(other)
+        changed = True
+    if changed:
+        # Another warm of the same push may have nested one first
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            not_nested.append(f"Nesting in '{project.address}' clashed")
+    return not_nested
+
+
+def _commit_new_project(
+    session: Session, project: Project, skipped: list[str], folder: str
+) -> bool:
+    """Commit a project a push adds, recording why it wasn't added if
+    another request added one with its name or folder first.
+    """
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        skipped.append(f"{folder}: added by another request meanwhile")
+        return False
+    session.refresh(project)
+    return True
+
+
+class RepoSync(NamedTuple):
+    """What ``sync_repo_projects`` did for one push."""
+
+    # Names of the projects added
+    added: list[str]
+    # Why each change calkit.yaml asks for wasn't made, i.e., a folder not
+    # added as a project or a project's name not changed
+    skipped: list[str]
+    # The project that adds projects for this repo, and its owner, when it
+    # isn't the one synced, so its warm can be queued
+    lead_name: str | None
+    lead_owner: str | None = None
+
+
+def sync_repo_projects(
+    session: Session, project: Project, repo: git.Repo
+) -> RepoSync:
+    """Bring the hub's projects for *project*'s repo in line with the
+    calkit.yaml files committed at the checkout's head.
+
+    The repo is the source of truth, so a push is what adds a project in a
+    subfolder or changes a title, and the hub's rows follow it. Every
+    project on the repo gets its title and description from its calkit.yaml
+    (#1540) and its subprojects linked. Its name is not changed, since a
+    name is in its URL, and links to it, e.g., from a paper's PDF, have to
+    keep working; a different name in calkit.yaml is reported instead.
+
+    Only the repo's lead project, the one at the root or else the
+    shallowest folder, adds projects, so two warms of the same push can't
+    both add one. It adds one for each folder whose calkit.yaml has a
+    ``name`` and sets ``hub`` to this hub, owned and shown like the lead,
+    unless another project lists the folder as a subproject. Each folder a
+    project on the hub lists is added nested under it instead, with a name
+    of its own within it, or nested there if it's a project of its own
+    already. So is each listed Git submodule whose repo isn't a project of
+    its own, read from that repo. One no longer listed becomes a project of its own if its
+    folder would be added as one. A name already used is skipped. What
+    isn't done is logged and returned.
+    """
+    import calkit.config
+    import calkit.hub
+    from app.github import parse_github_repo
+
+    def get_hub_name(ck_info: dict) -> str | None:
+        # The name a folder's calkit.yaml gives it, if it says it's on this
+        # hub, so a copied example or a test fixture isn't put on the hub
+        name = ck_info.get("name")
+        hub = ck_info.get("hub")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        if not isinstance(hub, str) or not hub.strip():
+            return None
+        hub_api = calkit.hub.get_api_url(
+            calkit.config.normalize_hub_url(hub.strip())
+        )
+        return name.strip().lower() if hub_api == this_hub else None
+
+    # A hub is known by its API URL, so, e.g., 'localhost' is this hub
+    # whatever port its web app is on, as the CLI takes it
+    this_hub = calkit.hub.get_api_url(
+        calkit.config.normalize_hub_url(settings.frontend_host)
+    )
+    sha = repo.head.commit.hexsha
+    tree = get_repo_tree_for_ref(repo, sha)
+    ck_infos: dict[str | None, dict] = {}
+    # NUL-separated, so a path Git would otherwise quote, e.g., one with
+    # non-ASCII characters, is read as it is
+    for fpath in repo.git.ls_tree("-r", "-z", "--name-only", sha).split("\0"):
+        if posixpath.basename(fpath) != "calkit.yaml":
+            continue
+        try:
+            ck_info = _yaml_load(tree.read_text(fpath))
+        except Exception as e:
+            logger.info(f"Could not read {fpath} at {sha[:7]}: {e}")
+            continue
+        if isinstance(ck_info, dict):
+            ck_infos[posixpath.dirname(fpath) or None] = ck_info
+    # Submodules' folders, which are their own repos, so not nested
+    submodule_urls = get_submodule_urls(repo, sha)
+    # A folder another project lists as a subproject is part of it, so it
+    # isn't added as a project of its own
+    subproject_folders = {
+        full
+        for folder, ck_info in ck_infos.items()
+        for full, _ in get_subproject_entries(folder, ck_info)
+    }
+    # A submodule nested under a project is that project's, maybe another
+    # owner's, so it takes only its title and description from its repo
+    is_nested_submodule = (
+        project.superproject_id is not None and project.path is None
+    )
+    repo_projects = (
+        [project]
+        if is_nested_submodule
+        else get_repo_projects(session, project.git_repo_url)
+    )
+    skipped: list[str] = []
+    # Titles and descriptions
+    for other in repo_projects:
+        ck_info = ck_infos.get(other.path) or {}
+        name = ck_info.get("name")
+        own_name = other.subproject_name or other.name
+        assert own_name is not None
+        if isinstance(name, str) and name.strip().lower() != own_name:
+            skipped.append(
+                f"{other.path or 'the repo root'}: calkit.yaml names "
+                f"'{name.strip()}', but the hub keeps '{own_name}' "
+                "until it's renamed there"
+            )
+        title = ck_info.get("title")
+        description = ck_info.get("description")
+        changed = False
+        if isinstance(title, str) and 3 <= len(title.strip()) <= 255:
+            if title.strip() != other.title:
+                other.title = title.strip()
+                changed = True
+        if isinstance(description, str):
+            description = description.strip()[:2048] or None
+            if description != other.description:
+                other.description = description
+                changed = True
+        if changed:
+            session.add(other)
+    if is_nested_submodule:
+        session.commit()
+        return RepoSync(added=[], skipped=skipped, lead_name=None)
+    # A repo is public or private as a whole, so every project on it
+    # follows the one at its root
+    root = next((p for p in repo_projects if p.path is None), None)
+    if root is not None:
+        for other in repo_projects:
+            if other.is_public != root.is_public:
+                other.is_public = root.is_public
+                session.add(other)
+    session.commit()
+    # New projects in folders
+    lead = min(
+        repo_projects,
+        key=lambda p: (
+            p.path is not None,
+            (p.path or "").count("/"),
+            p.path or "",
+            str(p.id),
+        ),
+    )
+    added: list[str] = []
+    if lead.id == project.id:
+        occupied = {p.path for p in repo_projects}
+        for folder, ck_info in sorted(
+            ck_infos.items(), key=lambda item: item[0] or ""
+        ):
+            if folder is None or folder in occupied:
+                continue
+            if folder in subproject_folders:
+                continue
+            name = get_hub_name(ck_info)
+            if name is None:
+                continue
+            if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", name):
+                skipped.append(f"{folder}: '{name}' isn't a valid name")
+                continue
+            existing = session.exec(
+                select(Project).where(
+                    Project.owner_account_id == project.owner_account_id,
+                    sqlalchemy.func.lower(Project.name) == name,
+                )
+            ).first()
+            if existing is not None:
+                where = (
+                    f"'{existing.path}' of {existing.git_repo_url}"
+                    if existing.path
+                    else existing.git_repo_url
+                )
+                skipped.append(
+                    f"{folder}: '{name}' is already used by {where}"
+                )
+                continue
+            title = ck_info.get("title")
+            if (
+                not isinstance(title, str)
+                or not 3 <= len(title.strip()) <= 255
+            ):
+                title = name
+            description = ck_info.get("description")
+            new_project = Project(
+                name=name,
+                title=title.strip(),
+                description=(
+                    description.strip()[:2048] or None
+                    if isinstance(description, str)
+                    else None
+                ),
+                is_public=project.is_public,
+                git_repo_url=project.git_repo_url,
+                path=folder,
+                owner_account_id=project.owner_account_id,
+            )
+            session.add(new_project)
+            if not _commit_new_project(session, new_project, skipped, folder):
+                continue
+            repo_projects.append(new_project)
+            added.append(name)
+    for reason in skipped:
+        logger.warning(f"Not applied for {project.github_repo}: {reason}")
+    n_skipped = len(skipped)
+    # Subprojects, added by the lead for the same reason it adds projects,
+    # and superprojects before theirs, so a nested one's parent exists
+    if lead.id == project.id:
+        queue = sorted(repo_projects, key=lambda p: (p.path or "").count("/"))
+        while queue:
+            other = queue.pop(0)
+            for full, _ in get_subproject_entries(
+                other.path, ck_infos.get(other.path) or {}
+            ):
+                if full in submodule_urls:
+                    # Nested only if its repo isn't a project of its own,
+                    # and read from that repo, which has its calkit.yaml
+                    key = parse_github_repo(submodule_urls[full])
+                    if key is None:
+                        skipped.append(f"{full}: submodule isn't on GitHub")
+                        continue
+                    git_repo_url = f"https://github.com/{key}"
+                    if any(
+                        p.path is None
+                        for p in get_repo_projects(session, git_repo_url)
+                    ):
+                        continue
+                    # Public only if its repo is too, checked on each push,
+                    # and kept as it was when GitHub can't say
+                    repo_public = app.github.repo_is_public(key)
+                    nested = next(
+                        (
+                            p
+                            for p in session.exec(
+                                select(Project)
+                                .where(Project.superproject_id == other.id)
+                                .where(col(Project.path).is_(None))
+                            ).all()
+                            if parse_github_repo(p.git_repo_url) == key
+                        ),
+                        None,
+                    )
+                    if nested is not None:
+                        if repo_public is not None and nested.is_public != (
+                            other.is_public and repo_public
+                        ):
+                            nested.is_public = other.is_public and repo_public
+                            session.add(nested)
+                            session.commit()
+                        continue
+                    ck_info = {}
+                    path = None
+                    default_title = posixpath.basename(full)
+                    is_public = bool(other.is_public and repo_public)
+                elif full in ck_infos and not any(
+                    p.path == full for p in repo_projects
+                ):
+                    ck_info = ck_infos[full]
+                    git_repo_url = other.git_repo_url
+                    path = full
+                    default_title = None
+                    is_public = other.is_public
+                else:
+                    continue
+                declared = ck_info.get("name")
+                own_name = (
+                    declared.strip().lower()
+                    if isinstance(declared, str) and declared.strip()
+                    else posixpath.basename(full).lower()
+                )
+                if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", own_name):
+                    skipped.append(f"{full}: '{own_name}' isn't a valid name")
+                    continue
+                if session.exec(
+                    select(Project).where(
+                        Project.superproject_id == other.id,
+                        sqlalchemy.func.lower(Project.subproject_name)
+                        == own_name,
+                    )
+                ).first():
+                    skipped.append(
+                        f"{full}: '{own_name}' is already a subproject of "
+                        f"'{other.address}'"
+                    )
+                    continue
+                title = ck_info.get("title")
+                if (
+                    not isinstance(title, str)
+                    or not 3 <= len(title.strip()) <= 255
+                ):
+                    title = default_title or own_name
+                description = ck_info.get("description")
+                subproject = Project(
+                    subproject_name=own_name,
+                    title=title.strip(),
+                    description=(
+                        description.strip()[:2048] or None
+                        if isinstance(description, str)
+                        else None
+                    ),
+                    is_public=is_public,
+                    git_repo_url=git_repo_url,
+                    path=path,
+                    owner_account_id=other.owner_account_id,
+                    superproject_id=other.id,
+                )
+                session.add(subproject)
+                if not _commit_new_project(session, subproject, skipped, full):
+                    continue
+                if path is not None:
+                    repo_projects.append(subproject)
+                    queue.append(subproject)
+                added.append(subproject.address)
+    for other in repo_projects:
+        if other.path in ck_infos:
+            skipped += link_subprojects(
+                session, other, ck_infos[other.path], submodule_urls
+            )
+    # A subproject its superproject no longer lists becomes a project of its
+    # own if its folder would be added as one, and otherwise stays nested,
+    # rather than losing its data
+    if lead.id == project.id:
+        repo_ids = {p.id for p in repo_projects}
+        for other in repo_projects:
+            parent = other.superproject
+            if (
+                parent is None
+                or parent.id not in repo_ids
+                or parent.path not in ck_infos
+            ):
+                continue
+            listed = {
+                full
+                for full, _ in get_subproject_entries(
+                    parent.path, ck_infos[parent.path]
+                )
+            }
+            if other.path in listed:
+                continue
+            address = other.address
+            if has_stored_objects(session, other):
+                skipped.append(
+                    f"{other.path}: no longer listed by '{parent.address}', "
+                    "but has DVC objects pushed as its subproject, so it "
+                    "stays one"
+                )
+                continue
+            name = get_hub_name(ck_infos.get(other.path) or {})
+            if name is None or not re.fullmatch(
+                r"[a-z0-9][a-z0-9._-]{2,254}", name
+            ):
+                skipped.append(
+                    f"{other.path}: no longer listed by '{parent.address}', "
+                    "but its calkit.yaml doesn't put it on this hub, so it "
+                    "stays a subproject"
+                )
+                continue
+            if session.exec(
+                select(Project).where(
+                    Project.owner_account_id == other.owner_account_id,
+                    sqlalchemy.func.lower(Project.name) == name,
+                )
+            ).first():
+                skipped.append(
+                    f"{other.path}: no longer listed by '{parent.address}', "
+                    f"but '{name}' is already used, so it stays a subproject"
+                )
+                continue
+            other.superproject_id = None
+            other.subproject_name = None
+            other.name = name
+            session.add(other)
+            # Another warm of the same push may have taken the name first
+            try:
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                skipped.append(f"{other.path}: '{name}' was just taken")
+                continue
+            added.append(name)
+            logger.info(f"{address} is now its own project, {name}")
+        # A submodule has no folder of this repo to become a project in, so
+        # one no longer listed stays nested too
+        for sub in session.exec(
+            select(Project)
+            .where(col(Project.superproject_id).in_(repo_ids))
+            .where(col(Project.path).is_(None))
+        ).all():
+            parent = sub.superproject
+            assert parent is not None
+            listed_keys = {
+                parse_github_repo(submodule_urls[full])
+                for full, _ in get_subproject_entries(
+                    parent.path, ck_infos.get(parent.path) or {}
+                )
+                if full in submodule_urls
+            }
+            if parse_github_repo(sub.git_repo_url) not in listed_keys:
+                skipped.append(
+                    f"{sub.git_repo_url}: no longer listed by "
+                    f"'{parent.address}', but stays a subproject"
+                )
+    for reason in skipped[n_skipped:]:
+        logger.warning(f"Not applied for {project.github_repo}: {reason}")
+    return RepoSync(
+        added=added,
+        skipped=skipped,
+        lead_name=None if lead.id == project.id else lead.address,
+        lead_owner=(
+            None if lead.id == project.id else lead.owner_account_name
+        ),
+    )
+
+
+def scan_superprojects(
+    session: Session, project: Project, headers: dict[str, str]
+) -> None:
+    """Link a newly added project in a repo subfolder to a superproject,
+    if a project in an enclosing folder of the same repo lists it.
+
+    Reads each candidate's calkit.yaml through the GitHub API, a request
+    each, rather than cloning the repo.
+    """
+    if not project.path or not project.github_repo:
+        return
+    for other in get_repo_projects(session, project.git_repo_url):
+        encloses = other.path is None or project.path.startswith(
+            other.path + "/"
+        )
+        if other.id == project.id or not encloses:
+            continue
+        ck_fpath = posixpath.join(other.path or "", "calkit.yaml")
+        try:
+            resp = requests.get(
+                f"https://api.github.com/repos/{project.github_repo}"
+                f"/contents/{ck_fpath}",
+                headers=headers
+                | {"Accept": "application/vnd.github.raw+json"},
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            logger.info(f"Could not read {ck_fpath} for {other.id}: {e}")
+            continue
+        if resp.status_code != 200:
+            continue
+        ck_info = _yaml_load(resp.text)
+        if isinstance(ck_info, dict):
+            link_subprojects(session, other, ck_info)
+
+
+def readable_project_clause(current_user: User) -> Any:
+    """Projects the user can read, as a SQL predicate, for a query that
+    outer joins ``Project.user_access_records``.
+
+    GitHub-derived access only counts once it's been resolved and cached for
+    the user, i.e., they've opened the project before.
+    """
+    return or_(
+        Project.is_public,
+        Project.owner_account_id == current_user.account.id,
+        # A row in the unified access table with either a native Calkit
+        # grant (role_id, e.g., an invite redemption) or GitHub-derived
+        # access. A row with both null is a cached "no access" result.
+        and_(
+            UserProjectAccess.user_id == current_user.id,
+            or_(
+                UserProjectAccess.role_id.is_not(None),  # type: ignore
+                UserProjectAccess.github_access.is_not(None),  # type: ignore
+            ),
+        ),
+        Project.owner_account.has(  # type: ignore
+            and_(
+                Account.org_id.is_not(None),  # type: ignore
+                select(UserOrgMembership)
+                .where(
+                    UserOrgMembership.user_id == current_user.id,
+                    UserOrgMembership.org_id == Account.org_id,
+                )
+                .exists(),
+            )
+        ),
     )
 
 
@@ -642,9 +1541,10 @@ def scan_overleaf_links(
             token = None
         if token is not None:
             try:
+                ck_fpath = posixpath.join(project.path or "", "calkit.yaml")
                 resp = requests.get(
                     f"https://api.github.com/repos/{project.github_repo}"
-                    "/contents/calkit.yaml",
+                    f"/contents/{ck_fpath}",
                     headers={
                         "Authorization": f"Bearer {token}",
                         "Accept": "application/vnd.github.raw+json",
@@ -682,7 +1582,8 @@ def record_overleaf_links(
 
     try:
         sync_info = calkit.overleaf.get_sync_info(
-            wdir=repo.working_dir, ck_info=deepcopy(ck_info)
+            wdir=get_project_dir(repo, project.path),
+            ck_info=deepcopy(ck_info),
         )
     except Exception as e:
         logger.warning(f"Could not read Overleaf sync info: {e}")
@@ -731,9 +1632,14 @@ def normalize_ck_info_paths(ck_info: dict[str, Any]) -> dict[str, Any]:
                 continue
             if isinstance(item.get("path"), str):
                 item["path"] = normalize_artifact_path(item["path"])
-            # References items carry their own files, each with a path
+            # References items carry their own files, by citation key, or
+            # as a list of key and path, as Calkit wrote before
             files = item.get("files")
-            if isinstance(files, list):
+            if isinstance(files, dict):
+                for key, path in files.items():
+                    if isinstance(path, str):
+                        files[key] = normalize_artifact_path(path)
+            elif isinstance(files, list):
                 for f in files:
                     if isinstance(f, dict) and isinstance(f.get("path"), str):
                         f["path"] = normalize_artifact_path(f["path"])
@@ -764,7 +1670,7 @@ def get_ck_info_and_dvc_outs_from_tree(
     get_contents_from_tree to avoid redundant I/O.
     """
     owner_name = project.owner_account_name
-    project_name = project.name
+    project_name = project.address
     # Read raw bytes first so we can key a cross-request cache on their
     # content hash. For the common case of repeated reads against the same
     # tree, this short-circuits the 8k-line dvc.lock YAML parse (~200ms) and
@@ -858,9 +1764,11 @@ def get_ck_info_and_dvc_outs_from_tree(
     t_parse = time.perf_counter() - t1
     logger.info(f"Parsed calkit.yaml and dvc.lock in {t_parse * 1000:.0f}ms")
     t2 = time.perf_counter()
-    fs = get_object_fs()
     dvc_lock_outs = expand_dvc_lock_outs(
-        dvc_lock, owner_name=owner_name, project_name=project_name, fs=fs
+        dvc_lock,
+        owner_name=owner_name,
+        project_name=project_name,
+        storage_locations=get_storage_locations_for_project(project),
     )
     t_expand = time.perf_counter() - t2
     logger.info(f"Expanded DVC lock outs in {t_expand * 1000:.0f}ms")
@@ -904,9 +1812,16 @@ def get_contents_from_tree(
     dvc_lock_outs: dict | None = None,
     zip_path_map: dict | None = None,
     dvc_lock: dict | None = None,
+    storage_locations: list[ProjectStorage] | None = None,
 ) -> ContentsItem:
+    """Get a file or directory listing from a tree.
+
+    DVC objects are looked up in ``storage_locations``, which default to the
+    project's, looked up through the session it was loaded in. Callers on a
+    worker thread must pass them.
+    """
     owner_name = project.owner_account_name
-    project_name = project.name
+    project_name = project.address
     # Prevent path traversal attacks
     if path is not None:
         if os.path.isabs(path):
@@ -930,7 +1845,6 @@ def get_contents_from_tree(
         ck_info, dvc_lock_outs, zip_path_map, dvc_lock = (
             get_ck_info_and_dvc_outs_from_tree(project, tree)
         )
-    fs = get_object_fs()
     dvc_lock_out_dirs = [
         p for p, obj in dvc_lock_outs.items() if obj["type"] == "dir"
     ]
@@ -966,15 +1880,17 @@ def get_contents_from_tree(
             ck_objects[item["path"]] = item
             # Handle files inside references objects
             if category == "references":
-                ref_item_files = item.get("files", [])
-                for rif in ref_item_files:
-                    if "path" in rif:
-                        ck_objects[rif["path"]] = dict(
-                            kind="references item file",
-                            references_path=item["path"],
-                            path=rif["path"],
-                            key=rif.get("key"),
-                        )
+                import calkit.references.values
+
+                for key, path in calkit.references.values.get_reference_files(
+                    item
+                ).items():
+                    ck_objects[path] = dict(
+                        kind="references item file",
+                        references_path=item["path"],
+                        path=path,
+                        key=key,
+                    )
     # Find any DVC outs for Calkit objects
     ck_outs = {}
     for p, obj in ck_objects.items():
@@ -1160,6 +2076,8 @@ def get_contents_from_tree(
         if size > RETURN_CONTENT_SIZE_LIMIT:
             logger.info(f"{path} is greater than return size limit")
             md5 = hashlib.md5(content).hexdigest()
+            # A cache of the Git file, so it's in the hub's own storage
+            fs = get_object_fs()
             fp = make_data_fpath(
                 owner_name=owner_name,
                 project_name=project_name,
@@ -1230,27 +2148,26 @@ def get_contents_from_tree(
         content = None
         url = None
         if md5:
-            fp = app.dvc.object_fpath_for_out(
-                owner_name=owner_name,
-                project_name=project_name,
+            found = find_out_object(
+                project=project,
                 dvc_out=dvc_out,
-                fs=fs,
+                storage_locations=storage_locations,
             )
-            if fp is not None:
-                url = get_object_url(
-                    fp, fname=os.path.basename(dvc_fpath), fs=fs
+            if found is not None:
+                url = get_project_object_url(
+                    found[0],
+                    found[1],
+                    fname=os.path.basename(dvc_fpath or path),
                 )
-            # No fs.exists() guard: get_data_fpath_for_md5 only returns a path
-            # it has already confirmed exists, so re-checking is a wasted
-            # round trip on every artifact.
+            # No fs.exists(), since find_out_object only returns paths that exist
             if (
                 size is not None
                 and size <= RETURN_CONTENT_SIZE_LIMIT
-                and fp is not None
+                and found is not None
                 and not path.endswith(".h5")
                 and not path.endswith(".parquet")
             ):
-                with fs.open(fp, "rb") as f:
+                with found[0].fs.open(found[1], "rb") as f:
                     content = base64.b64encode(f.read()).decode()
         return ContentsItem.model_validate(
             dict(
@@ -1276,15 +2193,16 @@ def get_contents_from_tree(
             else:
                 dvc_out = dvc_lock_outs[path]
             md5 = dvc_out["md5"]
-            fp = app.dvc.object_fpath_for_out(
-                owner_name=owner_name,
-                project_name=project_name,
+            found = find_out_object(
+                project=project,
                 dvc_out=dvc_out,
-                fs=fs,
+                storage_locations=storage_locations,
             )
             url = (
-                get_object_url(fp, fname=os.path.basename(path), fs=fs)
-                if fp
+                get_project_object_url(
+                    found[0], found[1], fname=os.path.basename(path)
+                )
+                if found is not None
                 else None
             )
             size = dvc_out.get("size")
@@ -1292,16 +2210,17 @@ def get_contents_from_tree(
             # Read small files inline from object storage, mirroring the
             # Calkit-object branch above, so callers can use their content
             # without a second round trip through the presigned URL.
-            # As above, fp is already known to exist, so no fs.exists() guard.
+            # As above, the object is already known to exist, so no
+            # fs.exists() guard.
             content = None
             if (
                 size is not None
                 and size <= RETURN_CONTENT_SIZE_LIMIT
-                and fp is not None
+                and found is not None
                 and not path.endswith(".h5")
                 and not path.endswith(".parquet")
             ):
-                with fs.open(fp, "rb") as f:
+                with found[0].fs.open(found[1], "rb") as f:
                     content = base64.b64encode(f.read()).decode()
             # TODO: If this is a directory, list dir_items
             return ContentsItem.model_validate(
@@ -1339,7 +2258,7 @@ def get_ck_info_for_ref(
     """
     if ref is None:
         return normalize_ck_info_paths(
-            get_ck_info_from_repo(repo=repo, read_only=True)
+            get_ck_info_from_repo(repo=repo, read_only=True, path=project.path)
         )
     try:
         ck_item = get_contents_from_repo(
@@ -1365,6 +2284,7 @@ def get_ck_info_for_ref(
 def get_dvc_pipeline_for_ref(
     repo: git.Repo,
     ref: str | None = None,
+    path: str | None = None,
 ) -> dict:
     """Return the parsed dvc.yaml for the requested ref, if provided.
 
@@ -1373,8 +2293,8 @@ def get_dvc_pipeline_for_ref(
     not check it out), so it must not be used for ref-scoped reads.
     """
     if ref is None:
-        return get_dvc_pipeline_from_repo(repo, read_only=True)
-    tree = get_repo_tree_for_ref(repo, ref)
+        return get_dvc_pipeline_from_repo(repo, read_only=True, path=path)
+    tree = get_repo_tree_for_ref(repo, ref, path=path)
     if not tree.is_file("dvc.yaml"):
         return {}
     # Read-only, so the fast loader rather than the round-trip parser
@@ -1606,3 +2526,413 @@ def get_notebook_from_repo(
     if not notebook.get("output_format") and item.content and not item.url:
         notebook["output_format"] = "notebook"
     return Notebook.model_validate(notebook)
+
+
+def get_project_google_client(
+    session: Session, project: Project, file_id: str, user: User | None
+) -> calkit.google.Client:
+    """A Google client that reaches a file linked to a project, through the
+    Google account of whoever linked it, or, if nobody has, the user's own.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", file_id):
+        raise HTTPException(422, "Not a Google file ID")
+    link = session.get(ProjectGoogleFile, (project.id, file_id))
+    if link is None:
+        if user is None:
+            raise HTTPException(404, "That file isn't linked to the project")
+        return app.users.get_google_client(session=session, user=user)
+    # Someone who left the project isn't a way into their Google account
+    if all(
+        u.id != link.user_id
+        for u, _ in get_project_user_levels(session=session, project=project)
+    ):
+        raise HTTPException(
+            403,
+            "The project reached this file through the Google account of "
+            "whoever linked it, who isn't in the project anymore. Someone "
+            "else can link the file with theirs.",
+        )
+    try:
+        return app.users.get_google_client(session=session, user=link.user)
+    except HTTPException:
+        raise HTTPException(
+            403,
+            "The project reaches this file through the Google account of "
+            "whoever linked it, which isn't connected to Calkit anymore. "
+            "They can connect it again, or someone else can link the file "
+            "with theirs.",
+        )
+
+
+def get_project_user_levels(
+    session: Session, project: Project
+) -> list[tuple[User, str]]:
+    """Everyone with access to a project, with their level, e.g., 'read' or
+    'write': its owner, its org's members, and those granted access in
+    Calkit or on GitHub.
+
+    On a public project, GitHub gives anyone 'read', so that isn't counted.
+    """
+    # A subproject in its superproject's repo has the same users, but a
+    # submodule is a repo of its own, which GitHub decides access to
+    if project.superproject_id is not None and project.path is not None:
+        return get_project_user_levels(session=session, project=project.root)
+    levels: dict[uuid.UUID, tuple[User, str]] = {}
+    owner = project.owner
+    if isinstance(owner, User):
+        levels[owner.id] = (owner, "owner")
+    elif isinstance(owner, Org):
+        # As get_project gives them access
+        for membership in owner.user_memberships:
+            levels[membership.user_id] = (
+                membership.user,
+                "owner"
+                if membership.role_name in ["admin", "owner"]
+                else "read",
+            )
+    accesses = session.exec(
+        select(UserProjectAccess).where(
+            UserProjectAccess.project_id == project.id
+        )
+    ).all()
+    for access in accesses:
+        if access.role_id is not None:
+            level = access.role_name
+        elif access.github_access in ROLE_IDS and not (
+            project.is_public and access.github_access == "read"
+        ):
+            level = access.github_access
+        else:
+            continue
+        user = session.get(User, access.user_id)
+        if user is not None and (
+            user.id not in levels
+            or ROLE_IDS[str(level)] > ROLE_IDS[levels[user.id][1]]
+        ):
+            levels[user.id] = (user, str(level))
+    return list(levels.values())
+
+
+def get_google_email(session: Session, user: User) -> str | None:
+    """The email of the Google account a user is shared files with: the
+    one they signed in with, or otherwise their verified Calkit email.
+    """
+    credential = app.users.get_external_credential(
+        session=session, user=user, provider="google"
+    )
+    if credential is not None and credential.provider_account_id:
+        return credential.provider_account_id
+    return user.email if user.email_verified else None
+
+
+def share_project_google_files(
+    session: Session,
+    project: Project,
+    user_ids: list[uuid.UUID] | None = None,
+    file_ids: list[str] | None = None,
+) -> None:
+    """Let a project's users, or only those in ``user_ids``, reach the
+    Google files linked to it, or only those in ``file_ids``, through the
+    account of whoever linked each: readers can view them, and the rest
+    edit them.
+
+    Files linked to its subprojects in the same repo are shared too, since
+    they have the same users. Access given is recorded, so it can be taken
+    back when they leave, and access they already had is left alone.
+    Failures are logged rather than raised, since a file someone can't
+    share, e.g., one shared with them, shouldn't stop anything else.
+    """
+    if project.superproject_id is not None and project.path is None:
+        projects = [project]
+    else:
+        projects = get_repo_projects(session, project.git_repo_url)
+    links = session.exec(
+        select(ProjectGoogleFile).where(
+            col(ProjectGoogleFile.project_id).in_([p.id for p in projects])
+        )
+    ).all()
+    users = [
+        (u, level)
+        for u, level in get_project_user_levels(
+            session=session, project=project
+        )
+        if user_ids is None or u.id in user_ids
+    ]
+    for link in links:
+        if file_ids is not None and link.file_id not in file_ids:
+            continue
+        others = [(u, level) for u, level in users if u.id != link.user_id]
+        if not others:
+            continue
+        try:
+            client = app.users.get_google_client(
+                session=session, user=link.user
+            )
+        except HTTPException as e:
+            logger.warning(f"Can't share Google file {link.file_id}: {e}")
+            continue
+        for user, level in others:
+            email = get_google_email(session=session, user=user)
+            if email is None:
+                logger.warning(
+                    f"Not sharing Google file {link.file_id} with "
+                    f"{user.email}, which isn't verified"
+                )
+                continue
+            role = "reader" if level == "read" else "writer"
+            try:
+                permission = client.get_permission(link.file_id, email)
+                if permission is None:
+                    permission_id = client.share_file(
+                        link.file_id, email, role=role
+                    )
+                else:
+                    permission_id = permission["id"]
+                    # Access they had already isn't Calkit's to change
+                    if (
+                        session.exec(
+                            select(ProjectGoogleFileGrant)
+                            .where(
+                                ProjectGoogleFileGrant.file_id == link.file_id
+                            )
+                            .where(
+                                ProjectGoogleFileGrant.permission_id
+                                == permission_id
+                            )
+                        ).first()
+                        is None
+                    ):
+                        continue
+                    # The most any project it's linked to gives them
+                    if role == "reader" and any(
+                        level != "read"
+                        for other in session.exec(
+                            select(ProjectGoogleFile)
+                            .where(ProjectGoogleFile.file_id == link.file_id)
+                            .where(
+                                ProjectGoogleFile.project_id != link.project_id
+                            )
+                        ).all()
+                        for u, level in get_project_user_levels(
+                            session=session, project=other.project
+                        )
+                        if u.id == user.id
+                    ):
+                        role = "writer"
+                    if permission["role"] in ("reader", "writer") and (
+                        permission["role"] != role
+                    ):
+                        client.set_permission_role(
+                            link.file_id, permission_id, role
+                        )
+            except calkit.google.GoogleError as e:
+                logger.warning(
+                    f"Failed to share Google file {link.file_id} with "
+                    f"{user.email}: {e}"
+                )
+                continue
+            if (
+                session.get(
+                    ProjectGoogleFileGrant,
+                    (link.project_id, link.file_id, user.id),
+                )
+                is None
+            ):
+                session.add(
+                    ProjectGoogleFileGrant(
+                        project_id=link.project_id,
+                        file_id=link.file_id,
+                        user_id=user.id,
+                        permission_id=permission_id,
+                    )
+                )
+            # Recorded as it goes, so a failure later can't lose it
+            session.commit()
+
+
+def unlink_google_files(
+    session: Session, links: list[ProjectGoogleFile]
+) -> list[str]:
+    """Take back the access Calkit gave to Google files for the projects
+    they're linked to, e.g., before deleting a project, and delete the
+    links, returning the IDs of files it failed for.
+
+    Access another link to the same file still gives is kept.
+    """
+    failed = []
+    removing = {(link.project_id, link.file_id) for link in links}
+    for link in links:
+        others = [
+            other
+            for other in session.exec(
+                select(ProjectGoogleFile).where(
+                    ProjectGoogleFile.file_id == link.file_id
+                )
+            ).all()
+            if (other.project_id, other.file_id) not in removing
+        ]
+        kept_permission_ids = {
+            g.permission_id for other in others for g in other.grants
+        }
+        try:
+            client = app.users.get_google_client(
+                session=session, user=link.user
+            )
+            for grant in link.grants:
+                if grant.permission_id not in kept_permission_ids:
+                    client.unshare_file(link.file_id, grant.permission_id)
+            if link.made_public and not any(
+                o.made_public and o.project.is_public for o in others
+            ):
+                client.unshare_file(link.file_id)
+        except (HTTPException, calkit.google.GoogleError) as e:
+            logger.warning(
+                f"Failed to stop sharing Google file {link.file_id}: {e}"
+            )
+            failed.append(link.file_id)
+        session.delete(link)
+    session.commit()
+    return failed
+
+
+def revoke_google_file_grants(
+    session: Session, user: User, everywhere: bool = False
+) -> list[str]:
+    """Take back the access to Google files that Calkit gave a user for
+    projects they can't reach anymore, or, with ``everywhere``, e.g., when
+    their account is deleted, for every project, unless another project
+    still gives it, and unlink the files the projects reached through their
+    Google account, returning the IDs of files it failed for.
+
+    A grant it fails to take back is kept, so it can be tried again.
+    """
+
+    def left(project: Project) -> bool:
+        return everywhere or all(
+            u.id != user.id
+            for u, _ in get_project_user_levels(
+                session=session, project=project
+            )
+        )
+
+    failed = []
+    grants = session.exec(
+        select(ProjectGoogleFileGrant).where(
+            ProjectGoogleFileGrant.user_id == user.id
+        )
+    ).all()
+    gone = [g for g in grants if left(g.file.project)]
+    for grant in gone:
+        file = grant.file
+        # The same access, given for another project they're still in
+        if any(
+            g not in gone
+            and g.file_id == grant.file_id
+            and g.permission_id == grant.permission_id
+            for g in grants
+        ):
+            session.delete(grant)
+            continue
+        try:
+            client = app.users.get_google_client(
+                session=session, user=file.user
+            )
+            client.unshare_file(grant.file_id, grant.permission_id)
+        except (HTTPException, calkit.google.GoogleError) as e:
+            logger.warning(
+                f"Failed to stop sharing Google file {grant.file_id} with "
+                f"{user.email}: {e}"
+            )
+            failed.append(grant.file_id)
+            continue
+        session.delete(grant)
+    session.commit()
+    linked = session.exec(
+        select(ProjectGoogleFile).where(ProjectGoogleFile.user_id == user.id)
+    ).all()
+    failed += unlink_google_files(
+        session=session, links=[link for link in linked if left(link.project)]
+    )
+    return failed
+
+
+def set_project_google_files_public(
+    session: Session, projects: list[Project], is_public: bool
+) -> list[str]:
+    """Let anyone with its link view each Google file linked to projects,
+    or stop that, returning the IDs of files it failed for.
+
+    Only sharing Calkit set is stopped, so a file that was public already
+    stays public.
+    """
+    links = session.exec(
+        select(ProjectGoogleFile).where(
+            col(ProjectGoogleFile.project_id).in_([p.id for p in projects])
+        )
+    ).all()
+    failed = []
+    for link in links:
+        if not is_public and not link.made_public:
+            continue
+        try:
+            client = app.users.get_google_client(
+                session=session, user=link.user
+            )
+            if is_public:
+                if client.get_permission(link.file_id) is None:
+                    client.share_file(link.file_id)
+                    link.made_public = True
+            # Another public project may still show it
+            elif not session.exec(
+                select(ProjectGoogleFile)
+                .join(Project)
+                .where(ProjectGoogleFile.file_id == link.file_id)
+                .where(ProjectGoogleFile.made_public)
+                .where(
+                    col(ProjectGoogleFile.project_id).not_in(
+                        [p.id for p in projects]
+                    )
+                )
+                .where(Project.is_public)
+            ).first():
+                client.unshare_file(link.file_id)
+                link.made_public = False
+            else:
+                link.made_public = False
+        except (HTTPException, calkit.google.GoogleError) as e:
+            logger.warning(
+                f"Failed to change who can view Google file {link.file_id}: "
+                f"{e}"
+            )
+            failed.append(link.file_id)
+        session.add(link)
+    session.commit()
+    return failed
+
+
+def link_project_google_file(
+    session: Session, project: Project, file_id: str, user: User
+) -> None:
+    """Record that a project reaches a Google file through ``user``'s
+    Google account, unless it already reaches it through someone else's
+    that's still connected, and share it with the project's users.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", file_id):
+        raise HTTPException(422, "Not a Google file ID")
+    link = session.get(ProjectGoogleFile, (project.id, file_id))
+    if link is None:
+        session.add(
+            ProjectGoogleFile(
+                project_id=project.id, file_id=file_id, user_id=user.id
+            )
+        )
+    elif link.user_id != user.id:
+        try:
+            app.users.get_google_client(session=session, user=link.user)
+        except HTTPException:
+            link.user_id = user.id
+            session.add(link)
+    session.commit()
+    share_project_google_files(
+        session=session, project=project, file_ids=[file_id]
+    )

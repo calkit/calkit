@@ -210,6 +210,23 @@ Or with Windows Command Prompt or PowerShell:
 powershell -ExecutionPolicy ByPass -c "irm install-ps1.calkit.org | iex"
 ```
 
+Both install shell completion for `calkit` and `ck`.
+To also [link this machine to the hub](https://docs.calkit.org/compute),
+which connects its workspaces to it,
+pass `--link`:
+
+```sh
+curl -LsSf install.calkit.org | sh -s -- --link
+```
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm install-ps1.calkit.org))) --link"
+```
+
+Pass `--no-shell-completion` to skip installing shell completion.
+The scripts also let the [browser extension](https://docs.calkit.org/browser-ext) work
+with projects on this machine; pass `--no-browser` to skip that.
+
 If you already have uv installed, install Calkit with:
 
 ```sh
@@ -224,8 +241,19 @@ pip install calkit-python
 
 To effectively use Calkit, you'll want to ensure [Git](https://git-scm.com)
 is installed and properly configured.
+
+<!-- TODO: needs human review -->
+
+On macOS, the install script starts installing Git with Apple's
+Command Line Tools if it's missing, in a dialog where you click **Install**.
+With projects on the hub, Git pushes to and pulls from GitHub with your
+Calkit account, so you don't need to sign in to GitHub on this machine,
+unless you've set up Git's GitHub credentials yourself, which it keeps
+using.
+
 You may also want to install [Docker](https://docker.com),
-since that is the default method by which LaTeX environments are created.
+for environments that run in containers;
+LaTeX doesn't need it, since Calkit installs TeX Live itself.
 If you want to use a [Calkit hub](https://docs.calkit.org/hub)
 for collaboration and backup as a DVC remote,
 you can [connect to the hub](https://docs.calkit.org/hub) with:
@@ -627,6 +655,16 @@ and a collaborator can clone the project and reproduce it with
 Answering no is fine too.
 The commit has already been made,
 and the project can be connected later with `calkit update hub`.
+
+<!-- TODO: needs human review -->
+
+A project cloned from GitHub can push its code there,
+but not its data.
+When you save or push data in DVC,
+`calkit save` and `calkit push` offer a hub's storage
+instead of leaving the data on your machine,
+and log you in to the hub first if you aren't.
+Answer no and they won't ask again on that machine.
 
 ### Next steps
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
-from calkit.core import LOCAL_DIR, ensure_local_dir
+from calkit.core import LOCAL_DIR, OUTPUT_SOURCE_DATE_EPOCH, ensure_local_dir
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     # so every 'calkit' invocation paid for two git subprocesses to satisfy
     # a type hint.
     import git
+
+    import calkit.google
 
 # Where revisions are checked out and the marked-up document is built.
 # Inside the project so a containerized TeX environment, which only sees
@@ -61,18 +63,25 @@ WORKING_NAME = "working"
 # of a full TeX Live image. Pinned to an exact tag rather than :latest so
 # a document keeps building against the same TeX until this is moved
 # deliberately; what it carries is recorded in images/latex/README.md.
-DEFAULT_LATEX_IMAGE = "ghcr.io/calkit/latex:0.1.7"
-# The environment created for a document that doesn't have one, wherever
-# that happens: a new publication, an Overleaf import, or a stage whose
-# environment is worked out from what it runs. Copied where it's used,
-# since what's written into a project is the caller's to amend.
-DEFAULT_LATEX_ENVIRONMENT = {
-    "kind": "docker",
-    "image": DEFAULT_LATEX_IMAGE,
-    "description": "TeX Live via Calkit's LaTeX image.",
-}
+DEFAULT_LATEX_IMAGE = "ghcr.io/calkit/latex:0.1.8"
 
 
+def is_latex_env(env: dict) -> bool:
+    """Whether an environment builds LaTeX: a TeX Live one, or a Docker
+    one whose image carries TeX Live.
+    """
+    if env.get("kind") == "texlive":
+        return True
+    image = env.get("image") or ""
+    return env.get("kind") == "docker" and (
+        "texlive" in image or "calkit/latex" in image
+    )
+
+
+# TeX run before the document, keeping it in nonstop mode when a class
+# switches back, e.g., one that tests for fonts in batch mode, so an error
+# doesn't stop a build that nobody is there to answer
+NONSTOP_PRETEX = r"\let\errorstopmode\nonstopmode"
 # TeX run before the document, leaving the dates and trailer ID out of the
 # PDF. Even taken from a commit, the date changes when history is rewritten,
 # e.g., by a squash merge, which changes the bytes of an identical document.
@@ -136,8 +145,10 @@ def get_source_date_epoch(tex_file: str) -> str | None:
 
     # Whoever set it knows better, e.g., for LaTeX generated from a source
     # that has the history
-    if os.environ.get("SOURCE_DATE_EPOCH"):
-        return os.environ["SOURCE_DATE_EPOCH"]
+    # except a pipeline's date for Python's outputs, which isn't the paper's
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if epoch and epoch != OUTPUT_SOURCE_DATE_EPOCH:
+        return epoch
     tex_dir = os.path.dirname(os.path.abspath(tex_file)) or os.getcwd()
     # A commit's date describes what that commit holds, so it can only
     # speak for a document that has been saved. With edits still in the
@@ -176,8 +187,25 @@ CONTAINER_TEXMF_DIR = "/work/.calkit/local/texmf"
 # couldn't, e.g., "Font OT1/pcr/m/n/10=pcrr7t at 10.0pt not loadable"
 _MISSING_FILE_RE = re.compile(r"File `([^']+)' not found")
 _MISSING_TFM_RE = re.compile(
-    r"Font \S+=(\S+?)(?: at \S+)? not loadable: Metric \(TFM\) file"
+    r"Font \S+=(?![\"\[])(\S+?)(?: at \S+)? not loadable: Metric \(TFM\) file"
 )
+# XeTeX's and LuaTeX's for a font fontspec loads by file name, e.g.,
+# "Font TU/...=[texgyretermes-regular.otf]/OT at 10.0pt not loadable"
+_MISSING_FONT_FILE_RE = re.compile(r"Font \S+=\"?\[([^\]\n]+\.[ot]t[fc])\]")
+# LuaTeX's require() of a module no package installed, e.g., pdftexcmds
+# under LuaLaTeX, which only says so as a Lua error
+_MISSING_LUA_RE = re.compile(r"module '([^']+)' not found")
+# pdfTeX's for a font with metrics but no outlines, e.g., T1-encoded
+# Computer Modern without cm-super, falling back to a bitmap
+_MISSING_FONT_RE = re.compile(r"Font (\S+) at \d+ not found")
+# pdfTeX's for one of those fonts under microtype's font expansion, which
+# stops the build before the font is named, with the line wrapped anywhere
+_UNSCALABLE_FONT_RE = re.compile(
+    r"auto\s+expansion\s+is\s+only\s+possible\s+with\s+scalable\s+fonts"
+)
+# The metrics of an EC or TC font, i.e., T1- or TS1-encoded Computer
+# Modern, among the files a build's recorder says it read
+_EC_FONT_TFM_RE = re.compile(r"[/\\]((?:ec|tc)[a-z]{2}\d{4})\.tfm")
 
 
 def get_texmf_cache_dir(wdir: str | None = None) -> str:
@@ -192,17 +220,194 @@ def get_texmf_cache_dir(wdir: str | None = None) -> str:
     return os.path.join(ensure_local_dir(wdir), "texmf")
 
 
-def find_missing_tex_files(log: str) -> list[str]:
+def get_latexmk_programs(latexmk_cmd: list[str], wdir: str = ".") -> list[str]:
+    """The programs a latexmk command makes its PDF with: the TeX engine,
+    e.g., 'xelatex', then any converter, e.g., 'dvipdf' from DVI.
+
+    Follows latexmk's own order: the rc file in the directory it runs in,
+    then its options, including '-r' rc files and '-e' code where they
+    appear. The user's own rc file is left out, since it isn't the
+    project's.
+    """
+    modes = {"pdf_mode": 0, "dvi_mode": 0, "xdv_mode": 0}
+    programs = {
+        "pdflatex": "pdflatex",
+        "lualatex": "lualatex",
+        "xelatex": "xelatex",
+        "latex": "latex",
+        "dvipdf": "dvipdf",
+        "dvips": "dvips",
+        "ps2pdf": "ps2pdf",
+    }
+    flags = {
+        "-pdf": {"pdf_mode": 1, "dvi_mode": 0, "xdv_mode": 0},
+        "-pdflatex": {"pdf_mode": 1, "dvi_mode": 0, "xdv_mode": 0},
+        "-pdflua": {"pdf_mode": 4, "dvi_mode": 0, "xdv_mode": 0},
+        "-lualatex": {"pdf_mode": 4, "dvi_mode": 0, "xdv_mode": 0},
+        "-pdflualatex": {"pdf_mode": 4, "dvi_mode": 0, "xdv_mode": 0},
+        "-pdfxe": {"pdf_mode": 5, "dvi_mode": 0},
+        "-xelatex": {"pdf_mode": 5, "dvi_mode": 0},
+        "-pdfxelatex": {"pdf_mode": 5, "dvi_mode": 0},
+        "-pdfdvi": {"pdf_mode": 3, "xdv_mode": 0},
+        "-pdfps": {"pdf_mode": 2, "xdv_mode": 0},
+        "-dvi": {"dvi_mode": 1},
+        "-latex": {"dvi_mode": 1, "xdv_mode": 0},
+        "-xdv": {"xdv_mode": 1, "dvi_mode": 0},
+    }
+    commands = {
+        "pdflatex": "pdflatex",
+        "pdflualatex": "lualatex",
+        "lualatex": "lualatex",
+        "pdfxelatex": "xelatex",
+        "xelatex": "xelatex",
+        "latex": "latex",
+    }
+
+    def read_perl(code: str) -> None:
+        # Assignments in the order they appear, which is enough for an rc
+        # file setting a mode or a command
+        code = re.sub(
+            r"""('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\$#)|#.*""",
+            lambda m: m.group(1) or "",
+            code,
+        )
+        for m in re.finditer(
+            r"\$(pdf_mode|dvi_mode|xdv_mode)\s*=\s*(\d+)"
+            r"|\$(pdflatex|lualatex|xelatex|latex|dvipdf|dvips|ps2pdf)"
+            r"\s*=\s*(['\"])(.*?)\4",
+            code,
+        ):
+            if m.group(1):
+                modes[m.group(1)] = int(m.group(2))
+            else:
+                programs[m.group(3)] = m.group(5)
+
+    def read_rc(fpath: str) -> None:
+        try:
+            with open(fpath, encoding="utf-8", errors="replace") as f:
+                read_perl(f.read())
+        except OSError:
+            pass
+
+    for name in [".latexmkrc", "latexmkrc"]:
+        if os.path.isfile(os.path.join(wdir, name)):
+            read_rc(os.path.join(wdir, name))
+            break
+    args = iter(latexmk_cmd[1:])
+    for arg in args:
+        if arg in ("-r", "-e"):
+            value = next(args, "")
+            if arg == "-r":
+                read_rc(os.path.join(wdir, value))
+            else:
+                read_perl(value)
+        elif arg in flags:
+            pdf_mode = modes["pdf_mode"]
+            modes.update(flags[arg])
+            # As latexmk does, -latex and -xdv keep a PDF mode that
+            # converts from their output
+            if arg == "-latex" and pdf_mode in (2, 3):
+                modes["pdf_mode"] = pdf_mode
+            elif arg == "-xdv" and pdf_mode != 5:
+                modes["pdf_mode"] = 0
+            elif arg == "-latex":
+                modes["pdf_mode"] = 0
+        elif arg.startswith("-") and "=" in arg:
+            option, value = arg[1:].split("=", 1)
+            if option in commands:
+                programs[commands[option]] = value
+    if modes["pdf_mode"] == 5 or modes["xdv_mode"]:
+        command = programs["xelatex"]
+    elif modes["pdf_mode"] == 4:
+        command = programs["lualatex"]
+    elif modes["pdf_mode"] == 1:
+        command = programs["pdflatex"]
+    else:
+        command = programs["latex"]
+    commands_run = [command]
+    if modes["pdf_mode"] == 2:
+        commands_run += [programs["dvips"], programs["ps2pdf"]]
+    elif modes["pdf_mode"] == 3:
+        commands_run.append(programs["dvipdf"])
+    return [
+        os.path.splitext(os.path.basename(c.split()[0]))[0]
+        for c in commands_run
+        if c.split()
+    ]
+
+
+def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
     """The files a LaTeX log says it couldn't find, in the order it says.
 
     Style and class files are named as they are; a font whose metrics are
-    missing is named as its ``.tfm`` file, which is what finds the package
-    providing it.
+    missing is named as its ``.tfm`` file, and one whose outlines are as
+    its ``.pfb`` file, which is what finds the package providing it. One
+    fontspec loads by file name is named as that file. A font that can't be
+    expanded for want of outlines isn't named in the log, so it's taken to
+    be the first EC or TC font in ``fls``, the build's list of files read,
+    or ecrm1000 without one.
     """
-    found = _MISSING_FILE_RE.findall(log) + [
-        f"{name}.tfm" for name in _MISSING_TFM_RE.findall(log)
-    ]
+    unscalable = []
+    if _UNSCALABLE_FONT_RE.search(log):
+        unscalable = _EC_FONT_TFM_RE.findall(fls or "")[:1]
+        if fls is None:
+            unscalable = ["ecrm1000"]
+    found = (
+        _MISSING_FILE_RE.findall(log)
+        + [f"{name}.tfm" for name in _MISSING_TFM_RE.findall(log)]
+        + [f"{name}.lua" for name in _MISSING_LUA_RE.findall(log)]
+        + [f"{name}.pfb" for name in _MISSING_FONT_RE.findall(log)]
+        + _MISSING_FONT_FILE_RE.findall(log)
+        + [f"{name}.pfb" for name in unscalable]
+    )
     return list(dict.fromkeys(found))
+
+
+def find_named_tex_files(tex_file: str) -> list[str]:
+    """List the classes, packages, bibliography styles, and babel languages
+    a document names.
+
+    Read from the document and the files it inputs, so a missing package
+    can be found before compiling rather than one failed run at a time.
+    Names built from macros are skipped.
+    """
+    tex_dir = os.path.dirname(tex_file)
+    exts = {
+        "documentclass": ".cls",
+        "usepackage": ".sty",
+        "RequirePackage": ".sty",
+        "bibliographystyle": ".bst",
+    }
+    names: list[str] = []
+    queue = [tex_file]
+    seen = {os.path.normpath(tex_file)}
+    while queue:
+        try:
+            with open(queue.pop(), encoding="utf-8", errors="replace") as f:
+                tex = _strip_comments(f.read())
+        except OSError:
+            continue
+        for command, arg in _INPUT_RE.findall(tex):
+            for raw in [n.strip() for n in arg.split(",")]:
+                if not raw or "#" in raw or "\\" in raw:
+                    continue
+                if command in exts:
+                    names.append(raw + exts[command])
+                elif command in ("input", "include", "subfile"):
+                    for name in (raw, raw + ".tex"):
+                        path = os.path.normpath(os.path.join(tex_dir, name))
+                        if path not in seen and os.path.isfile(path):
+                            seen.add(path)
+                            queue.append(path)
+        # Each language babel loads is a file of its own, e.g., english.ldf
+        for opts in re.findall(
+            r"\\usepackage\s*\[([^\]]*)\]\s*\{\s*babel\s*\}", tex
+        ):
+            for opt in (o.strip() for o in opts.split(",")):
+                lang = opt.removeprefix("main=").strip()
+                if re.fullmatch(r"[A-Za-z]+", lang):
+                    names.append(lang + ".ldf")
+    return list(dict.fromkeys(names))
 
 
 def _ref_dirname(ref: str) -> str:
@@ -405,6 +610,8 @@ def default_base_ref(repo: git.Repo) -> str:
 # Extensions tried, in order, when a reference omits one. LaTeX resolves
 # \includegraphics{fig} against the graphics extension list, and
 # \input{sec}/\bibliography{refs} against .tex/.bib.
+# A table is TeX a stage wrote, or a CSV or TSV, which calkit.sty lays out
+_TABLE_EXTS = [".tex", ".csv", ".tsv"]
 _GRAPHICS_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".eps", ".ps", ".gif"]
 # Commands that name a local file, mapped to the extensions to try. Each
 # takes a comma-separated list in its final braces group.
@@ -456,19 +663,12 @@ def _strip_comments_joined(tex: str) -> str:
     return "".join(out)
 
 
-def _project_has(base: Path, rel: str) -> bool:
-    """Whether the project contains this file.
-
-    A DVC-tracked figure isn't in the working tree until it's pulled, but
-    its ``.dvc`` pointer is always in Git, and it's every bit as much a
-    project file -- and a stage input -- as one stored directly. Without
-    this, detection would depend on whether the caller had pulled, and a
-    server working from a fresh clone would miss every DVC-tracked figure.
-    """
-    return (base / rel).is_file() or (base / f"{rel}.dvc").is_file()
-
-
-def detect_inputs(target_path: str, wdir: str | None = None) -> list[str]:
+def detect_inputs(
+    target_path: str,
+    wdir: str | None = None,
+    is_output: Callable[[str], bool] | None = None,
+    is_exact_output: Callable[[str], bool] | None = None,
+) -> list[str]:
     """Find the project files a LaTeX document reads.
 
     A document's class, style, bibliography, and figure files are inputs
@@ -489,14 +689,39 @@ def detect_inputs(target_path: str, wdir: str | None = None) -> list[str]:
     Paths are returned relative to ``wdir`` -- the same frame as
     ``target_path`` and the rest of a stage's paths -- sorted, and with
     the target itself excluded (it's already a dependency).
+
+    ``is_output`` says if the file is created by a pipeline stage, taking paths
+    in that frame. Such a figure is an input even before the stage first
+    makes it, e.g., on a fresh clone, when it isn't in the project yet.
+    ``is_exact_output`` says if a stage declares it as is, rather than by
+    matching an iterated stage's output pattern.
     """
     base = Path(wdir) if wdir else Path(".")
-    root = Path(target_path)
+    # Each folder is listed once, since most names tried aren't there, e.g.,
+    # every package from TeX Live, with each extension TeX would try
+    listings: dict[str, set[str]] = {}
+
+    def is_project_file(rel: str) -> bool:
+        folder, name = posixpath.split(rel)
+        if folder not in listings:
+            try:
+                listings[folder] = set(os.listdir(base / folder))
+            except OSError:
+                listings[folder] = set()
+        # A DVC-tracked figure isn't in the working tree until it's pulled,
+        # but its .dvc pointer is in Git, and it's every bit as much an
+        # input as one stored directly
+        listed = listings[folder]
+        if name in listed and (base / rel).is_file():
+            return True
+        return f"{name}.dvc" in listed
+
+    root = posixpath.normpath(Path(target_path).as_posix())
     found: set[str] = set()
     # Source files whose own inputs still need collecting, and everything
     # already visited, so a pair of files including each other terminates.
     queue = [root]
-    seen = {root.as_posix()}
+    seen = {root}
     while queue:
         current = queue.pop()
         try:
@@ -505,33 +730,59 @@ def detect_inputs(target_path: str, wdir: str | None = None) -> list[str]:
             )
         except (OSError, UnicodeDecodeError):
             continue
+        # TeX resolves a reference against the compile's working directory,
+        # which is the root document's; a nested file written as if paths
+        # were relative to itself is common enough to try too
+        parents = list(
+            dict.fromkeys(
+                [posixpath.dirname(root), posixpath.dirname(current)]
+            )
+        )
         for command, arg in _INPUT_RE.findall(tex):
             for raw in [n.strip() for n in arg.split(",")]:
-                if not raw or raw.startswith(("http://", "https://")):
+                # A macro's parameter, e.g., #1, or a name built from macros
+                # isn't a file
+                if (
+                    not raw
+                    or "#" in raw
+                    or "\\" in raw
+                    or raw.startswith(("http://", "https://"))
+                ):
                     continue
-                # TeX resolves a reference against the compile's working
-                # directory, which is the root document's; a nested file
-                # written as if paths were relative to itself is common
-                # enough to try too. Names as written come first, since a
-                # reference can already carry its extension.
-                names = [raw] + [
-                    raw + ext for ext in _INPUT_COMMANDS[command] if ext
-                ]
+                # Names as written come first, and TeX doesn't add an
+                # extension to one already carrying one it would try
+                exts = _INPUT_COMMANDS[command]
+                names = [raw]
+                if posixpath.splitext(raw)[1] not in exts:
+                    names += [raw + ext for ext in exts if ext]
                 candidates = [
-                    parent / name
+                    posixpath.normpath(posixpath.join(parent, name))
                     for name in names
-                    for parent in dict.fromkeys([root.parent, current.parent])
+                    for parent in parents
                 ]
-                for candidate in candidates:
-                    rel = Path(os.path.normpath(candidate)).as_posix()
-                    if rel.startswith("..") or not _project_has(base, rel):
-                        continue
-                    if rel != root.as_posix():
-                        found.add(rel)
-                    if Path(rel).suffix in _SOURCE_EXTS and rel not in seen:
-                        seen.add(rel)
-                        queue.append(Path(rel))
-                    break
+                candidates = [c for c in candidates if not c.startswith("..")]
+                # A name a stage only might make, by matching an iterated
+                # stage's output pattern, is tried last, since such a pattern
+                # can match most names
+                rel = next(
+                    (
+                        c
+                        for c in candidates
+                        if is_project_file(c)
+                        or (is_exact_output is not None and is_exact_output(c))
+                    ),
+                    None,
+                )
+                if rel is None and is_output is not None:
+                    rel = next((c for c in candidates if is_output(c)), None)
+                if rel is None:
+                    continue
+                if rel != root:
+                    found.add(rel)
+                is_source = posixpath.splitext(rel)[1] in _SOURCE_EXTS
+                if is_source and rel not in seen:
+                    seen.add(rel)
+                    queue.append(rel)
     return sorted(found)
 
 
@@ -543,12 +794,24 @@ VALUES_FNAME = "values.tex"
 STYLE_FNAME = "calkit.sty"
 # What Calkit writes in _calkit itself, which no component can replace
 _CALKIT_OWN_FILES = (".gitignore", "README.md", VALUES_FNAME)
+# Balanced braces, nested as deep as anyone writes them, for an option, e.g.,
+# headers={Case, {$\bar{x}$ [m]}}, which Python's re can't match at any depth
+_BRACED = r"\{[^{}]*\}"
+for _ in range(5):
+    _BRACED = r"\{(?:[^{}]|" + _BRACED + r")*\}"
 # calkit.sty's commands, each with an optional [...] and its {...} args, of
 # which only \ckvalue has two, so a brace group after another is left alone
 _CK_COMMAND_RE = re.compile(
     r"\\ck(?P<kind>(?P<value>v)alue|figure|table|include)"
-    r"\s*(?:\[(?P<option>[^\]]*)\])?\s*\{(?P<first>[^}]*)\}"
+    rf"\s*(?:\[(?P<option>(?:[^\]{{}}]|{_BRACED})*)\])?"
+    r"\s*\{(?P<first>[^}]*)\}"
     r"(?(value)\s*\{(?P<second>[^}]*)\})"
+)
+# \ckrefval[format]{citation key}{name}, a value quoted from a reference,
+# which reads from the file Calkit writes them all to
+_CK_REFVAL_RE = re.compile(
+    r"\\ckrefval\s*(?:\[(?P<option>[^\]]*)\])?\s*\{(?P<first>[^}]*)\}"
+    r"\s*\{(?P<second>[^}]*)\}"
 )
 _PACKAGE_RE = re.compile(
     r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}"
@@ -583,6 +846,28 @@ class CkComponent:
     # How calkit.sty formats a value: siunitx options, or a Python format
     # spec, e.g., .2f
     format: str = ""
+    # For a value quoted from a reference, its citation key and name
+    ref: tuple[str, str] | None = None
+    # What calkit.sty names a value by, when not its path, e.g., a value
+    # quoted from a reference by its citation key, since TeX can't name the
+    # file its values are written to
+    label: str | None = None
+
+
+def ref_component(key: str, name: str, format: str = "") -> CkComponent:
+    """The value a \\ckrefval quotes, as a component read from the file
+    of its reference's values, which calkit.sty names ``ref:<key>``.
+    """
+    from calkit.references.values import get_values_path
+
+    return CkComponent(
+        "value",
+        get_values_path(key),
+        name,
+        format,
+        ref=(key, name),
+        label=f"ref:{key}",
+    )
 
 
 def _read_leniently(path: str) -> str | None:
@@ -617,21 +902,137 @@ def read_ck_usage(
     )
     if not loads:
         return False, []
-    found: list[CkComponent] = []
+    found: list[tuple[int, CkComponent]] = []
     for match in _CK_COMMAND_RE.finditer(text):
         kind, option, first = match.group("kind", "option", "first")
         option, second = option or "", match.group("second") or ""
         if "#" in first + second:
             continue
         if kind == "value":
-            found.append(
-                CkComponent(
-                    kind, first.strip(), second.strip(), option.strip()
-                )
+            component = CkComponent(
+                kind, first.strip(), second.strip(), option.strip()
             )
         else:
-            found.append(CkComponent(kind, first.strip()))
-    return True, list(dict.fromkeys(found))
+            component = CkComponent(kind, first.strip())
+        found.append((match.start(), component))
+    for match in _CK_REFVAL_RE.finditer(text):
+        option, first, second = match.group("option", "first", "second")
+        if "#" in first + second:
+            continue
+        found.append(
+            (
+                match.start(),
+                ref_component(
+                    first.strip(), second.strip(), (option or "").strip()
+                ),
+            )
+        )
+    found.sort(key=lambda item: item[0])
+    return True, list(dict.fromkeys(c for _, c in found))
+
+
+def split_options(option: str) -> list[str]:
+    """A ``key=value`` option list's parts, split at the commas outside
+    braces.
+    """
+    parts = []
+    depth = 0
+    current = ""
+    for char in option:
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    return parts + [current]
+
+
+def find_google_figures(
+    document: str, wdir: str | None = None
+) -> list[calkit.google.Figure]:
+    """The figures a document, and the files it inputs, show with
+    ``\\ckfigure`` from Google files, by its options, e.g.,
+    ``\\ckfigure[google-slides=<URL>,slide=<ID>]{figures/setup.png}``,
+    with ``document`` relative to ``wdir``, as errors name it.
+
+    They're found again only when one of those files has changed.
+    """
+    import calkit.google
+
+    def parse_options(option: str) -> dict[str, str]:
+        """A ``key=value`` option list's values by key, without the braces
+        around one, and with ``\\#`` and ``\\%`` read as ``#`` and ``%``,
+        e.g., in a URL.
+        """
+        options = {}
+        for part in split_options(option):
+            key, sep, value = part.partition("=")
+            if not key.strip():
+                continue
+            value = value.strip()
+            if value.startswith("{") and value.endswith("}"):
+                value = value[1:-1].strip()
+            options[key.strip()] = (
+                value.replace("\\#", "#").replace("\\%", "%") if sep else ""
+            )
+        return options
+
+    def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
+        def read(path: str) -> str | None:
+            full_path = os.path.join(wdir or "", path)
+            record(full_path)
+            return _read_leniently(full_path)
+
+        lines = flatten(document, read=read)
+        # One line each, so a match's line is the newlines before it, which
+        # _strip_comments wouldn't keep for a line with, e.g., a form feed
+        text = "\n".join(
+            re.sub(
+                r"(?<!\\)((?:\\\\)*)%.*",
+                r"\1",
+                line.text.replace("\n", " "),
+            )
+            for line in lines
+        )
+        # What's shown as code, or left out, isn't a figure, with its
+        # line breaks kept
+        text = re.sub(
+            r"\\begin\{(verbatim\*?|Verbatim|lstlisting|minted|comment)\}"
+            r".*?\\end\{\1\}|\\iffalse\b.*?\\fi\b",
+            lambda m: "\n" * m.group(0).count("\n"),
+            text,
+            flags=re.DOTALL,
+        )
+        if not any(
+            "calkit" in (name.strip() for name in m.group(1).split(","))
+            for m in _PACKAGE_RE.finditer(text)
+        ):
+            return []
+        figures = []
+        for match in _CK_COMMAND_RE.finditer(text):
+            if match.group("kind") != "figure" or not match.group("option"):
+                continue
+            # A macro's parameter, e.g., #1, is only known where it's used,
+            # as for components
+            if re.search(
+                r"(?<!\\)#\d", match.group("first") + match.group("option")
+            ):
+                continue
+            source = lines[text.count("\n", 0, match.start())]
+            figure = calkit.google.get_figure(
+                match.group("first").strip(),
+                parse_options(match.group("option")),
+                line=source.lineno,
+                document=source.path,
+            )
+            if figure is not None:
+                figures.append(figure)
+        return figures
+
+    return calkit.google.get_cached_figures(
+        ("latex", os.path.abspath(os.path.join(wdir or "", document))), find
+    )
 
 
 def component_candidates(
@@ -655,9 +1056,17 @@ def component_candidates(
     if ".." in raw.split("/"):
         return [], f"{component.path} can't include '..'"
     if component.kind != "value":
-        exts = _GRAPHICS_EXTS if component.kind == "figure" else [".tex"]
+        exts = {"figure": _GRAPHICS_EXTS, "table": _TABLE_EXTS}.get(
+            component.kind, [".tex"]
+        )
         if posixpath.splitext(rel)[1].lower() not in exts:
             return [rel + ext for ext in exts] + [rel], None
+    # A value cited from a notebook is one its cells make, which the
+    # pipeline saves beside it
+    elif rel.lower().endswith(".ipynb"):
+        from calkit.notebooks import get_notebook_values_path
+
+        return [get_notebook_values_path(rel)], None
     return [rel], None
 
 
@@ -673,6 +1082,11 @@ def component_path(
     for candidate in candidates:
         if exists(candidate):
             return candidate, None
+    if component.kind == "value" and component.path.lower().endswith(".ipynb"):
+        return None, (
+            f"No values saved from {component.path} yet; add it as a cell "
+            "output and run the pipeline"
+        )
     return None, f"{component.path} is not in the project yet"
 
 
@@ -742,16 +1156,58 @@ def include_figure(
         return changed
     # calkit.sty has to be loaded for \ckfigure
     text = changed.get(document) or _read_leniently(str(base / root)) or ""
+    loading = add_package_load(text)
+    if loading != text:
+        changed[document] = loading
+    return changed
+
+
+def add_package_load(text: str) -> str:
+    """A document's text with ``\\usepackage{calkit}`` before its
+    ``\\begin{document}``, unless it loads calkit.sty already or has none.
+    """
     loaded = [
         name.strip()
         for names in _PACKAGE_RE.findall(_strip_comments(text))
         for name in names.split(",")
     ]
     begin = re.search(r"^[ \t]*\\begin\{document\}", text, re.M)
-    if "calkit" not in loaded and begin is not None:
-        at = begin.start()
-        changed[document] = text[:at] + "\\usepackage{calkit}\n" + text[at:]
-    return changed
+    if "calkit" in loaded or begin is None:
+        return text
+    at = begin.start()
+    newline = "\r\n" if "\r\n" in text else "\n"
+    return text[:at] + "\\usepackage{calkit}" + newline + text[at:]
+
+
+def load_package(document: str) -> bool:
+    """Add ``\\usepackage{calkit}`` to a document that uses calkit.sty's
+    commands, itself or in the files it inputs, without loading it, since it
+    can't compile otherwise. Returns whether it was added.
+    """
+    lines = flatten(document, read=_read_leniently)
+    text = "\n".join(_strip_comments(line.text) for line in lines)
+    loads = any(
+        "calkit" in (name.strip() for name in m.group(1).split(","))
+        for m in _PACKAGE_RE.finditer(text)
+    )
+    if loads or (
+        _CK_COMMAND_RE.search(text) is None
+        and _CK_REFVAL_RE.search(text) is None
+    ):
+        return False
+    # Read as written, so its line endings are kept, and left alone if it
+    # isn't UTF-8, which writing back would garble
+    try:
+        with open(document, encoding="utf-8", newline="") as f:
+            source = f.read()
+    except UnicodeDecodeError:
+        return False
+    loading = add_package_load(source)
+    if loading == source:
+        return False
+    with open(document, "w", encoding="utf-8", newline="") as f:
+        f.write(loading)
+    return True
 
 
 def root_documents(folder: str) -> list[str]:
@@ -788,6 +1244,116 @@ def tex_value(value: Any) -> tuple[str, str]:
     if isinstance(value, float) and not math.isfinite(value):
         return "t", escape_tex(str(value))
     return "n", repr(value)
+
+
+def _split_table(
+    rows: list[list[str]],
+) -> tuple[str, list[str], list[list[tuple[str, str]]]]:
+    """A CSV's column spec, with numbers to the right, its escaped
+    headings, and its rows' cells, the first being the headings', each
+    ``n`` for a number, as written, or ``t`` for escaped text.
+    """
+
+    def is_number(cell: str) -> bool:
+        # Stricter than float(), which takes, e.g., 2024_01, inf, and nan
+        return bool(
+            re.fullmatch(
+                r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", cell.strip()
+            )
+        )
+
+    # A quoted cell can break across lines, which TeX would end a row at
+    rows = [[" ".join(c.split()) for c in r] for r in rows]
+    header, *body = rows or [[]]
+    width = max([len(header)] + [len(r) for r in body])
+    body = [r + [""] * (width - len(r)) for r in [header] + body]
+    cells = [
+        [("n", c.strip()) if is_number(c) else ("t", escape_tex(c)) for c in r]
+        for r in body
+    ]
+    # Judged without the first row, which is usually headings
+    numeric = [
+        any(r[i][0] == "n" for r in cells[1:])
+        and all(
+            r[i][0] == "n" or not body[j][i].strip()
+            for j, r in enumerate(cells[1:], start=1)
+        )
+        for i in range(width)
+    ]
+    spec = "".join("r" if n else "l" for n in numeric)
+    headings = [escape_tex(h) for h in header + [""] * (width - len(header))]
+    return spec, headings, cells
+
+
+def tex_table(name: str, rows: list[list[str]]) -> str:
+    """A CSV or TSV table's line in ``_calkit/values.tex``, with its cells
+    for calkit.sty to lay out, as the document's options say.
+    """
+    spec, headings, cells = _split_table(rows)
+    first, *body = [
+        "&".join(
+            f"\\ck@cell{{{i + 1}}}{{{text}}}" if kind == "n" else text
+            for i, (kind, text) in enumerate(row)
+        )
+        + "\\\\"
+        for row in cells
+    ]
+    heads = "".join(f"{{{h}}}" for h in headings)
+    return (
+        f"\\cksettable{{{name}}}{{{spec}}}{{{heads}}}{{{first}}}"
+        f"{{{''.join(body)}}}\n"
+    )
+
+
+def render_table(rows: list[list[str]], option: str = "") -> str:
+    """A CSV or TSV table as a ``tabular``, as calkit.sty lays it out with
+    ``\\cktable``'s options, so latexdiff can mark changed cells.
+    """
+
+    def strip_braces(value: str) -> str:
+        if value.startswith("{") and value.endswith("}"):
+            return value[1:-1]
+        return value
+
+    def get_items(value: str) -> list[str]:
+        return [strip_braces(v.strip()) for v in split_options(value)]
+
+    def get_format(i: int) -> str:
+        return (formats[i] if i < len(formats) else "") or options.get(
+            "format", ""
+        )
+
+    spec, headings, cells = _split_table(rows)
+    options: dict[str, str] = {}
+    for part in split_options(option):
+        key, _, value = part.partition("=")
+        options[key.strip()] = strip_braces(value.strip())
+    spec = options.get("colspec") or spec
+    formats = get_items(options.get("formats", ""))
+    # A file without headings has its first row in the body
+    has_header = options.get("header", "true").strip().lower() != "false"
+    if not has_header:
+        headings = [""] * len(headings)
+    else:
+        cells = cells[1:]
+    given = get_items(options.get("headers", ""))
+    for i, heading in enumerate(given):
+        if heading and i < len(headings):
+            headings[i] = heading
+    rule = "\\ifdefined\\{0}rule\\{0}rule\\else\\hline\\fi\n"
+    lines = [f"\\begin{{tabular}}{{{spec}}}\n", rule.format("top")]
+    if has_header or any(given):
+        lines.append(" & ".join(headings) + " \\\\\n" + rule.format("mid"))
+    for row in cells:
+        lines.append(
+            " & ".join(
+                f"\\cknum[{get_format(i)}]{{{text}}}" if kind == "n" else text
+                for i, (kind, text) in enumerate(row)
+            )
+            + " \\\\\n"
+        )
+    lines.append(rule.format("bottom") + "\\end{tabular}")
+    return "".join(lines)
 
 
 def _write_if_changed(path: str, content: str | bytes) -> None:
@@ -874,7 +1440,7 @@ class CkMapping:
 def plan_ck_components(
     components: list[CkComponent],
     is_file: Callable[[str], bool],
-    read_data: Callable[[str], Any],
+    read_text: Callable[[str], str],
     is_tracked: Callable[[str], bool] | None = None,
     is_outside: Callable[[str], bool] | None = None,
     previous_values: str = "",
@@ -884,13 +1450,14 @@ def plan_ck_components(
     project only through the functions given, so it works wherever its
     files are, e.g., in the hub's copy of a repo.
 
-    ``is_file`` says whether a project path is there, ``read_data`` reads a
-    results file's data, and ``is_outside`` whether a path is reached
+    ``is_file`` says whether a project path is there, ``read_text`` reads a
+    results file or table's text, and ``is_outside`` whether a path is reached
     through a link out of the project. ``is_tracked`` and
     ``previous_values`` are as for ``map_ck_components``. ``link_base`` is
     the project's URL on its hub, which components link to in the PDF.
     """
-    from calkit.questions import resolve_key
+    import calkit.tables
+    from calkit.questions import parse_evidence_text, resolve_key
 
     def find(c: CkComponent) -> tuple[str | None, str | None, bool]:
         """Where a component is, what's wrong with it, and whether it's
@@ -920,6 +1487,33 @@ def plan_ck_components(
         if rel is None:
             problems.append(str(problem))
             continue
+        # A CSV or TSV table's cells are written for calkit.sty to lay out,
+        # rather than the file being copied
+        if c.kind == "table" and posixpath.splitext(rel)[1].lower() in (
+            ".csv",
+            ".tsv",
+        ):
+            start = f"\\cksettable{{{c.path}}}{{"
+            if not here:
+                kept_line = next(
+                    (
+                        line + "\n"
+                        for line in previous_values.splitlines()
+                        if line.startswith(start)
+                    ),
+                    None,
+                )
+                if kept_line is None:
+                    problems.append(f"{rel} is stored with DVC and not pulled")
+                else:
+                    lines.append(kept_line)
+                continue
+            try:
+                rows = calkit.tables.read_rows(read_text(rel), rel)
+                lines.append(tex_table(c.path, rows))
+            except Exception as e:
+                problems.append(f"{rel}: {e}")
+            continue
         files[rel] = files.get(rel, False) or here
         # Where TeX finds one named without an extension, and nothing for one
         # named in full, so values.tex is the same whether or not the file
@@ -936,10 +1530,17 @@ def plan_ck_components(
         written.add((c.path, c.key))
         rel, problem, here = find(c)
         if rel is None:
-            problems.append(str(problem))
+            # A reference with no values recorded has no file of them
+            problems.append(
+                f"calkit.yaml records no value '{c.ref[1]}' quoted from "
+                f"'{c.ref[0]}'"
+                if c.ref
+                else str(problem)
+            )
             continue
+        name = c.label or c.path
         if not here:
-            start = f"\\cksetvalue{{{c.path}}}{{{c.key}}}{{"
+            start = f"\\cksetvalue{{{name}}}{{{c.key}}}{{"
             kept_line = next(
                 (
                     line + "\n"
@@ -955,16 +1556,21 @@ def plan_ck_components(
             continue
         try:
             if rel not in loaded:
-                loaded[rel] = read_data(rel)
+                loaded[rel] = parse_evidence_text(read_text(rel), rel)
             kind, text = tex_value(resolve_key(loaded[rel], c.key or ""))
         except KeyError:
-            problems.append(f"{c.path} has no {c.key}")
+            problems.append(
+                f"calkit.yaml records no value '{c.ref[1]}' quoted from "
+                f"'{c.ref[0]}'"
+                if c.ref
+                else f"{c.path} has no {c.key}"
+            )
             continue
         except Exception as e:
             problems.append(f"{c.key} from {c.path}: {e}")
             continue
         lines.append(
-            f"\\cksetvalue{{{c.path}}}{{{c.key}}}{{{kind}}}{{{text}}}\n"
+            f"\\cksetvalue{{{name}}}{{{c.key}}}{{{kind}}}{{{text}}}\n"
         )
     return CkMapping(files=files, values="".join(lines), problems=problems)
 
@@ -1001,10 +1607,6 @@ def map_ck_components(
     Returns what couldn't be brought in, e.g., a file the pipeline hasn't
     produced yet. Those print as ``??`` rather than failing the build.
     """
-    import calkit.git
-    import calkit.resources
-    from calkit.questions import read_evidence_file
-
     named = [] if os.path.isdir(path or ".") else [path]
     folder = os.path.dirname(path) if named else path
     docs = list(
@@ -1044,6 +1646,8 @@ def map_ck_components(
             shutil.rmtree(out)
         # Only the one Calkit wrote, and never one that's committed
         if os.path.isfile(style_path):
+            import calkit.git
+
             with open(style_path, encoding="utf-8", errors="replace") as f:
                 ours = "Calkit project components" in f.read()
             try:
@@ -1061,6 +1665,15 @@ def map_ck_components(
             if ours and not committed:
                 os.remove(style_path)
         return []
+    # Imported only here, since most documents use no components, and
+    # GitPython alone is a noticeable part of a build's startup
+    import calkit.git
+    import calkit.resources
+
+    def read_text(rel: str) -> str:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            return f.read()
+
     # Component paths are relative to the project, wherever the document is
     root = os.path.abspath(folder or ".")
     while not os.path.isfile(os.path.join(root, "calkit.yaml")):
@@ -1082,7 +1695,13 @@ def map_ck_components(
             )
             link_base = f"{hub}/{ck_info['owner']}/{ck_info['name']}"
     except Exception:
-        pass
+        ck_info = None
+    # Values quoted from references are read from the file Calkit writes
+    # them to, which is brought up to date with calkit.yaml first
+    if ck_info is not None and any(c.ref for c in components):
+        from calkit.references.values import write_values_file
+
+        write_values_file(ck_info, wdir=root)
     if previous_values is None:
         try:
             with open(os.path.join(out, VALUES_FNAME), encoding="utf-8") as f:
@@ -1092,7 +1711,7 @@ def map_ck_components(
     plan = plan_ck_components(
         components,
         is_file=lambda rel: os.path.isfile(os.path.join(root, rel)),
-        read_data=lambda rel: read_evidence_file(os.path.join(root, rel)),
+        read_text=read_text,
         is_tracked=is_tracked,
         is_outside=lambda rel: (
             not _within_project(os.path.join(root, rel), root)
@@ -1180,9 +1799,16 @@ def expand_ck_components(
     a ``\\cknum`` of the number, which calkit.sty formats. A command whose
     component can't be found is left alone, to print as ``??``.
     """
+    import calkit.google
+    import calkit.tables
     from calkit.questions import read_evidence_file, resolve_key
 
     doc_dir = os.path.dirname(document)
+    own_options = {
+        *calkit.google.FIGURE_OPTIONS,
+        calkit.google.SLIDE_OPTION,
+        calkit.google.NAME_OPTION,
+    }
 
     def is_file(rel: str) -> bool:
         path = os.path.join(data_root, rel)
@@ -1200,7 +1826,23 @@ def expand_ck_components(
             return match.group(0)
         if kind == "figure":
             name = posixpath.relpath(rel, doc_dir or ".")
-            return f"\\includegraphics[{option or ''}]{{{name}}}"
+            # Without the options only \ckfigure takes
+            option = ",".join(
+                part
+                for part in split_options(option or "")
+                if part.partition("=")[0].strip() not in own_options
+            )
+            return f"\\includegraphics[{option}]{{{name}}}"
+        if kind == "table" and posixpath.splitext(rel)[1].lower() in (
+            ".csv",
+            ".tsv",
+        ):
+            try:
+                with open(os.path.join(data_root, rel), encoding="utf-8") as f:
+                    rows = calkit.tables.read_rows(f.read(), rel)
+            except Exception:
+                return match.group(0)
+            return render_table(rows, option or "")
         if kind in ("table", "include"):
             return _read_leniently(os.path.join(data_root, rel)) or ""
         try:
@@ -1254,7 +1896,11 @@ LOCAL_DOCX_MERGES_DIR = os.path.join(LOCAL_DIR, "docx-merges")
 DOCX_BUILD_DIR = os.path.join(LOCAL_DIR, "latex-docx-build")
 # Word bookmark names: 40 chars max, letters/digits/underscores
 _INCLUDE_RE = re.compile(
-    r"^\s*\\(input|include|subfile|import)\{([^}]*)\}(?:\{([^}]*)\})?"
+    r"^\s*\\(input|include|subfile|import)\s*\{([^}]*)\}(?:\s*\{([^}]*)\})?"
+)
+# An include anywhere in a line, e.g., after text
+_INLINE_INCLUDE_RE = re.compile(
+    r"\\(input|include|subfile|import)\s*\{([^}]*)\}(?:\s*\{([^}]*)\})?"
 )
 _BLOCK_START_RE = re.compile(
     r"^\s*\\(begin|end|section|subsection|subsubsection|chapter|part|item|"
@@ -1579,8 +2225,19 @@ def flatten(
             return
         seen.add(key)
         for i, line in enumerate(text.split("\n"), 1):
-            m = None if markdown else _INCLUDE_RE.match(_strip_comments(line))
-            if m:
+            matches = (
+                []
+                if markdown
+                else list(_INLINE_INCLUDE_RE.finditer(_strip_comments(line)))
+            )
+            if not matches:
+                out.append(SourceLine(rel, i, line))
+                continue
+            # Text around an include is kept, on the line it's on
+            pos = 0
+            for m in matches:
+                if line[pos : m.start()].strip():
+                    out.append(SourceLine(rel, i, line[pos : m.start()]))
                 cmd, a, b = m.groups()
                 target = Path(b) if cmd == "import" and b else Path(a)
                 start = base / a if cmd == "import" else base
@@ -1590,8 +2247,9 @@ def flatten(
                 # TeX reads \input paths from where it compiles, and only
                 # \import moves that to the imported file's folder
                 visit(child, child.parent if cmd == "import" else base)
-                continue
-            out.append(SourceLine(rel, i, line))
+                pos = m.end()
+            if line[pos:].strip():
+                out.append(SourceLine(rel, i, line[pos:]))
 
     visit(main, main.parent)
     return out

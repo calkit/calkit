@@ -43,6 +43,8 @@ Calkit supports the following environment types:
 - [Julia](https://julialang.org/)
 - [MATLAB](https://www.mathworks.com/products/matlab.html)
 - [Nix](https://nixos.org/) (flake-based)
+- [npm](https://docs.npmjs.com/) and [Bun](https://bun.com/),
+  for JavaScript packages
 - [SLURM](https://slurm.schedmd.com/documentation.html)
 - `system` (the machine itself, local or reached over SSH)
 
@@ -108,10 +110,90 @@ Calkit will check that the environment matches its specification,
 and if it needs to be updated,
 that will be done before execution.
 
+<!-- TODO: needs human review -->
+
+To work in an environment interactively,
+e.g., to try things out in Python or run a few commands in a row,
+open a shell with it activated:
+
+```sh
+calkit shell -e {env-name}
+```
+
+This checks the environment, creating it if it doesn't exist yet,
+and then opens your shell with the environment's programs first on `PATH`,
+the variables its kind sets, e.g., `VIRTUAL_ENV` or `CONDA_PREFIX`,
+and its name at the start of the prompt.
+Your shell's startup files are read as usual,
+and the environment is activated after them,
+so it comes first even if they activate another, e.g., Conda's `base`.
+Run `exit` to leave.
+It works with Conda, uv, venv, Pixi, npm, and Bun environments,
+and opens a Docker environment's shell in its container.
+For other kinds, run programs in them with `calkit xenv`.
+
+On macOS and Linux, the shell is the one in `SHELL`,
+and on Windows, it's PowerShell.
+Pick another with `--shell`, e.g., `calkit shell -e main --shell bash`.
+
 All project environments can be checked at once with:
 
 ```sh
 calkit check envs
+```
+
+## Specs, locks, and when environments change
+
+Each environment has two descriptors in the project:
+
+- The **spec** is where the dependencies are declared:
+  a `requirements.txt`, `environment.yml`,
+  `pyproject.toml`, Dockerfile, or the name of a Docker image.
+  It says what you asked for, sometimes loosely, e.g., `pandas>=2` or
+  `texlive/texlive:latest`.
+- The **lock** is what Calkit or the environment manager writes after
+  building the environment: the exact package versions, or for Docker, the
+  image's digest and layers.
+  It describes the environment precisely,
+  and it's committed with the project,
+  so it can be reproduced elsewhere.
+
+Stages depend on the lock, not the spec.
+A stage reruns when its environment's lock changes,
+and doesn't when nothing in the lock changed.
+
+An environment is checked before anything runs in it,
+i.e., by `calkit run`, `calkit status`, `calkit xenv`, and
+`calkit check env(s)`.
+A check does one of four things:
+
+1. **Nothing**, if the environment on this machine matches its lock.
+2. **Recreate it from the lock**, if the spec hasn't changed but the
+   environment is missing here or doesn't match, e.g., on a fresh clone, or
+   after a `docker system prune`.
+   Calkit installs the locked versions, or fetches the locked image
+   (see [How images are fetched](#how-images-are-fetched)),
+   which can mean downloading.
+   The result is identical to what the lock describes,
+   so the lock doesn't change and no stage reruns.
+3. **Build it from the spec and write a new lock**, if the spec changed or
+   there's no lock yet.
+   Stages using the environment rerun.
+4. **Fail**, if the lock still matches the spec but it's not possible
+   to create, e.g., a package version deleted from its index,
+   or a Docker image that was never pushed or is private.
+   The environment and its lock are left alone,
+   since building from the spec would give a different environment,
+   and rerunning stages in it isn't something to do without being asked.
+
+A newer release of something the spec allows,
+e.g., a new `latest` image or a newer `pandas`,
+doesn't get applied to a locked environment without explicit instruction.
+To update, or to get past a failed check,
+relock the environment, which resolves and rebuilds it from the spec:
+
+```sh
+calkit update env --name {env-name} --lock
 ```
 
 ## Inspecting environment paths
@@ -396,12 +478,17 @@ one it has once it's pushed, so pushing it leaves the lock alone.
     That holds where the Docker daemon uses the containerd image store,
     which writes a manifest for an image as it builds it. The older image
     store writes none until the image is pushed, so there's no digest to
-    record before then, and checking pushes the image itself to get one.
+    record before then, and checking, which doesn't push, records none and
+    warns.
     With no registry set there's nowhere to push and nothing to record:
     the lock file names no image to pull, so everyone else rebuilds it,
     which Calkit warns about after building. `docker info` reports which
     store is in use, the containerd one as a driver type of
     `io.containerd.snapshotter.v1`.
+
+    In GitHub Actions, the `calkit/calkit/actions/run` action switches
+    Linux runners to the containerd image store when the project has Docker
+    environments.
 
 To rebuild or repull an image and write fresh lock files, e.g., after an
 image's tag has been moved out from under the digest in the lock, run:
@@ -466,10 +553,15 @@ Otherwise Calkit tries, in order:
    loads it into Docker, and checks its layers again. This is what keeps an
    old version of a project reproducible after a registry has dropped the
    image, or after the account that published it is gone.
-3. **Build it**, for an environment with a Dockerfile, or **pull it by
-   tag** for one named after an existing image. Only at this point does the
-   environment get an image that isn't the one the lock describes, and the
-   lock is rewritten to record what was actually built.
+3. **Fail**, if the lock names a digest and neither of those worked.
+   Building again or pulling the tag would give an image that isn't the one
+   the lock describes, so the check stops and leaves the lock alone.
+   The error says what to do: log in or make the image public, push it
+   from the machine that built it, or relock with
+   `calkit update env --name {env-name} --lock`.
+   Only a lock that names no digest, i.e., for an environment with no
+   `registry`, or an image store that records no digest, is rebuilt here,
+   and rewritten to record what was built.
 
 The effect is that deleting an image locally costs a download rather than a
 rebuild, and doesn't invalidate any stage that used it, since the lock file
@@ -498,6 +590,17 @@ this will create a `pyproject.toml` file in the project directory,
 and otherwise in `.calkit/envs/my-env/pyproject.toml`.
 The path can be controlled with the `--path` option.
 
+<!-- TODO: needs human review -->
+
+Packages given without a version get the latest one, with that as a floor,
+e.g., `matplotlib>=3.10`.
+To keep the versions an environment already uses,
+e.g., when converting one from a `uv-venv`,
+give them exactly, e.g., `pandas==2.2.3`.
+Passing `--python 3.13` writes a `.python-version` file next to the
+`pyproject.toml`, which is what decides the Python version uv uses.
+If that file already exists, it must pin the same version.
+
 To create a new uv venv,
 simply replace `uv-env` with `uv-venv` in the above command and a
 `requirements.txt`
@@ -519,6 +622,86 @@ since `pandas` is not present in the spec file
 However, if you add it in there,
 calling the above command again will succeed because Calkit
 automatically checks or syncs the environment before execution.
+
+<!-- TODO: needs human review -->
+
+#### Extras for particular machines
+
+A uv project environment can install
+[extras](https://docs.astral.sh/uv/concepts/projects/dependencies/#optional-dependencies)
+of its `pyproject.toml`,
+which Calkit passes to both `uv sync` and `uv run`,
+so they're installed even when the environment isn't checked first.
+An extra can also be meant only for certain machines,
+given under `when` with the conditions a [switch](#switch) option takes,
+e.g., a PyTorch built for one GPU architecture:
+
+```yaml
+environments:
+  main:
+    kind: uv
+    path: pyproject.toml
+    extras:
+      - plots
+      - name: rocm-gfx1201
+        when:
+          - gpu_arch_is: gfx1201
+```
+
+An extra is installed where all of its `when` conditions hold,
+and left out elsewhere rather than reported,
+since it describes a different machine, not a problem with this one.
+Since the stages' results may then depend on which machine ran them,
+pin the machine with a [`system` environment](#system) when that matters.
+
+<!-- TODO: needs human review -->
+
+#### Scripts that declare their own
+
+A Python script can say what it needs in a comment block at its top,
+known as
+[inline script metadata](https://docs.astral.sh/uv/guides/scripts/#declaring-script-dependencies):
+
+```python
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#     "matplotlib>=3.10",
+# ]
+# ///
+import matplotlib.pyplot as plt
+```
+
+A `python-script` stage with no `environment` runs its script in that
+environment with uv, so the script needs no entry under `environments`:
+
+```yaml
+pipeline:
+  stages:
+    plot:
+      kind: python-script
+      script_path: scripts/plot.py
+      outputs:
+        - figures/plot.png
+```
+
+Calkit locks the script's environment in a file beside it,
+e.g., `scripts/plot.py.lock`, which should be committed,
+and keeps it up to date when the block changes.
+Only the stages whose scripts' blocks changed then rerun,
+unlike stages sharing one environment,
+which all rerun when anything in it changes.
+This needs [uv](https://docs.astral.sh/uv/) installed.
+
+The block has to say which Python it needs with `requires-python`,
+since otherwise the lock would only suit the version it was made with.
+Within that, the version comes from the nearest `.python-version` file,
+in the script's folder or those above it, up to the project's.
+A stage whose script has no block, or no `requires-python`,
+doesn't run, rather than running in whatever Python this machine has.
+Neither can a stage whose script another stage writes,
+since there's no lock for it until that stage has run,
+so give that one an `environment`.
 
 ### venv
 
@@ -694,6 +877,13 @@ Run `calkit describe system` to see what these are on the machine you're on.
 
 The built-in `_system` environment is shorthand for this kind
 on `localhost` with nothing locked.
+
+<!-- TODO: needs human review -->
+
+Since nothing is locked, a Python, R, or Julia script or notebook run with
+`_system` gets whatever version and packages each machine has installed,
+so Calkit warns about such a stage.
+Give it an environment of its own instead, e.g., with `calkit new uv-env`.
 
 #### Following the machine, or staying on one
 
@@ -994,9 +1184,194 @@ project.
 
 ### MATLAB
 
-Adding a MATLAB environment to a project will cause Calkit to automatically
-generate a Docker image based on its `version` and `products`
-attributes.
+<!-- TODO: needs human review -->
+
+A `matlab` environment says which MATLAB release a project runs with,
+which products, e.g., toolboxes, it needs,
+as a [`matlab` requirement](requirements.md#matlab) does,
+and which packages and folders of the project go on MATLAB's path.
+Create one with:
+
+```sh
+calkit new matlab-env chebfun -r R2025b -p "Optimization Toolbox" \
+    --add-path src
+```
+
+which adds it to `calkit.yaml`:
+
+```yaml
+# In calkit.yaml
+environments:
+  matlab:
+    kind: matlab
+    release: R2025b
+    products:
+      - Optimization Toolbox
+      - Statistics and Machine Learning Toolbox
+    add_path:
+      - path: src
+        exclude: [old]
+      - submodules/other-project
+    packages:
+      - chebfun
+      - cvx@2.2.2
+      - someone/their-toolbox
+      - mip-org/labs/openflash@a40fbb763cc15d4eab02fc63f61d02a4fbe869d3
+    channels:
+      - mip-org/labs
+
+pipeline:
+  stages:
+    my-matlab-script:
+      kind: matlab-script
+      script_path: scripts/run_sim.m
+      environment: matlab
+      outputs:
+        - results/sim-results.mat
+```
+
+<!-- TODO: needs human review -->
+
+The project's own folders, e.g., its code or a Git submodule,
+go in `add_path`,
+so it needs no script adding them to the path.
+Each goes on with its subfolders, as MATLAB's `genpath` adds them,
+except those in `exclude`,
+which are folder names at any depth, as in mip,
+or paths under it if they have a slash, e.g., `tests` or `src/old`.
+One with `recursive: false` goes on without its subfolders.
+
+A stage can put more folders on the path with its own `matlab_path`,
+relative to its `wdir`, e.g., its tests' helpers:
+
+```yaml
+# In calkit.yaml
+pipeline:
+  stages:
+    run-tests:
+      kind: matlab-script
+      script_path: tests/run_all.m
+      environment: matlab
+      matlab_path: tests
+```
+
+They go before the environment's,
+so one of their functions wins over another with the same name.
+With `env_add_path: replace`, they're used instead of the environment's,
+and with `ignore`, the environment's are never used.
+
+Packages come from [mip](https://mip.sh)'s core channel first,
+then those in `channels`.
+One written as `owner/repo` comes from a GitHub repository
+that publishes its own mip package.
+One pinned to a commit, i.e., `@` and a full commit hash,
+is installed from its source at that commit.
+Owners mip reserves for other sources, e.g., `fex/` for File Exchange,
+aren't supported yet.
+
+Calkit locks the release, the products, the folders,
+and the exact version of every package into
+`.calkit/env-locks/matlab.json`,
+so stages using the environment rerun when any of them change.
+Packages are downloaded once into `~/.calkit/mip`,
+shared by every project on this machine,
+and put on MATLAB's path when a stage runs,
+so MATLAB's own saved path is left alone.
+
+Calkit finds MATLAB where it's usually installed,
+even if it's not on the PATH.
+If the release or a product isn't installed,
+`calkit check env` offers to install it with MathWorks'
+[`mpm`](https://www.mathworks.com/help/install/ug/mpminstall.html),
+and otherwise says the command that does.
+A new release still needs activating with your license.
+Without `release`, the environment runs with the MATLAB on the PATH,
+whose release isn't locked.
+On GitHub Actions, Calkit's action sets up the release and products
+with MathWorks'
+[`setup-matlab`](https://github.com/matlab-actions/setup-matlab),
+and runs MATLAB with its batch licensing.
+
+<!-- TODO: needs human review -->
+
+`release` can allow more than one release instead,
+with comparisons joined by commas, e.g., `">=R2024b,<R2026a"`,
+or a list of releases or ranges, any of which will do.
+The lock still pins one:
+the newest allowed that's installed, else the newest allowed,
+which other machines then run with.
+Relocking, e.g., after adding a package, keeps that release
+while `release` allows it.
+To move to another, e.g., the one installed on your machine
+when picking up someone else's project,
+run `calkit update env -n matlab --lock`,
+which locks the newest one allowed that's installed.
+
+<!-- TODO: needs human review -->
+
+To open MATLAB, or run it with its own command-line options,
+with the environment's release and path outside the pipeline,
+use `calkit xenv`:
+
+```sh
+calkit xenv -n matlab -- matlab
+calkit xenv -n matlab -- matlab -batch "explore"
+```
+
+### Octave
+
+<!-- TODO: needs human review -->
+
+An `octave` environment runs MATLAB code with
+[GNU Octave](https://octave.org),
+at a locked version, with packages from
+[Octave's package index](https://gnu-octave.github.io/packages/).
+Create one with:
+
+```sh
+calkit new octave-env signal statistics --octave 10.3.0
+```
+
+which adds it to `calkit.yaml`,
+where it can also list the project's folders as `add_path`,
+as a `matlab` environment does:
+
+```yaml
+# In calkit.yaml
+environments:
+  octave:
+    kind: octave
+    octave: 10.3.0
+    packages:
+      - signal
+      - statistics@1.8.2
+    add_path:
+      - src
+```
+
+Calkit locks the Octave version and the version and hash of every package,
+picking the newest that works with that Octave,
+into `.calkit/env-locks/octave.json`.
+Packages are downloaded once into `~/.calkit/octave`,
+built for the Octave version that runs them,
+and loaded when a stage runs.
+The same `matlab-script` and `matlab-command` stages run in it.
+
+<!-- TODO: needs human review -->
+
+`calkit xenv -n octave -- octave` opens Octave with its packages loaded.
+
+If the Octave version isn't installed,
+`calkit check env` offers to install it from conda-forge with pixi,
+along with the compilers packages with compiled parts need,
+into `~/.calkit/octave`.
+On Windows, where conda-forge doesn't build Octave,
+install it from the Octave website.
+
+### MATLAB in Docker
+
+A `matlab-docker` environment builds a Docker image from MathWorks' MATLAB
+image, based on its `version` and `products`.
 A `MATLAB_LICENSE_SERVER` environmental variable must be set so the
 container can properly contact a license server.
 This can be done with:
@@ -1009,29 +1384,16 @@ Note that environmental variables set this way will be ignored by Git,
 and so will need to be set on each new machine on which the project is to
 be run.
 
-A MATLAB environment (and a pipeline stage that uses it) looks like:
-
 ```yaml
 # In calkit.yaml
 environments:
   my-matlab-2024b:
-    kind: matlab
+    kind: matlab-docker
     version: R2024b
     products:
       - Simulink
       - Global_Optimization_Toolbox
       - Parallel_Computing_Toolbox
-
-pipeline:
-  stages:
-    my-matlab-script:
-      kind: matlab-script
-      script_path: scripts/run_sim.m
-      environment: my-matlab-2024b
-      inputs:
-        - config/my-sim-config.json
-      outputs:
-        - results/sim-results.h5
 ```
 
 ### Pixi
@@ -1110,6 +1472,187 @@ Calkit itself is also available as a flake — see
 CLI to your own Nix environments via `inputs.calkit.url =
 "github:calkit/calkit"`.
 
+<!-- TODO: needs human review -->
+
+### TeX Live
+
+A `texlive` environment builds LaTeX documents without Docker or a TeX
+installation of your own.
+Calkit downloads the TeX Live packages the environment needs, once per
+computer, into `~/.calkit/texlive`, and every project that uses the same
+packages shares them.
+Create one with `calkit new texlive-env`, e.g.:
+
+```sh
+calkit new texlive-env siunitx booktabs
+```
+
+which adds this to `calkit.yaml`:
+
+```yaml
+environments:
+  tex:
+    kind: texlive
+    release: 2025
+    packages:
+      - siunitx
+      - booktabs
+```
+
+Every TeX Live environment has pdfLaTeX, LuaLaTeX, latexmk, BibTeX,
+makeindex, and latexdiff, for `calkit latex diff`,
+and one whose document uses biblatex gets Biber with it.
+List any other [TeX Live packages](https://ctan.org/) the document uses
+under `packages`, or leave them out:
+when `calkit latex build -e tex` or a LaTeX stage finds the document
+needs a package the environment doesn't have,
+Calkit adds it to the environment's lock for you,
+so `packages` stays as you wrote it.
+
+Packages come from a past TeX Live release, 2025 by default, whose
+packages never change, so the lock Calkit writes to
+`.calkit/env-locks/tex.json` means the same TeX on every computer, years
+later.
+The lock covers macOS, Linux, and Windows at once.
+`calkit new texlive-env` writes the release out, so the environment only
+moves to a newer one when you change `release`.
+Without `release`, an environment uses Calkit's default, which a newer
+version of Calkit may change the next time it's locked.
+To drop packages a document no longer needs, delete the lock;
+the next build adds back the ones it still uses.
+
+Run any TeX program in it with `calkit xenv`, e.g.:
+
+```sh
+calkit xenv -n tex -- latexmk -lualatex paper.tex
+```
+
+<!-- TODO: needs human review -->
+
+In VS Code, `calkit update vscode-config` and `calkit update devcontainer`
+set up LaTeX Workshop to build each document in the environment its stage
+uses, the same way the pipeline does, rather than in Docker.
+
+To download TeX Live's base packages ahead of time, e.g., when setting up a
+computer or a container image, run:
+
+```sh
+calkit latex warm-cache
+```
+
+Calkit's dev container image comes with them, so a new container's first
+build is quicker.
+
+The environment only sees fonts from TeX Live packages, not those
+installed on your computer, so a document builds the same everywhere.
+
+A LaTeX stage or `calkit latex build` set up for XeLaTeX, e.g., with
+`-xelatex` in `latexmk_args` or `$pdf_mode = 5` in its latexmkrc, adds
+`xetex` to the lock.
+One that makes its PDF through DVI with dvipdfmx or dvips gets that too,
+while Ghostscript's `dvipdf` and `ps2pdf`, latexmk's defaults for those
+modes, come from your computer.
+To run XeLaTeX with `calkit xenv`, add `xetex` to `packages`.
+On Linux and Windows it finds the environment's fonts by name, e.g.,
+`\setmainfont{TeX Gyre Termes}`.
+On macOS, as with MacTeX, it finds them by file name instead, e.g.,
+`\setmainfont{texgyretermes-regular.otf}`, and it also sees the fonts
+installed on your computer.
+On Linux, XeLaTeX needs the system's fontconfig library, which desktop
+Linux distributions include.
+With XeLaTeX or LuaLaTeX, a font loaded by file name gets its TeX Live
+package added to the lock.
+One loaded by name doesn't, so add its package, e.g., `tex-gyre`, to
+`packages`.
+
+<!-- TODO: needs human review -->
+
+#### Using TeX from Python, e.g., for Matplotlib
+
+Matplotlib's `text.usetex`, and other tools that run LaTeX, need TeX's
+programs.
+Rather than installing TeX on every computer,
+add a TeX Live environment to the one your scripts run in with `with`:
+
+```yaml
+environments:
+  tex:
+    kind: texlive
+    release: 2025
+  py:
+    kind: uv
+    path: pyproject.toml
+    with:
+      - tex
+```
+
+If `py` has Matplotlib, Calkit adds the packages its usetex needs,
+e.g., `cm-super` and `dvipng`, to `tex`'s lock,
+as it does for a document's packages.
+Others, e.g., for a font set in `text.latex.preamble`,
+go in `tex`'s `packages`.
+Commands in `py`, including its pipeline stages and the notebooks Calkit
+executes, then find TeX Live's programs after the environment's own and
+before anything installed on the computer,
+and a change to `tex`'s lock reruns the stages that use `py`.
+
+Matplotlib keeps what it gets from TeX and the list of fonts it found in
+a folder for each pair of environments, under `~/.calkit/composed`,
+rather than in `~/.matplotlib`,
+so a figure can't come from another project's TeX.
+Settings in `~/.matplotlib/matplotlibrc` don't apply either,
+so put them in a `matplotlibrc` in the folder a stage runs in,
+e.g., the project's.
+The first figure in a new environment waits while Matplotlib lists the
+computer's fonts, which can take a while.
+A variable you set for the project, in `env_vars` in `calkit.yaml` or in
+`.env`, e.g., `MPLCONFIGDIR` or `TEXINPUTS`, keeps your value.
+
+TeX Live packages also have fonts Matplotlib can use without usetex,
+e.g., `arimo`, which has the same letter widths as Arial,
+and `cm-unicode`, for Computer Modern:
+
+```yaml
+# matplotlibrc
+font.family: CMU Serif
+mathtext.fontset: cm
+```
+
+so a figure doesn't quietly change to another font on a computer without
+the one it names.
+Matplotlib finds them through fontconfig, which most Linux systems have,
+and macOS has with Homebrew's `fontconfig`, but Windows doesn't.
+Fontconfig still finds the fonts installed on your computer too,
+so programs that look fonts up through it, e.g., R's and Julia's plotting
+on Linux, keep finding the ones they used before.
+
+<!-- TODO: needs human review -->
+
+When Matplotlib can't find a font, it draws with another and only prints a
+warning, which is easy to miss.
+`calkit run` repeats it at the end for each stage that printed one,
+whether the font was named in a `matplotlibrc` or in a script.
+It can't catch what Matplotlib doesn't print:
+a script that turns off or redirects Matplotlib's logging,
+or a list like `font.sans-serif: Arial, DejaVu Sans`,
+which goes to DejaVu Sans without a warning when Arial is missing.
+Nor does it look at scripts run outside `calkit run`, e.g., with
+`calkit xenv`.
+
+Only `uv`, `uv-venv`, `venv`, `conda`, `pixi`, `julia`, `renv`, `npm`,
+and `bun` environments can have another composed into them with `with`,
+and only one TeX Live environment each.
+
+<!-- TODO: needs human review -->
+
+The Jupyter kernel Calkit registers for `py`,
+e.g., when you select `py` for a notebook in VS Code or JupyterLab,
+gets TeX Live's programs too,
+ahead of everything on the editor's PATH.
+It keeps the TeX Live environment it got when it was registered,
+so after changing `tex`, select `py` again,
+or run `calkit nb check-kernel -e py`.
+
 ### R
 
 R environments can be managed with Conda, Pixi, or `renv` (recommended).
@@ -1130,6 +1673,86 @@ Version: 0.0.1
 Title: Auto-generated R environment
 Imports: tidyverse
 ```
+
+<!-- TODO: needs human review -->
+
+Calkit runs the environment with the version of R it was locked with,
+so it's the same on every machine.
+If that version, i.e., its minor version, isn't installed,
+Calkit offers to install it in your own folder,
+leaving any R you already have alone.
+To use another version, set `r`, e.g., `r: "4.5"`,
+and the lock file is updated to match.
+
+<!-- TODO: needs human review -->
+
+### JavaScript (npm and Bun)
+
+An `npm` or `bun` environment holds JavaScript packages,
+e.g., the Mermaid CLI for drawing diagrams without Docker.
+Create one with `calkit new npm-env` or `calkit new bun-env`, e.g.:
+
+```sh
+calkit new npm-env -n mermaid @mermaid-js/mermaid-cli
+```
+
+which adds this to `calkit.yaml`:
+
+```yaml
+environments:
+  mermaid:
+    kind: npm
+    path: package.json
+```
+
+The `package.json` goes in the project directory,
+where scripts anywhere in the project find its packages,
+unless another environment already uses that one,
+in which case it goes in `.calkit/envs/mermaid/package.json`,
+or wherever you choose with `--path`.
+Packages are installed in `node_modules` beside it,
+which Git ignores,
+and locked in `package-lock.json`, or `bun.lock` for Bun,
+which covers every platform at once.
+Packages given without a version get the latest one,
+allowing newer versions with the same major version, e.g., `^12.2.0`.
+Edit `package.json` to change them,
+and the environment is updated before the next command that runs in it.
+
+Run the packages' programs with `calkit xenv`, e.g.:
+
+```sh
+calkit xenv -n mermaid -- mmdc -i diagram.mmd -o diagram.pdf
+```
+
+or in a pipeline stage,
+e.g., a [`mermaid-export`](pipeline/index.md#mermaid-export) one,
+or a `command` stage for anything else.
+
+The packages' programs come first on `PATH`,
+and scripts anywhere in the project can import the packages,
+with `import` or `require`,
+though Bun can't find scoped packages, e.g., `@mermaid-js/mermaid-cli`,
+from a script outside the `package.json`'s folder.
+A script can only import packages in the environment,
+so it can't run with versions that aren't locked,
+though Node finds those in a `node_modules` folder above the script first,
+so a script at the project root sees a root environment's packages
+when run in another.
+
+An `npm` environment needs Node.js, which comes with npm,
+and runs JavaScript with it.
+A `bun` environment needs only [Bun](https://bun.com/),
+which is a single program that installs packages and also runs them,
+including those written for Node,
+so Node doesn't need to be installed.
+If either is missing, Calkit offers to install it.
+
+A [TeX Live environment](#tex-live) can be composed into one with `with`,
+e.g., for the fonts of a paper,
+which the Mermaid CLI finds through fontconfig on Linux,
+but not on macOS or Windows, where Chrome, which it draws with,
+doesn't use fontconfig.
 
 ## System environments
 
@@ -1197,6 +1820,11 @@ These settings decide what happens where:
   environment to match its lock the next time it's checked.
   Which spec the locks came from is recorded in
   `.calkit/env-spec-hashes.json`, which is committed along with them.
+  <!-- TODO: needs human review -->
+  So `calkit status` reports stages using the environment as stale when
+  its spec changed since, even with `--no-env-check`.
+  Comments, blank lines, and line endings aren't changes, but reordering
+  a list in the spec, e.g., its dependencies, is.
 
 `calkit status` says which stages can't run on the current machine and
 why.
@@ -1207,6 +1835,18 @@ why.
 
 Environment definitions belong in the `environments` section of `calkit.yaml`.
 
+#### `bun`
+
+Model class: `BunEnvironment`
+
+| Parameter   | Type                     | Required | Description                                                                                                                                                                             |
+| ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind        | Literal['bun']           | yes      | What kind of environment this is.                                                                                                                                                       |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
+| path        | str                      | yes      | Path to the package.json. Packages are installed in node_modules beside it, and locked in bun.lock. Commands run JavaScript with Bun, including those written for Node.                 |
+| description | str                      | no       | A description of the environment.                                                                                                                                                       |
+
 #### `conda`
 
 Model class: `CondaEnvironment`
@@ -1215,6 +1855,7 @@ Model class: `CondaEnvironment`
 | ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | kind        | Literal['conda']         | yes      | What kind of environment this is.                                                                                                                                                       |
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
 | path        | str                      | yes      | Path to the Conda environment YAML file.                                                                                                                                                |
 | prefix      | str                      | no       | Path at which to create the environment.                                                                                                                                                |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
@@ -1252,6 +1893,7 @@ Model class: `JuliaEnvironment`
 | ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | kind        | Literal['julia']         | yes      | What kind of environment this is.                                                                                                                                                       |
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
 | path        | str                      | yes      | Path to the Julia project's Project.toml.                                                                                                                                               |
 | julia       | str                      | yes      | Julia version to use.                                                                                                                                                                   |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
@@ -1260,9 +1902,24 @@ Model class: `JuliaEnvironment`
 
 Model class: `MatlabEnvironment`
 
+| Parameter   | Type                           | Required | Description                                                                                                                                                                                                                                                                    |
+| ----------- | ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| kind        | Literal['matlab']              | yes      | What kind of environment this is.                                                                                                                                                                                                                                              |
+| inputs      | list[str \| EnvVarInput]       | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.                                                                                        |
+| release     | str \| list[str]               | no       | MATLAB release to run with, e.g., 'R2025b', or those allowed, e.g., '>=R2024b,<R2026a' or a list of either, which is locked to one: the one locked before while it's allowed, else the newest installed, else the newest. Defaults to the one on the PATH, which isn't locked. |
+| products    | list[str]                      | no       | MATLAB products, e.g., toolboxes, needed, as MathWorks names them, e.g., 'Optimization Toolbox'.                                                                                                                                                                               |
+| add_path    | str \| list[str \| MatlabPath] | no       | The project's own directories to put on MATLAB's path, e.g., its code or a Git submodule, each with its subdirectories unless it says 'recursive: false'.                                                                                                                      |
+| packages    | list[str]                      | no       | Packages to install, e.g., 'chebfun', 'cvx@2.2.2', 'owner/repo' for a GitHub repository's, or one pinned to a commit with '@' and its full hash. Calkit locks them, so stages rerun only when what's installed changes.                                                        |
+| channels    | list[str]                      | no       | mip channels to find packages in after mip-org/core, e.g., 'mip-org/labs'.                                                                                                                                                                                                     |
+| description | str                            | no       | A description of the environment.                                                                                                                                                                                                                                              |
+
+#### `matlab-docker`
+
+Model class: `MatlabDockerEnvironment`
+
 | Parameter   | Type                     | Required | Description                                                                                                                                                                             |
 | ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kind        | Literal['matlab']        | yes      | What kind of environment this is.                                                                                                                                                       |
+| kind        | Literal['matlab-docker'] | yes      | What kind of environment this is.                                                                                                                                                       |
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
 | version     | str                      | no       | MATLAB version to use.                                                                                                                                                                  |
 | products    | list[str]                | no       | MATLAB products (toolboxes) required.                                                                                                                                                   |
@@ -1280,20 +1937,45 @@ Model class: `NixEnvironment`
 | shell       | str                      | no       | Name of the dev shell to enter, passed as #<shell> to 'nix develop'. Defaults to the flake's default dev shell.                                                                         |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
 
+#### `npm`
+
+Model class: `NpmEnvironment`
+
+| Parameter   | Type                     | Required | Description                                                                                                                                                                             |
+| ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind        | Literal['npm']           | yes      | What kind of environment this is.                                                                                                                                                       |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
+| path        | str                      | yes      | Path to the package.json. Packages are installed in node_modules beside it, and locked in package-lock.json.                                                                            |
+| description | str                      | no       | A description of the environment.                                                                                                                                                       |
+
+#### `octave`
+
+Model class: `OctaveEnvironment`
+
+| Parameter   | Type                           | Required | Description                                                                                                                                                                             |
+| ----------- | ------------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind        | Literal['octave']              | yes      | What kind of environment this is.                                                                                                                                                       |
+| inputs      | list[str \| EnvVarInput]       | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| octave      | str                            | no       | Octave version to run with, e.g., '10.3.0'. Defaults to the one on the PATH, which isn't locked.                                                                                        |
+| add_path    | str \| list[str \| MatlabPath] | no       | The project's own directories to put on Octave's path, each with its subdirectories unless it says 'recursive: false'.                                                                  |
+| packages    | list[str]                      | no       | Packages from Octave's package index, e.g., 'signal' or 'signal@1.4.9'. Calkit locks them, so stages rerun only when what's installed changes.                                          |
+| description | str                            | no       | A description of the environment.                                                                                                                                                       |
+
 #### `pbs`
 
 Model class: `PBSEnvironment`
 
-| Parameter           | Type                                                                                                                                                          | Required | Description                                                                                                                                                                                                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| kind                | Literal['pbs']                                                                                                                                                | yes      | What kind of environment this is.                                                                                                                                                                                                                            |
-| inputs              | list[str \| EnvVarInput]                                                                                                                                      | no       | Files in the project that 'default_setup' reads, e.g., a setup script it sources. Added as an input to every stage using this environment, so editing one reruns them. Must be inside the project: a stage can't depend on something the repo doesn't carry. |
-| host                | str                                                                                                                                                           | no       | Host on which to submit jobs, over SSH if not localhost.                                                                                                                                                                                                     |
-| default_options     | list[str]                                                                                                                                                     | no       | Options passed to qsub by default.                                                                                                                                                                                                                           |
-| default_setup       | list[str]                                                                                                                                                     | no       | Commands run at the start of every job script.                                                                                                                                                                                                               |
-| max_concurrent_jobs | int                                                                                                                                                           | no       | How many of this project's jobs may sit in the queue (running or pending) at once. Null means no limit.                                                                                                                                                      |
-| requirements        | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| Requirement \| dict[str, RequirementAttrs]] | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.               |
-| description         | str                                                                                                                                                           | no       | A description of the environment.                                                                                                                                                                                                                            |
+| Parameter           | Type                                                                                                                                                                                                  | Required | Description                                                                                                                                                                                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| kind                | Literal['pbs']                                                                                                                                                                                        | yes      | What kind of environment this is.                                                                                                                                                                                                                            |
+| inputs              | list[str \| EnvVarInput]                                                                                                                                                                              | no       | Files in the project that 'default_setup' reads, e.g., a setup script it sources. Added as an input to every stage using this environment, so editing one reruns them. Must be inside the project: a stage can't depend on something the repo doesn't carry. |
+| host                | str                                                                                                                                                                                                   | no       | Host on which to submit jobs, over SSH if not localhost.                                                                                                                                                                                                     |
+| default_options     | list[str]                                                                                                                                                                                             | no       | Options passed to qsub by default.                                                                                                                                                                                                                           |
+| default_setup       | list[str]                                                                                                                                                                                             | no       | Commands run at the start of every job script.                                                                                                                                                                                                               |
+| max_concurrent_jobs | int                                                                                                                                                                                                   | no       | How many of this project's jobs may sit in the queue (running or pending) at once. Null means no limit.                                                                                                                                                      |
+| requirements        | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs]] | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.               |
+| description         | str                                                                                                                                                                                                   | no       | A description of the environment.                                                                                                                                                                                                                            |
 
 #### `pixi`
 
@@ -1303,6 +1985,7 @@ Model class: `PixiEnvironment`
 | ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | kind        | Literal['pixi']          | yes      | What kind of environment this is.                                                                                                                                                       |
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
 | path        | str                      | yes      | Path to the Pixi manifest file.                                                                                                                                                         |
 | name        | str                      | no       | Name of the environment within the Pixi manifest.                                                                                                                                       |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
@@ -1315,7 +1998,9 @@ Model class: `REnvironment`
 | ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | kind        | Literal['renv']          | yes      | What kind of environment this is.                                                                                                                                                       |
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
 | path        | str                      | yes      | Path to the project's DESCRIPTION file. The renv lock file is created next to it.                                                                                                       |
+| r           | str                      | no       | R version to use, e.g., '4.5'. Defaults to the one in the renv lock file.                                                                                                               |
 | prefix      | str                      | no       | Path at which to create the environment.                                                                                                                                                |
 | description | str                      | no       | A description of the environment.                                                                                                                                                       |
 
@@ -1323,16 +2008,16 @@ Model class: `REnvironment`
 
 Model class: `SlurmEnvironment`
 
-| Parameter           | Type                                                                                                                                                          | Required | Description                                                                                                                                                                                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kind                | Literal['slurm']                                                                                                                                              | yes      | What kind of environment this is.                                                                                                                                                                                                                               |
-| inputs              | list[str \| EnvVarInput]                                                                                                                                      | no       | Files in the project that 'default_setup' reads, e.g., a setup script it sources. Added as an input to every stage using this environment, so editing one reruns them. Must be inside the project: a stage can't depend on something the repo doesn't carry.    |
-| host                | str                                                                                                                                                           | no       | Host on which to submit jobs, over SSH if not localhost.                                                                                                                                                                                                        |
-| default_options     | list[str]                                                                                                                                                     | no       | Options passed to sbatch by default.                                                                                                                                                                                                                            |
-| default_setup       | list[str]                                                                                                                                                     | no       | Commands run at the start of every job script.                                                                                                                                                                                                                  |
-| max_concurrent_jobs | int                                                                                                                                                           | no       | How many of this project's jobs may sit in the queue (running or pending) at once. Submissions beyond the limit wait for a slot, so an iterated stage does not flood a shared cluster's queue with every one of its jobs at the same time. Null means no limit. |
-| requirements        | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| Requirement \| dict[str, RequirementAttrs]] | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.                  |
-| description         | str                                                                                                                                                           | no       | A description of the environment.                                                                                                                                                                                                                               |
+| Parameter           | Type                                                                                                                                                                                                  | Required | Description                                                                                                                                                                                                                                                     |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind                | Literal['slurm']                                                                                                                                                                                      | yes      | What kind of environment this is.                                                                                                                                                                                                                               |
+| inputs              | list[str \| EnvVarInput]                                                                                                                                                                              | no       | Files in the project that 'default_setup' reads, e.g., a setup script it sources. Added as an input to every stage using this environment, so editing one reruns them. Must be inside the project: a stage can't depend on something the repo doesn't carry.    |
+| host                | str                                                                                                                                                                                                   | no       | Host on which to submit jobs, over SSH if not localhost.                                                                                                                                                                                                        |
+| default_options     | list[str]                                                                                                                                                                                             | no       | Options passed to sbatch by default.                                                                                                                                                                                                                            |
+| default_setup       | list[str]                                                                                                                                                                                             | no       | Commands run at the start of every job script.                                                                                                                                                                                                                  |
+| max_concurrent_jobs | int                                                                                                                                                                                                   | no       | How many of this project's jobs may sit in the queue (running or pending) at once. Submissions beyond the limit wait for a slot, so an iterated stage does not flood a shared cluster's queue with every one of its jobs at the same time. Null means no limit. |
+| requirements        | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs]] | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.                  |
+| description         | str                                                                                                                                                                                                   | no       | A description of the environment.                                                                                                                                                                                                                               |
 
 #### `switch`
 
@@ -1352,6 +2037,12 @@ pair:
 - `os_is`: `linux`, `macos` or `windows`.
 - `machine_id_equals`: this machine's ID, as
   `calkit describe system` shows it.
+- `gpu_vendor_is`: `amd`, `nvidia` or `apple`, for one of the
+  machine's GPUs.
+- `gpu_arch_is`: one of the machine's GPUs' architecture, e.g.,
+  `gfx1201` or `sm_89`.
+- `gpu_name_matches`: a glob one of the machine's GPUs' names
+  matches, ignoring case.
 
 A list of values means any one of them. To pick an environment when
 either of two conditions holds, list it as two options. For example:
@@ -1510,19 +2201,35 @@ stale inputs; the paths are taken from the stage instead.
 | shell         | Literal['sh'\|'bash'\|'zsh']                                                                                                                                                                                                                                                                                                                                                 | no       | Shell in which setup commands run, both 'default_setup' and a stage's own 'setup', together with the stage's command. Defaults to bash, since 'source' is a bashism and sourcing a setup script is the usual reason to have setup commands. Ignored when neither this environment nor any stage using it has setup commands. Setting it to anything but 'bash' is recorded in the environment's lock file, since unlike the commands themselves the shell isn't in the compiled command, so stages that run setup commands rerun when it changes. |
 | lock          | list[Literal['os'\|'os-version'\|'platform'\|'machine'\|'processor'\|'hostname'\|'machine-id'\|'cpu-count'\|'memory-gb'\|'python-version'\|'calkit-python-version'\|'python-implementation'\|'git-version'\|'docker-version'\|'conda-version'\|'mamba-version'\|'uv-version'\|'pixi-version'\|'julia-version'\|'juliaup-version'\|'rscript-version'\|'brew-version'] \| str] | no       | Properties of the machine this environment's results depend on, recorded the first time it is checked. Besides those listed, any app's version can be locked as '<app>-version', and any version is locked up to its patch part, or to another precision with '-major', '-minor', or '-full', e.g., 'python-version-minor'. 'relock' says what happens on a machine where they differ. Empty means nothing about the machine is pinned.                                                                                                           |
 | relock        | Literal['manual'\|'auto']                                                                                                                                                                                                                                                                                                                                                    | no       | What happens on a machine whose locked properties differ from the lock. 'manual' keeps the lock, and a stage that needs to run there is skipped by 'calkit run', and refused by 'calkit xenv', until 'calkit update env --lock' is run. 'auto' rewrites the lock, rerunning the stages that depend on it, for results that should follow the machine, e.g., ones that depend on the version of a tool Calkit doesn't manage.                                                                                                                      |
-| requirements  | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| AwsCredentialsRequirement \| Requirement \| dict[str, RequirementAttrs]]                                                                                                                                                                                                                | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.                                                                                                                                                                                                                                                                                                    |
+| requirements  | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs]]                                                                                                                                                                        | no       | What must be true of this machine before stages run on it: apps on PATH, environmental variables, setup steps, and constraints on properties like CPU count. Checked on the machine this environment names, which is not necessarily this one.                                                                                                                                                                                                                                                                                                    |
 | description   | str                                                                                                                                                                                                                                                                                                                                                                          | no       | A description of the environment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+#### `texlive`
+
+Model class: `TexLiveEnvironment`
+
+| Parameter      | Type                     | Required | Description                                                                                                                                                                                                                  |
+| -------------- | ------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind           | Literal['texlive']       | yes      | What kind of environment this is.                                                                                                                                                                                            |
+| inputs         | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.                                      |
+| release        | int                      | no       | TeX Live release, e.g., 2025, to install packages from. A past release's repository is frozen, so its lock pins every package for good. Defaults to the latest frozen release.                                               |
+| packages       | list[str]                | no       | TeX Live packages to install, beyond the base set every TeX Live environment has (pdfLaTeX, LuaLaTeX, and latexmk). What they depend on comes with them, and packages a build finds missing are added to the lock, not here. |
+| platforms      | list[str]                | no       | TeX Live platforms to lock for. Defaults to macOS, Windows, and Linux on x86_64 and ARM.                                                                                                                                     |
+| repository_url | str                      | no       | TeX Live repository URL to install from instead of the one for 'release', e.g., a local mirror.                                                                                                                              |
+| description    | str                      | no       | A description of the environment.                                                                                                                                                                                            |
 
 #### `uv`
 
 Model class: `UvEnvironment`
 
-| Parameter   | Type                     | Required | Description                                                                                                                                                                             |
-| ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kind        | Literal['uv']            | yes      | What kind of environment this is.                                                                                                                                                       |
-| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
-| path        | str                      | yes      | Path to the uv project's pyproject.toml.                                                                                                                                                |
-| description | str                      | no       | A description of the environment.                                                                                                                                                       |
+| Parameter   | Type                     | Required | Description                                                                                                                                                                                          |
+| ----------- | ------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind        | Literal['uv']            | yes      | What kind of environment this is.                                                                                                                                                                    |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.              |
+| with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.                   |
+| path        | str                      | yes      | Path to the uv project's pyproject.toml.                                                                                                                                                             |
+| extras      | list[str \| UvExtra]     | no       | Extras of the project to install, each named or given with the machines it's for. They're passed to both 'uv sync' and 'uv run', so they're installed even when the environment isn't checked first. |
+| description | str                      | no       | A description of the environment.                                                                                                                                                                    |
 
 #### `uv-venv`
 
@@ -1532,6 +2239,7 @@ Model class: `UvVenvEnvironment`
 | ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | kind        | Literal['uv-venv']       | yes      | What kind of environment this is.                                                                                                                                                       |
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
 | path        | str                      | yes      | Path to the requirements file, e.g., requirements.txt.                                                                                                                                  |
 | prefix      | str                      | no       | Path at which to create the environment. If unset, this is resolved on the fly, defaulting to .venv next to the spec file, nesting under .calkit/envs/{name}/.venv on conflict.         |
 | python      | str                      | no       | Python version to use when creating the environment.                                                                                                                                    |
@@ -1545,6 +2253,7 @@ Model class: `VenvEnvironment`
 | ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | kind        | Literal['venv']          | yes      | What kind of environment this is.                                                                                                                                                       |
 | inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| with        | list[str]                | no       | Names of TeX Live environments whose programs this one's commands also get, e.g., for Matplotlib's usetex. They come after this environment's own on PATH and before the system's.      |
 | path        | str                      | yes      | Path to the requirements file, e.g., requirements.txt.                                                                                                                                  |
 | prefix      | str                      | no       | Path at which to create the environment. If unset, this is resolved on the fly, defaulting to .venv next to the spec file, nesting under .calkit/envs/{name}/.venv on conflict.         |
 | python      | str                      | no       | Python version to use when creating the environment.                                                                                                                                    |

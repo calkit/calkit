@@ -1,11 +1,14 @@
 """Integration tests for subproject support."""
 
 import contextlib
+import json
 import os
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import dvc.repo
+import pytest
 
 import calkit
 import calkit.dvc
@@ -120,7 +123,7 @@ def test_inline_subproject(tmp_dir):
         assert "v2" in f.read()
 
 
-def test_single_item_skips_unrelated_subproject_preparation(tmp_dir):
+def test_run_targets_skip_unrelated_subproject_preparation(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     os.makedirs("sub1")
     write_ck_info(
@@ -195,6 +198,113 @@ def test_single_item_skips_unrelated_subproject_preparation(tmp_dir):
     assert "Checking environments for subproject: sub1" in (
         selected_inline_dvc_target.stdout
     )
+    # Without --single-item, only environments of stages upstream of the
+    # targets are checked, here or in subprojects
+    write_ck_info(
+        "sub1/calkit.yaml",
+        {
+            "environments": {
+                "sub-env": {"kind": "system"},
+                "other-sub-env": {"kind": "system"},
+            },
+            "pipeline": {
+                "stages": {
+                    "subproject-only": make_stage(
+                        'echo "subproject" > subproject.txt',
+                        outputs=[{"path": "subproject.txt", "storage": "git"}],
+                    )
+                    | {"environment": "sub-env"},
+                    "unrelated": make_stage("echo unrelated")
+                    | {"environment": "other-sub-env"},
+                }
+            },
+        },
+    )
+    init_isolated_subproject(
+        "sub2",
+        {
+            "make-file": make_stage(
+                'echo "sub2" > out.txt',
+                outputs=[{"path": "out.txt", "storage": "git"}],
+            )
+        },
+    )
+    sub2_info = calkit.load_calkit_info(wdir="sub2")
+    sub2_info["environments"] = {"sub2-env": {"kind": "system"}}
+    sub2_info["pipeline"]["stages"]["make-file"]["environment"] = "sub2-env"
+    write_ck_info("sub2/calkit.yaml", sub2_info)
+    write_ck_info(
+        "calkit.yaml",
+        {
+            "subprojects": [{"path": "sub1"}, {"path": "sub2"}],
+            "environments": {
+                "upstream-env": {"kind": "system"},
+                "unused-env": {"kind": "system"},
+            },
+            "pipeline": {
+                "stages": {
+                    "parent-only": make_stage('echo "parent" > parent.txt')
+                    | {"environment": "unused-env"},
+                    "make-a": make_stage(
+                        "echo a > a.txt",
+                        outputs=[{"path": "a.txt", "storage": "git"}],
+                    )
+                    | {"environment": "upstream-env"},
+                    "use-a": make_stage(
+                        "cat a.txt > b.txt",
+                        inputs=["a.txt"],
+                        outputs=[{"path": "b.txt", "storage": "git"}],
+                    ),
+                    "use-sub1": make_stage(
+                        "cat sub1/subproject.txt > c.txt",
+                        inputs=["sub1/subproject.txt"],
+                        outputs=[{"path": "c.txt", "storage": "git"}],
+                    ),
+                    "use-sub2": make_stage(
+                        "cat sub2/out.txt > d.txt",
+                        inputs=["sub2/out.txt"],
+                        outputs=[{"path": "d.txt", "storage": "git"}],
+                    ),
+                }
+            },
+        },
+    )
+    calkit.pipeline.to_dvc(write=True, manage_gitignore=False)
+
+    def run_verbose(target):
+        # Verbose runs list each environment checked
+        return subprocess.run(
+            ["calkit", "run", "-v", target],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    out = run_verbose("parent-only")
+    assert "unused-env:" in out
+    assert "upstream-env:" not in out
+    assert "Checking environments for subproject" not in out
+    # A stage upstream of the target runs, so its environment is checked
+    out = run_verbose("use-a")
+    assert "upstream-env:" in out
+    assert "unused-env:" not in out
+    assert "Checking environments for subproject" not in out
+    # In an inline subproject, only the stages the target reads from
+    out = run_verbose("use-sub1")
+    assert "sub1:sub-env:" in out
+    assert "sub1:other-sub-env:" not in out
+    assert "Checking environments for subproject: sub2" not in out
+    assert os.path.isfile("c.txt")
+    # A target that reads from an isolated subproject runs all of it
+    out = run_verbose("use-sub2")
+    assert "sub2:sub2-env:" in out
+    assert "Checking environments for subproject: sub1" not in out
+    assert os.path.isfile("d.txt")
+    # As does naming an isolated subproject's stage
+    out = run_verbose("sub2:make-file")
+    assert "sub2:sub2-env:" in out
+    assert "unused-env:" not in out
+    assert "Checking environments for subproject: sub1" not in out
 
 
 def init_isolated_subproject(path, stages):
@@ -253,6 +363,14 @@ def test_isolated_subproject(tmp_dir):
     wrapper = root_dvc["stages"]["sub2"]
     assert wrapper["cmd"] == "calkit dvc repro"
     assert wrapper["wdir"] == "sub2"
+    # It depends on the subproject's pipeline, a part of its calkit.yaml
+    # kept with its own parts, not all of it
+    part = ".calkit/local/file-parts/calkit.yaml/pipeline.json"
+    assert part in wrapper["deps"]
+    assert "calkit.yaml" not in wrapper["deps"]
+    assert not os.path.exists(".calkit/local/file-parts")
+    with open(f"sub2/{part}") as f:
+        assert set(json.load(f)["stages"]) == {"make-file", "derive"}
     # out.txt must appear in wrapper outs (as cache:false, persist:true)
     wrapper_out_paths = [
         list(o.keys())[0] if isinstance(o, dict) else o
@@ -276,11 +394,21 @@ def test_isolated_subproject(tmp_dir):
     assert os.path.isfile("parent.txt")
     with open("parent.txt") as f:
         assert "hello from sub2" in f.read()
+    # Compiling the subproject on its own keeps the part its wrapper reads
+    calkit.pipeline.to_dvc(wdir="sub2", write=True, manage_gitignore=False)
+    assert os.path.isfile(f"sub2/{part}")
     # --- after full run, pipeline is up to date ---
     status = calkit.pipeline.get_status(
         check_environments=False, compile_to_dvc=False
     )
     assert not status.is_stale
+    # Nor does describing the subproject make it stale
+    with open("sub2/calkit.yaml") as f:
+        sub_info = calkit.ryaml.load(f)
+    sub_info["description"] = "Makes a file"
+    write_ck_info("sub2/calkit.yaml", sub_info)
+    status = calkit.pipeline.get_status(check_environments=False)
+    assert not status.is_stale, status.stale_stages
     # --- stale paths must be parent-relative ---
     # Removing sub2/out.txt makes sub2 stale again.
     os.remove("sub2/out.txt")
@@ -505,7 +633,7 @@ def test_targeted_status_uses_full_subproject_status_for_stage_targets(
     }
 
     class FakeRepo:
-        index = SimpleNamespace(outs=[])
+        index = SimpleNamespace(outs=[], stages=[])
 
         def status(self, targets=None):
             if targets is None:
@@ -654,3 +782,494 @@ def test_subproject_checks(tmp_dir, monkeypatch):
     assert res.returncode == 0, res.stderr
     assert "sub-env" in res.stdout
     assert "sub/nested:nested-env" in res.stdout
+
+
+def test_neighbors_and_subprojects_data(tmp_dir, tmp_path):
+    subprocess.check_call(["calkit", "init"])
+    root_remote = tmp_path / "root-remote"
+    neighbor_remote = tmp_path / "neighbor-remote"
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-d", "origin", str(root_remote)]
+    )
+    stages = {"make": make_stage("echo hi > out.txt", outputs=["out.txt"])}
+    for path in ["sub", "neighbor", "fresh"]:
+        os.makedirs(path)
+    write_ck_info("calkit.yaml", {"subprojects": [{"path": "sub"}]})
+    write_ck_info(
+        "sub/calkit.yaml",
+        {
+            "pipeline": {
+                "stages": {
+                    "make": make_stage(
+                        "echo sub > out.txt", outputs=["out.txt"]
+                    )
+                }
+            }
+        },
+    )
+    for path in ["neighbor", "fresh"]:
+        write_ck_info(f"{path}/calkit.yaml", {"pipeline": {"stages": stages}})
+    for path in ["sub", "neighbor"]:
+        subprocess.check_call(["dvc", "init", "--subdir"], cwd=path)
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-d", "own", str(neighbor_remote)],
+        cwd="neighbor",
+    )
+    subprocess.check_call(["calkit", "run"])
+    assert os.path.isfile("sub/out.txt")
+    assert not os.path.exists("neighbor/out.txt")
+    # A neighbor gets its own DVC repo rather than storing its data as the
+    # other project's, but a subproject never does
+    subprocess.check_call(["calkit", "-C", "fresh", "run"])
+    assert os.path.isfile("fresh/.dvc/config")
+    # Pushing covers subprojects, whose remote is the superproject's, and
+    # leaves neighbors to be pushed on their own
+    subprocess.check_call(["calkit", "-C", "neighbor", "run"])
+    push = ["push", "--no-git", "--no-check-auth"]
+    subprocess.check_call(["calkit", *push])
+    pushed = [
+        p.read_text().strip() for p in root_remote.rglob("*") if p.is_file()
+    ]
+    assert "sub" in pushed
+    assert "hi" not in pushed
+    assert not neighbor_remote.exists()
+    subprocess.check_call(["calkit", "-C", "neighbor", "dvc", "push"])
+    assert any(
+        p.read_text().strip() == "hi"
+        for p in neighbor_remote.rglob("*")
+        if p.is_file()
+    )
+    for path in ["sub", "neighbor"]:
+        os.remove(f"{path}/out.txt")
+        calkit.git.rmtree(f"{path}/.dvc/cache")
+    subprocess.check_call(["calkit", "--directory=neighbor", "dvc", "pull"])
+    assert os.path.isfile("neighbor/out.txt")
+    subprocess.check_call(["calkit", "pull", "--no-git", "--no-check-auth"])
+    assert os.path.isfile("sub/out.txt")
+    # Options DVC takes aren't taken by Calkit
+    out = subprocess.check_output(
+        ["calkit", "-C", "neighbor", "dvc", "push", "--help"], text=True
+    )
+    assert "--run-cache" in out
+
+
+def test_save_in_folder_of_repo(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    for path in ["a", "b"]:
+        os.makedirs(path)
+        write_ck_info(f"{path}/calkit.yaml", {"name": path})
+        with open(f"{path}/tracked.txt", "w") as f:
+            f.write("one")
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+    for path in ["a", "b"]:
+        os.makedirs(f"{path}/.calkit/env-locks")
+        for fname in [".calkit/env-locks/new.txt", "tracked.txt"]:
+            with open(f"{path}/{fname}", "w") as f:
+                f.write("two")
+        os.makedirs(f"{path}/.ipynb_checkpoints")
+        with open(f"{path}/.ipynb_checkpoints/x.ipynb", "w") as f:
+            f.write("{}")
+    # New files are saved as well as changed ones, and only this project's
+    subprocess.check_call(
+        ["calkit", "-C", "a", "save", "-am", "Save", "--no-push"]
+    )
+    saved = subprocess.check_output(
+        ["git", "show", "--name-only", "--format=", "HEAD"], text=True
+    ).split()
+    assert {"a/.calkit/env-locks/new.txt", "a/tracked.txt"} <= set(saved)
+    assert all(p.startswith("a/") for p in saved), saved
+    assert not any("checkpoints" in p for p in saved)
+    repo = calkit.git.get_repo()
+    assert "b/tracked.txt" in calkit.git.get_changed_files(repo=repo)
+    assert "b/.calkit/env-locks/new.txt" in repo.untracked_files
+
+
+def test_save_and_push_data_in_folder_of_repo(tmp_dir, tmp_path_factory):
+    remotes = tmp_path_factory.mktemp("remotes")
+    git_remote = remotes / "git"
+    subprocess.check_call(["git", "init", "-q", "--bare", str(git_remote)])
+    subprocess.check_call(["calkit", "init"])
+    subprocess.check_call(["git", "remote", "add", "origin", str(git_remote)])
+    stages = {"make": make_stage("echo hi > out.txt", outputs=["out.txt"])}
+    for path in ["a", "b", "c"]:
+        os.makedirs(path)
+        write_ck_info(f"{path}/calkit.yaml", {"pipeline": {"stages": stages}})
+    for path in ["a", "b"]:
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+        subprocess.check_call(
+            ["dvc", "remote", "add", "-q", "-d", "r", str(remotes / path)],
+            cwd=path,
+        )
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+
+    def get_saved() -> list[str]:
+        return subprocess.check_output(
+            ["git", "show", "--name-only", "--format=", "HEAD"], text=True
+        ).split()
+
+    # The data goes with the commit that has its hash, and what a run in
+    # another project staged isn't in it
+    for path in ["a", "b"]:
+        subprocess.check_call(["calkit", "-C", path, "run"])
+    subprocess.check_call(["git", "add", "b/dvc.lock"])
+    subprocess.check_call(["calkit", "-C", "a", "save", "-am", "Save"])
+    assert "a/dvc.lock" in get_saved()
+    assert all(p.startswith("a/") for p in get_saved())
+    assert any(p.is_file() for p in (remotes / "a").rglob("*"))
+    assert not (remotes / "b").exists()
+    # From a folder in a project, all of the project is saved
+    for fname in ["b/top.txt", "b/scripts/s.txt"]:
+        os.makedirs(os.path.dirname(fname), exist_ok=True)
+        with open(fname, "w") as f:
+            f.write("new")
+    subprocess.check_call(["calkit", "-C", "b/scripts", "save", "-am", "Save"])
+    assert {"b/top.txt", "b/scripts/s.txt", "b/dvc.lock"} <= set(get_saved())
+    # A project's first data doesn't go in the DVC repo it's below
+    with open("c/raw.bin", "w") as f:
+        f.write("raw")
+    subprocess.check_call(["calkit", "-C", "c", "add", "--to=dvc", "raw.bin"])
+    assert os.path.isfile("c/.dvc/config")
+    # A subproject that can't be pushed doesn't hold up this project's push,
+    # nor does it get args meant for this one
+    write_ck_info("calkit.yaml", {"subprojects": [{"path": "a"}]})
+    # A folder can't be made below a file
+    (remotes / "file").touch()
+    subprocess.check_call(
+        ["dvc", "remote", "modify", "r", "url", str(remotes / "file" / "a")],
+        cwd="a",
+    )
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "-d", "top", str(remotes / "top")]
+    )
+    subprocess.check_call(["git", "commit", "-qam", "Nest a"])
+    subprocess.check_call(["calkit", "push", "--dvc-arg", "a.txt", "--no-dvc"])
+    subprocess.check_call(["git", "commit", "-q", "--allow-empty", "-m", "x"])
+    result = subprocess.run(
+        ["calkit", "push", "--no-check-auth"], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "DVC push failed in subprojects: a" in result.stderr + result.stdout
+    n_unpushed = subprocess.check_output(
+        ["git", "rev-list", "--count", "@{u}..HEAD"], text=True
+    )
+    assert n_unpushed.strip() == "0"
+
+
+def test_save_kinds_of_changes_in_folder_of_repo(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    for path in ["inl", "nb", "nbd"]:
+        os.makedirs(f"{path}/sub")
+        write_ck_info(f"{path}/calkit.yaml", {"name": path})
+        for fname in ["f.txt", "é.txt", "gone.txt"]:
+            with open(f"{path}/{fname}", "w", encoding="utf-8") as f:
+                f.write(f"one {fname}\n" * 20)
+    write_ck_info("calkit.yaml", {"subprojects": [{"path": "inl"}]})
+    subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd="nbd")
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+    with open(".gitignore", "a") as f:
+        f.write("ignored\n")
+    subprocess.check_call(["git", "add", ".gitignore"])
+
+    def get_tracked(path: str) -> list[str]:
+        listed = subprocess.check_output(
+            ["git", "ls-tree", "-rz", "--name-only", "HEAD", "--", path]
+        )
+        return listed.decode().split("\0")
+
+    for path in ["inl", "nbd"]:
+        # Both sides of a rename, other alphabets, and deletions
+        subprocess.check_call(["git", "mv", "f.txt", "g.txt"], cwd=path)
+        with open(f"{path}/é.txt", "a", encoding="utf-8") as f:
+            f.write("two\n")
+        os.remove(f"{path}/gone.txt")
+        with open(f"{path}/sub/ü.txt", "w", encoding="utf-8") as f:
+            f.write("new\n")
+        subprocess.check_call(
+            ["calkit", "-C", path, "save", "-am", "Save", "--no-push"]
+        )
+        tracked = get_tracked(path)
+        assert f"{path}/g.txt" in tracked
+        assert f"{path}/f.txt" not in tracked
+        assert f"{path}/gone.txt" not in tracked
+        assert f"{path}/sub/ü.txt" in tracked
+        shown = subprocess.check_output(
+            ["git", "show", f"HEAD:{path}/é.txt"]
+        ).decode()
+        assert shown.splitlines()[-1] == "two"
+        status = subprocess.check_output(
+            ["git", "status", "--porcelain", "--", path], text=True
+        )
+        assert status == ""
+    # What was staged above is still staged
+    staged = subprocess.check_output(
+        ["git", "diff", "--staged", "--name-only"], text=True
+    ).split()
+    assert staged == [".gitignore"]
+
+
+def test_save_dvc_data_by_project(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    for path in ["inl", "iso", "nb", "nbd"]:
+        os.makedirs(f"{path}/sub")
+        write_ck_info(f"{path}/calkit.yaml", {"name": path})
+    os.makedirs("scripts")
+    write_ck_info(
+        "calkit.yaml", {"subprojects": [{"path": "inl"}, {"path": "iso"}]}
+    )
+    for path in ["iso", "nbd"]:
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+
+    def write(fpath: str, text: str) -> None:
+        with open(fpath, "w") as f:
+            f.write(text)
+
+    def save(path: str) -> None:
+        subprocess.check_call(
+            ["calkit", "-C", path, "save", "-am", "Save", "--no-push"]
+        )
+
+    def has_data(dvc_dir: str, text: str) -> bool:
+        cache = os.path.join(dvc_dir, ".dvc", "cache", "files")
+        for root, _, fnames in os.walk(cache):
+            for fname in fnames:
+                with open(os.path.join(root, fname), "rb") as f:
+                    if f.read() == text.encode():
+                        return True
+        return False
+
+    # From a folder of a project, new data elsewhere in it
+    write("top.h5", "top")
+    save("scripts")
+    assert os.path.isfile("top.h5.dvc") and has_data(".", "top")
+    # Changed data of a subproject that shares the superproject's DVC repo,
+    # leaving that of the superproject
+    write("inl/a.h5", "a")
+    save("inl")
+    write("inl/a.h5", "a2")
+    write("top.h5", "top2")
+    save("inl")
+    assert has_data(".", "a2")
+    assert not has_data(".", "top2")
+    # From below a neighbor with no DVC repo, it gets one
+    write("nb/sub/z.h5", "z")
+    save("nb/sub")
+    assert os.path.isfile("nb/.dvc/config")
+    assert has_data("nb", "z") and not has_data(".", "z")
+    # From the top, data goes in the DVC repo of the project it's in
+    for path in ["iso", "nbd"]:
+        write(f"{path}/sub/big.h5", path)
+    save(".")
+    for path in ["iso", "nbd"]:
+        assert os.path.isfile(f"{path}/sub/big.h5.dvc")
+        assert has_data(path, path) and not has_data(".", path)
+    # Nor does DVC itself, run through Calkit, use another project's repo
+    os.makedirs("nb2")
+    write_ck_info("nb2/calkit.yaml", {"name": "nb2"})
+    write("nb2/z.h5", "z2")
+    result = subprocess.run(
+        ["calkit", "-C", "nb2", "dvc", "add", "z.h5"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "no DVC repo of its own" in result.stderr + result.stdout
+
+
+def test_commit_leaves_other_projects(tmp_dir):
+    def git(*args: str, cwd: str = ".") -> list[str]:
+        out = subprocess.check_output(["git", *args], cwd=cwd)
+        return [p for p in out.decode().split("\0") if p]
+
+    def get_saved() -> list[str]:
+        return git("show", "--name-only", "--format=", "-z", "HEAD")
+
+    def get_staged() -> list[str]:
+        return git("diff", "--staged", "--name-only", "-z")
+
+    def write(fpath: str, text: str) -> None:
+        with open(fpath, "w", newline="\n") as f:
+            f.write(text)
+
+    def calkit_in(path: str, *args: str) -> None:
+        # Not with -C, since patterns in args are expanded on Windows
+        subprocess.check_call(["calkit", *args], cwd=path)
+
+    git("init", "-q")
+    for path in ["p1", "p2", "p[12]"]:
+        os.makedirs(path)
+        write_ck_info(f"{path}/calkit.yaml", {"name": path})
+        write(f"{path}/b.txt", "one\n")
+    # The repo's first commit
+    git("add", "p2/b.txt")
+    calkit_in("p1", "save", "-am", "First", "--no-push")
+    assert "p1/b.txt" in get_saved()
+    assert all(p.startswith("p1/") for p in get_saved())
+    assert get_staged() == ["p2/b.txt"]
+    git("add", ".")
+    git("commit", "-qm", "Add others")
+    # Without --all, and when adding
+    write("p2/b.txt", "two\n")
+    git("add", "p2/b.txt")
+    write("p1/b.txt", "two\n")
+    git("add", "p1/b.txt")
+    calkit_in("p1", "commit", "-m", "Two")
+    assert get_saved() == ["p1/b.txt"]
+    write("p1/b.txt", "three\n")
+    calkit_in("p1", "add", "b.txt", "-m", "Three")
+    assert get_saved() == ["p1/b.txt"]
+    assert get_staged() == ["p2/b.txt"]
+    # A folder's name isn't a pattern
+    git("reset", "-q")
+    write("p[12]/b.txt", "four\n")
+    calkit_in("p[12]", "commit", "-am", "Four")
+    assert get_saved() == ["p[12]/b.txt"]
+    assert get_staged() == []
+    git("add", "p2/b.txt")
+    # A hook's changes aren't undone by what's staged afterwards
+    hook_path = ".git/hooks/pre-commit"
+    write(
+        hook_path,
+        "#!/bin/sh\necho hook >> p1/b.txt\necho hook >> p1/new.txt\n"
+        "echo hook > top.txt\ngit add p1/b.txt p1/new.txt top.txt\n",
+    )
+    os.chmod(hook_path, 0o755)
+    write("p1/b.txt", "five\n")
+    calkit_in("p1", "save", "-am", "Five", "--no-push")
+    assert set(get_saved()) == {"p1/b.txt", "p1/new.txt", "top.txt"}
+    assert get_staged() == ["p2/b.txt"]
+    assert git("status", "--porcelain", "-z") == ["M  p2/b.txt"]
+    os.remove(hook_path)
+    # The last of its files taken out of Git
+    git("rm", "-rq", "--cached", "p1")
+    calkit_in("p1", "commit", "-am", "Remove")
+    assert "p1/b.txt" in get_saved()
+    assert get_staged() == ["p2/b.txt"]
+    # Nothing is tracked at all
+    os.makedirs("p3")
+    write_ck_info("p3/calkit.yaml", {"name": "p3"})
+    calkit_in("p3", "commit", "-am", "Nothing")
+    assert "p1/b.txt" in get_saved()
+
+
+def test_save_and_push_isolated_subproject_data(tmp_dir, tmp_path_factory):
+    remotes = tmp_path_factory.mktemp("remotes")
+    subprocess.check_call(["calkit", "init"])
+    subprocess.check_call(
+        ["git", "init", "-q", "--bare", str(remotes / "git")]
+    )
+    subprocess.check_call(
+        ["git", "remote", "add", "origin", str(remotes / "git")]
+    )
+    subprocess.check_call(
+        ["dvc", "remote", "add", "-q", "-d", "r", str(remotes / "dvc")]
+    )
+    for path in ["sub", "bad", "neighbor"]:
+        os.makedirs(path)
+        write_ck_info(f"{path}/calkit.yaml", {"name": path})
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+        # So the pointers aren't staged by DVC
+        subprocess.check_call(
+            ["dvc", "config", "core.autostage", "false"], cwd=path
+        )
+    write_ck_info(
+        "calkit.yaml", {"subprojects": [{"path": "bad"}, {"path": "sub"}]}
+    )
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+
+    def write(fpath: str, text: str) -> None:
+        with open(fpath, "w") as f:
+            f.write(text)
+
+    def get_pushed() -> list[str]:
+        return [
+            p.read_text() for p in (remotes / "dvc").rglob("*") if p.is_file()
+        ]
+
+    # New data, which DVC doesn't stage the pointer to
+    write("sub/x.h5", "one")
+    write("neighbor/y.h5", "y")
+    result = subprocess.run(
+        ["calkit", "save", "-am", "Save"], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert "calkit -C neighbor push dvc" in result.stdout + result.stderr
+    tracked = calkit.git.get_repo().git.ls_files().split("\n")
+    assert {"sub/x.h5.dvc", "neighbor/y.h5.dvc"} <= set(tracked)
+    assert get_pushed() == ["one"]
+    # Changed data
+    write("sub/x.h5", "two")
+    subprocess.check_call(["calkit", "save", "-am", "Change", "--no-push"])
+    status = subprocess.check_output(["dvc", "status"], cwd="sub", text=True)
+    assert "up to date" in status
+    # A number of jobs doesn't name something to push, and a subproject that
+    # can't be read doesn't hold up the rest
+    write("bad/dvc.yaml", "stages: [oops")
+    write("bad/calkit.yaml", "a: [")
+    result = subprocess.run(
+        ["calkit", "push", "--dvc-arg", "-j", "--dvc-arg", "2"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "failed in subprojects: bad" in result.stderr + result.stdout
+    assert sorted(get_pushed()) == ["one", "two"]
+    n_unpushed = subprocess.check_output(
+        ["git", "rev-list", "--count", "@{u}..HEAD"], text=True
+    )
+    assert n_unpushed.strip() == "0"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need privileges")
+def test_save_links(tmp_dir, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside")
+    for fname in ["a.h5", "b.h5"]:
+        (outside / fname).write_text(fname)
+    subprocess.check_call(["calkit", "init"])
+    for path in ["p1", "p2"]:
+        os.makedirs(path)
+        write_ck_info(f"{path}/calkit.yaml", {"name": path})
+        subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd=path)
+    subprocess.check_call(["git", "add", "."])
+    subprocess.check_call(["git", "commit", "-qm", "Add projects"])
+
+    def save(path: str) -> list[str]:
+        subprocess.check_call(
+            ["calkit", "-C", path, "save", "-am", "Save", "--no-push"]
+        )
+        return calkit.git.get_repo().git.ls_files().split("\n")
+
+    # To a file outside of the repo, and to one that's ignored
+    os.symlink(outside / "a.h5", "link.h5")
+    os.symlink("link.h5", ".DS_Store")
+    os.makedirs("q")
+    os.symlink("/nowhere/__pycache__/z.pyc", "q/z.lnk")
+    tracked = save(".")
+    assert "link.h5.dvc" in tracked
+    assert ".DS_Store" not in tracked
+    assert "q/z.lnk" in tracked
+    with open(".gitignore") as f:
+        assert "nowhere" not in f.read()
+    # Data replaced by a link
+    with open("d.h5", "w") as f:
+        f.write("d")
+    save(".")
+    os.remove("d.h5")
+    os.symlink(outside / "b.h5", "d.h5")
+    save(".")
+    with open("d.h5.dvc") as f:
+        md5 = calkit.ryaml.load(f)["outs"][0]["md5"]
+    assert md5 == calkit.get_md5(str(outside / "b.h5"))
+    # To a file in another project, which is left alone
+    with open("p2/x.h5", "w") as f:
+        f.write("x")
+    os.symlink("../p2/x.h5", "p1/link.h5")
+    tracked = save("p1")
+    assert "p1/link.h5.dvc" in tracked
+    assert "p2/x.h5" in calkit.git.get_repo().untracked_files

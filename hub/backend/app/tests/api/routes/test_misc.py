@@ -18,6 +18,8 @@ from app.config import settings
 from app.core import utcnow
 from app.models import (
     ROLE_IDS,
+    Account,
+    Machine,
     Project,
     RefreshToken,
     User,
@@ -26,7 +28,11 @@ from app.models import (
     UserProjectAccess,
     UserToken,
 )
-from app.tests import random_email, random_lower_string
+from app.tests import (
+    authentication_token_from_email,
+    random_email,
+    random_lower_string,
+)
 
 
 def test_get_arxiv_pdf_requires_auth(client: TestClient) -> None:
@@ -211,7 +217,7 @@ def test_get_hub_stats(
         project = Project(
             name=f"proj-{uuid.uuid4().hex[:8]}",
             title="Project",
-            git_repo_url="https://github.com/someone/proj",
+            git_repo_url=f"https://github.com/someone/proj-{uuid.uuid4().hex[:8]}",
             owner_account_id=account_id,
             **kwargs,
         )
@@ -273,10 +279,49 @@ def test_get_hub_stats(
         created=now - timedelta(days=200),
         updated=now - timedelta(days=200),
     )
-    add_project(user.account.id, parent_project_id=worked_on.id)
+    add_project(user.account.id, derived_from_project_id=worked_on.id)
     add_project(other.account.id)
     add_project(superuser.account.id)
+    # Machines count when linked, by their users, and by when they last
+    # checked in and were connected to from the browser
+    for owner, seen, used, active in [
+        (user, now, now, True),
+        (user, now - timedelta(days=10), None, True),
+        (other, now - timedelta(days=10), now - timedelta(days=10), True),
+        (other, now, now, False),
+        (superuser, now, now, True),
+    ]:
+        db.add(
+            Machine(
+                user_id=owner.id,
+                name=f"m-{random_lower_string()[:8]}",
+                selector=random_lower_string()[:32],
+                hashed_verifier="x" * 64,
+                last_seen=seen,
+                last_used=used,
+                is_active=active,
+            )
+        )
+    db.commit()
     after = client.get("/stats", headers=headers).json()
+    machines = {
+        k: (
+            {n: after["machines"][k][n] - before["machines"][k][n] for n in v}
+            if isinstance(v, dict)
+            else v - before["machines"][k]
+        )
+        for k, v in after["machines"].items()
+    }
+    assert machines == {
+        "linked": 3,
+        "users": 2,
+        "users_online": {"last_day": 1, "last_7_days": 1, "last_30_days": 2},
+        "users_connected": {
+            "last_day": 1,
+            "last_7_days": 1,
+            "last_30_days": 2,
+        },
+    }
     assert superuser.account.name in after["excluded_accounts"]
     assert after["users"]["total"] - before["users"]["total"] == 2
     assert after["users"]["verified"] - before["users"]["verified"] == 1
@@ -710,3 +755,92 @@ def test_get_hub_stats(
         assert "download_events_csv" in warning.call_args.args[0]
         assert stats["analytics"] is None
         assert stats["projects"] == base["projects"]
+
+
+def test_global_search_finds_subprojects(
+    client: TestClient, db: Session
+) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    account = Account(
+        name=f"subsearch{suffix}", github_name=f"subsearch{suffix}"
+    )
+    db.add(account)
+    db.commit()
+    parents = [
+        Project(
+            name=f"{name}-{suffix}",
+            title=name,
+            git_repo_url=f"https://github.com/subsearch{suffix}/{name}",
+            is_public=is_public,
+            owner_account_id=account.id,
+        )
+        for name, is_public in [("open", True), ("closed", False)]
+    ]
+    db.add_all(parents)
+    db.commit()
+    subs = [
+        Project(
+            subproject_name="analysis",
+            title=f"Wake analysis {suffix}",
+            git_repo_url=parent.git_repo_url,
+            path="analysis",
+            is_public=parent.is_public,
+            owner_account_id=account.id,
+            superproject_id=parent.id,
+        )
+        for parent in parents
+    ]
+    # A private repo nested as a submodule, which isn't searched, since
+    # GitHub decides for each user whether they can read it
+    subs.append(
+        Project(
+            subproject_name="secret",
+            title=f"Wake analysis {suffix} data",
+            git_repo_url=f"https://github.com/other{suffix}/secret",
+            is_public=False,
+            owner_account_id=account.id,
+            superproject_id=parents[0].id,
+        )
+    )
+    db.add_all(subs)
+    db.commit()
+    # Found by its title, as a project named after its superproject, and
+    # only where that can be seen
+    resp = client.get("/search", params={"q": f"wake analysis {suffix}"})
+    assert resp.status_code == 200, resp.text
+    assert [
+        (r["kind"], r["name"], r["owner_name"]) for r in resp.json()["results"]
+    ] == [("project", f"open-{suffix}~analysis", account.name)]
+    # Someone with access to the private superproject finds its subproject
+    # too, though they were only invited to the superproject
+    email = random_email()
+    collaborator = users.create_user(
+        session=db,
+        user_create=UserCreate(email=email, password=random_lower_string()),
+    )
+    db.add(
+        UserProjectAccess(
+            user_id=collaborator.id,
+            project_id=parents[1].id,
+            role_id=ROLE_IDS["read"],
+        )
+    )
+    db.commit()
+    headers = authentication_token_from_email(
+        client=client, email=email, db=db
+    )
+    resp = client.get(
+        "/search", params={"q": f"wake analysis {suffix}"}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    assert sorted(r["name"] for r in resp.json()["results"]) == [
+        f"closed-{suffix}~analysis",
+        f"open-{suffix}~analysis",
+    ]
+    db.delete(db.get(UserProjectAccess, (collaborator.id, parents[1].id)))
+    db.commit()
+    for project in subs + parents:
+        db.delete(project)
+        db.commit()
+    db.delete(account)
+    db.commit()

@@ -35,6 +35,8 @@ import subprocess
 import sys
 from typing import Literal, TypedDict
 
+from calkit.office import OFFICE_APPS
+
 
 class _InstallerRequired(TypedDict):
     script: str
@@ -48,6 +50,8 @@ class Installer(_InstallerRequired, total=False):
     # Registry apps that must be present first, e.g., Homebrew before
     # anything installed through it
     requires: list[str]
+    # What to look for afterward, when it isn't named after the app
+    binary: str
 
 
 # ``unix`` is the fallback for both ``mac`` and ``linux`` when an entry
@@ -130,6 +134,36 @@ _R_INSTALLER: dict[Platform, Installer] = {
     },
 }
 
+# Each platform's usual way, which puts it where shells look; on Linux nvm,
+# as nodejs.org recommends, since distributions' packages are often old,
+# and its installer adds it to the shell's startup file. nvm installs into
+# NVM_DIR, or under XDG_CONFIG_HOME, before ~/.nvm.
+_NODE_INSTALLER: dict[Platform, Installer] = {
+    "mac": {
+        "script": "brew install node",
+        "path_add": _BREW_BINS,
+        "requires": ["brew"],
+    },
+    "linux": {
+        "script": (
+            "curl -fsSL "
+            "https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh"
+            " | bash && bash -c '"
+            'export NVM_DIR="${NVM_DIR:-${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/nvm}}"; '
+            '. "${NVM_DIR:=$HOME/.nvm}/nvm.sh" && nvm install --lts\''
+        ),
+        "path_add": [
+            "$NVM_DIR/versions/node/*/bin",
+            "$XDG_CONFIG_HOME/nvm/versions/node/*/bin",
+            "~/.nvm/versions/node/*/bin",
+        ],
+    },
+    "windows": {
+        "script": _WINGET + "OpenJS.NodeJS.LTS --source winget",
+        "path_add": "%ProgramFiles%\\nodejs",
+    },
+}
+
 
 # name -> platform -> Installer
 INSTALLERS: dict[str, dict[Platform, Installer]] = {
@@ -138,12 +172,12 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
             "script": "curl -fsSL https://pixi.sh/install.sh | sh",
             "path_add": "~/.pixi/bin",
         },
+        # Not pixi's own script, which Microsoft Defender blocks as a
+        # trojan for being downloaded and run in one command
         "windows": {
-            "script": (
-                "powershell -ExecutionPolicy ByPass -c "
-                '"iwr -useb https://pixi.sh/install.ps1 | iex"'
-            ),
-            "path_add": "~/.pixi/bin",
+            "script": _WINGET + "prefix-dev.pixi --source winget",
+            # Where winget puts pixi, then where pixi puts what it installs
+            "path_add": ["%LOCALAPPDATA%\\pixi\\bin", "~\\.pixi\\bin"],
         },
     },
     "uv": {
@@ -157,6 +191,20 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
                 '"irm https://astral.sh/uv/install.ps1 | iex"'
             ),
             "path_add": "~/.local/bin",
+        },
+    },
+    # Installs the R version an environment needs, as juliaup does Julia's
+    "rig": {
+        "unix": {
+            "script": "curl -LsSf https://r-lib.github.io/rig/install.sh | sh",
+            "path_add": "~/.local/bin",
+        },
+        "windows": {
+            "script": (
+                "powershell -ExecutionPolicy ByPass -c "
+                '"irm https://r-lib.github.io/rig/install.ps1 | iex"'
+            ),
+            "path_add": "~\\.local\\bin",
         },
     },
     "rustup": _RUSTUP_INSTALLER,
@@ -199,14 +247,88 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
         },
     },
     "git": {
+        # Apple's, which needs no Homebrew, waiting up to half an hour for
+        # the dialog it opens, which installs it after this returns, or one
+        # already open, checking without git, which would open another
         "mac": {
-            "script": "brew install git",
-            "path_add": _BREW_BINS,
-            "requires": ["brew"],
+            "script": (
+                "xcode-select --install; n=0; "
+                "until xcode-select -p >/dev/null 2>&1; do "
+                "n=$((n + 1)); [ $n -gt 360 ] && exit 1; sleep 5; done"
+            ),
+            "path_add": "/usr/bin",
         },
         "windows": {
             "script": _WINGET + "Git.Git --source winget",
             "path_add": "%ProgramFiles%\\Git\\cmd",
+        },
+    },
+    "gh": {
+        "mac": {
+            "script": "brew install gh",
+            "path_add": _BREW_BINS,
+            "requires": ["brew"],
+        },
+        # GitHub's own apt and dnf repos take several steps to add
+        "linux": {
+            "script": "pixi global install gh",
+            "path_add": "~/.pixi/bin",
+            "requires": ["pixi"],
+        },
+        "windows": {
+            "script": _WINGET + "GitHub.cli --source winget",
+            "path_add": "%ProgramFiles%\\GitHub CLI",
+        },
+    },
+    # Buildkite's CLI. Homebrew's core formula named ``bk`` is an
+    # unrelated EPUB reader, and its ``buildkite`` formula installs the
+    # command as ``buildkite``, so macOS takes Buildkite's own tap.
+    "bk": {
+        "mac": {
+            "script": "brew install buildkite/buildkite/bk@3",
+            "path_add": _BREW_BINS,
+            "requires": ["brew"],
+        },
+        # Not packaged for conda-forge, so this takes the release binary,
+        # which is static and needs no runtime. The asset name carries the
+        # version, so the tag comes from GitHub's redirect to the latest
+        # release rather than being guessed.
+        "linux": {
+            "script": (
+                'mkdir -p "$HOME/.local/bin" && d="$(mktemp -d)" && '
+                "tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "
+                "https://github.com/buildkite/cli/releases/latest "
+                "| sed 's#.*/tag/##') && "
+                'case "$(uname -m)" in '
+                "x86_64) arch=amd64 ;; "
+                "aarch64|arm64) arch=arm64 ;; "
+                '*) echo "No bk release for $(uname -m)" >&2; exit 1 ;; '
+                "esac && "
+                'curl -fsSL -o "$d/bk.tar.gz" '
+                '"https://github.com/buildkite/cli/releases/download/$tag'
+                '/bk_${tag#v}_linux_$arch.tar.gz" && '
+                'tar -xzf "$d/bk.tar.gz" -C "$d" --strip-components=1 && '
+                'install -m 0755 "$d/bk" "$HOME/.local/bin/bk" && '
+                'rm -rf "$d"'
+            ),
+            "path_add": "~/.local/bin",
+        },
+        "windows": {
+            "script": _WINGET + "Buildkite.CLI",
+            # Where winget links a portable package's command alias
+            "path_add": "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links",
+        },
+    },
+    # Comes with the developer tools on macOS and Linux
+    "make": {
+        "windows": {
+            "script": _WINGET + "ezwinports.make --source winget",
+            # Where winget unpacks it, which it adds to PATH, rather than
+            # linking it, without Developer Mode
+            "path_add": (
+                "%LOCALAPPDATA%\\Microsoft\\WinGet\\Packages\\"
+                "ezwinports.make_*\\bin"
+            ),
         },
     },
     "docker": {
@@ -216,21 +338,66 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
             "requires": ["brew"],
         },
         "linux": {
-            # Docker's convenience script; it needs root, and afterward the
-            # user may still need adding to the docker group
-            "script": "curl -fsSL https://get.docker.com | sudo sh",
+            # Docker's convenience script, which needs root, then joining
+            # the docker group so Docker can be used without it
+            "script": (
+                "curl -fsSL https://get.docker.com | sudo sh "
+                # $USER isn't always set, e.g., in a container
+                '&& sudo usermod -aG docker "$(id -un)"'
+            ),
             "path_add": "/usr/bin",
         },
         "windows": {
-            "script": _WINGET + "Docker.DockerDesktop",
+            # Docker Desktop's WSL 2 backend needs Virtual Machine Platform,
+            # which isn't always enabled, and enabling it needs an elevated
+            # shell (with a UAC prompt) and a restart
+            "script": (
+                'powershell -ExecutionPolicy ByPass -c "if ((Get-CimInstance '
+                "Win32_OptionalFeature | Where-Object Name -eq "
+                "'VirtualMachinePlatform').InstallState -ne 1) { "
+                "Start-Process powershell -Verb runAs -Wait -ErrorAction Stop "
+                "-ArgumentList '-NoProfile','-Command','Enable-Windows"
+                "OptionalFeature -Online -FeatureName VirtualMachinePlatform "
+                "-NoRestart'; Write-Host 'Restart Windows to finish enabling "
+                "Virtual Machine Platform' }\" && "
+                + _WINGET
+                + "Docker.DockerDesktop"
+            ),
             "path_add": "%ProgramFiles%\\Docker\\Docker\\resources\\bin",
         },
     },
-    "code": {
+    # Runs Docker in a VM without Docker Desktop, which is no use without
+    # the Docker CLI, so that comes too unless one is already on PATH,
+    # e.g., from Docker Desktop
+    "colima": {
         "mac": {
-            "script": "brew install --cask visual-studio-code",
+            "script": (
+                "brew install colima && "
+                "{ command -v docker >/dev/null || brew install docker; }"
+            ),
             "path_add": _BREW_BINS,
             "requires": ["brew"],
+        },
+    },
+    "code": {
+        # VS Code's own download, unzipped where its installer would put it,
+        # so it doesn't take Homebrew, or into the user's own Applications
+        # where they can't write to that, e.g., on a managed Mac
+        "mac": {
+            "script": (
+                "apps=/Applications; [ -w $apps ] || "
+                'apps="$HOME/Applications"; mkdir -p "$apps" && '
+                'zip="$(mktemp)" && curl -fsSL -o "$zip" '
+                "https://update.code.visualstudio.com/latest/darwin-universal/"
+                'stable && ditto -xk "$zip" "$apps" && rm "$zip"'
+            ),
+            # Also where one dragged into the user's own Applications runs
+            "path_add": [
+                "/Applications/Visual Studio Code.app/Contents/Resources/app/"
+                "bin",
+                "~/Applications/Visual Studio Code.app/Contents/Resources/app/"
+                "bin",
+            ],
         },
         "windows": {
             "script": _WINGET + "Microsoft.VisualStudioCode",
@@ -239,6 +406,74 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
     },
     "conda": _MINIFORGE_INSTALLER,
     "R": _R_INSTALLER,
+    "node": _NODE_INSTALLER,
+    "bun": {
+        "unix": {
+            "script": "curl -fsSL https://bun.com/install | bash",
+            "path_add": "~/.bun/bin",
+        },
+        "windows": {
+            "script": (
+                'powershell -ExecutionPolicy ByPass -c "irm bun.sh/install.ps1'
+                ' | iex"'
+            ),
+            "path_add": "~\\.bun\\bin",
+        },
+    },
+    # Converts LaTeX documents to Word without Word, with its Math
+    # component, which Linux distributions package separately and without
+    # which equations come out empty
+    "libreoffice": {
+        "mac": {
+            "script": "brew install --cask libreoffice",
+            "path_add": "/Applications/LibreOffice.app/Contents/MacOS",
+            "requires": ["brew"],
+            "binary": "soffice",
+        },
+        "linux": {
+            "script": (
+                "if command -v apt-get >/dev/null; then "
+                "sudo apt-get update && "
+                "sudo apt-get install -y libreoffice-writer libreoffice-math; "
+                "elif command -v dnf >/dev/null; then "
+                "sudo dnf install -y libreoffice-writer libreoffice-math; "
+                "else echo 'Install LibreOffice Writer and Math with your "
+                "package manager' >&2; exit 1; fi"
+            ),
+            "path_add": "/usr/bin",
+            "binary": "soffice",
+        },
+        "windows": {
+            "script": _WINGET + "TheDocumentFoundation.LibreOffice",
+            "path_add": "%ProgramFiles%\\LibreOffice\\program",
+            "binary": "soffice",
+        },
+    },
+    **{
+        app: {
+            "mac": {
+                "script": f"brew install --cask microsoft-{app}",
+                # Homebrew's --appdir can put it in ~/Applications
+                "path_add": [
+                    f"{d}/{bundle}.app/Contents/MacOS"
+                    for d in ("/Applications", "~/Applications")
+                ],
+                "requires": ["brew"],
+                "binary": bundle,
+            },
+            # Microsoft 365 Apps, the only Office winget has, installs
+            # Word, Excel, and PowerPoint together
+            "windows": {
+                "script": _WINGET + "Microsoft.Office --source winget",
+                "path_add": [
+                    "%ProgramFiles%\\Microsoft Office\\root\\Office16",
+                    "%ProgramFiles(x86)%\\Microsoft Office\\root\\Office16",
+                ],
+                "binary": exe,
+            },
+        }
+        for app, (exe, bundle) in OFFICE_APPS.items()
+    },
     # Converts equations for Word exports of LaTeX documents
     "pandoc": {
         "mac": {
@@ -251,13 +486,75 @@ INSTALLERS: dict[str, dict[Platform, Installer]] = {
             "path_add": "%LOCALAPPDATA%\\Pandoc",
         },
     },
+    # Coding agents, with their own installers; ``calkit install`` also
+    # adds Calkit's plugin to them
+    "claude": {
+        "unix": {
+            "script": "curl -fsSL https://claude.ai/install.sh | bash",
+            "path_add": "~/.local/bin",
+        },
+        "windows": {
+            "script": (
+                "powershell -ExecutionPolicy ByPass -c "
+                '"irm https://claude.ai/install.ps1 | iex"'
+            ),
+            "path_add": "~\\.local\\bin",
+            # Calkit's plugin is added with Git, and Claude Code uses Git
+            # Bash there when it can
+            "requires": ["git"],
+        },
+    },
+    "codex": {
+        "unix": {
+            # Without asking to start Codex, which would hold up adding the
+            # plugin until it exits
+            "script": (
+                "curl -fsSL https://chatgpt.com/codex/install.sh "
+                "| CODEX_NON_INTERACTIVE=1 sh"
+            ),
+            "path_add": "~/.local/bin",
+        },
+        "windows": {
+            "script": (
+                "powershell -ExecutionPolicy ByPass -c "
+                "\"$env:CODEX_NON_INTERACTIVE='1'; "
+                'irm https://chatgpt.com/codex/install.ps1 | iex"'
+            ),
+            "path_add": "%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin",
+        },
+    },
+    "opencode": {
+        "unix": {
+            "script": "curl -fsSL https://opencode.ai/v2/install | bash",
+            "path_add": "~/.opencode/bin",
+        },
+    },
 }
 # Aliases for the binaries users actually invoke / list as deps; sharing
 # the same installer dict by reference keeps the entries in lockstep.
+INSTALLERS["soffice"] = INSTALLERS["libreoffice"]
 INSTALLERS["cargo"] = _RUSTUP_INSTALLER
 INSTALLERS["julia"] = _JULIAUP_INSTALLER
 INSTALLERS["mamba"] = _MINIFORGE_INSTALLER
 INSTALLERS["Rscript"] = _R_INSTALLER
+INSTALLERS["npm"] = _NODE_INSTALLER
+INSTALLERS["npx"] = _NODE_INSTALLER
+# Names an app goes by that aren't a binary it provides, which is what an
+# install is checked for afterward
+NAME_ALIASES = {
+    "nodejs": "node",
+    "vscode": "code",
+    "buildkite-cli": "bk",
+}
+# Apps whose presence means another is present too, e.g., R ships Rscript,
+# so declaring the first covers an implied requirement on the second
+PROVIDES = {"R": ["Rscript"], "juliaup": ["julia"]}
+
+
+# What to say is missing, for apps that only install what a project needs
+MISSING_MESSAGES = {
+    "rig": "The version of R this project needs is not installed.",
+}
 
 
 # Apps that are known to be unsupported on a given platform, mapped to the
@@ -288,6 +585,18 @@ _PLATFORM_UNSUPPORTED: dict[str, dict[Platform, str]] = {
             "'sudo apt install git'."
         ),
     },
+    "colima": {
+        "linux": (
+            "Colima isn't needed on Linux, where Docker runs natively; "
+            "install Docker Engine with 'calkit install docker', or, to "
+            "install Colima anyway, see "
+            "https://github.com/abiosoft/colima/blob/main/docs/INSTALL.md."
+        ),
+        "windows": (
+            "Colima doesn't run on Windows; install Docker Desktop with "
+            "'calkit install docker' instead."
+        ),
+    },
     "code": {
         "linux": (
             "Install VS Code with your system package manager; see "
@@ -308,6 +617,21 @@ _PLATFORM_UNSUPPORTED: dict[str, dict[Platform, str]] = {
     },
 }
 _PLATFORM_UNSUPPORTED["Rscript"] = _PLATFORM_UNSUPPORTED["R"]
+for _app in OFFICE_APPS:
+    _PLATFORM_UNSUPPORTED[_app] = {
+        "linux": (
+            "Microsoft Office doesn't run on Linux; to convert documents "
+            "here, require 'libreoffice' instead and install it with "
+            "'calkit install libreoffice'."
+        ),
+    }
+_PLATFORM_UNSUPPORTED["opencode"] = {
+    "windows": (
+        "Install OpenCode with npm, e.g., "
+        "'npm i -g @opencode/cli@latest', then run 'calkit install opencode' "
+        "again to add Calkit's plugin."
+    ),
+}
 
 
 def get_unsupported_message(app: str) -> str | None:
@@ -349,7 +673,9 @@ def get_installer(app: str) -> Installer | None:
 
 
 def get_install_log_path() -> str:
-    return os.path.join(os.path.expanduser("~"), ".calkit", "installed.json")
+    from calkit.core import get_user_home
+
+    return os.path.join(get_user_home(), ".calkit", "installed.json")
 
 
 def read_install_log() -> list[dict]:
@@ -406,7 +732,8 @@ def _add_to_path(entry: Installer) -> None:
     paths = entry["path_add"]
     if isinstance(paths, str):
         paths = [paths]
-    for path in paths:
+    # Last to first, so the first listed ends up first, as find looks
+    for path in reversed(paths):
         path_add = _expand_path(path)
         if not os.path.isdir(path_add):
             continue
@@ -416,20 +743,257 @@ def _add_to_path(entry: Installer) -> None:
             os.environ["PATH"] = path_add + os.pathsep + current_path
 
 
-def install(app: str) -> bool:
-    """Run the registered install script for ``app`` and update ``PATH``.
-
-    Anything the entry ``requires`` is installed first. Returns True iff
-    the install command exits 0 AND the binary is then findable on
-    ``PATH`` (after prepending the installer's known output directory).
-    Both must hold -- exiting 0 isn't enough if the binary landed
-    somewhere we still can't see.
+def get_wsl_version() -> tuple[int, ...] | None:
+    """Return the version of WSL on this Windows machine, or None where
+    it's missing or the inbox version, which doesn't know its version.
     """
+    try:
+        p = subprocess.run(
+            ["wsl", "--version"],
+            capture_output=True,
+            # It writes UTF-16 otherwise, at least in older versions
+            env=os.environ | {"WSL_UTF8": "1"},
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0:
+        return None
+    # The first line has WSL's own version, whatever the language
+    out = p.stdout.decode("utf-8", errors="ignore").replace("\x00", "")
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+    return tuple(int(n) for n in match.groups()) if match else None
+
+
+def get_docker_windows_message() -> str | None:
+    """Return what Docker Desktop needs that this Windows machine lacks,
+    and how to get it, if anything.
+    """
+    import platform
+
+    # Windows 10 22H2 or Windows 11 23H2 or later; Windows 11's builds
+    # start at 22000
+    build = int(platform.version().split(".")[-1])
+    if build < 19045 or 22000 <= build < 22631:
+        return (
+            "Docker Desktop needs Windows 10 22H2 or Windows 11 23H2 or "
+            f"later, but this is build {build}; update Windows first."
+        )
+    wsl_version = get_wsl_version()
+    if wsl_version is not None and wsl_version >= (2, 1, 5):
+        return None
+    found = (
+        "isn't installed or is the inbox version"
+        if wsl_version is None
+        else "is " + ".".join(str(n) for n in wsl_version)
+    )
+    return (
+        f"Docker Desktop needs WSL 2.1.5 or later, which {found}. "
+        "To get it, run 'wsl --install --no-distribution', or "
+        "'wsl --update' where WSL is installed, in an admin terminal, "
+        "then restart Windows."
+    )
+
+
+def find(app: str) -> str | None:
+    """Find an app's binary on ``PATH``, or where its installer puts it.
+
+    An app can be installed without being on ``PATH``, e.g., VS Code
+    dragged into /Applications without its shell command.
+    """
+    found = shutil.which(app)
+    if found is not None:
+        return found
     entry = get_installer(app)
     if entry is None:
+        return None
+    paths = entry["path_add"]
+    dirs = [
+        _expand_path(p) for p in ([paths] if isinstance(paths, str) else paths)
+    ]
+    return shutil.which(app, path=os.pathsep.join(dirs))
+
+
+def add_installed_to_path(app: str) -> bool:
+    """Return whether an app is installed, putting it on ``PATH`` if it's
+    installed off it, e.g., since this shell started.
+    """
+    if shutil.which(app) is not None:
+        return True
+    entry = get_installer(app)
+    if entry is None or find(app) is None:
         return False
+    _add_to_path(entry)
+    return True
+
+
+# Where to get apps whose installers aren't registered for every platform
+DOWNLOAD_PAGES = {"code": "https://code.visualstudio.com/download"}
+
+
+def add_vscode_recs(code: str) -> None:
+    """Install the VS Code extensions Calkit recommends, and add its
+    recommended settings to the user's, keeping any already set.
+    """
+    from calkit.resources import load_json
+
+    extensions = load_json("vscode", "extensions.json")["recommendations"]
+    args = [a for e in extensions for a in ("--install-extension", e)]
+    subprocess.call([code, *args])
+    settings_dir = {
+        "mac": "~/Library/Application Support/Code/User",
+        "windows": "%APPDATA%\\Code\\User",
+    }.get(_current_platform(), "~/.config/Code/User")
+    settings_path = os.path.join(_expand_path(settings_dir), "settings.json")
+    current: dict = {}
+    if os.path.isfile(settings_path):
+        try:
+            with open(settings_path, encoding="utf-8") as f:
+                current = json.load(f)
+        except ValueError:
+            # VS Code allows comments there, which can't be merged into
+            # without losing them
+            print(
+                f"Not adding Calkit's settings to {settings_path}, since it "
+                "isn't plain JSON"
+            )
+            return
+    recommended = load_json("vscode", "settings.json")
+    os.makedirs(os.path.dirname(settings_path), exist_ok=True)
+    with open(settings_path, "w", encoding="utf-8") as f:
+        json.dump(recommended | current, f, indent=2)
+
+
+def can_run_git() -> bool:
+    """Whether Git runs, which on macOS it doesn't before the Command Line
+    Tools are installed, though ``git`` is on ``PATH``.
+    """
+    try:
+        return (
+            subprocess.run(
+                ["git", "--version"], capture_output=True
+            ).returncode
+            == 0
+        )
+    except OSError:
+        return False
+
+
+# Commands that add Calkit's plugin to each coding agent, after its binary
+AGENT_PLUGIN_CMDS: dict[str, list[list[str]]] = {
+    "claude": [
+        ["plugin", "marketplace", "add", "calkit/calkit"],
+        ["plugin", "install", "calkit@calkit"],
+    ],
+    "codex": [
+        [
+            "plugin",
+            "marketplace",
+            "add",
+            "calkit/calkit",
+            "--sparse",
+            ".agents/plugins",
+            "--sparse",
+            "agent-plugin",
+        ],
+        ["plugin", "add", "calkit@calkit"],
+    ],
+    "opencode": [
+        [
+            "plugin",
+            "add",
+            "git+https://github.com/calkit/calkit.git#main::path:agent-plugin",
+        ],
+    ],
+}
+
+
+# Commands that update Calkit's plugin in each coding agent
+AGENT_PLUGIN_UPDATE_CMDS: dict[str, list[list[str]]] = {
+    "claude": [
+        ["plugin", "marketplace", "update", "calkit"],
+        ["plugin", "update", "calkit@calkit"],
+    ],
+    # Upgrading the marketplace succeeds without the plugin, which adding
+    # installs, or updates where it's there
+    "codex": [
+        ["plugin", "marketplace", "upgrade", "calkit"],
+        ["plugin", "add", "calkit@calkit"],
+    ],
+    "opencode": [["plugin", "update"]],
+}
+# Agents that read skills from ``~/.agents/skills``, where copies of
+# Calkit's would duplicate or shadow its plugin's
+AGENTS_READING_SKILL_COPIES = ["codex", "opencode"]
+
+
+def is_agent_logged_in(agent: str, binary_path: str) -> bool:
+    """Whether a coding agent is logged in, which Claude Code needs to be
+    to add plugins.
+
+    One that can't say, e.g., an older version, counts as logged in, so its
+    plugin commands say what's wrong instead.
+    """
+    if agent != "claude":
+        return True
+    try:
+        p = subprocess.run(
+            [binary_path, "auth", "status"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return bool(json.loads(p.stdout).get("loggedIn", True))
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        return True
+
+
+def run_agent_cmds(
+    agent: str, binary_path: str, cmds: list[list[str]]
+) -> bool:
+    """Run an agent's plugin commands, returning whether the last one
+    succeeded, since, e.g., adding a marketplace that's already there fails.
+    """
+    import shlex
+
+    returncode = 0
+    for args in cmds:
+        print(f"  {shlex.join([agent, *args])}")
+        returncode = subprocess.call([binary_path, *args])
+    return returncode == 0
+
+
+def add_agent_plugin(agent: str, binary_path: str) -> bool:
+    """Add Calkit's plugin to a coding agent, returning whether it worked."""
+    return run_agent_cmds(agent, binary_path, AGENT_PLUGIN_CMDS[agent])
+
+
+def update_agent_plugin(agent: str, binary_path: str) -> bool:
+    """Update Calkit's plugin in a coding agent, adding it if that fails,
+    e.g., since it was never added.
+    """
+    if run_agent_cmds(agent, binary_path, AGENT_PLUGIN_UPDATE_CMDS[agent]):
+        return True
+    return add_agent_plugin(agent, binary_path)
+
+
+def install(app: str, entry: Installer | None = None) -> bool:
+    """Run the registered install script for ``app`` and update ``PATH``.
+
+    ``entry`` is used in place of the registered one, e.g., for a project
+    that says how it gets the app. Anything the entry ``requires`` is
+    installed first. Returns True iff the install command exits 0 AND the
+    binary is then findable on ``PATH`` (after prepending the installer's
+    known output directory). Both must hold -- exiting 0 isn't enough if
+    the binary landed somewhere we still can't see.
+    """
+    if entry is None:
+        entry = get_installer(app)
+    if entry is None:
+        return False
+    path_before = os.environ.get("PATH", "").split(os.pathsep)
     for req in entry.get("requires", []):
-        if shutil.which(req) is None and not install(req):
+        if not add_installed_to_path(req) and not install(req):
             return False
     # capture=False so installers can stream their own progress output
     # and (for some) take TTY input.
@@ -437,20 +1001,35 @@ def install(app: str) -> bool:
     if result.returncode != 0:
         return False
     _add_to_path(entry)
-    ok = shutil.which(app) is not None
-    if ok:
-        record_install(app, entry)
-    return ok
+    found = shutil.which(entry.get("binary", app))
+    if found is None:
+        return False
+    record_install(app, entry)
+    # Later steps of a GitHub Actions job only see it on PATH through this
+    github_path = os.environ.get("GITHUB_PATH")
+    folder = os.path.dirname(found)
+    if github_path and folder not in path_before:
+        with open(github_path, "a") as f:
+            f.write(folder + "\n")
+    return True
 
 
-def prompt_and_install(app: str, *, interactive: bool) -> bool:
+def prompt_and_install(
+    app: str, *, interactive: bool, entry: Installer | None = None
+) -> bool:
     """Ask the user (if on a TTY) whether to install ``app`` and do it.
 
-    Returns True iff the app is installed and on ``PATH`` afterward.
-    Non-interactive callers always get False here -- they're expected to
-    surface the missing dep so the user can install it themselves.
+    ``entry`` is used in place of the registered one, as for
+    :func:`install`. Returns True iff the app is installed and on ``PATH``
+    afterward. Non-interactive callers always get False here -- they're
+    expected to surface the missing dep so the user can install it
+    themselves.
     """
-    entry = get_installer(app)
+    from calkit.core import confirm
+
+    registered = entry is None
+    if entry is None:
+        entry = get_installer(app)
     if entry is None:
         return False
     if not interactive:
@@ -461,22 +1040,37 @@ def prompt_and_install(app: str, *, interactive: bool) -> bool:
     # Each prerequisite gets its own prompt, so saying yes to one thing
     # never silently installs another
     for req in entry.get("requires", []):
-        if shutil.which(req) is None:
+        if not add_installed_to_path(req):
             print(f"'{app}' is installed with '{req}', which is missing.")
             if not prompt_and_install(req, interactive=interactive):
                 return False
+    if app == "docker":
+        from calkit.core import is_wsl
+
+        if _current_platform() == "windows":
+            docker_message = get_docker_windows_message()
+            if docker_message:
+                print(f"  {docker_message}")
+        # Docker Desktop on Windows can serve WSL too, and then the same
+        # Docker works on both sides
+        elif is_wsl():
+            print(
+                "  Docker Desktop on Windows can also provide Docker here: "
+                "install it in Windows, then enable this distro in its "
+                "Settings > Resources > WSL integration. "
+                "Otherwise, Docker Engine can be installed in WSL, "
+                "which needs systemd enabled."
+            )
     # Shown before the question rather than after a refusal: agreeing to a
     # command you haven't been shown isn't agreeing to much, and this is
     # often the first thing Calkit asks anyone
     print(f"  {entry['script']}")
-    try:
-        answer = input(f"Run this to install '{app}'? [Y/n] ").strip().lower()
-    except EOFError:
-        answer = "n"
-    if answer not in ("", "y", "yes"):
-        print(f"  Skipped. Run 'calkit install {app}' when you want it.")
+    if not confirm(f"Run this to install '{app}'?"):
+        # Only the registry's way can be run later by name
+        later = f"calkit install {app}" if registered else entry["script"]
+        print(f"  Skipped. Run '{later}' when you want it.")
         return False
-    ok = install(app)
+    ok = install(app, entry=entry)
     if not ok:
         print(
             f"  Install ran but '{app}' is still not on PATH; restart your "

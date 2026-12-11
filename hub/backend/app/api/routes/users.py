@@ -1,28 +1,48 @@
 """Routes for users."""
 
+import json
 import logging
 import secrets
+import urllib.parse
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, Sequence
+from typing import Annotated, Any, Literal, Sequence
 
 import requests
 import sqlalchemy
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import (
+    APIRouter,
+    Cookie,
+    Depends,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+)
+from pydantic import BaseModel, EmailStr, StringConstraints
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import selectinload
-from sqlmodel import Field, col, func, or_, select
+from sqlmodel import Field, Session, col, func, or_, select
 
 import app.projects
+import app.storage
 import app.stripe
+import app.tasks
+import calkit.google
 from app import mixpanel, users, zotero
 from app.api.deps import (
+    PAT_SELECTOR_END_CHAR_IDX,
     PAT_SELECTOR_LENGTH_BYTES,
     PAT_VERIFIER_LENGTH_BYTES,
+    CurrentSession,
     CurrentUser,
+    NoMachineSessionToken,
     SessionDep,
+    SessionUser,
+    SignedIn,
+    TokenDep,
     get_current_active_superuser,
+    get_current_session,
 )
 from app.api.routes.login import CLI_LOGIN_DESCRIPTION
 from app.config import settings
@@ -36,10 +56,19 @@ from app.messaging import (
 from app.models import (
     Account,
     DiscountCode,
+    GoogleComponent,
+    GoogleComponentsPut,
+    GoogleComponentsPutResponse,
+    GoogleFigurePut,
+    GoogleFile,
+    GoogleSlides,
+    GoogleSlideTagsPost,
+    GoogleSlideTagsResponse,
     Message,
     OnboardingFlagPost,
     OnboardingFlags,
     Project,
+    ProjectGoogleFile,
     RefreshToken,
     StorageUsage,
     SubscriptionUpdate,
@@ -49,6 +78,7 @@ from app.models import (
     User,
     UserAdminPublic,
     UserCreate,
+    UserExternalCredential,
     UserOnboardingFlag,
     UserPublic,
     UserRegister,
@@ -62,10 +92,16 @@ from app.models import (
 )
 from app.security import (
     get_password_hash,
+    hash_token_verifier,
     verify_password,
 )
 from app.storage import get_storage_usage
-from app.subscriptions import PLAN_IDS, get_monthly_price, get_storage_limit
+from app.subscriptions import (
+    PLAN_IDS,
+    get_account_storage_limit,
+    get_monthly_price,
+    get_storage_limit,
+)
 from app.zenodo import AUTH_URL as ZENODO_AUTH_URL
 from calkit.overleaf import AuthError, WebClient
 
@@ -195,10 +231,21 @@ def create_user(*, session: SessionDep, user_in: UserCreate) -> UserPublic:
 
 @router.patch("/user")
 def update_current_user(
-    *, session: SessionDep, user_in: UserUpdateMe, current_user: CurrentUser
+    *,
+    session: SessionDep,
+    user_in: UserUpdateMe,
+    current_user: CurrentUser,
+    token: TokenDep,
 ) -> UserPublic:
-    """Update own user."""
-    if user_in.email:
+    """Update own user.
+
+    Changing the email takes a signed-in session, not a token.
+    """
+    if user_in.email and user_in.email.lower() == current_user.email.lower():
+        # Same address, so only the case changes
+        current_user.email = user_in.email
+    elif user_in.email:
+        signed_in = get_current_session(session, token)
         existing_user = users.get_user_by_email(
             session=session, email=user_in.email
         )
@@ -206,7 +253,16 @@ def update_current_user(
             raise HTTPException(
                 status_code=409, detail="User with this email already exists"
             )
-    user_data = user_in.model_dump(exclude_unset=True)
+        users.change_email(
+            session=session,
+            user=current_user,
+            new_email=user_in.email,
+            code=user_in.email_code,
+            keep_session=signed_in.session_id,
+        )
+    user_data = user_in.model_dump(
+        exclude_unset=True, exclude={"email", "email_code"}
+    )
     current_user.sqlmodel_update(user_data)
     session.add(current_user)
     session.commit()
@@ -214,11 +270,43 @@ def update_current_user(
     return current_user
 
 
+class EmailChangeCode(BaseModel):
+    email: EmailStr
+
+
+@router.post("/user/email-change-code")
+def post_user_email_change_code(
+    req: EmailChangeCode, signed_in: CurrentSession, session: SessionDep
+) -> Message:
+    """Email the current address a code for changing it to another, which
+    only works for that address.
+    """
+    if not settings.emails_enabled:
+        raise HTTPException(503, "Email isn't configured on this server")
+    users.send_email_change_code(
+        session=session, user=signed_in.user, new_email=req.email
+    )
+    return Message(message="Code sent")
+
+
+@router.post("/user/sessions/end-others")
+def post_user_sessions_end_others(
+    session: SessionDep, signed_in: CurrentSession
+) -> Message:
+    """Sign out of every other session, e.g., other browsers and CLIs."""
+    users.end_sign_in_sessions(
+        session=session, user=signed_in.user, keep=signed_in.session_id
+    )
+    session.commit()
+    return Message(message="Signed out of other sessions")
+
+
 @router.patch("/user/password")
 def update_current_user_password(
-    *, session: SessionDep, body: UpdatePassword, current_user: CurrentUser
+    *, session: SessionDep, body: UpdatePassword, signed_in: CurrentSession
 ) -> Message:
-    """Update own password."""
+    """Update own password, signing out everywhere else."""
+    current_user = signed_in.user
     if not verify_password(
         body.current_password, current_user.hashed_password
     ):
@@ -231,6 +319,9 @@ def update_current_user_password(
     hashed_password = get_password_hash(body.new_password)
     current_user.hashed_password = hashed_password
     session.add(current_user)
+    users.end_sign_in_sessions(
+        session=session, user=current_user, keep=signed_in.session_id
+    )
     session.commit()
     return Message(message="Password updated successfully")
 
@@ -304,6 +395,19 @@ def post_verify_email(
     return Message(message="Email verified")
 
 
+def cancel_subscriptions(user: User) -> None:
+    """Cancel a user's paid subscription before deleting them, so they stop
+    being charged, refusing to go on if it can't be.
+    """
+    if user.subscription is None or user.subscription.processor != "stripe":
+        return
+    try:
+        app.stripe.cancel_user_subscriptions(user)
+    except Exception as e:
+        logger.error(f"Failed to cancel subscription for {user.email}: {e}")
+        raise HTTPException(502, "Failed to cancel subscription; try again")
+
+
 @router.delete("/user")
 def delete_current_user(
     session: SessionDep, current_user: CurrentUser
@@ -314,9 +418,18 @@ def delete_current_user(
             status_code=403,
             detail="Super users are not allowed to delete themselves",
         )
-    # TODO: If the user has a paid subscription, cancel it
     # TODO: If they user is the owner of any orgs, delete them and cancel
     # their subscriptions, if applicable
+    cancel_subscriptions(current_user)
+    # Before their Google account is forgotten, since it may be how projects
+    # shared files with others; what fails is logged
+    app.projects.revoke_google_file_grants(
+        session=session, user=current_user, everywhere=True
+    )
+    if credential := users.get_external_credential(
+        session=session, user=current_user, provider="google"
+    ):
+        users.revoke_google_token(credential)
     session.delete(current_user)
     session.commit()
     return Message(message="User deleted successfully")
@@ -470,6 +583,14 @@ def delete_user(
             status_code=403,
             detail="Super users are not allowed to delete themselves",
         )
+    cancel_subscriptions(user)
+    app.projects.revoke_google_file_grants(
+        session=session, user=user, everywhere=True
+    )
+    if credential := users.get_external_credential(
+        session=session, user=user, provider="google"
+    ):
+        users.revoke_google_token(credential)
     session.delete(user)
     session.commit()
     return Message(message="User deleted successfully")
@@ -725,16 +846,39 @@ class TokenResp(UserTokenPublic, Token):
     pass
 
 
-@router.post("/user/tokens")
+@router.post("/user/tokens", dependencies=[NoMachineSessionToken])
 def post_user_token(
-    session: SessionDep, current_user: CurrentUser, req: TokenPost
+    session: SessionDep,
+    current_user: CurrentUser,
+    access_token: TokenDep,
+    req: TokenPost,
 ) -> TokenResp:
+    """Create a personal access token.
+
+    A full one takes a signed-in session, so a token can't mint more of
+    itself, while one scoped to DVC, which the CLI makes, doesn't. Neither
+    can be made with a linked machine's session token, which would then
+    outlive it.
+    """
+    if req.scope is None:
+        get_current_session(session, access_token)
+    # One made with a machine's CLI token is the machine's too, so revoking
+    # the machine revokes it
+    machine_id = None
+    if access_token.startswith("ckp_"):
+        caller = session.exec(
+            select(UserToken).where(
+                UserToken.selector == access_token[4:PAT_SELECTOR_END_CHAR_IDX]
+            )
+        ).first()
+        if caller is not None:
+            machine_id = caller.machine_id
     # Generate a random token and hash it
     # Prepend 'ckp_' to indicate it's a Calkit user personal access token
     selector = secrets.token_hex(PAT_SELECTOR_LENGTH_BYTES)
     verifier = secrets.token_hex(PAT_VERIFIER_LENGTH_BYTES)
     token_str = f"ckp_{selector}{verifier}"
-    hashed_verifier = get_password_hash(verifier)
+    hashed_verifier = hash_token_verifier(verifier)
     token = UserToken(
         user_id=current_user.id,
         expires=utcnow() + timedelta(days=req.expires_days),
@@ -743,6 +887,7 @@ def post_user_token(
         selector=selector,
         hashed_verifier=hashed_verifier,
         description=req.description,
+        machine_id=machine_id,
     )
     session.add(token)
     session.commit()
@@ -761,6 +906,7 @@ class TokenPatch(BaseModel):
 def patch_user_token(
     session: SessionDep,
     current_user: CurrentUser,
+    access_token: TokenDep,
     token_id: uuid.UUID,
     req: TokenPatch,
 ) -> UserTokenPublic:
@@ -769,6 +915,13 @@ def patch_user_token(
         raise HTTPException(404)
     if token.user_id != current_user.id:
         raise HTTPException(403, "Not your token")
+    # Turning one back on takes a signed-in session, since it may have been
+    # turned off for leaking, and a machine's stay off, since they're turned
+    # off when it's revoked or issued a new one
+    if req.is_active and not token.is_active:
+        get_current_session(session, access_token)
+        if token.machine_id is not None:
+            raise HTTPException(409, "A machine's token can't be turned on")
     token.is_active = req.is_active
     session.commit()
     session.refresh(token)
@@ -825,6 +978,11 @@ class ConnectedAccounts(BaseModel):
     overleaf_session: bool = False
     google: bool
     zotero: bool
+    huggingface: bool = False
+    box: bool = False
+    # Which account each connected service is, where known, e.g., a username
+    # or email, by provider
+    account_names: dict[str, str] = {}
     # Whether a Calkit CLI has ever authenticated as this user, which is the
     # only reliable way to know the CLI is installed: the local server it
     # would otherwise be detected by is usually not running.
@@ -849,10 +1007,14 @@ def get_user_connected_accounts(
         zenodo_connected = True
     except HTTPException:
         pass
+    # Signing in with Google gives a token too, but only for signing in, so
+    # Google counts as connected once it can reach Drive
     google_connected = False
     try:
         users.get_google_token(session=session, user=current_user)
-        google_connected = True
+        google_connected = users.GOOGLE_DRIVE_SCOPE in users.get_google_scopes(
+            session=session, user=current_user
+        )
     except HTTPException:
         pass
     # Overleaf doesn't have refresh logic, just check if credential exists
@@ -893,6 +1055,39 @@ def get_user_connected_accounts(
         ).one()
         > 0
     )
+    huggingface_connected = False
+    try:
+        users.get_huggingface_token(session=session, user=current_user)
+        huggingface_connected = True
+    except HTTPException as e:
+        # An outage doesn't mean the account was disconnected
+        huggingface_connected = e.status_code == 503
+    box_connected = False
+    try:
+        users.get_box_token(session=session, user=current_user)
+        box_connected = True
+    except HTTPException as e:
+        box_connected = e.status_code == 503
+    account_names = {}
+    if github_connected and current_user.github_username:
+        account_names["github"] = current_user.github_username
+    for provider, connected in (
+        ("google", google_connected),
+        ("huggingface", huggingface_connected),
+        ("box", box_connected),
+        ("zotero", zotero_cred is not None),
+    ):
+        credential = current_user.get_external_credential(provider=provider)
+        if not connected or credential is None:
+            continue
+        metadata = credential.metadata_json or {}
+        name = metadata.get("login") or metadata.get("username")
+        name = name or credential.provider_account_id
+        # Since one may be at a university, for example
+        if metadata.get("enterprise"):
+            name = f"{name} ({metadata['enterprise']})"
+        if name:
+            account_names[provider] = str(name)
     return ConnectedAccounts(
         github=github_connected,
         zenodo=zenodo_connected,
@@ -901,6 +1096,9 @@ def get_user_connected_accounts(
         overleaf_session=overleaf_session,
         google=google_connected,
         zotero=zotero_cred is not None,
+        huggingface=huggingface_connected,
+        box=box_connected,
+        account_names=account_names,
         cli=cli_connected,
     )
 
@@ -952,7 +1150,7 @@ class ExternalTokenResponse(BaseModel):
     access_token: str
 
 
-@router.get("/user/zenodo-token")
+@router.get("/user/zenodo-token", dependencies=[NoMachineSessionToken])
 def get_user_zenodo_token(
     session: SessionDep, current_user: CurrentUser
 ) -> ExternalTokenResponse:
@@ -960,7 +1158,7 @@ def get_user_zenodo_token(
     return ExternalTokenResponse(access_token=token)
 
 
-@router.get("/user/github-token")
+@router.get("/user/github-token", dependencies=[NoMachineSessionToken])
 def get_user_github_token(
     session: SessionDep, current_user: CurrentUser
 ) -> ExternalTokenResponse:
@@ -976,6 +1174,186 @@ class TokenPut(BaseModel):
 class OAuthCodeExchange(BaseModel):
     code: str
     redirect_uri: str
+
+
+class HuggingFaceAuthStartRequest(BaseModel):
+    # Generated and checked by the browser, for CSRF protection
+    state: str
+
+
+class HuggingFaceAuthStart(BaseModel):
+    authorize_url: str
+    redirect_uri: str
+
+
+# Enough to create buckets
+HF_OAUTH_SCOPES = "openid profile manage-repos"
+
+
+@router.post("/user/huggingface-auth/start")
+def post_user_huggingface_auth_start(
+    current_user: CurrentUser, req: HuggingFaceAuthStartRequest
+) -> HuggingFaceAuthStart:
+    """Get the URL to send the user to for connecting Hugging Face.
+
+    It's built here since the client ID is only configured on the backend.
+    """
+    if not settings.HF_CLIENT_ID:
+        raise HTTPException(501, "Hugging Face isn't configured on this hub")
+    redirect_uri = f"{settings.frontend_host.rstrip('/')}/auth/huggingface"
+    params = urllib.parse.urlencode(
+        dict(
+            client_id=settings.HF_CLIENT_ID,
+            redirect_uri=redirect_uri,
+            scope=HF_OAUTH_SCOPES,
+            state=req.state,
+            response_type="code",
+        )
+    )
+    return HuggingFaceAuthStart(
+        authorize_url=f"https://huggingface.co/oauth/authorize?{params}",
+        redirect_uri=redirect_uri,
+    )
+
+
+@router.post("/user/huggingface-auth")
+def post_user_huggingface_auth(
+    session: SessionDep,
+    current_user: CurrentUser,
+    req: OAuthCodeExchange,
+) -> Message:
+    """Connect Hugging Face using an authorization code."""
+    if not settings.HF_CLIENT_ID or not settings.HF_CLIENT_SECRET:
+        raise HTTPException(501, "Hugging Face isn't configured on this hub")
+    resp = requests.post(
+        users.HF_TOKEN_URL,
+        data=dict(
+            grant_type="authorization_code",
+            code=req.code,
+            redirect_uri=req.redirect_uri,
+        ),
+        auth=(settings.HF_CLIENT_ID, settings.HF_CLIENT_SECRET),
+        timeout=15,
+    )
+    if resp.status_code != 200:
+        logger.error(
+            f"Hugging Face auth failed: {resp.status_code} {resp.text[:200]}"
+        )
+        raise HTTPException(400, "Failed to authenticate with Hugging Face")
+    first = (
+        users.get_external_credential(
+            session=session, user=current_user, provider="huggingface"
+        )
+        is None
+    )
+    users.save_huggingface_token(
+        session=session,
+        user=current_user,
+        hf_resp=resp.json(),
+        new_login=True,
+    )
+    mixpanel.user_connected_huggingface(current_user, first=first)
+    return Message(message="success")
+
+
+class HuggingFaceAccount(BaseModel):
+    username: str | None
+    # Namespaces the user granted access to, where storage can be created
+    orgs: list[str]
+
+
+@router.get("/user/huggingface-account")
+def get_user_huggingface_account(
+    session: SessionDep, current_user: CurrentUser
+) -> HuggingFaceAccount:
+    # Validates, and refreshes if needed
+    users.get_huggingface_token(session=session, user=current_user)
+    credential = current_user.get_external_credential(provider="huggingface")
+    assert credential is not None
+    return HuggingFaceAccount(
+        username=credential.provider_account_id,
+        orgs=(credential.metadata_json or {}).get("orgs", []),
+    )
+
+
+class BoxAuthStartRequest(BaseModel):
+    # Generated and checked by the browser, for CSRF protection
+    state: str
+
+
+class BoxAuthStart(BaseModel):
+    authorize_url: str
+    redirect_uri: str
+
+
+# Box has no scope limited to one folder; clients only get tokens downscoped
+# to their project's
+BOX_OAUTH_SCOPES = "root_readwrite"
+
+
+@router.post("/user/box-auth/start")
+def post_user_box_auth_start(
+    current_user: CurrentUser, req: BoxAuthStartRequest
+) -> BoxAuthStart:
+    """Get the URL to send the user to for connecting Box.
+
+    It's built here since the client ID is only configured on the backend.
+    """
+    if not settings.BOX_CLIENT_ID:
+        raise HTTPException(501, "Box isn't configured on this hub")
+    redirect_uri = f"{settings.frontend_host.rstrip('/')}/auth/box"
+    params = urllib.parse.urlencode(
+        dict(
+            client_id=settings.BOX_CLIENT_ID,
+            redirect_uri=redirect_uri,
+            scope=BOX_OAUTH_SCOPES,
+            state=req.state,
+            response_type="code",
+        )
+    )
+    return BoxAuthStart(
+        authorize_url=f"https://account.box.com/api/oauth2/authorize?{params}",
+        redirect_uri=redirect_uri,
+    )
+
+
+@router.post("/user/box-auth")
+def post_user_box_auth(
+    session: SessionDep,
+    current_user: CurrentUser,
+    req: OAuthCodeExchange,
+) -> Message:
+    """Connect Box using an authorization code."""
+    if not settings.BOX_CLIENT_ID or not settings.BOX_CLIENT_SECRET:
+        raise HTTPException(501, "Box isn't configured on this hub")
+    resp = requests.post(
+        users.BOX_TOKEN_URL,
+        data=dict(
+            grant_type="authorization_code",
+            code=req.code,
+            redirect_uri=req.redirect_uri,
+            client_id=settings.BOX_CLIENT_ID,
+            client_secret=settings.BOX_CLIENT_SECRET,
+        ),
+        timeout=15,
+    )
+    if resp.status_code != 200:
+        logger.error(f"Box auth failed: {resp.status_code} {resp.text[:200]}")
+        raise HTTPException(400, "Failed to authenticate with Box")
+    first = (
+        users.get_external_credential(
+            session=session, user=current_user, provider="box"
+        )
+        is None
+    )
+    users.save_box_token(
+        session=session,
+        user=current_user,
+        box_resp=resp.json(),
+        new_login=True,
+    )
+    mixpanel.user_connected_box(current_user, first=first)
+    return Message(message="success")
 
 
 @router.put("/user/overleaf-token")
@@ -1031,6 +1409,171 @@ def get_user_overleaf_session(
     )
 
 
+class GooglePresentationPost(BaseModel):
+    title: str
+
+
+@router.post("/user/google/presentations")
+def post_user_google_presentation(
+    req: GooglePresentationPost,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> GoogleFile:
+    """Create a Google Slides presentation in the user's Google Drive."""
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.create_presentation(req.title)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    mixpanel.user_created_google_slides_presentation(current_user)
+    return GoogleFile.model_validate(info)
+
+
+class GooglePicker(BaseModel):
+    # The user's token, which only reaches files Calkit made or that were
+    # selected for it, so the picker can show their Drive
+    access_token: str
+    api_key: str
+    app_id: str
+
+
+@router.get("/user/google/picker")
+def get_user_google_picker(
+    session: SessionDep, current_user: CurrentUser
+) -> GooglePicker:
+    """Get what Google's file picker needs to let the user select files in
+    their Drive for Calkit to open.
+    """
+    if not settings.GOOGLE_PICKER_API_KEY:
+        raise HTTPException(503, "Google's file picker isn't set up")
+    users.get_google_client(session=session, user=current_user)
+    return GooglePicker(
+        access_token=users.get_google_token(
+            session=session, user=current_user
+        ),
+        api_key=settings.GOOGLE_PICKER_API_KEY,
+        # The Cloud project's number, which starts its OAuth client ID
+        app_id=settings.GOOGLE_CLIENT_ID.split("-")[0],
+    )
+
+
+@router.get("/user/google/files/{file_id}")
+def get_user_google_file(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> GoogleFile:
+    """Get a Google Workspace file's title and kind, and when it was last
+    edited.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.get_file_info(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleFile.model_validate(info)
+
+
+@router.post("/user/google/files/{file_id}/figures")
+def post_user_google_presentation_figure(
+    file_id: str,
+    path: str,
+    file: Annotated[UploadFile, File()],
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> GoogleFigurePut:
+    """Put the latest version of a project figure in a Google Slides
+    presentation, replacing the images tagged with its path.
+    """
+    resp = users.put_google_slides_figure(
+        lambda: users.get_google_client(session=session, user=current_user),
+        file_id,
+        path,
+        file.file.read(),
+    )
+    return GoogleFigurePut.model_validate(resp)
+
+
+@router.get("/user/google/files/{file_id}/slides")
+def get_user_google_presentation_slides(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> GoogleSlides:
+    """Get a Google Slides presentation's slides, in order, with what's
+    drawn on each, for exporting them as figures.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        slides = client.get_slides(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleSlides.model_validate(slides)
+
+
+@router.post("/user/google/files/{file_id}/slide-tags")
+def post_user_google_presentation_slide_tags(
+    file_id: str,
+    req: GoogleSlideTagsPost,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> GoogleSlideTagsResponse:
+    """Say in slides' speaker notes which figures they're exported to,
+    given slide IDs by figure path.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        tagged = client.tag_slides(file_id, req.tags)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleSlideTagsResponse(tagged=tagged)
+
+
+@router.get("/user/google/files/{file_id}/components")
+def get_user_google_presentation_components(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> list[GoogleComponent]:
+    """Get the project figures, values, and tables a Google Slides
+    presentation shows.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        components = client.get_components(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return [GoogleComponent.model_validate(c) for c in components]
+
+
+@router.put("/user/google/files/{file_id}/components")
+def put_user_google_presentation_components(
+    file_id: str,
+    req: GoogleComponentsPut,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> GoogleComponentsPutResponse:
+    """Put the latest values and tables in the text boxes and tables of a
+    Google Slides presentation tagged with them.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        resp = client.put_components(
+            file_id, values=req.values, tables=req.tables
+        )
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return GoogleComponentsPutResponse.model_validate(resp)
+
+
+@router.get("/user/google/files/{file_id}/export")
+def get_user_google_file_export(
+    file_id: str,
+    format: str,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> Response:
+    """Export a Google Workspace file, e.g., a drawing as a PNG, given the
+    extension to export it to.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    return users.get_google_file_export(client, file_id, format)
+
+
 @router.post("/user/google-auth")
 def post_user_google_auth(
     session: SessionDep,
@@ -1068,7 +1611,7 @@ def post_user_google_auth(
 @router.post("/user/github-auth")
 def post_user_github_auth(
     session: SessionDep,
-    current_user: CurrentUser,
+    current_user: SessionUser,
     req: OAuthCodeExchange,
 ) -> Message:
     """Link a GitHub account to the signed-in user.
@@ -1077,6 +1620,8 @@ def post_user_github_auth(
     GitHub identity; logging in through GitHub is a separate flow that
     resolves an account rather than attaching to one.
     """
+    # It takes a signed-in session, not a token, since the GitHub account
+    # can then sign in
     logger.info(f"Received GitHub auth request for user {current_user.email}")
     resp = requests.get(
         "https://github.com/login/oauth/access_token",
@@ -1197,7 +1742,7 @@ def post_user_zotero_auth(
     return Message(message="success")
 
 
-@router.get("/user/overleaf-token")
+@router.get("/user/overleaf-token", dependencies=[NoMachineSessionToken])
 def get_user_overleaf_token(
     session: SessionDep, current_user: CurrentUser
 ) -> ExternalTokenResponse:
@@ -1205,36 +1750,296 @@ def get_user_overleaf_token(
     return ExternalTokenResponse(access_token=token)
 
 
-@router.delete("/user/external-credentials/{provider}")
-def delete_user_external_credential(
-    session: SessionDep, current_user: CurrentUser, provider: str
-) -> Message:
-    """Disconnect an external account by deleting its credential."""
-    if provider == "github":
-        raise HTTPException(
-            403, "Cannot disconnect GitHub as it is your login method"
+class S3ConnectionPublic(BaseModel):
+    name: str
+    # Unset for AWS itself
+    endpoint_url: str | None
+    region: str | None
+    access_key_id: str
+
+
+class S3ConnectionPut(BaseModel):
+    endpoint_url: str | None = None
+    region: str | None = Field(default=None, max_length=64)
+    access_key_id: str = Field(min_length=1, max_length=255)
+    secret_access_key: str = Field(min_length=1, max_length=1024)
+
+
+S3_CONNECTION_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{1,63}$"
+
+
+class S3ConnectionPost(S3ConnectionPut):
+    name: Annotated[str, StringConstraints(pattern=S3_CONNECTION_NAME_PATTERN)]
+
+
+def to_s3_connection_public(
+    credential: UserExternalCredential,
+) -> S3ConnectionPublic:
+    metadata = credential.metadata_json or {}
+    return S3ConnectionPublic(
+        name=credential.label,
+        endpoint_url=metadata.get("endpoint_url"),
+        region=metadata.get("region"),
+        access_key_id=credential.provider_account_id or "",
+    )
+
+
+@router.get("/user/s3-connections")
+def get_user_s3_connections(
+    session: SessionDep, current_user: CurrentUser
+) -> list[S3ConnectionPublic]:
+    """Get the current user's S3 connections, without their secrets."""
+    credentials = session.exec(
+        select(UserExternalCredential)
+        .where(
+            UserExternalCredential.user_id == current_user.id,
+            UserExternalCredential.provider == "s3",
         )
-    credential = users.get_external_credential(
+        .order_by(col(UserExternalCredential.label))
+    ).all()
+    return [to_s3_connection_public(c) for c in credentials]
+
+
+def save_s3_connection(
+    session: Session, user: User, name: str, req: S3ConnectionPut
+) -> S3ConnectionPublic:
+    """Save keys for S3 or S3-compatible storage as a named connection,
+    replacing its keys if it exists.
+
+    Storage using a connection is found at its endpoint, so that can't
+    change while there is any.
+    """
+    endpoint_url = (req.endpoint_url or "").strip().rstrip("/") or None
+    if endpoint_url is not None:
+        try:
+            app.storage.check_s3_endpoint_url(endpoint_url)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+    existing = users.get_external_credential(
+        session=session, user=user, provider="s3", label=name
+    )
+    if (
+        existing is not None
+        and (existing.metadata_json or {}).get("endpoint_url") != endpoint_url
+        and app.storage.get_credential_resources(
+            session, user.id, provider="s3", label=name
+        )
+    ):
+        raise HTTPException(409, "Storage uses this connection's endpoint")
+    access_key_id = req.access_key_id.strip()
+    credential = users.save_external_credential(
         session=session,
-        user=current_user,
-        provider=provider,
-        label="default",
+        user=user,
+        provider="s3",
+        secret_payload=json.dumps(
+            {
+                "access_key_id": access_key_id,
+                "secret_access_key": req.secret_access_key.strip(),
+            }
+        ),
+        credential_type="access-key",
+        label=name,
+        provider_account_id=access_key_id,
+        metadata_json={
+            "endpoint_url": endpoint_url,
+            "region": (req.region or "").strip() or None,
+        },
+    )
+    mixpanel.user_connected_s3(
+        user,
+        endpoint_host=(
+            str(urllib.parse.urlparse(endpoint_url).hostname)
+            if endpoint_url
+            else "aws"
+        ),
+        replaced=existing is not None,
+    )
+    return to_s3_connection_public(credential)
+
+
+@router.post("/user/s3-connections")
+def post_user_s3_connection(
+    req: S3ConnectionPost, session: SessionDep, current_user: CurrentUser
+) -> S3ConnectionPublic:
+    """Save keys for S3 or S3-compatible storage, e.g., OSN, as a new named
+    connection.
+    """
+    if users.get_external_credential(
+        session=session, user=current_user, provider="s3", label=req.name
+    ):
+        raise HTTPException(409, f"Keys named '{req.name}' already saved")
+    return save_s3_connection(session, current_user, req.name, req)
+
+
+@router.put("/user/s3-connections/{name}")
+def put_user_s3_connection(
+    name: str,
+    req: S3ConnectionPut,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> S3ConnectionPublic:
+    """Replace the keys of an S3 connection."""
+    if not users.get_external_credential(
+        session=session, user=current_user, provider="s3", label=name
+    ):
+        raise HTTPException(404, f"S3 connection '{name}' not found")
+    return save_s3_connection(session, current_user, name, req)
+
+
+def disconnect_account(
+    session: Session,
+    user: User,
+    provider: str,
+    storage_action: Literal["transfer", "orphan"] | None,
+    label: str = "default",
+) -> Message:
+    """Disconnect an external account by deleting its credential, doing
+    ``storage_action`` with any storage it reaches.
+
+    For S3, ``label`` is the name of the connection.
+    """
+    resources = app.storage.get_credential_resources(
+        session, user.id, provider=provider, label=label
+    )
+    service_name = app.storage.STORAGE_PROVIDER_NAMES.get(provider)
+    if (
+        service_name is not None
+        and app.tasks.get_storage_transfer_status(user.id)[0] == "running"
+    ):
+        raise HTTPException(
+            409, "Transfer to Calkit Hub storage already running"
+        )
+    if resources and storage_action is None:
+        raise HTTPException(
+            409, "Storage uses this account; transfer or orphan it"
+        )
+    if resources:
+        assert storage_action is not None
+        mixpanel.user_disconnected_with_storage(
+            user,
+            provider,
+            storage_action,
+            n_storage=len(resources),
+            n_projects=len(
+                {
+                    p.id
+                    for r in resources
+                    for p in app.storage.get_resource_projects(session, r)
+                }
+            ),
+        )
+    if resources and storage_action == "transfer":
+        # Everything has to fit in each owner's plan
+        needed: dict[str, float] = {}
+        for resource in resources:
+            for owner_name, gb in app.storage.get_resource_gb_to_copy(
+                session, resource
+            ).items():
+                needed[owner_name] = needed.get(owner_name, 0) + gb
+        for resource in resources:
+            account = resource.owner_account
+            if account.name not in needed:
+                continue
+            used = get_storage_usage(account.name)
+            limit = get_account_storage_limit(account)
+            if used + needed[account.name] > limit:
+                raise HTTPException(
+                    413,
+                    f"{needed[account.name]:.2f} GB from {service_name} "
+                    f"won't fit in {account.name}'s Calkit Hub storage "
+                    f"({used:.2f} of {limit} GB used)",
+                )
+        # The job switches each project to the hub's own storage before
+        # copying its objects, with reads falling back to the service until
+        # then
+        if not app.tasks.enqueue_storage_transfer(
+            str(user.id), provider, label=label
+        ):
+            raise HTTPException(503, "Transfers unavailable")
+        return Message(
+            message=f"Transferring files to Calkit Hub storage; "
+            f"{service_name} disconnects when done"
+        )
+    for resource in resources:
+        session.delete(resource)
+    credential = users.get_external_credential(
+        session=session, user=user, provider=provider, label=label
     )
     if credential:
+        if provider == "box":
+            users.revoke_box_token(credential)
+        elif provider == "google":
+            # Nothing can take back what Calkit shared through the account
+            # once it's revoked
+            linked = session.exec(
+                select(ProjectGoogleFile).where(
+                    ProjectGoogleFile.user_id == user.id
+                )
+            ).all()
+            app.projects.unlink_google_files(
+                session=session, links=list(linked)
+            )
+            users.revoke_google_token(credential)
         session.delete(credential)
     # Also delete legacy tokens if they exist
-    if provider == "zenodo" and current_user.zenodo_token:
-        session.delete(current_user.zenodo_token)
+    if provider == "zenodo" and user.zenodo_token:
+        session.delete(user.zenodo_token)
     elif provider == "overleaf":
-        if current_user.overleaf_token:
-            session.delete(current_user.overleaf_token)
+        if user.overleaf_token:
+            session.delete(user.overleaf_token)
         overleaf_session = users.get_overleaf_session_credential(
-            session=session, user=current_user
+            session=session, user=user
         )
         if overleaf_session:
             session.delete(overleaf_session)
     session.commit()
+    if provider == "s3":
+        return Message(message=f"S3 connection {label} removed")
     return Message(message=f"{provider.capitalize()} account disconnected")
+
+
+@router.delete("/user/s3-connections/{name}")
+def delete_user_s3_connection(
+    name: str,
+    session: SessionDep,
+    current_user: CurrentUser,
+    storage_action: Literal["transfer", "orphan"] | None = None,
+) -> Message:
+    """Remove an S3 connection, doing ``storage_action`` with any storage it
+    reaches, as when disconnecting an account.
+    """
+    if not users.get_external_credential(
+        session=session, user=current_user, provider="s3", label=name
+    ):
+        raise HTTPException(404, f"S3 connection '{name}' not found")
+    return disconnect_account(
+        session, current_user, "s3", storage_action, label=name
+    )
+
+
+@router.delete("/user/external-credentials/{provider}")
+def delete_user_external_credential(
+    session: SessionDep,
+    current_user: CurrentUser,
+    provider: str,
+    storage_action: Literal["transfer", "orphan"] | None = None,
+) -> Message:
+    """Disconnect an external account by deleting its credential.
+
+    Storage reached with the account, e.g., HF buckets, would become
+    unreachable, so if there is any, ``storage_action`` says what to do with
+    it: ``transfer`` its objects to the hub's own storage first, which
+    happens on the worker, with the account disconnected once it's done,
+    or ``orphan`` them, i.e., leave them where they are, out of reach of
+    their projects. Nothing is deleted from the service either way.
+    """
+    if provider == "github":
+        raise HTTPException(
+            403, "Cannot disconnect GitHub as it is your login method"
+        )
+    if provider == "s3":
+        raise HTTPException(404, "Remove S3 connections by name")
+    return disconnect_account(session, current_user, provider, storage_action)
 
 
 @router.get("/user/storage")
@@ -1277,7 +2082,10 @@ def get_user_onboarding_flags(
     # needs to know which that is rather than guessing from a count.
     first_project = session.exec(
         select(Project)
-        .where(Project.owner_account_id == current_user.account.id)
+        .where(
+            Project.owner_account_id == current_user.account.id,
+            app.projects.top_level_clause(),
+        )
         .order_by(col(Project.created))
         .limit(1)
     ).first()
@@ -1304,7 +2112,7 @@ def put_user_onboarding_flag(
         app.projects.get_project(
             session=session,
             owner_name=project.owner_account_name,
-            project_name=project.name,
+            project_name=project.address,
             current_user=current_user,
             min_access_level="read",
         )
@@ -1382,3 +2190,179 @@ def delete_user_onboarding_flag(
             done=False,
         )
     return Message(message="Success")
+
+
+class TOTPStatus(BaseModel):
+    enabled: bool
+    # Whether this session entered a code recently enough for sensitive
+    # actions, as proven by the cookie it got for doing so, and until when
+    verified: bool
+    verified_until: datetime | None = None
+
+
+SecondFactorCookie = Annotated[
+    str | None, Cookie(alias=users.SECOND_FACTOR_COOKIE)
+]
+
+
+def _totp_status(
+    signed_in: SignedIn, second_factor_token: str | None = None
+) -> TOTPStatus:
+    totp = signed_in.user.totp
+    enabled = totp is not None and totp.confirmed_at is not None
+    try:
+        expires = users.require_second_factor(
+            signed_in.user, signed_in.session_id, second_factor_token
+        )
+    except HTTPException:
+        return TOTPStatus(enabled=enabled, verified=False)
+    return TOTPStatus(
+        enabled=enabled,
+        verified=True,
+        verified_until=datetime.fromtimestamp(expires, tz=UTC),
+    )
+
+
+def _totp_status_with_cookie(
+    signed_in: SignedIn, response: Response
+) -> TOTPStatus:
+    """The status after a code was entered, setting the cookie that proves
+    it for this session.
+    """
+    token = users.create_second_factor_token(
+        signed_in.user, signed_in.session_id
+    )
+    response.set_cookie(
+        users.SECOND_FACTOR_COOKIE,
+        token,
+        max_age=users.SECOND_FACTOR_HOURS * 3600,
+        path="/",
+        secure=settings.ENVIRONMENT != "local",
+        httponly=True,
+        samesite="strict",
+    )
+    return _totp_status(signed_in, token)
+
+
+@router.get("/user/totp")
+def get_user_totp(
+    signed_in: CurrentSession, second_factor: SecondFactorCookie = None
+) -> TOTPStatus:
+    """Whether two-factor authentication is set up, and whether this session
+    has entered a code recently.
+    """
+    return _totp_status(signed_in, second_factor)
+
+
+class TOTPSetup(BaseModel):
+    secret: str
+    otpauth_uri: str
+
+
+@router.post("/user/totp")
+def post_user_totp(
+    session: SessionDep, signed_in: CurrentSession
+) -> TOTPSetup:
+    """Start setting up an authenticator app, emailing a code that
+    confirming takes along with one from the app.
+    """
+    from urllib.parse import quote
+
+    current_user = signed_in.user
+    secret = users.start_totp_setup(
+        session, current_user, signed_in.session_id
+    )
+    label = quote(f"Calkit:{current_user.email}")
+    return TOTPSetup(
+        secret=secret,
+        otpauth_uri=f"otpauth://totp/{label}?secret={secret}&issuer=Calkit",
+    )
+
+
+class TOTPCode(BaseModel):
+    code: str = Field(min_length=6, max_length=8)
+
+
+class TOTPConfirm(TOTPCode):
+    # The code emailed when setup started
+    email_code: str = Field(min_length=6, max_length=8)
+
+
+@router.post("/user/totp/confirm")
+def post_user_totp_confirm(
+    session: SessionDep,
+    signed_in: CurrentSession,
+    req: TOTPConfirm,
+    response: Response,
+) -> TOTPStatus:
+    """Finish setting up an authenticator app with a code from it and the
+    one emailed, in the session that started it.
+    """
+    current_user = signed_in.user
+    totp = current_user.totp
+    if totp is None:
+        raise HTTPException(
+            404, "Two-factor authentication isn't being set up"
+        )
+    if totp.confirmed_at is not None:
+        raise HTTPException(409, "Two-factor authentication is already set up")
+    if totp.setup_session_id != signed_in.session_id:
+        raise HTTPException(
+            409, "Two-factor setup was started in another session"
+        )
+    users.check_totp_setup_email_code(
+        session, current_user, totp, req.email_code
+    )
+    users.check_totp_code(
+        session, current_user, totp, req.code, signed_in.session_id
+    )
+    totp.confirmed_at = utcnow()
+    totp.email_code_hash = None
+    session.add(totp)
+    session.commit()
+    session.refresh(current_user)
+    return _totp_status_with_cookie(signed_in, response)
+
+
+@router.post("/user/totp/verify")
+def post_user_totp_verify(
+    session: SessionDep,
+    signed_in: CurrentSession,
+    req: TOTPCode,
+    response: Response,
+) -> TOTPStatus:
+    """Enter a code, getting an HttpOnly cookie that lets this session take
+    sensitive actions for a while.
+    """
+    current_user = signed_in.user
+    totp = current_user.totp
+    if totp is None or totp.confirmed_at is None:
+        raise HTTPException(404, "Two-factor authentication isn't set up")
+    users.check_totp_code(
+        session, current_user, totp, req.code, signed_in.session_id
+    )
+    session.refresh(current_user)
+    return _totp_status_with_cookie(signed_in, response)
+
+
+@router.delete("/user/totp")
+def delete_user_totp(
+    session: SessionDep, signed_in: CurrentSession, req: TOTPCode
+) -> TOTPStatus:
+    """Turn off two-factor authentication, which takes a current code and
+    signs out every other session.
+    """
+    current_user = signed_in.user
+    totp = current_user.totp
+    if totp is None or totp.confirmed_at is None:
+        raise HTTPException(404, "Two-factor authentication isn't set up")
+    users.check_totp_code(
+        session, current_user, totp, req.code, signed_in.session_id
+    )
+    session.delete(totp)
+    users.end_sign_in_sessions(
+        session=session, user=current_user, keep=signed_in.session_id
+    )
+    session.commit()
+    session.refresh(current_user)
+    return _totp_status(signed_in)

@@ -2,6 +2,7 @@
 
 The ``app``, ``env-var``, and ``calkit-config`` kinds are handled directly
 by :func:`calkit.core.check_dep_exists`. This module adds support for the
+``env-var-path`` kind, an env var holding a path that must exist, and the
 ``setup`` kind, which represents a per-machine precondition that isn't a
 file -- the canonical example is ``gh auth login``, which must be done
 once per clone and can be probed with ``gh auth status`` -- and the
@@ -33,7 +34,7 @@ import re
 import shlex
 import subprocess
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 # Path constants are duplicated from ``calkit/dvc/zip.py`` rather than
 # imported to avoid pulling the DVC stack in for a simple dep check.
@@ -78,6 +79,93 @@ def _suggest_version_from_spec(spec: str) -> str | None:
     return m.group(0) if m else None
 
 
+def get_found_values(
+    requirements: list[dict],
+    app_versions: dict,
+    environ: Mapping[str, str] | None = None,
+) -> dict:
+    """What a run found for these normalized requirements, to record with it,
+    by kind, so names of different kinds can't collide.
+
+    ``apps`` has each app's version, from ``app_versions``, keyed like a
+    system description's, e.g., ``pandoc_version``, or ``found`` when it
+    can't be read. Calkit's own is the run's ``calkit_version``.
+    ``env_vars`` has each environment variable that was set, with what its
+    requirement's ``record`` says to keep of its value, from ``environ``:
+    None for nothing, which is the default, since they're meant to let a
+    stage work rather than change what it makes, and may hold secrets, the
+    value itself, or ``{"sha256": ...}``. A variable declared more than
+    once keeps the most, but a hash over the value, since a hash is asked
+    for to keep it secret. ``setup`` lists the setup steps that passed.
+    ``matlab`` has the MATLAB release found and the products needed.
+    Machine properties are the run's ``system``.
+    """
+    from calkit.core import extract_version, system_property_requirement_kinds
+    from calkit.install import NAME_ALIASES
+
+    if environ is None:
+        environ = os.environ
+    apps: dict[str, str] = {}
+    env_var_modes: dict[str, bool | str] = {}
+    setup: list[str] = []
+    matlab: dict[str, Any] = {}
+    matlab_reqs: list[dict] = []
+    for req in requirements:
+        name = req["name"]
+        kind = req["kind"]
+        if kind == "app":
+            binary = NAME_ALIASES.get(name, name)
+            if binary == "calkit":
+                continue
+            raw = app_versions.get(f"{binary.lower()}_version")
+            apps[name] = (extract_version(raw) if raw else None) or "found"
+        elif kind == "matlab":
+            matlab_reqs.append(req)
+        elif kind in ("env-var", "env-var-path"):
+            mode = req.get("record") or False
+            if env_var_modes.get(name) != "hash":
+                env_var_modes[name] = mode or env_var_modes.get(name, False)
+        elif kind not in system_property_requirement_kinds():
+            setup.append(name)
+    # The release on the PATH, which a stage runs with, and every one's
+    # products
+    if matlab_reqs:
+        import calkit.matlab
+
+        root = calkit.matlab.get_path_root()
+        if root is not None:
+            matlab["release"] = calkit.matlab.get_release(root)
+            matlab["products"] = sorted(
+                {
+                    p
+                    for r in matlab_reqs
+                    for p in calkit.matlab.normalize_products(
+                        r.get("products")
+                    )
+                }
+            )
+    env_vars: dict[str, Any] = {}
+    for name, mode in sorted(env_var_modes.items()):
+        value = environ.get(name)
+        if not mode or value is None:
+            env_vars[name] = None
+        elif mode == "hash":
+            sha = hashlib.sha256(value.encode("utf-8")).hexdigest()
+            env_vars[name] = {"sha256": sha}
+        else:
+            env_vars[name] = value
+    found: dict[str, Any] = {}
+    if apps:
+        found["apps"] = apps
+    if env_vars:
+        found["env_vars"] = env_vars
+    if setup:
+        found["setup"] = sorted(set(setup))
+    if matlab:
+        found["matlab"] = matlab
+    return found
+
+
 def check_calkit_version(spec: str) -> None:
     """Verify the running calkit satisfies ``spec`` (e.g. ``>=0.38``).
 
@@ -87,9 +175,6 @@ def check_calkit_version(spec: str) -> None:
     ``0.38`` is interpreted as ``==0.38`` so users can write
     ``- calkit==0.38`` or simply ``- calkit>=0.38`` in ``calkit.yaml``.
     """
-    from packaging.specifiers import SpecifierSet
-    from packaging.version import InvalidVersion, Version
-
     import calkit
 
     raw = (spec or "").strip()
@@ -97,27 +182,12 @@ def check_calkit_version(spec: str) -> None:
         return
     spec_str = raw if raw[0] in "<>=!~" else f"=={raw}"
     try:
-        spec_set = SpecifierSet(spec_str)
-    except Exception as e:
+        meets = calkit.version_meets(calkit.__version__, raw)
+    except ValueError as e:
         raise ValueError(f"Invalid calkit version spec '{spec}': {e}")
-    try:
-        current = Version(calkit.__version__)
-    except InvalidVersion:
-        # A dev/editable install with an unparseable version: don't block.
+    # A dev/editable install with an unparseable version doesn't block
+    if meets is not False:
         return
-    if current in spec_set:
-        return
-    # A development build of X sorts *before* X under PEP 440, so someone
-    # running a dev build of the very version a project asks for would be
-    # told to upgrade to what they are already running -- which is exactly
-    # the position anyone working on Calkit itself is in. Judge it by the
-    # release it is a development of.
-    if current.is_devrelease or current.is_prerelease:
-        try:
-            if Version(current.base_version) in spec_set:
-                return
-        except InvalidVersion:
-            pass
     suggested = _suggest_version_from_spec(spec_str)
     msg = (
         f"calkit{spec_str} required, but installed version is "
@@ -224,6 +294,16 @@ def cache_clear(*, wdir: str | None = None) -> None:
         cache.clear()
 
 
+def describe_cache_hit(name: str, entry: dict) -> str:
+    """Say a requirement passed as of a cache entry, and how long ago."""
+    age_s = max(int(time.time() - entry.get("passed_at", 0)), 0)
+    # In its largest whole unit, e.g., 2h rather than 2h13m
+    unit = next(
+        (u for u, n in reversed(_TTL_UNITS.items()) if age_s >= n), "s"
+    )
+    return f"{name}: passed {age_s // _TTL_UNITS[unit]}{unit} ago (cached)"
+
+
 def _run_shell(
     cmd: str, *, capture: bool = True
 ) -> subprocess.CompletedProcess:
@@ -251,6 +331,7 @@ def check_setup_dep(
     interactive: bool | None = None,
     use_cache: bool = True,
     wdir: str | None = None,
+    report: Callable[[str], None] | None = None,
 ) -> bool:
     """Check a ``kind: setup`` dependency.
 
@@ -259,6 +340,7 @@ def check_setup_dep(
     ``cache_ttl`` (defaulting to one day) under ``.calkit/local`` so
     repeated runs skip re-probing. The caller can pass ``use_cache=False``
     to bypass and force re-probing, which the CLI exposes as ``--no-cache``.
+    ``report`` is told how a satisfied one was met, e.g., from the cache.
     """
     name = req.get("name")
     if not name:
@@ -278,6 +360,8 @@ def check_setup_dep(
     if use_cache and ttl_seconds > 0:
         hit = cache_lookup(name, check_command, wdir=wdir)
         if hit is not None:
+            if report is not None:
+                report(describe_cache_hit(name, hit))
             return True
 
     def probe() -> str | None:
@@ -294,6 +378,7 @@ def check_setup_dep(
         interactive=interactive,
         ttl_seconds=ttl_seconds,
         wdir=wdir,
+        report=report,
     )
 
 
@@ -303,6 +388,7 @@ def check_aws_credentials_req(
     interactive: bool | None = None,
     use_cache: bool = True,
     wdir: str | None = None,
+    report: Callable[[str], None] | None = None,
 ) -> bool:
     """Check a ``kind: aws-credentials`` dependency.
 
@@ -346,7 +432,10 @@ def check_aws_credentials_req(
     ]
     cache_key = " ".join(cmd + aws_env) + f" == {account_id}"
     if use_cache and ttl_seconds > 0:
-        if cache_lookup(name, cache_key, wdir=wdir) is not None:
+        hit = cache_lookup(name, cache_key, wdir=wdir)
+        if hit is not None:
+            if report is not None:
+                report(describe_cache_hit(name, hit))
             return True
 
     def probe() -> str | None:
@@ -386,7 +475,115 @@ def check_aws_credentials_req(
         interactive=interactive,
         ttl_seconds=ttl_seconds,
         wdir=wdir,
+        report=report,
     )
+
+
+def check_font_req(
+    req: dict[str, Any],
+    *,
+    interactive: bool | None = None,
+    wdir: str | None = None,
+    report: Callable[[str], None] | None = None,
+) -> bool:
+    """Check a ``kind: font`` requirement, installing its fonts for the user
+    if they're not installed and it's agreed to.
+
+    A font is installed if a file of the same name is in one of the
+    machine's font folders. ``path`` is the project's files, folders, or
+    glob patterns, from which what's missing is installed. Without one, the
+    font is installed if one with its family ``name`` is, as apps find
+    fonts, which can't be installed.
+    """
+    import glob
+
+    from calkit import fonts
+    from calkit.core import confirm, is_tty
+
+    def squash(family: str) -> str:
+        """Lowercase without spaces, hyphens, or underscores, so a family's
+        name written as its file or PostScript name, e.g., 'CharisSIL',
+        matches it."""
+        return re.sub(r"[\s_-]", "", family).casefold()
+
+    name = req["name"]
+    if not req.get("path"):
+        installed = fonts.get_installed_families()
+        if name.casefold() in {family.casefold() for family in installed}:
+            if report is not None:
+                report(f"{name}: installed")
+            return True
+        print(f"Font '{name}' is not installed")
+        similar = sorted(f for f in installed if squash(f) == squash(name))
+        if similar:
+            print(f"  Did you mean '{similar[0]}'? Fonts go by family name")
+        return False
+    patterns = req.get("path") or []
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    # Each font file by name, with where it is in the project, if it's there
+    files: dict[str, str | None] = {}
+    not_pulled = []
+    for pattern in patterns:
+        matches = sorted(glob.glob(os.path.join(wdir or ".", pattern)))
+        if not matches:
+            if any(c in pattern for c in "*?[") or pattern.endswith("/"):
+                not_pulled.append(pattern)
+            else:
+                files.setdefault(os.path.basename(pattern), None)
+        for match in matches:
+            if not os.path.isdir(match):
+                files[os.path.basename(match)] = match
+                continue
+            found = sorted(
+                os.path.join(root, fname)
+                for root, _, fnames in os.walk(match)
+                for fname in fnames
+                if fname.lower().endswith(fonts.EXTENSIONS)
+            )
+            # One with no fonts hasn't had them pulled
+            if not found:
+                not_pulled.append(pattern)
+            for path in found:
+                files[os.path.basename(path)] = path
+    not_installed = [f for f in files if fonts.find(f) is None]
+    if not not_installed and not not_pulled:
+        if report is not None:
+            report(f"{name}: installed")
+        return True
+    print(f"Font '{name}' is not installed")
+    not_pulled += [f for f in not_installed if files[f] is None]
+    if not_pulled:
+        print(
+            f"  Missing font file: {', '.join(not_pulled)}; if it's stored "
+            "with DVC, run 'calkit pull'"
+        )
+        return False
+    folder = fonts.get_user_dir()
+    if interactive is None:
+        interactive = is_tty()
+    if not interactive:
+        print("  To install, run:  calkit check reqs --install")
+        return False
+    if not confirm(f"Install {', '.join(not_installed)} in {folder}?"):
+        return False
+    from calkit.install import record_install
+
+    to_install = [p for f in not_installed if (p := files[f]) is not None]
+    fonts.install(to_install)
+    record_install(
+        f"font:{name}",
+        {
+            "script": f"Copied {', '.join(not_installed)} into {folder}",
+            "path_add": [],
+        },
+    )
+    if any(fonts.find(f) is None for f in not_installed):
+        print(f"  Copied into {folder}, but still not found there")
+        return False
+    if report is not None:
+        report(f"{name}: installed now")
+    return True
 
 
 def prompt_and_store_env_var(
@@ -433,6 +630,8 @@ def prompt_for_env_var_req(req: dict[str, Any]) -> str | None:
     """
     from calkit.core import is_tty
 
+    if req["kind"] == "env-var-path":
+        return prompt_for_env_var_path_req(req)
     name = req["name"]
     print(f"Missing env var '{name}'")
     for key in ("description", "notes"):
@@ -442,19 +641,237 @@ def prompt_for_env_var_req(req: dict[str, Any]) -> str | None:
     if setup_command and not is_tty():
         print(f"  To get a value, run:  {setup_command}")
     elif setup_command:
-        try:
-            answer = (
-                input(f"Run {setup_command!r} to get a value? [Y/n] ")
-                .strip()
-                .lower()
-            )
-        except EOFError:
-            answer = "n"
-        if answer in ("", "y", "yes"):
-            result = _run_shell(setup_command, capture=False)
-            if result.returncode != 0:
-                print(f"  {setup_command!r} exited {result.returncode}.")
+        _offer_setup_command(setup_command, "to get a value")
     return prompt_and_store_env_var(name, default=req.get("default"))
+
+
+def _offer_setup_command(setup_command: str, purpose: str) -> None:
+    """Ask to run a requirement's ``setup_command``, and run it if agreed."""
+    from calkit.core import confirm
+
+    if confirm(f"Run {setup_command!r} {purpose}?"):
+        result = _run_shell(setup_command, capture=False)
+        if result.returncode != 0:
+            print(f"  {setup_command!r} exited {result.returncode}.")
+
+
+def resolve_env_var_path(name: str, dotenv_path: str = ".env") -> str | None:
+    """Get the path an env var resolves to on this machine, if it exists.
+
+    ``.env`` doesn't override a variable that's already set, so when the
+    value set elsewhere, e.g., in the shell or a parent project's ``.env``,
+    is a path that doesn't exist, the one saved in this ``.env`` is used
+    instead, and set on ``os.environ`` for the rest of the run. Otherwise
+    a path saved after the other went stale would never take effect.
+    """
+    import sys
+
+    import dotenv
+
+    def is_usable(path: str | None) -> bool:
+        # A relative path would only hold from one directory, e.g., not a
+        # subproject's or a stage's
+        return (
+            path is not None and os.path.isabs(path) and os.path.exists(path)
+        )
+
+    value = os.environ.get(name)
+    if is_usable(value):
+        return value
+    saved = (
+        dotenv.dotenv_values(dotenv_path).get(name)
+        if os.path.isfile(dotenv_path)
+        else None
+    )
+    if saved is None or not is_usable(saved):
+        return None
+    if value:
+        # On stderr, so it can't corrupt, e.g., 'calkit status --json'
+        print(
+            f"Using '{name}' from {dotenv_path}, since it's set elsewhere "
+            f"to a missing path: {value}",
+            file=sys.stderr,
+        )
+    os.environ[name] = saved
+    return saved
+
+
+def _describe_missing_path(value: str) -> str:
+    """Say what's wrong with an ``env-var-path`` value that isn't a path."""
+    if not os.path.isabs(value) and os.path.exists(value):
+        return f"is a relative path, which needs to be absolute: {value}"
+    msg = f"is a path that doesn't exist: {value}"
+    if value.strip()[:1] in ("'", '"'):
+        msg += " (its quotes are part of the value, so remove them)"
+    return msg
+
+
+def get_env_var_path_candidates(req: dict[str, Any]) -> list[str]:
+    """Get the existing paths an ``env-var-path`` requirement could be.
+
+    They're in the order of its ``default``, which is a path rather than a
+    pattern, then its ``search_paths`` patterns, with the highest version
+    first within a pattern, so ``App_2.10`` is suggested ahead of
+    ``App_2.9``, ``App_2.1.3`` ahead of ``App_2.1``, and ``App_3.0`` ahead
+    of ``App_3.0-rc1``.
+    """
+    import glob
+
+    def get_version_key(path: str) -> list[tuple[tuple[int, ...], int, str]]:
+        # Part by part, by a part's first dotted number, with a release
+        # ahead of anything suffixed to it, e.g., '-rc1', but not a file
+        # extension
+        key: list[tuple[tuple[int, ...], int, str]] = []
+        for part in re.split(r"[\\/]", path.lower()):
+            stem = re.sub(r"\.[a-z]\w*$", "", part)
+            match = re.search(r"\d+(?:[._-]\d+)*", stem)
+            if match is None:
+                key.append(((), 0, part))
+                continue
+            numbers = tuple(int(n) for n in re.split(r"[._-]", match[0]))
+            suffix = stem[match.end() :]
+            key.append((numbers, 0 if suffix else 1, part))
+        return key
+
+    def expand(path: str) -> str:
+        return os.path.expanduser(os.path.expandvars(path))
+
+    search_paths = req.get("search_paths") or []
+    patterns = (
+        [search_paths] if isinstance(search_paths, str) else list(search_paths)
+    )
+    found: dict[str, str] = {}
+    if req.get("default") and os.path.exists(expand(req["default"])):
+        path = os.path.abspath(expand(req["default"]))
+        found[os.path.normcase(path)] = path
+    for pattern in patterns:
+        for path in sorted(
+            glob.glob(expand(pattern)), key=get_version_key, reverse=True
+        ):
+            path = os.path.abspath(path)
+            found.setdefault(os.path.normcase(path), path)
+    return list(found.values())
+
+
+def prompt_for_env_var_path_req(
+    req: dict[str, Any], dotenv_path: str = ".env"
+) -> str | None:
+    """Ask where an ``env-var-path`` requirement's path is and store it.
+
+    What the search finds is offered, so the usual answer is a single key
+    press. Finding nothing is a chance to install it and search again,
+    since an app that needs a license or a download can't be installed
+    for the user. Answering 'skip' returns ``None``, so someone without
+    the app can still run the stages that don't need it.
+    """
+    import dotenv
+
+    from calkit.core import is_tty
+
+    name = req["name"]
+    current = os.environ.get(name)
+    if current:
+        print(f"Env var '{name}' {_describe_missing_path(current)}")
+    else:
+        print(f"Missing env var '{name}', which is a path")
+    for key in ("description", "notes"):
+        if req.get(key):
+            print(f"  {str(req[key]).strip()}")
+    searchable = bool(req.get("search_paths") or req.get("default"))
+    setup_command = req.get("setup_command")
+    candidates = get_env_var_path_candidates(req)
+    if not candidates and setup_command and not is_tty():
+        # Piped input is the answer to the question below, not this one
+        print(f"  To install it, run:  {setup_command}")
+    elif not candidates and setup_command:
+        _offer_setup_command(setup_command, "to install it")
+        candidates = get_env_var_path_candidates(req)
+    while True:
+        if candidates:
+            print("Found:")
+            for n, path in enumerate(candidates, start=1):
+                print(f"  {n}. {path}")
+            prompt = "Select a number, enter a path, or enter 'skip' [1]: "
+        elif searchable:
+            print("Not found")
+            prompt = (
+                "Install it and press Enter to search again, "
+                "or enter its path or 'skip': "
+            )
+        else:
+            prompt = "Enter its path, or 'skip': "
+        try:
+            # Windows' 'Copy as path' puts quotes around it
+            answer = input(prompt).strip().strip("\"'")
+        except EOFError:
+            return None
+        if answer.lower() == "skip":
+            return None
+        if not answer and candidates:
+            value = candidates[0]
+        elif not answer and searchable:
+            candidates = get_env_var_path_candidates(req)
+            continue
+        elif not answer:
+            return None
+        elif re.fullmatch("[0-9]+", answer) and (
+            1 <= int(answer) <= len(candidates)
+        ):
+            value = candidates[int(answer) - 1]
+        else:
+            value = os.path.abspath(
+                os.path.expanduser(os.path.expandvars(answer))
+            )
+            if not os.path.exists(value):
+                print(f"That path doesn't exist: {value}")
+                continue
+        break
+    # Calkit uses the saved path from now on, but nothing else does
+    if current and dotenv.dotenv_values(dotenv_path).get(name) != current:
+        print(
+            f"'{name}' is also set elsewhere, e.g., in the shell, so programs "
+            "other than Calkit still see the old path"
+        )
+    dotenv.set_key(
+        dotenv_path=dotenv_path, key_to_set=name, value_to_set=value
+    )
+    _ensure_env_gitignored(dotenv_path)
+    os.environ[name] = value
+    return value
+
+
+def check_env_var_path_req(req: dict[str, Any], interactive: bool) -> str:
+    """Check an ``env-var-path`` requirement, asking for it on a terminal,
+    and return the path it's set to.
+
+    Raises
+    ------
+    ValueError
+        If it's still not a path that exists, saying what the search found
+        so the fix can be copied.
+    """
+    name = req["name"]
+    path = resolve_env_var_path(name)
+    if path is None and interactive:
+        path = prompt_for_env_var_path_req(req)
+    if path is not None:
+        return path
+    current = os.environ.get(name)
+    msg = (
+        f"env-var-path '{name}' {_describe_missing_path(current)}"
+        if current
+        else f"env-var-path '{name}' not found"
+    )
+    candidates = get_env_var_path_candidates(req)
+    value = candidates[0] if candidates else "<path>"
+    if candidates:
+        msg += f"; found {value}"
+    elif req.get("setup_command"):
+        msg += f"; install it with '{req['setup_command']}'"
+    msg += f"; set it with 'calkit set-env-var {name} \"{value}\"'"
+    if req.get("notes"):
+        msg += f" ({str(req['notes']).strip()})"
+    raise ValueError(msg)
 
 
 def resolve_env_var_deps(
@@ -480,7 +897,10 @@ def resolve_env_var_deps(
     missing = []
     for raw in get_requirements(ck_info):
         req = _normalize_requirement(raw)
-        if req["kind"] != "env-var" or os.environ.get(req["name"]):
+        if req["kind"] == "env-var-path":
+            if resolve_env_var_path(req["name"]) is not None:
+                continue
+        elif req["kind"] != "env-var" or os.environ.get(req["name"]):
             continue
         if not interactive or prompt_for_env_var_req(req) is None:
             missing.append(req["name"])
@@ -517,6 +937,7 @@ def _probe_or_set_up(
     interactive: bool,
     ttl_seconds: int,
     wdir: str | None,
+    report: Callable[[str], None] | None = None,
 ) -> bool:
     """Probe a req, then prompt-and-run setup on TTY, else print and abort.
 
@@ -527,10 +948,14 @@ def _probe_or_set_up(
     later inside the pipeline. A successful probe populates the cache so
     we don't immediately re-probe on the next ``calkit run``.
     """
+    from calkit.core import confirm
+
     failure_reason = probe()
     if failure_reason is None:
         if ttl_seconds > 0:
             cache_record(name, cache_key, ttl_seconds, wdir=wdir)
+        if report is not None:
+            report(f"{name}: passed")
         return True
     print(f"Setup requirement '{name}' is not satisfied.")
     if failure_reason:
@@ -543,20 +968,25 @@ def _probe_or_set_up(
             "re-run."
         )
         return False
+    # A multi-line command goes on lines of its own, under the message
+    lines = setup_command.strip().splitlines()
+    shown = (
+        f"  {lines[0]}"
+        if len(lines) == 1
+        else "\n" + "\n".join(f"    {line}" for line in lines)
+    )
     if not interactive:
-        print(f"  To satisfy, run:  {setup_command}")
+        print(f"  To satisfy, run:{shown}")
         return False
-    try:
-        answer = (
-            input(f"Run setup now ({setup_command!r})? [Y/n] ").strip().lower()
-        )
-    except EOFError:
-        answer = "n"
-    if answer not in ("", "y", "yes"):
-        print(f"  Skipped. To satisfy, run:  {setup_command}")
+    print(f"  Setup command:{shown}")
+    if not confirm("Run setup now?"):
+        print(f"  Skipped. To satisfy, run:{shown}")
         return False
     # capture=False so interactive setup tools (e.g., the browser-based
-    # ``gh auth login`` flow) can talk to the terminal directly.
+    # ``gh auth login`` flow) can talk to the terminal directly. A failing
+    # line stops it, as in CI, rather than going on as if it worked.
+    if os.name != "nt":
+        setup_command = "set -e\n" + setup_command
     result = _run_shell(setup_command, capture=False)
     if result.returncode != 0:
         print(f"  Setup command exited {result.returncode}.")
@@ -571,4 +1001,6 @@ def _probe_or_set_up(
         return False
     if ttl_seconds > 0:
         cache_record(name, cache_key, ttl_seconds, wdir=wdir)
+    if report is not None:
+        report(f"{name}: passed after setup")
     return True

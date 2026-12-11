@@ -4,7 +4,7 @@
 %% anywhere, including Overleaf. Written by Calkit, and kept out of Git, since
 %% Calkit writes it again before running or checking the pipeline.
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{calkit}[2026/10/25 v0.2 Calkit project components]
+\ProvidesPackage{calkit}[2026/12/06 v0.4 Calkit project components]
 % Components link to the project on its hub only when asked, since a PDF can
 % go where the project shouldn't be seen, e.g., to a journal
 \newif\ifck@links \ck@linksfalse
@@ -188,6 +188,132 @@
       { \use:c { \__calkit_value_cs:nn {#1} {#2} } } { ?? }
   }
 \cs_new_eq:NN \ck@num \__calkit_num:nn
+% Written by Calkit into _calkit/values.tex for a CSV or TSV table: its
+% column spec, its headings, each in braces, its first row again as a row,
+% for a file without headings, and its other rows, with a number in column
+% n as \ck@cell{n}{number}, which \cktable formats
+\cs_new_protected:Npn \cksettable #1#2#3#4#5
+  {
+    \cs_set:cpn { ck@tc@ \__calkit_name:n {#1} } {#2}
+    \seq_clear_new:c { ck@th@ \__calkit_name:n {#1} }
+    \tl_map_inline:nn {#3}
+      { \seq_put_right:cn { ck@th@ \__calkit_name:n {#1} } {##1} }
+    \cs_set:cpn { ck@tf@ \__calkit_name:n {#1} } {#4}
+    \cs_set:cpn { ck@tb@ \__calkit_name:n {#1} } {#5}
+  }
+\cs_new:Npn \ck@if@table #1
+  { \cs_if_exist:cTF { ck@tb@ \__calkit_name:n {#1} } }
+% What \cktable's options say: a format for every number, formats for each
+% column, whether the file's first row is headings, headings replacing the
+% file's, and a column spec, the lists separated by commas, each in order,
+% where an empty one keeps what it'd be
+\tl_new:N \l__calkit_table_format_tl
+\seq_new:N \l__calkit_table_formats_seq
+\bool_new:N \l__calkit_table_header_bool
+\seq_new:N \l__calkit_table_headers_seq
+\tl_new:N \l__calkit_table_colspec_tl
+\tl_new:N \l__calkit_table_head_tl
+\bool_new:N \l__calkit_table_given_bool
+\tl_new:N \l__calkit_table_item_tl
+\int_new:N \l__calkit_table_col_int
+\keys_define:nn { calkit / table }
+  {
+    format .tl_set:N = \l__calkit_table_format_tl ,
+    formats .code:n =
+      \seq_set_split:Nnn \l__calkit_table_formats_seq { , } {#1} ,
+    header .bool_set:N = \l__calkit_table_header_bool ,
+    header .initial:n = true ,
+    headers .code:n =
+      \seq_set_split:Nnn \l__calkit_table_headers_seq { , } {#1} ,
+    colspec .tl_set:N = \l__calkit_table_colspec_tl ,
+  }
+\cs_new_protected:Npn \ck@cell #1#2
+  {
+    \tl_set:Nx \l__calkit_table_item_tl
+      { \seq_item:Nn \l__calkit_table_formats_seq {#1} }
+    \tl_if_blank:VT \l__calkit_table_item_tl
+      { \tl_set_eq:NN \l__calkit_table_item_tl \l__calkit_table_format_tl }
+    \exp_args:NV \__calkit_num:nn \l__calkit_table_item_tl {#2}
+  }
+% Expandable, so a rule is found at the start of a row: booktabs' where
+% it's loaded
+\cs_new:Npn \__calkit_rule:n #1
+  { \cs_if_exist:cTF { #1 rule } { \use:c { #1 rule } } { \hline } }
+\cs_new_protected:Npn \ck@table #1#2
+  {
+    \group_begin:
+    \keys_set:nn { calkit / table } {#1}
+    \tl_if_blank:VT \l__calkit_table_colspec_tl
+      {
+        \tl_set_eq:Nc \l__calkit_table_colspec_tl
+          { ck@tc@ \__calkit_name:n {#2} }
+      }
+    \tl_clear:N \l__calkit_table_head_tl
+    \bool_set_false:N \l__calkit_table_given_bool
+    \int_zero:N \l__calkit_table_col_int
+    \seq_map_inline:cn { ck@th@ \__calkit_name:n {#2} }
+      {
+        \int_incr:N \l__calkit_table_col_int
+        \int_compare:nNnF \l__calkit_table_col_int = 1
+          { \tl_put_right:Nn \l__calkit_table_head_tl { & } }
+        \tl_set:Nx \l__calkit_table_item_tl
+          {
+            \seq_item:Nn \l__calkit_table_headers_seq
+              { \l__calkit_table_col_int }
+          }
+        \tl_if_blank:VTF \l__calkit_table_item_tl
+          {
+            \bool_if:NT \l__calkit_table_header_bool
+              { \tl_put_right:Nn \l__calkit_table_head_tl {##1} }
+          }
+          {
+            \bool_set_true:N \l__calkit_table_given_bool
+            \tl_put_right:NV \l__calkit_table_head_tl
+              \l__calkit_table_item_tl
+          }
+      }
+    \use:x
+      {
+        \exp_not:N \begin { tabular }
+          { \exp_not:V \l__calkit_table_colspec_tl }
+      }
+    \__calkit_rule:n { top }
+    % Headings, unless the file has none and none are given
+    \bool_lazy_or:nnT
+      { \l__calkit_table_header_bool }
+      { \l__calkit_table_given_bool }
+      {
+        \l__calkit_table_head_tl \\
+        \__calkit_rule:n { mid }
+      }
+    \bool_if:NF \l__calkit_table_header_bool
+      { \use:c { ck@tf@ \__calkit_name:n {#2} } }
+    \use:c { ck@tb@ \__calkit_name:n {#2} }
+    \__calkit_rule:n { bottom }
+    \end { tabular }
+    \group_end:
+  }
+% A value quoted from a reference, by its citation key and name, each
+% trimmed, as Calkit writes them: the key as ref:<key>, since Calkit, not
+% TeX, knows which file a reference's values are in
+\tl_new:N \l__calkit_refsource_tl
+\tl_new:N \l__calkit_refname_tl
+\cs_new:Npn \__calkit_ifvalue:nnTF #1#2 { \ck@if@value {#1} {#2} }
+\cs_generate_variant:Nn \__calkit_ifvalue:nnTF { VV }
+\cs_new_protected:Npn \__calkit_value:nnn #1#2#3 { \ck@value {#1} {#2} {#3} }
+\cs_generate_variant:Nn \__calkit_value:nnn { nVV }
+\cs_new_protected:Npn \__calkit_refval:nnn #1#2#3
+  {
+    \tl_set:Nx \l__calkit_refsource_tl { ref: \tl_trim_spaces:n {#2} }
+    \tl_set:Nx \l__calkit_refname_tl { \tl_trim_spaces:n {#3} }
+    \__calkit_ifvalue:VVTF \l__calkit_refsource_tl \l__calkit_refname_tl
+      {
+        \__calkit_value:nVV {#1} \l__calkit_refsource_tl
+          \l__calkit_refname_tl
+      }
+      { \ck@missing { #3 ~ from ~ #2 } }
+  }
+\cs_new_eq:NN \ck@refval \__calkit_refval:nnn
 \ExplSyntaxOff
 \InputIfFileExists{\ck@dir/values.tex}{}{}
 % \cknum[format]{number}: a number formatted the way \ckvalue formats one,
@@ -198,11 +324,20 @@
   \ck@if@value{#2}{#3}%
     {\ck@link{results?path=#2\string&key=#3}{\ck@value{#1}{#2}{#3}}}%
     {\ck@missing{#3 from #2}}}
+% \ckrefval[format]{citation key}{name}: a value quoted from a reference,
+% which calkit.yaml records with where in the reference it is, and which
+% Calkit writes to the _calkit/values.tex beside the document. The
+% reference is cited as usual, e.g., with \cite, wherever it belongs.
+\newcommand\ckrefval[3][]{\ck@refval{#1}{#2}{#3}}
 \ifdefined\NewExpandableDocumentCommand
   \NewExpandableDocumentCommand\ck@plainvalue{O{}mm}{\ck@plain{#2}{#3}}
+  \NewExpandableDocumentCommand\ck@plainrefval{O{}mm}%
+    {\ck@plain{ref:#2}{#3}}
   \AtBeginDocument{%
     \ifdefined\pdfstringdefDisableCommands
-      \pdfstringdefDisableCommands{\let\ckvalue\ck@plainvalue}%
+      \pdfstringdefDisableCommands{%
+        \let\ckvalue\ck@plainvalue
+        \let\ckrefval\ck@plainrefval}%
     \fi}
 \fi
 % Where a component is in _calkit, with the extension Calkit found for one
@@ -233,12 +368,30 @@
       \RenewCommandCopy\caption\ck@linkedcaption
     \fi}
 \fi\fi
-% \ckfigure[graphics options]{path}
-\newcommand\ckfigure[2][]{%
+% \ckfigure[graphics options]{path}, where the options can also say what
+% Calkit exports it from, e.g., google-slides={<URL>}, which slide, and
+% its export stage's name, which graphicx is told to ignore for \ckfigure
+% alone, so \includegraphics doesn't take them. They're read
+% with # as a plain character, since a Google Slides URL has one, unless
+% \ckfigure is in another command's argument, which has read it already,
+% where it's written \#. A % starts a comment, as Calkit reads it, so it's
+% written \%.
+\RequirePackage{keyval}
+\newcommand\ck@figurekeys{%
+  \define@key{Gin}{google-slides}{}%
+  \define@key{Gin}{google-drawings}{}%
+  \define@key{Gin}{google-docs}{}%
+  \define@key{Gin}{google-sheets}{}%
+  \define@key{Gin}{slide}{}%
+  \define@key{Gin}{stage-name}{}}
+\newcommand\ckfigure{\begingroup\catcode`\#=12 \ck@figure}
+\newcommand\ck@figure[2][]{%
+  \endgroup
   \edef\ck@p{\ck@path{#2}}%
   \IfFileExists{\ck@dir/\ck@p}%
     {\ifdefined\@captype\ck@markcaption{figures?path=\ck@p}\fi
-      \ck@link{figures?path=\ck@p}{\includegraphics[#1]{\ck@dir/\ck@p}}}%
+      \ck@link{figures?path=\ck@p}{\begingroup\ck@figurekeys
+        \includegraphics[#1]{\ck@dir/\ck@p}\endgroup}}%
     {\ck@missing{#2}}}
 % Inputs TeX a stage generated. Outside a float, what it marks a caption
 % with is put back after, since it isn't in a group of its own; one would
@@ -255,7 +408,17 @@
       \let\ck@captionlink\ck@savedcaptionlink
     \fi}%
     {\ck@missing{#2}}}
-% \cktable{path}: a table a stage generated
-\newcommand\cktable[1]{\ck@include{tables}{#1}}
+% \cktable[options]{path}: a table a stage generated, as TeX, or as a CSV
+% or TSV file, which is laid out with the options: format=<format> for
+% every number, as \ckvalue's, formats={<format>, ...} for each column's,
+% header=false for a file whose first row isn't headings,
+% headers={<heading>, ...} to replace the file's headings, and
+% colspec=<spec> for the tabular's column spec. Empty ones in a list keep
+% what they'd be. Rules are booktabs' if it's loaded.
+\newcommand\cktable[2][]{%
+  \ck@if@table{#2}%
+    {\ifdefined\@captype\ck@markcaption{tables?path=#2}\fi
+      \ck@table{#1}{#2}}%
+    {\ck@include{tables}{#2}}}
 % \ckinclude{path}: any other TeX a stage generated
 \newcommand\ckinclude[1]{\ck@include{files}{#1}}

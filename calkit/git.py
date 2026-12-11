@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import stat
+import sys
 import warnings
 from os import PathLike
 from pathlib import Path
+from typing import Any, Callable
 
 import git
 from git.exc import InvalidGitRepositoryError
@@ -20,6 +24,21 @@ CALKIT_ATTRIBUTES_COMMENT = (
 )
 
 
+def rmtree(path: str) -> None:
+    """Remove a directory, including Git's and DVC's read-only files, which
+    Windows won't delete otherwise.
+    """
+
+    def make_writable(func: Callable, p: str, _: Any) -> None:
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=make_writable)
+    else:
+        shutil.rmtree(path, onerror=make_writable)
+
+
 def get_repo(path: str | None = None) -> git.Repo:
     """Return a git.Repo for ``path`` (or cwd), searching parent dirs.
 
@@ -29,6 +48,32 @@ def get_repo(path: str | None = None) -> git.Repo:
     or, worse, initializing a new nested repo.
     """
     return git.Repo(path, search_parent_directories=True)
+
+
+def get_main_worktree_dir(repo: git.Repo) -> str | None:
+    """Return the directory of the main checkout among ``repo``'s worktrees,
+    or None if there isn't one, e.g., the repo is bare.
+
+    Not from ``git worktree list``, which gives a submodule's Git dir, nor
+    the common Git dir's parent, which is the superproject's ``.git`` there.
+    """
+    common = os.path.abspath(repo.common_dir)
+    if os.path.realpath(repo.git_dir) == os.path.realpath(common):
+        tree = repo.working_tree_dir
+        return None if tree is None else str(tree)
+    main = git.Repo(common)
+    if main.bare:
+        return None
+    # A submodule's Git dir records its checkout
+    worktree = main.config_reader("repository").get_value(
+        "core", "worktree", ""
+    )
+    if worktree:
+        return os.path.normpath(os.path.join(common, str(worktree)))
+    if os.path.basename(common) == ".git":
+        return os.path.dirname(common)
+    # E.g., from 'git init --separate-git-dir', which records none
+    return None
 
 
 def get_default_branch(repo: git.Repo) -> str | None:
@@ -63,6 +108,91 @@ def get_default_branch(repo: git.Repo) -> str | None:
         if candidate in local_branches or candidate in remote_branches:
             return candidate
     return None
+
+
+def get_set_upstream_args(
+    repo: git.Repo, push_args: list[str] | None = None
+) -> list[str]:
+    """Arguments that let a plain ``git push`` publish a new branch.
+
+    Git refuses to push a branch with no upstream unless
+    ``push.autoSetupRemote`` is on, so the first push of a project, e.g.,
+    right after connecting it to a hub, would fail. Returns nothing when
+    the branch already tracks one, ``push_args`` say what or where to
+    push, Git pushes to a remote other than the one it pulls from, the
+    remote's push refspecs say what to push, or there's no obvious remote
+    to choose.
+    """
+
+    def get_config(key: str) -> str:
+        # Through Git, since its keys are case-insensitive and config files
+        # can include others
+        return str(repo.git.config("--get", key, with_exceptions=False))
+
+    # These pick their own refs, so naming the branch would change them
+    ref_flags = {
+        "--all",
+        "--branches",
+        "--mirror",
+        "--tags",
+        "--delete",
+        "-d",
+        "--prune",
+    }
+    for arg in push_args or []:
+        if not arg.startswith("-") or arg in ref_flags:
+            return []
+        # A remote named this way loses to one given as an argument
+        if arg == "--repo" or arg.startswith("--repo="):
+            return []
+    # Neither pushes just the current branch, which naming it would do
+    if get_config("push.default") in ("nothing", "matching"):
+        return []
+    try:
+        branch = repo.active_branch
+    except TypeError:
+        # Detached HEAD
+        return []
+    if branch.tracking_branch() is not None:
+        return []
+    push_remote = get_config(f"branch.{branch.name}.pushRemote") or get_config(
+        "remote.pushDefault"
+    )
+    pull_remote = get_config(f"branch.{branch.name}.remote")
+    # Git already pushes a new branch to a push remote that isn't the one
+    # it pulls from, and setting an upstream would change where it pulls
+    if push_remote and push_remote != (pull_remote or "origin"):
+        return []
+    remote_names = [r.name for r in repo.remotes]
+    if push_remote:
+        remote = push_remote
+    elif pull_remote in remote_names:
+        remote = pull_remote
+    elif "origin" in remote_names:
+        remote = "origin"
+    elif len(remote_names) == 1:
+        remote = remote_names[0]
+    else:
+        return []
+    # Git pushes what the remote's push refspecs say, which naming the
+    # branch would override
+    if get_config(f"remote.{remote}.push"):
+        return []
+    return ["--set-upstream", remote, branch.name]
+
+
+def get_n_unpushed_commits(repo: git.Repo | None = None) -> int:
+    """How many commits the current branch has that its upstream doesn't,
+    as of the last fetch, or zero with no upstream.
+    """
+    if repo is None:
+        repo = get_repo()
+    if repo.head.is_detached:
+        return 0
+    upstream = repo.active_branch.tracking_branch()
+    if upstream is None or not upstream.is_valid():
+        return 0
+    return int(repo.git.rev_list("--count", f"{upstream.name}..HEAD"))
 
 
 def check_branch_is_current(
@@ -129,12 +259,13 @@ def get_staged_files(
     """
     if repo is None:
         repo = get_repo(path)
-    cmd = ["--staged", "--name-only"]
+    # Null-separated, since Git quotes other alphabets otherwise
+    cmd = ["--staged", "--name-only", "-z"]
     if path is not None:
         # A staged deletion's path is gone, so Git would read it as a ref
         cmd += ["--", path]
     diff = repo.git.diff(cmd)
-    paths = diff.split("\n")
+    paths = diff.split("\0")
     return [p for p in paths if p]
 
 
@@ -151,6 +282,25 @@ def get_changed_files(
     ]
 
 
+def get_paths_in_dir(
+    repo: git.Repo, paths: list[str], dir_path: str
+) -> list[str]:
+    """Those of ``paths``, which Git lists from the top of the repo, in a
+    folder of it, e.g., a project's, relative to the working directory.
+    """
+    top_dir = os.path.realpath(str(repo.working_tree_dir))
+    dir_path = os.path.realpath(dir_path)
+    cwd = os.path.realpath(".")
+    prefix = os.path.normcase(os.path.join(dir_path, ""))
+    in_dir = []
+    for path in paths:
+        # Git lists them with forward slashes on every OS
+        full_path = os.path.normpath(os.path.join(top_dir, path))
+        if os.path.normcase(full_path).startswith(prefix):
+            in_dir.append(os.path.relpath(full_path, cwd).replace(os.sep, "/"))
+    return in_dir
+
+
 def get_untracked_files(
     path: str | None = None, repo: git.Repo | None = None
 ) -> list[str]:
@@ -165,21 +315,21 @@ def get_staged_files_with_status(
 ) -> list[dict]:
     if repo is None:
         repo = get_repo(path)
-    cmd = ["--staged", "--name-status"]
+    cmd = ["--staged", "--name-status", "-z"]
     if path is not None:
         # A staged deletion's path is gone, so Git would read it as a ref
         cmd += ["--", path]
-    diff = repo.git.diff(cmd)
-    paths = diff.split("\n")
+    fields = iter(repo.git.diff(cmd).split("\0"))
     res = []
-    for pathi in paths:
-        # Make sure line is not empty, e.g., a trailing newline
-        if pathi:
-            # A rename or copy is reported as 'R100\told\tnew', so the path
-            # the commit is about is the last field, not the second
-            fields = pathi.split("\t")
-            status = fields[0]
-            res.append({"status": status, "path": fields[-1]})
+    for status in fields:
+        # Make sure it's not empty, e.g., after the last null
+        if status:
+            path = next(fields)
+            # A rename or copy is reported as the old path and then the new
+            # one, and the commit is about the new one
+            if status[0] in "RC":
+                path = next(fields)
+            res.append({"status": status, "path": path})
     return res
 
 
@@ -471,7 +621,8 @@ def ensure_path_is_not_ignored(
                 lines.remove(no_ignore_line)
             lines.append(no_ignore_line)
     with open(gitignore_path, "w") as f:
-        f.write("\n".join(lines))
+        # Ending in a newline, so a rule appended later stays its own
+        f.write("".join(line + "\n" for line in lines))
     # If the path is still ignored after updating this gitignore file (e.g.,
     # because a subdirectory .gitignore also contains a matching rule), fix
     # that file as well. Depth-limit guards against pathological gitignore
@@ -481,15 +632,22 @@ def ensure_path_is_not_ignored(
     return True
 
 
-def get_dirty_gitignores(repo: git.Repo) -> dict[str, str]:
-    """Each .gitignore with changes not yet committed, relative to the repo
-    root, and what it holds.
+def get_dirty_gitignores(
+    repo: git.Repo, fnames: tuple[str, ...] = (".gitignore",)
+) -> dict[str, str]:
+    """Each .gitignore, or file named one of ``fnames``, with changes not yet
+    committed, relative to the repo root, and what it holds.
     """
-    status = repo.git.status("--porcelain", "--untracked-files=all")
+    status = repo.git.status(
+        "--porcelain",
+        "--untracked-files=all",
+        "--",
+        *[f":(top,glob)**/{fname}" for fname in fnames],
+    )
     dirty = {}
     for line in status.splitlines():
         path = line[3:].strip('"')
-        if path.endswith(".gitignore"):
+        if path.rsplit("/", 1)[-1] in fnames:
             fpath = os.path.join(repo.working_dir, path)
             exists = os.path.isfile(fpath)
             dirty[path] = open(fpath).read() if exists else ""
@@ -497,17 +655,19 @@ def get_dirty_gitignores(repo: git.Repo) -> dict[str, str]:
 
 
 def stage_gitignores(
-    repo: git.Repo, dirty_before: dict[str, str]
+    repo: git.Repo,
+    dirty_before: dict[str, str],
+    fnames: tuple[str, ...] = (".gitignore",),
 ) -> list[str]:
-    """Stage each .gitignore changed since ``dirty_before`` was taken with
-    ``get_dirty_gitignores``.
+    """Stage each .gitignore, or file named one of ``fnames``, changed since
+    ``dirty_before`` was taken with ``get_dirty_gitignores``.
 
     One that already had changes isn't staged, since that would commit
     them too, though DVC may have staged it already if it autostages.
     Returns a warning for each that couldn't be staged cleanly.
     """
     messages = []
-    for gitignore, text in sorted(get_dirty_gitignores(repo).items()):
+    for gitignore, text in sorted(get_dirty_gitignores(repo, fnames).items()):
         if gitignore in dirty_before:
             if text == dirty_before[gitignore]:
                 continue
@@ -584,6 +744,72 @@ def get_filter_driver(repo: git.Repo, path: str | PathLike) -> str | None:
     if value in ("unspecified", "unset"):
         return None
     return value
+
+
+def get_checkout_newline(path: str | PathLike) -> str | None:
+    """Return the line ending Git checks ``path`` out with, if it sets one.
+
+    Follows Git's precedence: the ``eol`` attribute, then ``core.autocrlf``,
+    then ``core.eol`` for files marked as text. Writing a tracked file with
+    this ending keeps its bytes, and so its hash as a DVC dependency, the same
+    as a fresh checkout's.
+
+    Parameters
+    ----------
+    path : str or PathLike
+        The file, which needn't exist yet.
+
+    Returns
+    -------
+    str or None
+        ``"\\n"`` or ``"\\r\\n"``, or ``None`` when ``path`` isn't in a Git
+        repo or Git leaves its line endings alone, so passing this as
+        ``open``'s ``newline`` keeps the platform default.
+    """
+    abs_path = os.path.abspath(path)
+    try:
+        repo = get_repo(os.path.dirname(abs_path))
+        rel_path = os.path.relpath(abs_path, str(repo.working_tree_dir))
+        out = repo.git.check_attr(
+            "-z", "text", "eol", "--", Path(rel_path).as_posix()
+        )
+    except (git.GitError, ValueError):
+        # Not in a repo, Git isn't installed, or on another drive
+        return None
+    # -z gives NUL-separated <path> <attr> <value> triples
+    fields = out.split("\0")
+    attrs = {
+        fields[i + 1]: fields[i + 2] for i in range(0, len(fields) - 2, 3)
+    }
+    text = attrs.get("text", "unspecified")
+    eol = attrs.get("eol", "unspecified")
+    if text == "unset":
+        return None
+    if eol in ("lf", "crlf"):
+        return "\n" if eol == "lf" else "\r\n"
+    try:
+        config_out = repo.git.config("--get-regexp", r"^core\.(autocrlf|eol)$")
+    except git.GitCommandError:
+        # Neither is set
+        config_out = ""
+    # Later lines come from more specific config files, so they win
+    config = dict(
+        line.lower().split(maxsplit=1)
+        for line in config_out.splitlines()
+        if " " in line
+    )
+    autocrlf = config.get("core.autocrlf", "false")
+    if autocrlf in ("true", "yes", "on", "1"):
+        return "\r\n"
+    if autocrlf == "input":
+        return "\n"
+    # Without core.autocrlf, Git only converts files marked as text
+    if text == "unspecified":
+        return None
+    core_eol = config.get("core.eol", "native")
+    if core_eol in ("lf", "crlf"):
+        return "\n" if core_eol == "lf" else "\r\n"
+    return os.linesep
 
 
 def ensure_path_is_not_filtered(
@@ -773,3 +999,178 @@ def resolve_ref(repo: git.Repo, ref: str) -> str | None:
         warnings.warn(f"Failed to fetch history: {e}")
         return None
     return parse()
+
+
+# Where Git looks up helpers for GitHub over HTTPS
+GITHUB_CREDENTIAL_KEY = "credential.https://github.com.helper"
+
+
+def get_github_credential_config() -> list[tuple[str, str]]:
+    """The Git config that gets GitHub credentials from the hub, for
+    ``git -c`` or a repo's own config.
+
+    An empty helper comes first, which drops the user's own for GitHub,
+    since one that stored the hub's token, e.g., osxkeychain, would hand it
+    back after it expired.
+    """
+    import shlex
+    import shutil
+    import sys
+
+    from calkit.core import get_calkit_cmd
+
+    exe = shutil.which("calkit")
+    cmd = [exe] if exe else get_calkit_cmd()
+    if sys.platform == "win32":
+        # Git runs helpers with its own sh, which reads backslashes as escapes
+        cmd = [c.replace("\\", "/") for c in cmd]
+    helper = "!" + shlex.join([*cmd, "hub", "git-credential"])
+    return [(GITHUB_CREDENTIAL_KEY, ""), (GITHUB_CREDENTIAL_KEY, helper)]
+
+
+def has_own_github_helper() -> bool:
+    """Whether the user set up Git credentials for GitHub themselves, in
+    their own Git config, e.g., with ``gh auth setup-git``, rather than with
+    a helper their system came with, e.g., macOS's osxkeychain.
+    """
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            [
+                "git",
+                "config",
+                "--global",
+                # Which --global turns off, e.g., for a helper set up in a
+                # file it includes
+                "--includes",
+                "--get-urlmatch",
+                "credential.helper",
+                "https://github.com",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(out.strip())
+
+
+def get_github_credential_args() -> list[str]:
+    """``git -c`` options for ``get_github_credential_config``, e.g., for a
+    clone, which has no repo config yet, or none if the user has their own,
+    as for ``configure_github_credentials``.
+    """
+    if has_own_github_helper():
+        return []
+    args = []
+    for key, value in get_github_credential_config():
+        args += ["-c", f"{key}={value}"]
+    return args
+
+
+def configure_github_credentials(repo: git.Repo) -> bool:
+    """Have Git get GitHub credentials for a repo from the hub, so pushing
+    and pulling over HTTPS work without signing in to GitHub on this
+    machine, e.g., from the browser extension, which has no terminal to ask
+    in, unless the user set up their own, which are kept.
+
+    Returns whether it did.
+    """
+    if has_own_github_helper():
+        return False
+    with repo.config_writer("repository") as writer:
+        # Dropping any there first, so running it again doesn't add more
+        if writer.has_option('credential "https://github.com"', "helper"):
+            writer.remove_option('credential "https://github.com"', "helper")
+    for key, value in get_github_credential_config():
+        repo.git.config("--local", "--add", key, value)
+    return True
+
+
+def configure_identity(repo: git.Repo) -> dict[str, str]:
+    """Set Git's name and email for commits in a repo from the user's hub
+    account, for any Git has none of, e.g., on a new machine, where
+    committing would fail, or on macOS, be done as the user at this
+    machine's hostname, which GitHub can't link to anyone.
+
+    Returns what was set, by key.
+    """
+    import calkit
+
+    def get_value(key: str) -> str | None:
+        try:
+            return str(repo.git.config("--get", key)).strip() or None
+        except git.GitCommandError:
+            return None
+
+    missing = [k for k in ("user.name", "user.email") if not get_value(k)]
+    if not missing:
+        return {}
+    try:
+        user = calkit.hub.get("/user", allow_login=False, max_retries=2)
+    except Exception:
+        return {}
+    github_name = user.get("github_username")
+    values = {
+        "user.name": user.get("full_name") or github_name,
+        "user.email": user.get("email")
+        or (
+            f"{github_name}@users.noreply.github.com" if github_name else None
+        ),
+    }
+    configured = {}
+    with repo.config_writer("repository") as writer:
+        for key in missing:
+            if values[key]:
+                section, option = key.split(".")
+                writer.set_value(section, option, values[key])
+                configured[key] = values[key]
+    return configured
+
+
+# A remote written scp-style, e.g., git@github.com:owner/repo.git
+_SCP_REMOTE_RE = re.compile(
+    r"^(?:[\w.-]+@)?(?P<host>[\w.-]+):(?!//)(?P<path>.+)$"
+)
+
+
+def get_web_file_url(
+    remote_url: str, commit_sha: str, path: str
+) -> str | None:
+    """A link to a file at a commit on the host a Git remote is on, for
+    GitHub and GitLab, which lay their links out differently, or None for
+    any other, e.g., a folder on this machine.
+
+    The host is the remote's own, so a self-hosted GitLab works too, and
+    credentials in the URL are dropped. ``path`` is relative to the repo.
+    """
+    from urllib.parse import quote, urlsplit
+
+    remote_url = remote_url.strip()
+    m = _SCP_REMOTE_RE.match(remote_url)
+    # Over HTTPS, unless the remote is plain HTTP, e.g., a host on a
+    # private network
+    scheme = "https"
+    if m is not None and "/" not in m.group("host"):
+        host, repo_path = m.group("host"), m.group("path")
+    else:
+        parts = urlsplit(remote_url)
+        if parts.scheme not in ("https", "http", "ssh", "git"):
+            return None
+        host, repo_path = parts.hostname or "", parts.path
+        if parts.scheme == "http":
+            scheme = "http"
+        # A web server's port, but not SSH's
+        if parts.scheme in ("https", "http") and host and parts.port:
+            host += f":{parts.port}"
+    repo_path = repo_path.strip("/").removesuffix(".git")
+    if not host or not repo_path or not commit_sha:
+        return None
+    file_path = quote(Path(path).as_posix().lstrip("/"))
+    if "github" in host.lower():
+        return f"{scheme}://{host}/{repo_path}/blob/{commit_sha}/{file_path}"
+    if "gitlab" in host.lower():
+        return f"{scheme}://{host}/{repo_path}/-/blob/{commit_sha}/{file_path}"
+    return None

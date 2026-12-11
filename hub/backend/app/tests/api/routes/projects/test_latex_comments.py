@@ -16,7 +16,7 @@ import calkit.latex
 from app import pdftext
 from app.core import ryaml, utcnow
 from app.models import ProjectComment
-from app.tests.api.routes.projects.test_overleaf_links import (
+from app.tests.api.routes.projects.test_core import (
     _make_owner_with_project,
 )
 
@@ -69,7 +69,9 @@ def test_latex_comments(
     branch = repo.active_branch.name
     first_rev = repo.head.commit.hexsha
     project = SimpleNamespace(
+        path=None,
         id=uuid.uuid4(),
+        address="p",
         name="p",
         owner_account=SimpleNamespace(name="o"),
         owner_github_name="o",

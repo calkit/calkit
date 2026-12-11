@@ -7,19 +7,34 @@ import {
   IconButton,
   Input,
   Link,
+  ListItem,
+  Modal,
+  ModalBody,
+  ModalCloseButton,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+  ModalOverlay,
+  Radio,
+  RadioGroup,
+  SkeletonText,
+  Stack,
   Text,
+  UnorderedList,
   useDisclosure,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useNavigate, useSearch } from "@tanstack/react-router"
 import mixpanel from "mixpanel-browser"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { FaCheck, FaPlus, FaTimes, FaTrash } from "react-icons/fa"
 import { MdEdit } from "react-icons/md"
 import LoadingSpinner from "../Common/LoadingSpinner"
 
 import type { AxiosError } from "axios"
-import { type TokenPut, UsersService } from "../../client"
+import { StorageService, type TokenPut, UsersService } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
+import { startBoxAuth } from "../../lib/box"
 import { appName } from "../../lib/core"
 import { handleError } from "../../lib/errors"
 import { startGitHubOAuth } from "../../lib/github"
@@ -27,19 +42,137 @@ import {
   createGoogleOAuthState,
   getGoogleAuthUrl,
   getGoogleRedirectUri,
+  openGooglePicker,
 } from "../../lib/google"
+import { startHuggingFaceAuth } from "../../lib/huggingface"
+import { getStorageLabel, getStorageUrl } from "../../lib/storage"
 import {
   getZenodoAuthUrl,
   getZenodoRedirectUri,
   zenodoAuthStateParam,
 } from "../../lib/zenodo"
+import S3ConnectionModal from "./S3ConnectionModal"
 import UpdateOverleafToken from "./UpdateOverleafToken"
+
+type StorageAction = "transfer" | "orphan"
+// Services storage can be connected from, by provider
+const STORAGE_SERVICES: Record<string, string> = {
+  huggingface: "Hugging Face",
+  box: "Box",
+  s3: "S3",
+}
 
 function ConnectedAccounts() {
   const clientId = import.meta.env.VITE_ZENODO_CLIENT_ID
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
+  const { disconnect, add_s3_keys, s3_connection } = useSearch({
+    from: "/_layout/settings",
+  })
+  const navigate = useNavigate({ from: "/settings" })
+  const setDisconnect = (provider: string | undefined) =>
+    navigate({ search: (prev) => ({ ...prev, disconnect: provider }) })
+  const setS3Connection = (name: string | undefined) =>
+    navigate({ search: (prev) => ({ ...prev, s3_connection: name }) })
+  const closeS3Keys = () =>
+    navigate({
+      search: (prev) => ({
+        ...prev,
+        add_s3_keys: undefined,
+        s3_connection: undefined,
+      }),
+    })
+  // An S3 connection is disconnected by name, e.g., "s3:osn"
+  const [disconnectProvider, s3Label] = disconnect?.startsWith("s3:")
+    ? ["s3", disconnect.slice(3)]
+    : [disconnect, undefined]
+  // A service whose storage disconnecting would strand, e.g., Hugging Face
+  const storageProvider =
+    disconnectProvider && disconnectProvider in STORAGE_SERVICES
+      ? disconnectProvider
+      : undefined
+  const serviceName = storageProvider ? STORAGE_SERVICES[storageProvider] : ""
+  const serviceStorageQuery = useQuery({
+    queryKey: ["user", storageProvider, "storage", s3Label],
+    queryFn: () =>
+      StorageService.getUserServiceStorage({
+        provider: storageProvider as "huggingface" | "box" | "s3",
+        connection: s3Label,
+      }).then((response) => response.data),
+    enabled: storageProvider !== undefined,
+  })
+  const s3ConnectionsQuery = useQuery({
+    queryKey: ["user", "s3-connections"],
+    queryFn: () =>
+      UsersService.getUserS3Connections().then((response) => response.data),
+  })
+  // Opened only once found, so it can't show as an empty form to add keys
+  const replacedS3Connection = s3ConnectionsQuery.data?.find(
+    (c) => c.name === s3_connection,
+  )
+  // A transfer to Calkit Hub storage runs on the server, so it's checked
+  // until it's done
+  const transferQuery = useQuery({
+    queryKey: ["user", "storage-transfer"],
+    queryFn: () =>
+      StorageService.getUserStorageTransfer().then((response) => response.data),
+    refetchInterval: (query) =>
+      query.state.data?.status === "running" ? 5000 : false,
+  })
+  // Once it's done, the service is disconnected
+  const transferStatus = transferQuery.data?.status
+  const lastTransferStatus = useRef(transferStatus)
+  useEffect(() => {
+    if (lastTransferStatus.current === "running" && !transferStatus) {
+      queryClient.invalidateQueries({
+        queryKey: ["user", "connected-accounts"],
+      })
+    }
+    lastTransferStatus.current = transferStatus
+  }, [transferStatus, queryClient])
+  const [storageAction, setStorageAction] = useState<StorageAction>("transfer")
+  const disconnectStorageServiceMutation = useMutation({
+    mutationFn: () => {
+      const storage_action = serviceStorageQuery.data?.length
+        ? storageAction
+        : null
+      return (
+        s3Label
+          ? UsersService.deleteUserS3Connection({
+              name: s3Label,
+              storage_action,
+            })
+          : UsersService.deleteUserExternalCredential({
+              provider: storageProvider as string,
+              storage_action,
+            })
+      ).then((response) => response.data)
+    },
+    onSuccess: (data) => {
+      mixpanel.track("Disconnected account", {
+        provider: storageProvider,
+        storage_action: storageAction,
+      })
+      showToast("Success!", data.message, "success")
+      setDisconnect(undefined)
+    },
+    onError: (err: AxiosError) => {
+      handleError(err, showToast)
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["user", "connected-accounts"],
+      })
+      queryClient.invalidateQueries({
+        queryKey: ["user", storageProvider, "storage"],
+      })
+      queryClient.invalidateQueries({
+        queryKey: ["user", "storage-transfer"],
+      })
+      queryClient.invalidateQueries({ queryKey: ["user", "s3-connections"] })
+    },
+  })
   const [isEditingOverleaf, setIsEditingOverleaf] = useState(false)
   const [overleafToken, setOverleafToken] = useState("")
 
@@ -51,9 +184,10 @@ function ConnectedAccounts() {
 
   const handleConnectGoogle = () => {
     mixpanel.track("Clicked connect Google Drive")
-    // Google Drive API scope
+    // Google Drive API scope, asking which account, since someone may be
+    // signed in to a work account whose admin doesn't allow Calkit
     const scope = "https://www.googleapis.com/auth/drive.file"
-    location.href = `${getGoogleAuthUrl()}?client_id=${googleClientId}&state=${createGoogleOAuthState()}&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent&response_type=code&redirect_uri=${encodeURIComponent(getGoogleRedirectUri())}`
+    location.href = `${getGoogleAuthUrl()}?client_id=${googleClientId}&state=${createGoogleOAuthState()}&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent%20select_account&include_granted_scopes=true&response_type=code&redirect_uri=${encodeURIComponent(getGoogleRedirectUri())}`
   }
   // Zotero uses OAuth 1.0a, whose requests must be signed with our client
   // secret, so the backend has to hand us the authorization URL.
@@ -68,11 +202,91 @@ function ConnectedAccounts() {
       handleError(err, showToast)
     },
   })
+  const connectHuggingFaceMutation = useMutation({
+    mutationFn: () => {
+      mixpanel.track("Clicked connect Hugging Face", {
+        from: "connected accounts",
+      })
+      return startHuggingFaceAuth("/settings?tab=connected-accounts")
+    },
+    onError: (err: AxiosError) => {
+      handleError(err, showToast)
+    },
+  })
+  const connectBoxMutation = useMutation({
+    mutationFn: () => {
+      mixpanel.track("Clicked connect Box", { from: "connected accounts" })
+      return startBoxAuth("/settings?tab=connected-accounts")
+    },
+    onError: (err: AxiosError) => {
+      handleError(err, showToast)
+    },
+  })
   const connectedAccountsQuery = useQuery({
     queryFn: () =>
       UsersService.getUserConnectedAccounts().then((response) => response.data),
     queryKey: ["user", "connected-accounts"],
   })
+  // The CLI links here to connect Google when a command needs it, and to
+  // select a file Calkit can't open yet
+  const { connect, select_google } = useSearch({ from: "/_layout/settings" })
+  const startedConnecting = useRef(false)
+  useEffect(() => {
+    if (
+      connect === "google" &&
+      connectedAccountsQuery.isSuccess &&
+      !connectedAccountsQuery.data?.google &&
+      !startedConnecting.current
+    ) {
+      startedConnecting.current = true
+      handleConnectGoogle()
+    }
+  })
+  const selectGoogleFilesMutation = useMutation({
+    mutationFn: async (fileId?: string) => {
+      const picker = (await UsersService.getUserGooglePicker()).data
+      await openGooglePicker({
+        accessToken: picker.access_token,
+        apiKey: picker.api_key,
+        appId: picker.app_id,
+        fileId,
+        onPicked: (files) => {
+          mixpanel.track("Selected Google files", { n: files.length })
+          showToast(
+            "Selected",
+            `Calkit can open ${files.map((f) => f.name).join(", ")}`,
+            "success",
+          )
+          navigate({
+            search: (prev) => ({ ...prev, select_google: undefined }),
+          })
+        },
+      })
+    },
+    onError: (err: AxiosError | Error) => {
+      if ("isAxiosError" in err) {
+        handleError(err as AxiosError, showToast)
+      } else {
+        showToast("Error", err.message, "error")
+      }
+    },
+  })
+  const startedSelecting = useRef(false)
+  useEffect(() => {
+    if (
+      select_google &&
+      connectedAccountsQuery.data?.google &&
+      !startedSelecting.current
+    ) {
+      startedSelecting.current = true
+      selectGoogleFilesMutation.mutate(select_google)
+    }
+  })
+  // Which account each service is connected as, e.g., a username
+  const getAccountNameText = (provider: string) => {
+    const name = connectedAccountsQuery.data?.account_names?.[provider]
+    return name ? <Text color="ui.dim">{name}</Text> : null
+  }
   const ghInstallQuery = useQuery({
     queryFn: () =>
       UsersService.getUserGithubAppInstallations().then(
@@ -159,7 +373,10 @@ function ConnectedAccounts() {
           <HStack align="center">
             <Text>GitHub:</Text>
             {connectedAccountsQuery.data?.github ? (
-              <Icon as={FaCheck} color="green.500" />
+              <>
+                <Icon as={FaCheck} color="green.500" />
+                {getAccountNameText("github")}
+              </>
             ) : (
               // Accounts created through Google or email start without a
               // GitHub identity, which project creation needs
@@ -312,6 +529,15 @@ function ConnectedAccounts() {
             {connectedAccountsQuery.data?.google ? (
               <>
                 <Icon as={FaCheck} color="green.500" />
+                {getAccountNameText("google")}
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => selectGoogleFilesMutation.mutate(undefined)}
+                  isLoading={selectGoogleFilesMutation.isPending}
+                >
+                  Select files
+                </Button>
                 <IconButton
                   aria-label="Disconnect Google"
                   icon={<FaTrash />}
@@ -333,6 +559,7 @@ function ConnectedAccounts() {
             {connectedAccountsQuery.data?.zotero ? (
               <>
                 <Icon as={FaCheck} color="green.500" />
+                {getAccountNameText("zotero")}
                 <IconButton
                   aria-label="Disconnect Zotero"
                   icon={<FaTrash />}
@@ -354,10 +581,237 @@ function ConnectedAccounts() {
               </Button>
             )}
           </HStack>
+          <HStack mt={4}>
+            <Text>Hugging Face:</Text>
+            {connectedAccountsQuery.data?.huggingface ? (
+              <>
+                <Icon as={FaCheck} color="green.500" />
+                {getAccountNameText("huggingface")}
+                {transferQuery.data?.provider === "huggingface" &&
+                transferQuery.data.status === "running" ? (
+                  <Text color="ui.dim">Transferring to Calkit Hub storage</Text>
+                ) : (
+                  <IconButton
+                    aria-label="Disconnect Hugging Face"
+                    icon={<FaTrash />}
+                    size="xs"
+                    variant="ghost"
+                    colorScheme="red"
+                    onClick={() => setDisconnect("huggingface")}
+                  />
+                )}
+                {transferQuery.data?.provider === "huggingface" &&
+                  transferQuery.data?.status === "failed" && (
+                    <Text color="ui.danger">
+                      Transfer failed
+                      {transferQuery.data.error
+                        ? `: ${transferQuery.data.error}`
+                        : ""}
+                    </Text>
+                  )}
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                size="xs"
+                onClick={() => connectHuggingFaceMutation.mutate()}
+                isLoading={connectHuggingFaceMutation.isPending}
+              >
+                Connect
+              </Button>
+            )}
+          </HStack>
+          <HStack mt={4}>
+            <Text>Box:</Text>
+            {connectedAccountsQuery.data?.box ? (
+              <>
+                <Icon as={FaCheck} color="green.500" />
+                {getAccountNameText("box")}
+                {transferQuery.data?.provider === "box" &&
+                transferQuery.data.status === "running" ? (
+                  <Text color="ui.dim">Transferring to Calkit Hub storage</Text>
+                ) : (
+                  <IconButton
+                    aria-label="Disconnect Box"
+                    icon={<FaTrash />}
+                    size="xs"
+                    variant="ghost"
+                    colorScheme="red"
+                    onClick={() => setDisconnect("box")}
+                  />
+                )}
+                {transferQuery.data?.provider === "box" &&
+                  transferQuery.data.status === "failed" && (
+                    <Text color="ui.danger">
+                      Transfer failed
+                      {transferQuery.data.error
+                        ? `: ${transferQuery.data.error}`
+                        : ""}
+                    </Text>
+                  )}
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                size="xs"
+                onClick={() => connectBoxMutation.mutate()}
+                isLoading={connectBoxMutation.isPending}
+              >
+                Connect
+              </Button>
+            )}
+          </HStack>
+          <HStack mt={4} align="baseline">
+            <Text>S3:</Text>
+            <Stack spacing={1}>
+              {s3ConnectionsQuery.data?.map((c) => {
+                // Its transfer to Calkit Hub storage, if any
+                const transfer =
+                  transferQuery.data?.provider === "s3" &&
+                  transferQuery.data.connection === c.name
+                    ? transferQuery.data
+                    : undefined
+                return (
+                  <HStack key={c.name}>
+                    <Text>{c.name}</Text>
+                    <Text color="ui.dim">
+                      {c.endpoint_url
+                        ? c.endpoint_url.replace(/^https?:\/\//, "")
+                        : `AWS${c.region ? ` ${c.region}` : ""}`}
+                    </Text>
+                    <IconButton
+                      aria-label={`Replace keys for ${c.name}`}
+                      icon={<MdEdit />}
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setS3Connection(c.name)}
+                      p={-1}
+                      mr={-3}
+                    />
+                    <IconButton
+                      aria-label={`Remove ${c.name}`}
+                      icon={<FaTrash />}
+                      size="xs"
+                      variant="ghost"
+                      colorScheme="red"
+                      onClick={() => setDisconnect(`s3:${c.name}`)}
+                      isDisabled={transfer?.status === "running"}
+                    />
+                    {transfer?.status === "running" && (
+                      <Text color="ui.dim">
+                        Transferring to Calkit Hub storage
+                      </Text>
+                    )}
+                    {transfer?.status === "failed" && (
+                      <Text color="ui.danger">
+                        Transfer failed
+                        {transfer.error ? `: ${transfer.error}` : ""}
+                      </Text>
+                    )}
+                  </HStack>
+                )
+              })}
+              <Button
+                variant="primary"
+                size="xs"
+                alignSelf="start"
+                onClick={() =>
+                  navigate({
+                    search: (prev) => ({ ...prev, add_s3_keys: true }),
+                  })
+                }
+              >
+                Add keys
+              </Button>
+            </Stack>
+          </HStack>
+          <S3ConnectionModal
+            isOpen={!!add_s3_keys || replacedS3Connection !== undefined}
+            onClose={closeS3Keys}
+            connection={replacedS3Connection}
+          />
           <UpdateOverleafToken
             isOpen={overleafTokenModal.isOpen}
             onClose={overleafTokenModal.onClose}
           />
+          <Modal
+            isOpen={storageProvider !== undefined}
+            onClose={() => setDisconnect(undefined)}
+            size={{ base: "sm", md: "md" }}
+            isCentered
+            motionPreset="none"
+          >
+            <ModalOverlay />
+            <ModalContent>
+              <ModalHeader>
+                {s3Label
+                  ? `Remove S3 connection ${s3Label}`
+                  : `Disconnect ${serviceName}`}
+              </ModalHeader>
+              <ModalCloseButton />
+              <ModalBody>
+                {serviceStorageQuery.isPending ? (
+                  <SkeletonText noOfLines={3} />
+                ) : serviceStorageQuery.data?.length ? (
+                  <>
+                    <Text>
+                      Storage using this {s3Label ? "connection" : "account"}:
+                    </Text>
+                    <UnorderedList mt={2}>
+                      {serviceStorageQuery.data.map((r) => (
+                        <ListItem key={r.id}>
+                          {getStorageUrl(r) ? (
+                            <Link href={getStorageUrl(r)} isExternal>
+                              {getStorageLabel(r)}
+                            </Link>
+                          ) : (
+                            getStorageLabel(r)
+                          )}
+                          {r.projects.length > 0 &&
+                            ` (${r.projects.join(", ")})`}
+                        </ListItem>
+                      ))}
+                    </UnorderedList>
+                    <RadioGroup
+                      mt={4}
+                      value={storageAction}
+                      onChange={(value) =>
+                        setStorageAction(value as StorageAction)
+                      }
+                    >
+                      <Stack>
+                        <Radio value="transfer">
+                          Transfer to Calkit Hub storage
+                        </Radio>
+                        <Radio value="orphan">
+                          Leave on {serviceName} (projects lose access)
+                        </Radio>
+                      </Stack>
+                    </RadioGroup>
+                    <Text mt={3} fontSize="sm" color="ui.dim">
+                      Files stay on {serviceName} either way. To delete them, go
+                      there.
+                    </Text>
+                  </>
+                ) : (
+                  <Text>
+                    No storage uses this {s3Label ? "connection" : "account"}.
+                  </Text>
+                )}
+              </ModalBody>
+              <ModalFooter gap={3}>
+                <Button
+                  variant="danger"
+                  onClick={() => disconnectStorageServiceMutation.mutate()}
+                  isLoading={disconnectStorageServiceMutation.isPending}
+                  isDisabled={serviceStorageQuery.isPending}
+                >
+                  {s3Label ? "Remove" : "Disconnect"}
+                </Button>
+                <Button onClick={() => setDisconnect(undefined)}>Cancel</Button>
+              </ModalFooter>
+            </ModalContent>
+          </Modal>
         </>
       )}
     </Container>

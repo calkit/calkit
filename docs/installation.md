@@ -14,6 +14,23 @@ Or with Windows Command Prompt or PowerShell:
 powershell -ExecutionPolicy ByPass -c "irm install-ps1.calkit.org | iex"
 ```
 
+Both install shell completion for `calkit` and `ck`.
+To also [link this machine to the hub](compute.md),
+which connects its workspaces to it,
+pass `--link`:
+
+```sh
+curl -LsSf install.calkit.org | sh -s -- --link
+```
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm install-ps1.calkit.org))) --link"
+```
+
+Pass `--no-shell-completion` to skip installing shell completion.
+The scripts also let the [browser extension](browser-ext/index.md) work
+with projects on this machine; pass `--no-browser` to skip that.
+
 If you already have uv installed, install Calkit with:
 
 ```sh
@@ -28,8 +45,19 @@ pip install calkit-python
 
 To effectively use Calkit, you'll want to ensure [Git](https://git-scm.com)
 is installed and properly configured.
+
+<!-- TODO: needs human review -->
+
+On macOS, the install script starts installing Git with Apple's
+Command Line Tools if it's missing, in a dialog where you click **Install**.
+With projects on the hub, Git pushes to and pulls from GitHub with your
+Calkit account, so you don't need to sign in to GitHub on this machine,
+unless you've set up Git's GitHub credentials yourself, which it keeps
+using.
+
 You may also want to install [Docker](https://docker.com),
-since that is the default method by which LaTeX environments are created.
+for environments that run in containers;
+LaTeX doesn't need it, since Calkit installs TeX Live itself.
 If you want to use a [Calkit hub](hub/index.md)
 for collaboration and backup as a DVC remote,
 you can [connect to the hub](hub/index.md) with:

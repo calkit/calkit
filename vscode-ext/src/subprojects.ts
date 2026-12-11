@@ -250,15 +250,10 @@ export function mergeSubprojectConfigs(
           ? { ...env, path: rebasePath(dir, env.path) }
           : env;
     }
-    for (const [name, stage] of Object.entries(config.pipeline?.stages ?? {})) {
-      if (!isObject(stage)) {
-        continue;
-      }
-      merged.pipeline!.stages![qualifyName(dir, name)] = rebaseStage(
-        dir,
-        stage,
-      );
-    }
+    Object.assign(
+      merged.pipeline!.stages!,
+      rebaseStages(dir, config.pipeline?.stages),
+    );
     for (const [name, app] of Object.entries(config.apps ?? {})) {
       if (!isObject(app)) {
         continue;
@@ -343,15 +338,21 @@ export function mergeSubprojectDvcYaml(
       if (!isObject(stage)) {
         continue;
       }
-      const base =
-        typeof stage.wdir === "string" ? path.posix.join(dir, stage.wdir) : dir;
-      const rebased: DvcStage = {
-        ...stage,
-        deps: rebaseDvcPaths(base, stage.deps),
-        outs: rebaseDvcPaths(base, stage.outs),
+      const rebase = (body: DvcStage): DvcStage => {
+        const base =
+          typeof body.wdir === "string" ? path.posix.join(dir, body.wdir) : dir;
+        const rebased: DvcStage = {
+          ...body,
+          deps: rebaseDvcPaths(base, body.deps),
+          outs: rebaseDvcPaths(base, body.outs),
+        };
+        delete rebased.wdir;
+        return rebased;
       };
-      delete rebased.wdir;
-      stages[qualifyName(dir, name)] = rebased;
+      // A stage iterating over a table keeps its body under `do`
+      stages[qualifyName(dir, name)] = isObject(stage.do)
+        ? { ...stage, do: rebase(stage.do) }
+        : rebase(stage);
     }
   }
   return { ...root, stages };
@@ -418,4 +419,64 @@ export function splitSubprojectPath(
   return dir
     ? { dir, path: relPath.slice(dir.length + 1) }
     : { dir: ".", path: relPath };
+}
+
+/**
+ * A project's stages as the root sees them: named "dir:name", with their
+ * paths relative to the root.
+ */
+export function rebaseStages(
+  dir: string,
+  stages: Record<string, PipelineStage> | undefined,
+): Record<string, PipelineStage> {
+  const rebased: Record<string, PipelineStage> = {};
+  for (const [name, stage] of Object.entries(stages ?? {})) {
+    if (isObject(stage)) {
+      rebased[qualifyName(dir, name)] = rebaseStage(dir, stage);
+    }
+  }
+  return rebased;
+}
+
+/**
+ * The project a root-relative file is in: the nearest directory above it
+ * with a calkit.yaml, declared as a subproject or not, or else the root.
+ */
+export function findProjectDir(
+  relPath: string,
+  isProject: (dir: string) => boolean,
+): string {
+  // Outside the workspace, including on another Windows drive
+  if (
+    path.posix.isAbsolute(relPath) ||
+    relPath.startsWith("../") ||
+    /^[A-Za-z]:/.test(relPath)
+  ) {
+    return ".";
+  }
+  for (
+    let dir = path.posix.dirname(relPath);
+    dir !== "." && dir !== "/";
+    dir = path.posix.dirname(dir)
+  ) {
+    if (isProject(dir)) {
+      return dir;
+    }
+  }
+  return ".";
+}
+
+/**
+ * The project a root-relative file is in, if it's one the merged config
+ * leaves out: the nearest directory above it with a calkit.yaml, that isn't
+ * the root or a subproject the root declares, e.g., a Git submodule that's a
+ * project of its own.
+ */
+export function findUndeclaredProjectDir(
+  relPath: string,
+  isProject: (dir: string) => boolean,
+  subprojectDirs: string[],
+): string | undefined {
+  const dir = findProjectDir(relPath, isProject);
+  return dir === "." || subprojectDirs.includes(dir) ? undefined : dir;
 }

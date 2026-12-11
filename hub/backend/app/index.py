@@ -67,7 +67,7 @@ def index_questions(
     if session.dirty or session.new or session.deleted:
         session.commit()
         session.refresh(project)
-    logger.info(f"Indexed {len(questions_ck)} questions for {project.name}")
+    logger.info(f"Indexed {len(questions_ck)} questions for {project.address}")
     return len(questions_ck)
 
 

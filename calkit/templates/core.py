@@ -146,7 +146,7 @@ TEMPLATES: dict[str, dict[str, Template]] = {
         "example-matlab": ProjectTemplate(
             name="example-matlab",
             title="MATLAB example",
-            description="Scripts run in batch mode.",
+            description="MATLAB environment, scripts, LaTeX paper.",
         ),
     },
 }

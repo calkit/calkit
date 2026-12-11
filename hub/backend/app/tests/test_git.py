@@ -166,7 +166,18 @@ def test_get_app_installation_token(monkeypatch) -> None:
     def fake_get(url, headers=None, timeout=None):
         calls["get_url"] = url
         calls["get_auth"] = headers["Authorization"]
-        return _FakeResp(200, {"id": 12345})
+        return _FakeResp(
+            200,
+            {
+                "id": 12345,
+                "permissions": {
+                    "contents": "write",
+                    "issues": "write",
+                    "actions": "write",
+                    "workflows": "write",
+                },
+            },
+        )
 
     def fake_post(url, headers=None, json=None, timeout=None):
         calls["post_url"] = url
@@ -180,7 +191,30 @@ def test_get_app_installation_token(monkeypatch) -> None:
     assert calls["get_url"].endswith("/repos/owner-acct/my-repo/installation")
     assert calls["get_auth"] == "Bearer fake-jwt"
     assert "/app/installations/12345/access_tokens" in calls["post_url"]
-    assert calls["post_json"] == {"repositories": ["my-repo"]}
+    # Without workflows or actions, which anyone with write access could use
+    # to run a workflow with the repo's secrets
+    assert calls["post_json"] == {
+        "repositories": ["my-repo"],
+        "permissions": {"contents": "write", "issues": "write"},
+    }
+    # Unless asked for, and then only what's asked for
+    token = app.github.get_app_installation_token(
+        "owner-acct", "my-repo", permissions={"actions": "read"}
+    )
+    assert calls["post_json"] == {
+        "repositories": ["my-repo"],
+        "permissions": {"actions": "read"},
+    }
+    app.github.get_app_installation_token("owner-acct", "my-repo", True)
+    assert calls["post_json"]["permissions"] == {"contents": "read"}
+    # As is one with its expiry, e.g., only to push for a linked machine
+    app.github.get_app_installation_token_and_expiry(
+        "owner-acct", "my-repo", permissions={"contents": "write"}
+    )
+    assert calls["post_json"] == {
+        "repositories": ["my-repo"],
+        "permissions": {"contents": "write"},
+    }
 
 
 def test_get_app_installation_token_caches(monkeypatch) -> None:
@@ -230,6 +264,82 @@ def test_get_ck_info_from_repo_valid(tmp_path):
     assert ck_info["name"] == "proj"
 
 
+def test_project_in_repo_subfolder(tmp_path):
+    from unittest.mock import patch
+
+    repo, _ = _init_repo(tmp_path / "repo")
+    (tmp_path / "repo" / "calkit.yaml").write_text("name: root\n")
+    sub = tmp_path / "repo" / "examples" / "demo"
+    sub.mkdir(parents=True)
+    (sub / "calkit.yaml").write_text("name: demo\n")
+    (sub / "dvc.yaml").write_text("stages:\n  plot:\n    cmd: echo\n")
+    repo.git.add(["calkit.yaml", "examples"])
+    repo.git.commit(["-m", "Add projects"])
+    sha = repo.head.commit.hexsha
+    path = "examples/demo"
+    # Reads come from the project's folder, in the checkout and at a ref
+    assert app.git.get_ck_info_from_repo(repo)["name"] == "root"
+    assert app.git.get_ck_info_from_repo(repo, path=path)["name"] == "demo"
+    assert (
+        "plot" in app.git.get_dvc_pipeline_from_repo(repo, path=path)["stages"]
+    )
+    assert app.git.get_dvc_pipeline_from_repo(repo) == {}
+    for ref in [None, sha]:
+        tree = app.git.get_repo_tree_for_ref(repo, ref, path=path)
+        assert sorted(tree.listdir(None)) == ["calkit.yaml", "dvc.yaml"]
+        assert tree.read_text("calkit.yaml") == "name: demo\n"
+        assert not tree.exists("notes.txt")
+    with pytest.raises(HTTPException) as e:
+        app.git.get_repo_tree_for_ref(repo, sha, path="missing")
+    assert e.value.status_code == 404
+    # A folder that's a symlink, committed by whoever pushed, could point
+    # anywhere on the server, e.g., another project's checkout, so it isn't
+    # read through, nor is one inside it
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "calkit.yaml").write_text("name: secret\n")
+    links = tmp_path / "repo" / "links"
+    links.mkdir()
+    (links / "out").symlink_to(outside)
+    (links / "in").symlink_to(sub)
+    for link in ["links/out", "links/in", "links/out/sub"]:
+        with pytest.raises(HTTPException) as e:
+            app.git.get_project_dir(repo, link)
+        assert e.value.status_code == 404
+        with pytest.raises(HTTPException) as e:
+            app.git.get_repo_tree_for_ref(repo, None, path=link)
+        assert e.value.status_code == 404
+    assert app.git.get_project_dir(repo, path) == str(sub)
+    # Writes aren't scoped to the folder yet, so they're refused, and a
+    # commit made for one is dropped rather than left in the checkout
+    origin_dir = tmp_path / "origin.git"
+    git.Repo.init(str(origin_dir), bare=True)
+    writer = git.Repo.clone_from(str(origin_dir), str(tmp_path / "writer"))
+    _identify(writer)
+    _commit(writer, "notes.txt", "one")
+    writer.git.push(["-u", "origin", writer.active_branch.name])
+    before = writer.head.commit.hexsha
+    _commit(writer, "calkit.yaml", "name: oops\n")
+    project = _StubProject("ck-subfolder")
+    project.path = path
+    with patch("app.git.cache.set_json"):
+        with pytest.raises(HTTPException) as e:
+            app.git.push_and_expire(project, writer)
+        assert e.value.status_code == 409
+        assert writer.head.commit.hexsha == before
+        with pytest.raises(HTTPException) as e:
+            app.git.commit_to_branch(
+                project,
+                writer,
+                base=before,
+                files={"calkit.yaml": "name: oops\n"},
+                message="Edit",
+                author=("CI Test", "ci-test@example.com"),
+                branch="edit",
+            )
+        assert e.value.status_code == 409
+
+
 def test_get_ck_info_from_repo_malformed_yaml(tmp_path):
     """A malformed calkit.yaml degrades to an empty dict rather than raising.
 
@@ -243,6 +353,32 @@ def test_get_ck_info_from_repo_malformed_yaml(tmp_path):
         "owner: someone\n---\nname: proj\n"
     )
     assert app.git.get_ck_info_from_repo(repo) == {}
+
+
+def test_iter_blobs(tmp_path):
+    repo_dir = tmp_path / "repo"
+    repo, ref_v1 = _init_repo(repo_dir)
+    (repo_dir / "sub" / "results").mkdir(parents=True)
+    (repo_dir / "sub" / "results" / "fit.json").write_text("{}")
+    (repo_dir / "sub-other.txt").write_text("x")
+    repo.git.add(["sub", "sub-other.txt"])
+    repo.git.commit(["-m", "Add folder project"])
+    # The whole repo, with paths from its root
+    paths = {path for path, _ in app.git.iter_blobs(repo, None)}
+    assert paths == {
+        "notes.txt",
+        "new-file.txt",
+        "sub/results/fit.json",
+        "sub-other.txt",
+    }
+    # A folder, with paths relative to it, and nothing from a sibling whose
+    # name starts the same
+    blobs = dict(app.git.iter_blobs(repo, None, "sub"))
+    assert list(blobs) == ["results/fit.json"]
+    assert blobs["results/fit.json"].data_stream.read() == b"{}"
+    # A folder that isn't there at a ref, or is a file, has nothing in it
+    assert list(app.git.iter_blobs(repo, ref_v1, "sub")) == []
+    assert list(app.git.iter_blobs(repo, None, "notes.txt")) == []
 
 
 def test_git_tree_is_thread_safe(tmp_path):
@@ -293,10 +429,12 @@ class _StubProject:
     def __init__(self, name: str) -> None:
         self.owner_github_name = "ck-test-owner"
         self.name = name
+        self.address = name
         self.git_repo_url = "https://github.com/ck-test-owner/" + name
         self.github_repo = "ck-test-owner/" + name
         self.is_public = True
         self.id = None
+        self.path: str | None = None
 
 
 def test_get_repo_requires_a_completed_clone(tmp_path, monkeypatch):
@@ -1351,6 +1489,74 @@ def test_a_reported_push_to_a_new_branch_shows_up_in_the_branch_list(
         assert main in branches()
 
 
+def test_get_repo_picks_up_the_first_push_to_an_empty_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Regression: a clone made while the remote was empty has no commits, so
+    # every refresh failed at `git stash` and the project never showed files.
+    from typing import Any
+    from unittest.mock import patch
+
+    session: Any = None
+    shared_root = tmp_path / "_shared"
+    monkeypatch.setattr(app.git, "record_project_update", lambda *a, **k: None)
+
+    def setup(name: str) -> tuple[Any, Path, git.Repo]:
+        project: Any = _StubProject(name)
+        origin_dir = tmp_path / name / "origin.git"
+        git.Repo.init(str(origin_dir), bare=True, initial_branch="main")
+        base = shared_root / project.owner_github_name / project.name
+        base.mkdir(parents=True)
+        git.Repo.clone_from(str(origin_dir), str(base / "repo"))
+        (base / "updated.txt").touch()
+        seed = git.Repo.clone_from(str(origin_dir), str(tmp_path / name / "s"))
+        _identify(seed)
+        return project, origin_dir, seed
+
+    def read(project: Any) -> git.Repo:
+        return app.git.get_repo(
+            project=project,
+            user=None,
+            session=session,
+            ttl=0,
+            read_only=True,
+        )
+
+    with patch("app.git.shared_reader_root", return_value=str(shared_root)):
+        # Nothing pushed yet is not an error
+        project, origin_dir, seed = setup("ck-empty-same-branch")
+        assert not read(project).head.is_valid()
+        # The first push to the branch the clone expected shows up, and the
+        # next one goes through the normal update
+        seed.git.checkout(["-b", "main"])
+        first = _commit(seed, "notes.txt", "one")
+        seed.git.push(["origin", "main"])
+        repo = read(project)
+        assert repo.head.commit.hexsha == first
+        assert repo.active_branch.name == "main"
+        second = _commit(seed, "notes.txt", "two")
+        seed.git.push(["origin", "main"])
+        assert read(project).head.commit.hexsha == second
+        # A first push to another branch, which becomes the default, is
+        # picked up too
+        project, origin_dir, seed = setup("ck-empty-other-branch")
+        seed.git.checkout(["-b", "master"])
+        first = _commit(seed, "notes.txt", "one")
+        seed.git.push(["origin", "master"])
+        # Until the remote can say which branch is the default, the refresh
+        # fails rather than reporting an empty tree as current
+        with pytest.raises(HTTPException) as excinfo:
+            read(project)
+        assert excinfo.value.status_code == 502
+        git.Repo(str(origin_dir)).git.symbolic_ref(
+            ["HEAD", "refs/heads/master"]
+        )
+        repo = read(project)
+        assert repo.head.commit.hexsha == first
+        assert repo.active_branch.name == "master"
+        assert (Path(str(repo.working_dir)) / "notes.txt").read_text() == "one"
+
+
 def test_push_and_expire_falls_back_when_the_shared_checkout_wont_take_it(
     tmp_path,
 ) -> None:
@@ -1468,7 +1674,9 @@ def test_expire_shared_read_clone_records_a_known_head(tmp_path) -> None:
     from app.git import expire_shared_read_clone
 
     project = SimpleNamespace(
+        path=None,
         owner_github_name="o",
+        address="p",
         name="p",
         git_repo_url="https://github.com/o/p",
     )

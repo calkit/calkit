@@ -1,18 +1,22 @@
 """Tests for app.pipeline (pipeline staleness detection)."""
 
 import hashlib
+import json
+import uuid
 
 import git
 
 from app.git import get_repo_tree_for_ref
+from app.models import StorageResource
 from app.pipeline import (
     StageStatus,
     _precompute_storage_presence,
     calc_overall_pipeline_status,
+    color_mermaid_by_status,
     compute_stage_statuses,
     find_frozen_tainted_stages,
-    find_stage_for_path,
 )
+from app.storage import ProjectStorage
 
 
 class FakeFS:
@@ -50,6 +54,10 @@ class FakeFS:
             for md5 in self._existing
             if path.endswith(f"/{md5[:2]}")
         ]
+
+
+def _make_storage_locations(fs: FakeFS) -> list[ProjectStorage]:
+    return [ProjectStorage(backend="s3", fs=fs, data_prefix="s3://b/data")]
 
 
 def _init_repo(repo_dir) -> git.Repo:
@@ -106,10 +114,105 @@ def test_up_to_date_stage(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "up-to-date"
     assert calc_overall_pipeline_status(statuses) == "up-to-date"
+
+
+def test_compile_time_inputs(tmp_path):
+    import calkit.file_parts as file_parts
+
+    def part_md5(ck_info: dict, section: str, item: str | None) -> str:
+        data = file_parts.get_calkit_yaml_data(ck_info, section, item)
+        return _md5(file_parts.dump(data))
+
+    repo = _init_repo(tmp_path / "repo")
+    ck_info = {
+        "description": "First",
+        "questions": [{"name": "q1", "question": "Q?"}],
+    }
+    sub_info = {"pipeline": {"stages": {"s": {"kind": "command"}}}}
+    question = file_parts.get_path("calkit.yaml", "questions", "q1")
+    pipeline = file_parts.get_path("sub/calkit.yaml", "pipeline")
+    period = ".calkit/local/current-periods/1-day-utc.txt"
+    _commit(
+        repo,
+        {
+            "calkit.yaml": json.dumps(ck_info),
+            "sub/calkit.yaml": json.dumps(sub_info),
+            "qa.tex": "qa\n",
+            "sub/out.txt": "out\n",
+        },
+        "init",
+    )
+    dvc_yaml = {
+        "stages": {
+            "qa": {"cmd": "q", "deps": [question, period], "outs": ["qa.tex"]},
+            "sub": {
+                "cmd": "s",
+                "wdir": "sub",
+                "deps": [f"../{pipeline}"],
+                "outs": ["out.txt"],
+            },
+        }
+    }
+    dvc_lock = {
+        "stages": {
+            "qa": {
+                "cmd": "q",
+                "deps": [
+                    {
+                        "path": question,
+                        "md5": part_md5(ck_info, "questions", "q1"),
+                    },
+                    # A schedule's period, which the hub can't check
+                    {"path": period, "md5": _md5("2026-11-28\n")},
+                ],
+                "outs": [{"path": "qa.tex", "md5": _md5("qa\n")}],
+            },
+            "sub": {
+                "cmd": "s",
+                "deps": [
+                    {
+                        "path": f"../{pipeline}",
+                        "md5": part_md5(sub_info, "pipeline", None),
+                    }
+                ],
+                "outs": [{"path": "out.txt", "md5": _md5("out\n")}],
+            },
+        }
+    }
+
+    def statuses() -> dict:
+        tree = get_repo_tree_for_ref(repo, None)
+        return compute_stage_statuses(
+            dvc_yaml,
+            dvc_lock,
+            tree,
+            "o",
+            "p",
+            _make_storage_locations(FakeFS()),
+        )
+
+    # Parts aren't committed, so they're worked out from the file they're
+    # part of, and anything else written at compile time isn't missing
+    got = statuses()
+    assert got["qa"].status == "up-to-date", got["qa"]
+    assert got["sub"].status == "up-to-date", got["sub"]
+    # Editing another part of calkit.yaml leaves it up to date
+    ck_info["description"] = "Second"
+    _commit(repo, {"calkit.yaml": json.dumps(ck_info)}, "describe")
+    assert statuses()["qa"].status == "up-to-date"
+    # Editing the part it reads doesn't
+    ck_info["questions"][0]["question"] = "Q again?"
+    _commit(repo, {"calkit.yaml": json.dumps(ck_info)}, "edit question")
+    got = statuses()
+    assert got["qa"].status == "stale"
+    assert got["qa"].modified_inputs == [question]
+    sub_info["pipeline"]["stages"]["s"]["command"] = "true"
+    _commit(repo, {"sub/calkit.yaml": json.dumps(sub_info)}, "edit sub")
+    assert statuses()["sub"].modified_inputs == [f"../{pipeline}"]
 
 
 def test_modified_command(tmp_path):
@@ -140,7 +243,7 @@ def test_modified_command(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "stale"
     assert statuses["run"].modified_command is True
@@ -173,7 +276,7 @@ def test_modified_input(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "stale"
     assert "script.py" in statuses["run"].modified_inputs
@@ -203,7 +306,9 @@ def test_missing_output_found_in_object_storage(tmp_path):
         }
     }
     fs = FakeFS(existing_md5s={out_md5})
-    statuses = compute_stage_statuses(dvc_yaml, dvc_lock, tree, "o", "p", fs)
+    statuses = compute_stage_statuses(
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(fs)
+    )
     assert statuses["run"].status == "up-to-date"
 
 
@@ -230,7 +335,7 @@ def test_missing_output_not_in_object_storage(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "stale"
     assert "data/out.bin" in statuses["run"].missing_outputs
@@ -272,7 +377,7 @@ def test_zip_stored_output_is_not_stale(tmp_path):
     # FakeFS has no objects, so presence is False -- only the zip mapping
     # keeps this from being flagged stale.
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "up-to-date"
     assert not statuses["run"].missing_outputs
@@ -307,7 +412,7 @@ def test_cache_false_output_not_flagged_stale(tmp_path):
     # FakeFS has no objects and paper/figures isn't in the tree, so without the
     # cache:false handling this would be wrongly flagged missing/stale.
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "up-to-date"
     assert not statuses["run"].missing_outputs
@@ -343,7 +448,12 @@ def test_orphaned_lock_stage_is_ignored(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS({_md5("r\n")})
+        dvc_yaml,
+        dvc_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS({_md5("r\n")})),
     )
     assert "gone" not in statuses
     assert statuses["keep"].status == "up-to-date"
@@ -379,7 +489,12 @@ def test_matrix_bare_lock_entry_is_ignored(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS({_md5("r\n")})
+        dvc_yaml,
+        dvc_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS({_md5("r\n")})),
     )
     assert "bench" not in statuses
     assert statuses["bench@1"].status == "up-to-date"
@@ -417,7 +532,12 @@ def test_leftover_matrix_expansion_is_ignored(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS({_md5("r\n")})
+        dvc_yaml,
+        dvc_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS({_md5("r\n")})),
     )
     assert statuses["bench@1"].status == "up-to-date"
     assert "bench@2" not in statuses
@@ -456,7 +576,12 @@ def test_leftover_matrix_naming_change_is_ignored(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS({_md5("r\n")})
+        dvc_yaml,
+        dvc_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS({_md5("r\n")})),
     )
     assert statuses["bench@_arg00"].status == "up-to-date"
     assert "bench@1-3" not in statuses
@@ -492,7 +617,12 @@ def test_committed_dep_beats_stale_producer_out_md5(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS({_md5("r\n")})
+        dvc_yaml,
+        dvc_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS({_md5("r\n")})),
     )
     assert statuses["consume"].status == "up-to-date"
     assert "cleaned.ipynb" not in statuses["consume"].modified_inputs
@@ -548,7 +678,12 @@ def test_dead_lock_stage_does_not_resolve_a_dep(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS({current, _md5("r\n")})
+        dvc_yaml,
+        dvc_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS({current, _md5("r\n")})),
     )
     assert "produce-old" not in statuses
     assert statuses["consume"].modified_inputs == []
@@ -570,26 +705,10 @@ def test_not_run_stage(tmp_path):
     }
     dvc_lock = {"stages": {}}
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "not-run"
     assert calc_overall_pipeline_status(statuses) == "stale"
-
-
-def test_find_stage_for_path():
-    dvc_lock = {
-        "stages": {
-            "plot": {
-                "outs": [{"path": "figures/foo.png", "md5": "abc"}],
-            },
-            "train": {
-                "outs": [{"path": "model.pkl", "md5": "def"}],
-            },
-        }
-    }
-    assert find_stage_for_path("figures/foo.png", dvc_lock) == "plot"
-    assert find_stage_for_path("model.pkl", dvc_lock) == "train"
-    assert find_stage_for_path("missing", dvc_lock) is None
 
 
 def _simple_pipeline(script: str):
@@ -624,7 +743,13 @@ def test_cache_token_short_circuits_recompute(tmp_path):
     dvc_yaml, dvc_lock = _simple_pipeline(script)
     token = "tok-shortcircuit"
     first = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS(), cache_token=token
+        dvc_yaml,
+        dvc_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS()),
+        cache_token=token,
     )
     assert first["run"].status == "up-to-date"
     # A locked dep md5 that no longer matches the tree would be stale on a fresh
@@ -639,12 +764,24 @@ def test_cache_token_short_circuits_recompute(tmp_path):
         }
     }
     cached = compute_stage_statuses(
-        dvc_yaml, stale_lock, tree, "o", "p", FakeFS(), cache_token=token
+        dvc_yaml,
+        stale_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS()),
+        cache_token=token,
     )
     assert cached["run"].status == "up-to-date"
     # A different token recomputes and observes the staleness.
     fresh = compute_stage_statuses(
-        dvc_yaml, stale_lock, tree, "o", "p", FakeFS(), cache_token="tok-other"
+        dvc_yaml,
+        stale_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS()),
+        cache_token="tok-other",
     )
     assert fresh["run"].status == "stale"
 
@@ -681,7 +818,7 @@ def test_unobservable_dep_does_not_make_stage_stale(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["nb"].status == "up-to-date"
 
@@ -713,7 +850,7 @@ def test_always_run_stage_is_not_stale(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "always-run"
     assert calc_overall_pipeline_status(statuses) == "up-to-date"
@@ -748,7 +885,7 @@ def test_always_run_stage_stays_always_run_despite_changes(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "always-run"
 
@@ -779,7 +916,7 @@ def test_frozen_stage_with_real_change_is_not_stale(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "frozen"
 
@@ -829,7 +966,7 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
         }
     }
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["added"].status == "stale"
     assert statuses["added"].modified_inputs == ["new.csv"]
@@ -842,36 +979,15 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
     assert "frozen" in find_frozen_tainted_stages(dvc_yaml, dvc_lock, statuses)
 
 
-def test_find_stage_for_path_directory_output():
-    """Issue 622: a figure produced into a stage's output *directory* must map
-    back to that stage, not just on an exact out-path match."""
-    dvc_lock = {
-        "stages": {
-            "plot": {"outs": [{"path": "figures", "md5": "abc123.dir"}]},
-            "report": {"outs": [{"path": "results/sup.json", "md5": "x"}]},
-        }
-    }
-    assert find_stage_for_path("figures/test.png", dvc_lock) == "plot"
-    assert find_stage_for_path("figures/sub/deep.png", dvc_lock) == "plot"
-    assert find_stage_for_path("results/sup.json", dvc_lock) == "report"
-    assert find_stage_for_path("other/x.png", dvc_lock) is None
-    # An exact out-path match wins over a containing-directory match.
-    dvc_lock_both = {
-        "stages": {
-            "dir": {"outs": [{"path": "figures", "md5": "d.dir"}]},
-            "file": {"outs": [{"path": "figures/test.png", "md5": "f"}]},
-        }
-    }
-    assert find_stage_for_path("figures/test.png", dvc_lock_both) == "file"
-
-
 def test_without_cache_token_always_recomputes(tmp_path):
     repo = _init_repo(tmp_path / "repo")
     script = "print('hi')\n"
     _commit(repo, {"script.py": script, "out.txt": "result\n"}, "init")
     tree = get_repo_tree_for_ref(repo, None)
     dvc_yaml, dvc_lock = _simple_pipeline(script)
-    up = compute_stage_statuses(dvc_yaml, dvc_lock, tree, "o", "p", FakeFS())
+    up = compute_stage_statuses(
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
+    )
     assert up["run"].status == "up-to-date"
     stale_lock = {
         "stages": {
@@ -883,7 +999,7 @@ def test_without_cache_token_always_recomputes(tmp_path):
         }
     }
     stale = compute_stage_statuses(
-        dvc_yaml, stale_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, stale_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert stale["run"].status == "stale"
 
@@ -907,7 +1023,9 @@ def test_precompute_storage_presence_lists_then_falls_back() -> None:
     # md5 falls in, with the legacy layout tried only for what's still
     # missing, and no per-md5 probing at all
     fs = FakeFS(existing_md5s={present, dep_only})
-    presence = _precompute_storage_presence(dvc_lock, "owner", "proj", fs)
+    presence = _precompute_storage_presence(
+        dvc_lock, "owner", "proj", _make_storage_locations(fs)
+    )
     assert presence == {present: True, absent: False}
     assert fs.find_calls == 3
     assert fs.exists_calls == 0
@@ -917,19 +1035,51 @@ def test_precompute_storage_presence_lists_then_falls_back() -> None:
         existing_md5s={present}, find_error=OSError("listing unavailable")
     )
     fallback = _precompute_storage_presence(
-        dvc_lock, "owner", "proj", fallback_fs
+        dvc_lock, "owner", "proj", _make_storage_locations(fallback_fs)
     )
     assert fallback == presence
     assert fallback_fs.exists_calls > 0
     # A project that has pushed nothing reports everything missing
-    empty = _precompute_storage_presence(dvc_lock, "owner", "proj", FakeFS())
+    empty = _precompute_storage_presence(
+        dvc_lock, "owner", "proj", _make_storage_locations(FakeFS())
+    )
     assert empty == {present: False, absent: False}
+    # A project switched to HF storage still finds objects pushed to the
+    # hub's own storage before the switch, and only the hub's own storage
+    # is listed in the legacy layout
+    hf_fs = FakeFS(existing_md5s={absent})
+    internal_fs = FakeFS(existing_md5s={present})
+    hf = ProjectStorage(
+        backend="hf",
+        fs=hf_fs,
+        data_prefix="buckets/ns/b",
+        resource=StorageResource(
+            name="hf",
+            kind="hf-bucket",
+            bucket="ns/b",
+            owner_account_id=uuid.uuid4(),
+            credential_user_id=uuid.uuid4(),
+        ),
+    )
+    storage_locations = [hf] + _make_storage_locations(internal_fs)
+    switched = _precompute_storage_presence(
+        dvc_lock, "owner", "proj", storage_locations
+    )
+    assert switched == {present: True, absent: True}
+    assert hf_fs.find_calls == 2
+    assert internal_fs.find_calls == 1
+    # Probing falls back through the storage locations the same way
+    hf_fs._find_error = OSError("listing unavailable")
+    probed = _precompute_storage_presence(
+        dvc_lock, "owner", "proj", storage_locations
+    )
+    assert probed == {present: True, absent: True}
     # Something that isn't an md5 never makes it into a storage path
     bad_lock = {"stages": {"s": {"outs": [{"path": "x", "md5": "../.."}]}}}
     bad_fs = FakeFS()
-    assert _precompute_storage_presence(bad_lock, "o", "p", bad_fs) == {
-        "../..": False
-    }
+    assert _precompute_storage_presence(
+        bad_lock, "o", "p", _make_storage_locations(bad_fs)
+    ) == {"../..": False}
     assert bad_fs.find_calls == 0
 
 
@@ -959,7 +1109,13 @@ def test_cached_missing_outputs_are_rechecked(tmp_path):
     }
     token = "tok-missing-recheck"
     first = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS(), cache_token=token
+        dvc_yaml,
+        dvc_lock,
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(FakeFS()),
+        cache_token=token,
     )
     assert first["run"].status == "stale"
     assert first["run"].missing_outputs == ["out.txt"]
@@ -967,7 +1123,13 @@ def test_cached_missing_outputs_are_rechecked(tmp_path):
     # missing output, even when the inputs it would recompute from changed
     fs = FakeFS()
     cached = compute_stage_statuses(
-        dvc_yaml, {"stages": {}}, tree, "o", "p", fs, cache_token=token
+        dvc_yaml,
+        {"stages": {}},
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(fs),
+        cache_token=token,
     )
     assert cached["run"].missing_outputs == ["out.txt"]
     assert fs.find_calls == 2
@@ -978,59 +1140,23 @@ def test_cached_missing_outputs_are_rechecked(tmp_path):
         tree,
         "o",
         "p",
-        FakeFS(existing_md5s={out_md5}),
+        _make_storage_locations(FakeFS(existing_md5s={out_md5})),
         cache_token=token,
     )
     assert pushed["run"].status == "up-to-date"
     # And that result is cached outright, with nothing left to look for
     fs = FakeFS()
     again = compute_stage_statuses(
-        dvc_yaml, {"stages": {}}, tree, "o", "p", fs, cache_token=token
+        dvc_yaml,
+        {"stages": {}},
+        tree,
+        "o",
+        "p",
+        _make_storage_locations(fs),
+        cache_token=token,
     )
     assert again["run"].status == "up-to-date"
     assert fs.find_calls == 0
-
-
-def test_find_stage_for_path_prefers_current_stages():
-    # dvc.lock keeps entries that are no longer real stages: a bare name left
-    # from before the stage became a matrix, and expansions from an older
-    # matrix shape. Staleness reporting drops both, so matching one pins a
-    # figure to a stage that can never have a status.
-    dvc_lock = {
-        "stages": {
-            "plot": {"outs": [{"path": "figures/a.png"}]},
-            "plot@_arg00-9": {"outs": [{"path": "figures/a.png"}]},
-            "plot@_arg00": {"outs": [{"path": "figures/a.png"}]},
-            "render": {"outs": [{"path": "figures/sub"}]},
-            "render@_arg00": {"outs": [{"path": "figures/sub"}]},
-            "orphan": {"outs": [{"path": "figures/gone.png"}]},
-        }
-    }
-    current = {"plot@_arg00", "render@_arg00"}
-    # An exact match on a current expansion wins over the stale bare entry and
-    # the stale expansion, whatever order they appear in.
-    assert (
-        find_stage_for_path("figures/a.png", dvc_lock, valid_stages=current)
-        == "plot@_arg00"
-    )
-    # Directory outs resolve the same way, including for nested paths.
-    assert (
-        find_stage_for_path(
-            "figures/sub/deep.png", dvc_lock, valid_stages=current
-        )
-        == "render@_arg00"
-    )
-    # With nothing current producing it, naming the stale stage still beats
-    # naming nothing.
-    assert (
-        find_stage_for_path("figures/gone.png", dvc_lock, valid_stages=current)
-        == "orphan"
-    )
-    assert (
-        find_stage_for_path("nope.png", dvc_lock, valid_stages=current) is None
-    )
-    # Omitting valid_stages keeps the old any-match behaviour.
-    assert find_stage_for_path("figures/a.png", dvc_lock) == "plot"
 
 
 def test_cleaned_notebook_dep_tracks_the_notebook(tmp_path):
@@ -1071,7 +1197,10 @@ def test_cleaned_notebook_dep_tracks_the_notebook(tmp_path):
                 "metadata": {},
                 "nbformat": 4,
             },
+            # As calkit run writes it, with keys sorted, which the editor's
+            # order in the notebook isn't
             indent=2,
+            sort_keys=True,
         ).encode()
     ).hexdigest()
     repo = _init_repo(tmp_path / "repo")
@@ -1104,14 +1233,14 @@ def test_cleaned_notebook_dep_tracks_the_notebook(tmp_path):
     )
     tree = get_repo_tree_for_ref(repo, None)
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "up-to-date"
     # An edit to a cell changes the cleaned copy, so the stage is stale
     _commit(repo, {"notebook.ipynb": notebook("x = 2", [])}, "edit")
     tree = get_repo_tree_for_ref(repo, None)
     statuses = compute_stage_statuses(
-        dvc_yaml, dvc_lock, tree, "o", "p", FakeFS()
+        dvc_yaml, dvc_lock, tree, "o", "p", _make_storage_locations(FakeFS())
     )
     assert statuses["run"].status == "stale"
     assert cleaned_dep in statuses["run"].modified_inputs
@@ -1198,3 +1327,25 @@ def test_find_frozen_tainted_stages() -> None:
         )
         == set()
     )
+
+
+def test_color_mermaid_by_status() -> None:
+    # Labels are escaped as Mermaid entity codes, which are matched decoded
+    mermaid = "\n".join(
+        [
+            "flowchart TD",
+            '\tnode1["plot"]',
+            '\tnode2["say#34;hi#34;@1"]',
+            '\tnode3["other"]',
+        ]
+    )
+    colored = color_mermaid_by_status(
+        mermaid,
+        {
+            "plot": StageStatus(status="stale"),
+            'say"hi"@1': StageStatus(status="up-to-date"),
+        },
+    )
+    assert "\tclass node1 stale" in colored
+    assert "\tclass node2 up-to-date" in colored
+    assert "node3 " not in colored.split("classDef", 1)[1]

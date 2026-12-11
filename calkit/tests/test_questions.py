@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -9,8 +10,13 @@ import subprocess
 import pytest
 
 import calkit
+import calkit.file_parts
 from calkit.models.core import ProjectInfo, Question
-from calkit.pipeline import frozen_tainted_stage_names
+from calkit.models.pipeline import Pipeline
+from calkit.pipeline import (
+    frozen_tainted_stage_names,
+    get_downstream_stage_names,
+)
 from calkit.questions import (
     QuestionsStatus,
     check_question,
@@ -822,6 +828,108 @@ def test_check_questions_frozen_subproject(tmp_dir):
     assert rendered["answer"] == "2."
 
 
+def test_check_questions_upstream_of_evidence(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    for path in ["n.txt", "adj.txt"]:
+        with open(path, "w") as f:
+            f.write("2\n")
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "clean": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": "cp n.txt clean.txt",
+                "inputs": ["n.txt"],
+                "outputs": [{"path": "clean.txt", "storage": "git"}],
+            },
+            "fit": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": 'echo "{\\"v\\": $(cat clean.txt)}" > result.json',
+                "inputs": ["clean.txt"],
+                "outputs": [{"path": "result.json", "storage": "git"}],
+            },
+            "unrelated": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": "echo 1 > other.txt",
+                "outputs": [{"path": "other.txt", "storage": "git"}],
+            },
+            # An iterated stage's outputs are templated on the iteration
+            "fit-each": {
+                "kind": "shell-command",
+                "environment": "_system",
+                "command": "cp clean.txt model-{adj}.txt",
+                "inputs": ["clean.txt", "adj.txt"],
+                "outputs": [{"path": "model-{adj}.txt", "storage": "git"}],
+                "iterate_over": [
+                    {"arg_name": "adj", "values": ["ancova", "change"]}
+                ],
+            },
+        }
+    }
+    ck_info["questions"] = [
+        {
+            "question": "How big?",
+            "answer": "{v}.",
+            "evidence": [
+                {
+                    "kind": "value",
+                    "path": "result.json",
+                    "key": "v",
+                    "name": "v",
+                }
+            ],
+        },
+        {
+            "question": "How big, adjusted?",
+            "answer": "Big.",
+            "evidence": [{"path": "model-change.txt"}],
+        },
+    ]
+    _write_yaml(ck_info)
+    subprocess.check_call(["calkit", "run"])
+    status = check_questions(wdir=".")
+    assert [q.status for q in status.questions] == ["ok", "ok"]
+    # Evidence from an iterated stage is traced to that stage
+    assert status.questions[1].evidence[0].stage == "fit-each"
+    assert [q.stages for q in status.questions] == [
+        ["clean", "fit"],
+        ["clean", "fit-each"],
+    ]
+    # An out-of-date iterated stage makes only its evidence stale
+    for content, expected, message in [
+        ("3\n", "stale", "stage 'fit-each' is out of date"),
+        ("2\n", "ok", None),
+    ]:
+        with open("adj.txt", "w") as f:
+            f.write(content)
+        status = check_questions(wdir=".")
+        assert [q.status for q in status.questions] == ["ok", expected]
+        evidence_message = status.questions[1].evidence[0].message
+        assert (message is None) == (evidence_message is None)
+        assert message is None or message in (evidence_message or "")
+    # Only the stage whose input changed is out of date to DVC, but the
+    # evidence is built from its output, so running the pipeline rebuilds it
+    with open("n.txt", "w") as f:
+        f.write("3\n")
+    assert get_downstream_stage_names({"clean"}) == {
+        "clean",
+        "fit",
+        "fit-each",
+    }
+    status = check_questions(wdir=".")
+    assert [q.status for q in status.questions] == ["stale", "stale"]
+    assert "stage 'fit' is out of date" in (
+        status.questions[0].evidence[0].message or ""
+    )
+    assert not status.ok
+    # Nothing downstream, or no pipeline record, leaves the names as given
+    assert get_downstream_stage_names({"unrelated"}) == {"unrelated"}
+    assert get_downstream_stage_names({"clean"}, wdir="nowhere") == {"clean"}
+
+
 def test_sign_offs_and_stages(tmp_dir):
     subprocess.check_call(["git", "init", "-q"])
     os.makedirs("results")
@@ -1018,17 +1126,41 @@ def test_sign_offs_and_stages(tmp_dir):
         assert validations[0].status == expected, ref
     assert check().questions[0].validation_status == "current"
     repo.git.checkout("--", "results/summary.json")
-    # Each kind goes stale on its own changes, and notes go stale on neither
+    # Each kind goes stale on its own changes, and notes go stale on neither.
+    # Rewrapping changes nothing, since a line break is a space, but a blank
+    # line starts a new paragraph. Only prose is compared that way, not
+    # what picks out the evidence.
+    ratio, figure = question["evidence"]
+    explained = {**ratio, "explanation": "The ratio of the fits."}
     edits = [
         ("notes", "Checked twice.", "current", "current", None),
         ("answer", "It does.", "current", "stale", "question was edited"),
+        ("answer", "It\ndoes.\n", "current", "current", None),
         ("question", "Does it?", "current", "stale", "question was edited"),
+        ("question", "Does  it?\n", "current", "current", None),
         ("approach", "Fit it.", "stale", "stale", "approach was edited"),
+        ("approach", "Fit\n  it.", "current", "current", None),
+        ("answer", "It\n\ndoes.", "current", "stale", "question was edited"),
+        ("evidence", [explained, figure], "current", "stale", "was edited"),
+        (
+            "evidence",
+            [{**explained, "explanation": "The ratio\nof the fits."}, figure],
+            "current",
+            "current",
+            None,
+        ),
+        (
+            "evidence",
+            [{**explained, "key": "r "}, figure],
+            "current",
+            "stale",
+            "question was edited",
+        ),
     ]
     for n, (field, value, verification, validation, reason) in enumerate(
         edits, start=5
     ):
-        sign_off(date=f"2026-10-0{n}")
+        sign_off(date=f"2026-09-{n:02d}")
         question[field] = value
         _write_yaml(ck_info)
         _commit(f"Edit the {field}")
@@ -1040,6 +1172,7 @@ def test_sign_offs_and_stages(tmp_dir):
                 s.message or "" for s in q.verifications + q.validations
             ]
             assert any(reason in m for m in messages), (field, messages)
+    question["evidence"] = [ratio, figure]
     # Code a stage runs changing makes a verification stale, but not a
     # validation, since the evidence didn't change; nor does code outside
     # the question's stages
@@ -1309,8 +1442,8 @@ def test_latex_values(tmp_dir):
     ProjectInfo.model_validate(
         {"questions": [{"name": "a", "question": "One?"}, "Two?"]}
     )
-    # The stage gains calkit.yaml and the evidence, keeping declared
-    # inputs and listing nothing twice
+    # The stage gains the evidence, keeping declared inputs and listing
+    # nothing twice
     ck_info["pipeline"] = {
         "stages": {
             "qa": {
@@ -1322,11 +1455,28 @@ def test_latex_values(tmp_dir):
         }
     }
     stages = expand_questions_stages(ck_info)["pipeline"]["stages"]
-    assert stages["qa"]["inputs"] == [
-        "results.json",
-        "extra.txt",
-        "calkit.yaml",
-    ]
+    assert stages["qa"]["inputs"] == ["results.json", "extra.txt"]
+    # And a part of calkit.yaml for each question, named for the question,
+    # or its position if it has none, so editing anything else, e.g., the
+    # description, doesn't make it stale
+    other = dict(stages["other"], environment="_system")
+    pipeline = Pipeline.model_validate(
+        {"stages": {"qa": stages["qa"], "other": other}}
+    )
+    parts = ".calkit/local/file-parts/calkit.yaml/questions"
+    expected = [f"{parts}/staging.json", f"{parts}/2.json", f"{parts}/3.json"]
+    assert pipeline.set_file_parts(ck_info) == expected
+    assert all(p in pipeline.stages["qa"].dvc_deps for p in expected)
+    assert pipeline.stages["other"]._file_parts == []
+    # Each holds its question and where it is, since documents address
+    # questions by position too, so moving one changes its part
+    data = calkit.file_parts.get_calkit_yaml_data(ck_info, "questions", "2")
+    assert data == {"position": 2, "question": "Is this a bare question?"}
+    moved = copy.deepcopy(ck_info)
+    moved["questions"].insert(0, "First?")
+    assert calkit.file_parts.get_calkit_yaml_data(
+        moved, "questions", "staging"
+    ) == {"position": 2, "question": ck_info["questions"][0]}
     assert "inputs" not in stages["other"]
     assert "inputs" not in ck_info["pipeline"]["stages"]["other"]
     assert ck_info["pipeline"]["stages"]["qa"]["inputs"] == [
@@ -1396,3 +1546,190 @@ def test_conditional_answers(tmp_dir):
         assert (checked.status == "error") == bool(expected), answer
         for fragment in expected:
             assert fragment in messages, (answer, messages)
+
+
+def test_check_questions_plain_files_and_output_dirs(tmp_dir):
+    from calkit.questions import format_lines, get_evidence_kind, parse_lines
+
+    # How an entry's kind is read: a plain file has none, and one without a
+    # kind but with a key or values is still a result
+    assert get_evidence_kind({"path": "a"}) is None
+    assert get_evidence_kind({"path": "a", "kind": None, "lines": 8}) is None
+    assert get_evidence_kind({"path": "a", "key": "v"}) == "result"
+    assert (
+        get_evidence_kind({"path": "a", "kind": None, "values": {}})
+        == "result"
+    )
+    assert get_evidence_kind({"path": "a", "kind": "figure"}) == "figure"
+    assert parse_lines(8) == (8, 8)
+    assert parse_lines("8-12") == parse_lines("8–12") == (8, 12)
+    assert format_lines("8-12") == "lines 8–12"
+    for bad in ["0", "12-8", "8-", "x", True]:
+        with pytest.raises(ValueError):
+            parse_lines(bad)
+    # A stage that copies a write-up and a transcript excerpt into a
+    # directory it declares as one output, which DVC hashes as a whole
+    subprocess.check_call(["git", "init", "-q"])
+    os.makedirs("results/trace/run-1")
+    with open("results/trace/run-1/RESULTS.md", "w") as f:
+        f.write("# Results\n\nThe modulus is 210 GPa.\n")
+    with open("results/trace/run-1/transcript.txt", "w") as f:
+        f.write("$ python fit.py\nE = 210\n")
+    with open(".gitignore", "w") as f:
+        f.write("/results/trace\n")
+    os.makedirs("notes")
+    with open("notes/log.txt", "w") as f:
+        f.write("one\ntwo\n")
+    with open("results/fit.json", "w") as f:
+        json.dump({"E": 210, "nu": 0.3}, f)
+    lock = {
+        "stages": {
+            "trace": {"outs": [{"path": "trace", "md5": "aaa.dir"}]},
+            "fit": {"outs": [{"path": "results/fit.json", "md5": "bbb"}]},
+        }
+    }
+    with open("dvc.lock", "w") as f:
+        calkit.ryaml.dump(lock, f)
+    run = "results/trace/run-1"
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                # Paths relative to its wdir, as is dvc.lock's
+                "trace": {
+                    "kind": "python-script",
+                    "environment": "py",
+                    "wdir": "results",
+                    "script_path": "trace.py",
+                    "outputs": ["trace"],
+                },
+                "fit": {
+                    "kind": "python-script",
+                    "environment": "py",
+                    "script_path": "fit.py",
+                    "outputs": ["results/fit.json"],
+                },
+            }
+        },
+        "questions": [
+            {
+                "question": "Where does the wrong modulus come from?",
+                "answer": "The write-up retyped it.",
+                "evidence": [
+                    {"kind": "document", "path": f"{run}/RESULTS.md"},
+                    {"path": f"{run}/RESULTS.md", "lines": 3},
+                    {
+                        "kind": None,
+                        "path": f"{run}/transcript.txt",
+                        "lines": "1-2",
+                        "explanation": "The fit printed it.",
+                    },
+                    {"path": "notes/log.txt"},
+                ],
+            },
+            {
+                "question": "Do rotted lines fail?",
+                "answer": "Yes.",
+                "evidence": [
+                    {"path": f"{run}/transcript.txt", "lines": "2-5"}
+                ],
+            },
+            {
+                "question": "Do results without a kind still read?",
+                "answer": "E is {E} and nu is {nu}.",
+                "evidence": [
+                    {"path": "results/fit.json", "key": "E", "name": "E"},
+                    {"path": "results/fit.json", "values": {"nu": "nu"}},
+                ],
+            },
+        ],
+    }
+    _write_yaml(ck_info)
+    sha = _commit("Trace")
+    status = check_questions(ck_info=ck_info, wdir=".", check_pipeline=False)
+    traced, rotted, legacy = status.questions
+    # Files inside the directory belong to the stage, so the document isn't
+    # an error, and a file nothing produces is only worth a look
+    assert [ev.status for ev in traced.evidence] == [
+        "ok",
+        "ok",
+        "ok",
+        "unattributed",
+    ]
+    assert [ev.stage for ev in traced.evidence] == [
+        "trace",
+        "trace",
+        "trace",
+        None,
+    ]
+    assert [ev.kind for ev in traced.evidence] == [
+        "document",
+        None,
+        None,
+        None,
+    ]
+    assert [ev.lines for ev in traced.evidence] == [None, "3", "1-2", None]
+    assert traced.status == "ok"
+    assert rotted.status == "error"
+    assert "lines 2–5 cited, but the file has only 2 lines" in (
+        rotted.evidence[0].message or ""
+    )
+    assert legacy.status == "ok"
+    assert [ev.kind for ev in legacy.evidence] == ["result", "result"]
+    assert legacy.evidence[0].current == 210
+    assert legacy.evidence[1].values == {"nu": 0.3}
+    report = format_status(status)
+    assert f"file {run}/transcript.txt:2-5 [error]" in report
+    assert "file notes/log.txt [unattributed]" in report
+    # A rerun of the stage makes its files stale
+    stale = check_question(
+        1,
+        ck_info["questions"][0],
+        ck_info,
+        ".",
+        calkit.git.get_repo("."),
+        stale_stages={"trace"},
+    )
+    assert [ev.status for ev in stale.evidence][:3] == ["stale"] * 3
+    # dvc.lock hashes only the directory, so a file in it changes with it
+    lock["stages"]["trace"]["outs"][0]["md5"] = "ccc.dir"
+    with open("dvc.lock", "w") as f:
+        calkit.ryaml.dump(lock, f)
+    _commit("Rerun trace")
+    changed = check_questions(ck_info=ck_info, wdir=".", check_pipeline=False)
+    assert [ev.status for ev in changed.questions[0].evidence][:3] == [
+        "changed"
+    ] * 3
+    assert "hash in dvc.lock changed" in (
+        changed.questions[0].evidence[1].message or ""
+    )
+    # Pinned: a file inside a DVC-tracked directory can't be read at the
+    # ref, while a Git-tracked one has its lines checked there
+    with open("notes/log.txt", "w") as f:
+        f.write("one\ntwo\nthree\n")
+    _commit("Longer log")
+    pinned = check_question(
+        1,
+        {
+            "question": "Pinned?",
+            "answer": "Yes.",
+            "evidence": [
+                {"path": f"{run}/RESULTS.md", "lines": 3, "git_ref": sha},
+                {"path": "notes/log.txt", "lines": "1-2", "git_ref": sha},
+                {"path": "notes/log.txt", "lines": 3, "git_ref": sha},
+                {"path": "notes/log.txt", "lines": 3},
+            ],
+        },
+        ck_info,
+        ".",
+        calkit.git.get_repo("."),
+    )
+    assert [ev.status for ev in pinned.evidence] == [
+        "skipped",
+        "ok",
+        "error",
+        "unattributed",
+    ]
+    assert "inside a DVC-tracked directory" in (
+        pinned.evidence[0].message or ""
+    )
+    assert f"at {sha}" in (pinned.evidence[2].message or "")

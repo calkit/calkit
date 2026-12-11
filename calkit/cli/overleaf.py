@@ -104,29 +104,163 @@ def _get_overleaf_session_from_hub(stale: str | None = None) -> str | None:
     return str(session)
 
 
-def _get_overleaf_auth() -> str | calkit.overleaf.WebClient:
-    """Get a Git token, or, if only a session is available, a web client
-    for syncing without Overleaf Premium.
-
-    Credentials in config come first, then a token saved to the hub, then a
-    session saved to the hub, before prompting for a token.
+def _get_overleaf_token_from_hub(stale: str | None = None) -> str | None:
+    """Get an Overleaf Git token saved to the hub, other than a ``stale``
+    one, and store it in config.
     """
-    calkit_config = calkit.config.read()
-    if calkit_config.overleaf_token:
-        return calkit_config.overleaf_token
-    if calkit_config.overleaf_session:
-        return calkit.overleaf.WebClient(calkit_config.overleaf_session)
+    import hashlib
+
     try:
         token = calkit.hub.get(
             "/user/overleaf-token", allow_login=False, max_retries=2
         )["access_token"]
     except Exception:
-        token = None
+        return None
+    if not token or token == stale:
+        return None
+    calkit_config = calkit.config.read()
+    # Rejected by Overleaf already, e.g., since Premium ended
+    token_sha = hashlib.sha256(str(token).encode()).hexdigest()
+    if token_sha == calkit_config.overleaf_rejected_token_sha:
+        return None
+    calkit_config.overleaf_token = token
+    calkit_config.write()
+    return str(token)
+
+
+def _store_overleaf_session(session: str, check: bool = True) -> None:
+    """Keep a browser session in config, if Overleaf accepts it, unless
+    it's about to be tried anyway.
+    """
+    if check:
+        try:
+            calkit.overleaf.WebClient(session).csrf_token
+        except Exception as e:
+            raise_error(str(e))
+    calkit_config = calkit.config.read()
+    calkit_config.overleaf_session = calkit.config.KeyringOptionalSecret(
+        session
+    )
+    calkit_config.write()
+
+
+def _get_overleaf_browser_session(stale: str | None = None) -> str | None:
+    """Get an Overleaf browser session, other than a ``stale`` one: one in
+    config, or saved to the hub, or else, in a terminal, from the browser
+    itself.
+
+    Overleaf is opened in the browser, where the Calkit extension, if it's
+    connected to this machine, hands over the session once signed in.
+    Failing that, e.g., with no extension, the cookie is asked for.
+    """
+    import time
+    import webbrowser
+
+    import calkit.browser_link
+
+    def get_stored(given: bool = False) -> str | None:
+        # As it is now, since the browser extension stores it from another
+        # process while this one waits
+        calkit.config.forget_secret("overleaf_session")
+        try:
+            stored = calkit.config.read().overleaf_session
+        except Exception:
+            # Being written right now
+            return None
+        # Compared as the client sends it, without a cookie name. One the
+        # browser just gave is current, even if it's the same as before.
+        if stored and (
+            given or calkit.overleaf.WebClient(stored).session != stale
+        ):
+            return str(stored)
+        return None
+
+    session = get_stored() or _get_overleaf_session_from_hub(stale=stale)
+    if session:
+        return session
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    # The extension can only hand it over if it can reach Calkit here
+    if not calkit.browser_link.host_installed():
+        browsers = calkit.browser_link.install_host()
+        if browsers:
+            typer.echo(
+                "Connected Calkit here to its browser extension in "
+                + ", ".join(browsers)
+            )
+    found = calkit.browser_link.find_extension_browsers()
+    default_browser = calkit.browser_link.get_default_browser()
+    if found == []:
+        warn(
+            "Calkit browser extension isn't installed; get it at "
+            + calkit.browser_link.get_extension_url(default_browser),
+            prefix="",
+        )
+    elif found and default_browser and default_browser not in found:
+        warn(
+            f"Calkit browser extension is installed in {', '.join(found)}, "
+            f"not your default browser ({default_browser}), so open "
+            "Overleaf there",
+            prefix="",
+        )
+    # With no extension to give it, there's nothing to wait for
+    n_seconds_left = (
+        0
+        if found == []
+        else calkit.browser_link.OVERLEAF_SESSION_REQUEST_SECONDS
+    )
+    if n_seconds_left:
+        calkit.browser_link.request_overleaf_session()
+        typer.echo(
+            "Opening Overleaf in your browser; sign in there, then click "
+            "Connect when the Calkit browser extension asks (Ctrl+C to "
+            "enter session by hand)"
+        )
+        webbrowser.open(f"{calkit.overleaf.OVERLEAF_URL}/project")
+    try:
+        while n_seconds_left > 0:
+            time.sleep(2)
+            n_seconds_left -= 2
+            session = get_stored(
+                given=calkit.browser_link.overleaf_session_given()
+            )
+            # The extension may save it to the hub instead, e.g., when
+            # connected there from an Overleaf project
+            if not session and n_seconds_left % 10 == 0:
+                session = _get_overleaf_session_from_hub(stale=stale)
+            if session:
+                typer.echo("Connected to Overleaf")
+                return session
+    except KeyboardInterrupt:
+        pass
+    finally:
+        calkit.browser_link.cancel_overleaf_session_request()
+    typer.echo("\n" + calkit.overleaf.SESSION_HELP + "\n")
+    session = str(
+        typer.prompt("Enter Overleaf session cookie", hide_input=True)
+    )
+    _store_overleaf_session(session)
+    return session
+
+
+def _get_overleaf_auth() -> str | calkit.overleaf.WebClient:
+    """Get a Git token, or, if only a session is available, a web client
+    for syncing without Overleaf Premium.
+
+    A token comes first, in config or else saved to the hub, since Git
+    integration fetches only what's new and keeps each edit's author, then a
+    session, in config or else saved to the hub, before prompting for a
+    token.
+    """
+    calkit_config = calkit.config.read()
+    if calkit_config.overleaf_token:
+        return calkit_config.overleaf_token
+    token = _get_overleaf_token_from_hub()
     if token:
         typer.echo("Using the Overleaf token saved to the hub")
-        calkit_config.overleaf_token = token
-        calkit_config.write()
-        return str(token)
+        return token
+    if calkit_config.overleaf_session:
+        return calkit.overleaf.WebClient(calkit_config.overleaf_session)
     session = _get_overleaf_session_from_hub()
     if session:
         typer.echo("Using the Overleaf session saved to the hub")
@@ -143,6 +277,7 @@ def _get_pulled_overleaf_repo(
     Returns the repo and the credentials that worked, so later projects use
     them too.
     """
+    import hashlib
 
     def get_new_session(stale: str, error: Exception) -> str:
         """Get a new Overleaf session from the hub, or prompt for one, and
@@ -159,15 +294,11 @@ def _get_pulled_overleaf_repo(
             raise_error(
                 "Set one with 'calkit overleaf login --session' and try again"
             )
-        session = typer.prompt(
-            "Enter Overleaf session cookie", hide_input=True
+        session = str(
+            typer.prompt("Enter Overleaf session cookie", hide_input=True)
         )
-        calkit_config = calkit.config.read()
-        calkit_config.overleaf_session = calkit.config.KeyringOptionalSecret(
-            session
-        )
-        calkit_config.write()
-        return str(session)
+        _store_overleaf_session(session, check=False)
+        return session
 
     while True:
         try:
@@ -184,6 +315,13 @@ def _get_pulled_overleaf_repo(
                     get_new_session(stale=auth.session, error=e)
                 )
             else:
+                # A newer token on the hub, e.g., one made on another
+                # computer, replaces one that expired
+                token = _get_overleaf_token_from_hub(stale=auth)
+                if token:
+                    typer.echo("Using the Overleaf token saved to the hub")
+                    auth = token
+                    continue
                 # A token stops working when Premium ends, but a browser
                 # session still does
                 session = (
@@ -198,10 +336,14 @@ def _get_pulled_overleaf_repo(
                     )
                     # Forget the token, so later syncs go straight to the
                     # session
+                    # and the hub's copy isn't tried first again
                     calkit_config = calkit.config.read()
                     if calkit_config.overleaf_token == auth:
                         calkit_config.overleaf_token = None
-                        calkit_config.write()
+                    calkit_config.overleaf_rejected_token_sha = hashlib.sha256(
+                        str(auth).encode()
+                    ).hexdigest()
+                    calkit_config.write()
                     auth = calkit.overleaf.WebClient(str(session))
                 else:
                     auth = _get_overleaf_token(rejected=True)
@@ -226,21 +368,21 @@ def login(
         ),
     ] = False,
 ) -> None:
-    """Sign in with a browser session to sync without Overleaf Premium."""
+    """Sign in with a browser session to sync without Overleaf Premium.
+
+    Without --session, Overleaf opens in the browser, and the Calkit
+    browser extension connects the session there.
+    """
     if session is None:
-        typer.echo(calkit.overleaf.SESSION_HELP + "\n")
-        session = str(
-            typer.prompt("Enter Overleaf session cookie", hide_input=True)
+        # Signing in again is for replacing whatever's stored
+        stored = calkit.config.read().overleaf_session
+        session = _get_overleaf_browser_session(
+            stale=calkit.overleaf.WebClient(stored).session if stored else None
         )
-    try:
-        calkit.overleaf.WebClient(session).csrf_token
-    except Exception as e:
-        raise_error(str(e))
+        if session is None:
+            raise_error("Give a session with --session")
+    _store_overleaf_session(session)
     calkit_config = calkit.config.read()
-    calkit_config.overleaf_session = calkit.config.KeyringOptionalSecret(
-        session
-    )
-    calkit_config.write()
     typer.echo("Stored Overleaf session in Calkit config")
     if hub:
         try:
@@ -377,7 +519,7 @@ def import_publication(
     overleaf_project_dir = calkit.overleaf.get_project_dir(overleaf_project_id)
     if os.path.isdir(overleaf_project_dir):
         warn("This Overleaf project has already been cloned; removing")
-        calkit.overleaf.rmtree(overleaf_project_dir)
+        calkit.git.rmtree(overleaf_project_dir)
     # Clone the Overleaf project
     typer.echo("Cloning Overleaf project")
     # Closed so Git's helper processes don't keep the folder open on Windows
@@ -435,24 +577,19 @@ def import_publication(
     # Check that we have a LaTeX environment
     typer.echo("Checking that this project has a LaTeX environment")
     envs = ck_info.get("environments", {})
-    tex_env_name = None
-    for name, env in envs.items():
-        image = env.get("image", "")
-        if env.get("kind") == "docker" and (
-            "texlive" in image or "calkit/latex" in image
-        ):
-            tex_env_name = name
-            break
+    tex_env_name = next(
+        (n for n, e in envs.items() if calkit.latex.is_latex_env(e)), None
+    )
     if tex_env_name is None:
-        from calkit.latex import DEFAULT_LATEX_ENVIRONMENT
+        from calkit.environments.texlive import DEFAULT_ENVIRONMENT
 
-        typer.echo("Creating TeX Live Docker environment")
+        typer.echo("Creating TeX Live environment")
         tex_env_name = "tex"
         n = 1
         while tex_env_name in envs:
             tex_env_name = f"tex-{n}"
             n += 1
-        envs[tex_env_name] = dict(DEFAULT_LATEX_ENVIRONMENT)
+        envs[tex_env_name] = dict(DEFAULT_ENVIRONMENT)
         ck_info["environments"] = envs
         with open("calkit.yaml", "w") as f:
             calkit.ryaml.dump(ck_info, f)
@@ -475,7 +612,15 @@ def import_publication(
                 break
     if stage_name is None:
         # Create a new stage
-        stage_name = calkit.to_kebab_case("build-" + dest_dir)
+        # A document at the top of the project is named for itself
+        stage_name = calkit.to_kebab_case(
+            "build-"
+            + (
+                Path(target_path).stem
+                if os.path.normpath(dest_dir) == "."
+                else dest_dir
+            )
+        )
         n = 1
         while stage_name in stages:
             stage_name = f"{stage_name}-{n}"
@@ -544,14 +689,30 @@ def link_publication(
         typer.Argument(help="Folder in the project, e.g., 'paper'."),
     ],
     project_url: Annotated[
-        str,
+        str | None,
         typer.Argument(
             help=(
                 "Overleaf project URL, e.g., "
-                "https://www.overleaf.com/project/6800005973cb2e35."
+                "https://www.overleaf.com/project/6800005973cb2e35. "
+                "Omit with --new."
             )
         ),
-    ],
+    ] = None,
+    new: Annotated[
+        bool,
+        typer.Option(
+            "--new",
+            help="Create Overleaf project to link.",
+        ),
+    ] = False,
+    name: Annotated[
+        str | None,
+        typer.Option(
+            "--name",
+            "-n",
+            help="Name for new Overleaf project (default: title or folder).",
+        ),
+    ] = None,
     title: Annotated[
         str | None,
         typer.Option(
@@ -581,19 +742,66 @@ def link_publication(
     there.
 
     Like 'import --push-only', for a document that starts in the project.
+    With --new, the Overleaf project is created first.
     """
-    import_publication(
-        src_url=project_url,
-        dest_dir=folder,
-        title=title,
-        target_path=target_path,
-        description=None,
-        kind=None,
-        push_paths=push_paths,
-        no_commit=no_commit,
-        overwrite=False,
-        push_only=True,
-    )
+    if new == (project_url is not None):
+        raise_error("Give an Overleaf project URL, or --new to create one")
+    if new:
+        # Only a browser session can create a project; a Git token can't
+        if folder in (calkit.load_calkit_info().get("overleaf_sync") or {}):
+            raise_error(f"'{folder}' is already synced with Overleaf")
+        session = _get_overleaf_browser_session()
+        if not session:
+            raise_error(
+                "Creating an Overleaf project needs a browser session; "
+                "run 'calkit overleaf login' in a terminal first"
+            )
+        project_name = (
+            name
+            or title
+            or os.path.basename(os.path.abspath(folder))
+            or "Untitled"
+        )
+        client = calkit.overleaf.WebClient(session)
+        try:
+            try:
+                project_id = client.create_project(project_name)
+            except calkit.overleaf.AuthError:
+                # The stored session has expired, so get the browser's
+                session = _get_overleaf_browser_session(stale=client.session)
+                if not session:
+                    raise
+                project_id = calkit.overleaf.WebClient(session).create_project(
+                    project_name
+                )
+        except (calkit.overleaf.AuthError, RuntimeError) as e:
+            raise_error(str(e))
+        project_url = f"{calkit.overleaf.OVERLEAF_URL}/project/{project_id}"
+        typer.echo(f"Created Overleaf project '{project_name}': {project_url}")
+    assert project_url is not None
+    try:
+        import_publication(
+            src_url=project_url,
+            dest_dir=folder,
+            title=title,
+            target_path=target_path,
+            description=None,
+            kind=None,
+            push_paths=push_paths,
+            no_commit=no_commit,
+            overwrite=False,
+            push_only=True,
+        )
+    except (typer.Exit, SystemExit):
+        # The project made for this is still there to link, or to delete
+        if new:
+            warn(
+                f"The Overleaf project was created at {project_url}; link "
+                f"it with 'calkit overleaf link {folder} {project_url}', "
+                "or delete it there",
+                prefix="",
+            )
+        raise
 
 
 def _get_document_stages(folders: list[str]) -> dict[str, str]:
@@ -1024,6 +1232,26 @@ def sync(
         )
         wdir = synced_folder
         if resolve:
+            import calkit.merge
+
+            # Committed with its marks in, a conflict would reach Overleaf,
+            # including from a folder that's the whole project
+            folder = posixpath.normpath(wdir)
+            marked = calkit.merge.get_paths_with_markers(
+                repo,
+                [
+                    p
+                    for p in calkit.merge.get_unmerged_paths(repo)
+                    if folder == "." or p.startswith(folder + "/")
+                ],
+            )
+            if marked:
+                raise_error(
+                    f"{', '.join(marked)} still "
+                    f"{'has' if len(marked) == 1 else 'have'} '<<<<<<<' and "
+                    "'>>>>>>>' marks. Keep what should stay and delete the "
+                    "marks first"
+                )
             repo.git.add(wdir)
             if repo.git.diff(["--staged", wdir]):
                 repo.git.commit(
@@ -1202,7 +1430,7 @@ def sync(
         ):
             # Push to the project remote
             typer.echo("Pushing changes to project Git remote")
-            repo.git.push()
+            repo.git.push(*calkit.git.get_set_upstream_args(repo))
         # Built outputs DVC tracks are only recorded in Git by their hash
         if built and push_dvc:
             calkit_push(targets=["dvc"])
@@ -1253,6 +1481,17 @@ def get_status(
             ),
         ),
     ] = None,
+    as_json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help=(
+                "Print what a sync of each folder would do as JSON, as "
+                "the hub reports it, or an error with 'needs_login' when "
+                "Overleaf credentials are missing."
+            ),
+        ),
+    ] = False,
 ):
     """Check the status of folders synced with Overleaf in a project."""
     # Read all synced folders, fixing legacy schema if applicable
@@ -1270,6 +1509,27 @@ def get_status(
         for path in paths:
             if path not in overleaf_sync_dirs:
                 raise_error(f"Path '{path}' is not synced with Overleaf")
+    if as_json:
+        from calkit.browser_link import (
+            OverleafAuthMissing,
+            get_overleaf_sync_statuses,
+        )
+
+        targets: list[str | None] = list(paths) if paths else [None]
+        try:
+            statuses = [
+                status
+                for path in targets
+                for status in get_overleaf_sync_statuses(".", path=path)
+            ]
+        except OverleafAuthMissing as e:
+            typer.echo(json.dumps({"error": str(e), "needs_login": True}))
+            raise typer.Exit(1)
+        except ValueError as e:
+            typer.echo(json.dumps({"error": str(e)}))
+            raise typer.Exit(1)
+        typer.echo(json.dumps({"statuses": statuses}))
+        return
     overleaf_auth = _get_overleaf_auth()
     first = True
     for path_in_project, sync_data in overleaf_info.items():

@@ -54,6 +54,19 @@ def test_set_content_id(tmp_dir):
     assert not calkit.latex.set_content_id("main.pdf")
 
 
+def test_is_latex_env():
+    assert calkit.latex.is_latex_env({"kind": "texlive"})
+    assert calkit.latex.is_latex_env(
+        {"kind": "docker", "image": calkit.latex.DEFAULT_LATEX_IMAGE}
+    )
+    assert calkit.latex.is_latex_env(
+        {"kind": "docker", "image": "texlive/texlive:latest-full"}
+    )
+    assert not calkit.latex.is_latex_env({"kind": "docker", "image": "python"})
+    assert not calkit.latex.is_latex_env({"kind": "docker"})
+    assert not calkit.latex.is_latex_env({"kind": "uv", "path": "texlive"})
+
+
 def test_localize_synctex(tmp_dir):
     # Nothing to localize is not an error
     assert (
@@ -104,6 +117,8 @@ def test_ck_components(tmp_dir):
     os.makedirs("tables")
     with open("tables/summary.tex", "w") as f:
         f.write("\\begin{tabular}{l}\\end{tabular}\n")
+    with open("tables/cases.csv", "w") as f:
+        f.write('case,n,rate\nrun_a,3,0.5\nb,4,"1,2"\nc\n2024_01,5,inf\n')
     with open("results/sentence.tex", "w") as f:
         f.write("We ran 42 trials.\n")
     os.makedirs("paper/sections")
@@ -117,6 +132,8 @@ def test_ck_components(tmp_dir):
             "\\input{sections/results}\n"
             "\\ckfigure[width=0.5\\textwidth]{figures/plot.png}\n"
             "\\cktable{tables/summary.tex}\n"
+            "\\cktable[headers={Case, {$n$ [-]}}, formats={,d}]"
+            "{tables/cases.csv}\n"
             "\\ckinclude{results/sentence}\n"
             "Slope: \\ckvalue{results/metrics.json}{fit.slope},\n"
             "runs: \\ckvalue{results/metrics.json}{n_runs}.\n"
@@ -125,13 +142,15 @@ def test_ck_components(tmp_dir):
             "\\ckfigure{figures/not-yet.png}\n"
             "\\end{document}\n"
         )
-    # Inputs count, comments don't, and nothing repeats
+    # Inputs count, comments don't, and nothing repeats, with options in
+    # nested braces
     loads, components = calkit.latex.read_ck_usage("paper/main.tex")
     assert loads
     assert [(c.kind, c.path, c.key, c.format) for c in components] == [
         ("value", "results/metrics.json", "rmse", ".2f"),
         ("figure", "figures/plot.png", None, ""),
         ("table", "tables/summary.tex", None, ""),
+        ("table", "tables/cases.csv", None, ""),
         ("include", "results/sentence", None, ""),
         ("value", "results/metrics.json", "fit.slope", ""),
         ("value", "results/metrics.json", "n_runs", ""),
@@ -162,6 +181,18 @@ def test_ck_components(tmp_dir):
     # extension
     assert values.count("cksetfile") == 1
     assert "\\cksetfile{results/sentence}{results/sentence.tex}" in values
+    # A CSV table's cells are written for calkit.sty to lay out, with what
+    # the document says, rather than the file being copied: numbers as
+    # written, text escaped, numbers' columns to the right, and short rows
+    # filled out, with the first row again as a row, for a file without
+    # headings
+    assert not os.path.exists("paper/_calkit/tables/cases.csv")
+    assert (
+        "\\cksettable{tables/cases.csv}{lrl}{{case}{n}{rate}}"
+        "{case&n&rate\\\\}{run\\_a&\\ck@cell{2}{3}&\\ck@cell{3}{0.5}\\\\"
+        "b&\\ck@cell{2}{4}&1,2\\\\c&&\\\\"
+        "2024\\_01&\\ck@cell{2}{5}&inf\\\\}\n"
+    ) in values
     # Text is escaped, and only numbers are formatted
     assert calkit.latex.tex_value("run_a") == ("t", "run\\_a")
     assert calkit.latex.tex_value(True) == ("t", "True")
@@ -245,6 +276,7 @@ def test_ck_components(tmp_dir):
                     "figures/fit_1.5.pdf",
                     "tables/summary.tex",
                     "results/m.json",
+                    ".calkit/notebooks/outputs/nbs/fit.ipynb/values.json",
                 }
             ),
         )
@@ -272,6 +304,17 @@ def test_ck_components(tmp_dir):
     assert component_path("figures/fit_1.5", "figure")[0] == (
         "figures/fit_1.5.pdf"
     )
+    # A value cited from a notebook is one its cells make, saved beside it,
+    # which says what to do before it's been saved
+    assert component_path("nbs/fit.ipynb") == (
+        ".calkit/notebooks/outputs/nbs/fit.ipynb/values.json",
+        None,
+    )
+    assert component_path("other.ipynb") == (
+        None,
+        "No values saved from other.ipynb yet; add it as a cell output "
+        "and run the pipeline",
+    )
     # The same can be worked out without the files on disk, e.g., from the
     # hub's copy of a repo, with figures stored with DVC fetched by name
     plan = calkit.latex.plan_ck_components(
@@ -283,12 +326,37 @@ def test_ck_components(tmp_dir):
         is_file=lambda rel: (
             rel in {"figures/plot.png", "results/m.json", "README.md"}
         ),
-        read_data=lambda rel: {"x": 2},
+        read_text=lambda rel: '{"x": 2}',
     )
     assert plan.files == {"figures/plot.png": True}
     assert "\\cksetfile{figures/plot}{figures/plot.png}" in plan.values
     assert "\\cksetvalue{results/m.json}{x}{n}{2}" in plan.values
     assert plan.problems == ["README.md has a name Calkit uses in _calkit"]
+    # A CSV table stored with DVC and not pulled keeps its cells from the
+    # values given, and one named without its extension is found
+    kept = "\\cksettable{tables/t}{l}{{a}}{a\\\\}{x\\\\}\n"
+    plan = calkit.latex.plan_ck_components(
+        [
+            calkit.latex.CkComponent("table", "tables/t"),
+            calkit.latex.CkComponent("table", "tables/u.tsv"),
+            calkit.latex.CkComponent("table", "tables/v.csv"),
+            # A table's cells aren't values
+            calkit.latex.CkComponent("value", "tables/v.csv", "1.1"),
+        ],
+        is_file=lambda rel: rel == "tables/v.csv",
+        read_text=lambda rel: "a,b\n1,2\n",
+        is_tracked=lambda rel: rel in {"tables/t.csv", "tables/u.tsv"},
+        previous_values="%% x\n" + kept,
+    )
+    assert plan.files == {}
+    assert kept in plan.values
+    assert "\\cksettable{tables/v.csv}" in plan.values
+    assert plan.problems == [
+        "tables/u.tsv is stored with DVC and not pulled",
+        "1.1 from tables/v.csv: Cannot read a value from tables/v.csv: "
+        "only JSON, "
+        "YAML, and TOML results files are supported",
+    ]
     # Nothing is read through a link out of the project, e.g., one committed
     # to Git, though one within it is fine, as is one into DVC's cache,
     # wherever that's kept, and a name Calkit uses in _calkit can't be
@@ -502,6 +570,42 @@ def test_include_figure(tmp_dir):
     )
 
 
+def test_load_package(tmp_dir):
+    os.makedirs("paper")
+    with open("paper/sections.tex", "w") as f:
+        f.write("\\ckvalue{results.json}{rmse}\n")
+    # A command in a file it inputs needs the package too, and line endings
+    # are kept
+    with open("paper/main.tex", "w", newline="") as f:
+        f.write(
+            "\\documentclass{article}\r\n"
+            "\\begin{document}\r\n"
+            "\\input{sections}\r\n"
+            "\\end{document}\r\n"
+        )
+    assert calkit.latex.load_package("paper/main.tex")
+    with open("paper/main.tex", newline="") as f:
+        assert f.read() == (
+            "\\documentclass{article}\r\n"
+            "\\usepackage{calkit}\r\n"
+            "\\begin{document}\r\n"
+            "\\input{sections}\r\n"
+            "\\end{document}\r\n"
+        )
+    # Not twice, nor for a document using no commands, or only in comments
+    assert not calkit.latex.load_package("paper/main.tex")
+    for text in [
+        "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n",
+        "\\documentclass{article}\n\\begin{document}\n% \\ckvalue{a}{b}\n"
+        "\\end{document}\n",
+    ]:
+        with open("paper/main.tex", "w") as f:
+            f.write(text)
+        assert not calkit.latex.load_package("paper/main.tex")
+        with open("paper/main.tex") as f:
+            assert f.read() == text
+
+
 def test_expand_ck_components(tmp_dir):
     # A revision's data, apart from its sources, as for the working tree's
     # side of a diff
@@ -513,6 +617,10 @@ def test_expand_ck_components(tmp_dir):
         f.write("\\begin{tabular}{l}B\\end{tabular}")
     with open("data/tables/n.tex", "w") as f:
         f.write("We ran 42 trials.")
+    with open("data/tables/c.tsv", "w") as f:
+        f.write("name\tx\tnote\na_1\t0.25\t50%\n")
+    with open("data/tables/d.csv", "w") as f:
+        f.write("1,2\n3,4\n")
     os.makedirs("data/figures")
     with open("data/figures/plot.png", "wb") as fb:
         fb.write(b"png")
@@ -523,9 +631,14 @@ def test_expand_ck_components(tmp_dir):
             "Error: \\ckvalue[.2f]{results/m.json}{rmse}.\n"
             "Run: \\ckvalue{results/m.json}{label}.\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
+            "\\ckfigure[google-slides={https://docs.google.com/presentation/"
+            "d/abc/edit#slide=id.p}, height=2cm,stage-name=x]{figures/plot}\n"
             "\\ckfigure{figures/plot} {\\small (a) left}\n"
             "\\cktable{tables/t}\n"
             "\\ckinclude{tables/n.tex}\n"
+            "\\cktable[format=.1f, headers={Name, {$x$ [m]}}, colspec=lcl]"
+            "{tables/c.tsv}\n"
+            "\\cktable[header=false]{tables/d.csv}\n"
             "Split: \\ckvalue{results/m.json}\n  {rmse}.\n"
             "Missing: \\ckvalue{results/m.json}{nope}.\n"
             "% \\ckvalue{results/m.json}{rmse}\n"
@@ -540,12 +653,31 @@ def test_expand_ck_components(tmp_dir):
     assert "Split: \\cknum[]{0.456}." in text
     assert "Run: run\\_b." in text
     assert "\\includegraphics[width=1cm]{../figures/plot.png}" in text
+    # Without the options \includegraphics doesn't take
+    assert "\\includegraphics[ height=2cm]{../figures/plot.png}" in text
     # A brace group after a figure isn't taken for an argument
     assert (
         "\\includegraphics[]{../figures/plot.png} {\\small (a) left}" in text
     )
     assert "\\begin{tabular}{l}B\\end{tabular}" in text
     assert "We ran 42 trials." in text
+    # A CSV or TSV table is laid out as calkit.sty would
+    assert (
+        "\\begin{tabular}{lcl}\n"
+        "\\ifdefined\\toprule\\toprule\\else\\hline\\fi\n"
+        "Name & $x$ [m] & note \\\\\n"
+        "\\ifdefined\\midrule\\midrule\\else\\hline\\fi\n"
+        "a\\_1 & \\cknum[.1f]{0.25} & 50\\% \\\\\n"
+        "\\ifdefined\\bottomrule\\bottomrule\\else\\hline\\fi\n"
+        "\\end{tabular}"
+    ) in text
+    # One without headings has none, and its first row in the body
+    assert (
+        "\\begin{tabular}{rr}\n"
+        "\\ifdefined\\toprule\\toprule\\else\\hline\\fi\n"
+        "\\cknum[]{1} & \\cknum[]{2} \\\\\n"
+        "\\cknum[]{3} & \\cknum[]{4} \\\\\n"
+    ) in text
     # What can't be found is left to print as ??, and comments alone
     assert "\\ckvalue{results/m.json}{nope}" in text
     assert "% \\ckvalue{results/m.json}{rmse}" in text
@@ -846,3 +978,114 @@ def test_detex() -> None:
     assert calkit.latex.get_math_text(r"\arccos x + \liminf_n a") == (
         "arccos x + liminf n a"
     )
+
+
+def test_flatten(tmp_dir):
+    os.makedirs("paper/sections")
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\input{intro}\n"
+            "Text \\input {results} and more \\cite{after}\n"
+            "\\import{sections/}{methods}\n"
+            "\\includegraphics{fig}\n"
+        )
+    with open("paper/intro.tex", "w") as f:
+        f.write("Intro\n")
+    with open("paper/results.tex", "w") as f:
+        f.write("Results\n")
+    with open("paper/sections/methods.tex", "w") as f:
+        f.write("Methods\n")
+    lines = calkit.latex.flatten("paper/main.tex")
+    # An include anywhere in a line is followed, keeping the text around it
+    # on the line it's on, and a line that's only an include isn't kept
+    assert [(ln.path, ln.lineno, ln.text) for ln in lines] == [
+        ("paper/intro.tex", 1, "Intro"),
+        ("paper/intro.tex", 2, ""),
+        ("paper/main.tex", 2, "Text "),
+        ("paper/results.tex", 1, "Results"),
+        ("paper/results.tex", 2, ""),
+        ("paper/main.tex", 2, " and more \\cite{after}"),
+        ("paper/sections/methods.tex", 1, "Methods"),
+        ("paper/sections/methods.tex", 2, ""),
+        ("paper/main.tex", 4, "\\includegraphics{fig}"),
+        ("paper/main.tex", 5, ""),
+    ]
+
+
+def test_find_named_tex_files(tmp_dir):
+    os.makedirs("paper/sections")
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass[11pt]{revtex4-2}\n"
+            "\\usepackage[utf8]{inputenc}\n"
+            "\\usepackage{amsmath, booktabs}\n"
+            "% \\usepackage{commented}\n"
+            "\\usepackage{\\mypkg}\n"
+            "\\input{sections/intro}\n"
+            "\\input{missing}\n"
+            "\\bibliographystyle{plainnat}\n"
+            "\\usepackage[main=english, french, shorthands=off]{babel}\n"
+        )
+    with open("paper/sections/intro.tex", "w") as f:
+        f.write("\\RequirePackage{siunitx}\n\\usepackage{amsmath}\n")
+    assert calkit.latex.find_named_tex_files("paper/main.tex") == [
+        "revtex4-2.cls",
+        "inputenc.sty",
+        "amsmath.sty",
+        "booktabs.sty",
+        "plainnat.bst",
+        "babel.sty",
+        "english.ldf",
+        "french.ldf",
+        "siunitx.sty",
+    ]
+
+
+def test_get_latexmk_programs(tmp_dir):
+    from calkit.latex import get_latexmk_programs
+
+    base = ["latexmk", "-pdf", "-cd"]
+    # Options, the last of which wins, as in latexmk
+    for args, expected in [
+        ([], ["pdflatex"]),
+        (["-xelatex"], ["xelatex"]),
+        (["-pdfxe"], ["xelatex"]),
+        (["-pdflua"], ["lualatex"]),
+        (["-xelatex", "-pdf"], ["pdflatex"]),
+        (["-latex"], ["latex"]),
+        (["-xdv"], ["xelatex"]),
+        (["-pdflatex=xelatex -shell-escape %O %S"], ["xelatex"]),
+        (["-e", "$pdf_mode = 5;"], ["xelatex"]),
+        # Through DVI or PostScript, with the converters that takes
+        (["-pdfdvi"], ["latex", "dvipdf"]),
+        (["-pdfps"], ["latex", "dvips", "ps2pdf"]),
+        (
+            ["-pdfdvi", "-e", "$dvipdf = 'dvipdfmx %O -o %D %S';"],
+            ["latex", "dvipdfmx"],
+        ),
+    ]:
+        assert get_latexmk_programs(base + args + ["main.tex"]) == expected
+    # The rc file where latexmk runs comes before the options, so Calkit's
+    # -pdf overrides its mode but not a command it sets
+    with open(".latexmkrc", "w") as f:
+        f.write("# $pdf_mode = 4;\n$pdf_mode = 5;\n")
+    assert get_latexmk_programs(base + ["main.tex"]) == ["pdflatex"]
+    with open(".latexmkrc", "w") as f:
+        f.write("$pdflatex = 'xelatex %O %S';\n")
+    assert get_latexmk_programs(base + ["main.tex"]) == ["xelatex"]
+    # Comments after code are ignored, but not a # in a string
+    with open(".latexmkrc", "w") as f:
+        f.write("$max_repeat = 5; # $pdflatex = 'xelatex %O %S';\n")
+    assert get_latexmk_programs(base + ["main.tex"]) == ["pdflatex"]
+    with open(".latexmkrc", "w") as f:
+        f.write("$pdflatex = 'xe#latex %O'; # $pdflatex = 'lualatex';\n")
+    assert get_latexmk_programs(base + ["main.tex"]) == ["xe#latex"]
+    os.remove(".latexmkrc")
+    # One given with -r is read where it appears
+    os.makedirs("paper")
+    with open("paper/latexmkrc", "w") as f:
+        f.write("$pdf_mode = 5;\n")
+    cmd = base + ["-r", "paper/latexmkrc", "main.tex"]
+    assert get_latexmk_programs(cmd) == ["xelatex"]
+    cmd = ["latexmk", "-r", "paper/latexmkrc", "-pdf", "main.tex"]
+    assert get_latexmk_programs(cmd) == ["pdflatex"]

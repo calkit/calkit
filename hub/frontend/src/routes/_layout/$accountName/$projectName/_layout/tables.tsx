@@ -16,6 +16,7 @@ import {
   Text,
   useColorModeValue,
 } from "@chakra-ui/react"
+import { useQuery } from "@tanstack/react-query"
 import {
   Link as RouterLink,
   createFileRoute,
@@ -27,14 +28,25 @@ import { FaChevronLeft, FaChevronRight } from "react-icons/fa"
 import { FiDownload, FiGrid } from "react-icons/fi"
 import { z } from "zod"
 
-import type { Table } from "../../../../../client"
+import { ProjectsService, type Table } from "../../../../../client"
 import ClearableInput from "../../../../../components/Common/ClearableInput"
+import InputsRow from "../../../../../components/Common/InputsRow"
 import LoadingSpinner from "../../../../../components/Common/LoadingSpinner"
 import Markdown from "../../../../../components/Common/Markdown"
 import NoArtifactFound from "../../../../../components/Common/NoArtifactFound"
+import {
+  DatasetTable,
+  Hdf5Browser,
+  getTableSearchParams,
+} from "../../../../../components/Datasets/DatasetViewer"
 import TableThumbnail from "../../../../../components/Tables/TableThumbnail"
 import TableView from "../../../../../components/Tables/TableView"
 import { useProjectTables } from "../../../../../hooks/useProject"
+import {
+  getCalkitStageName,
+  getUsedInLinks,
+} from "../../../../../lib/provenance"
+import { safeHref } from "../../../../../lib/strings"
 
 const tablesSearchSchema = z.object({
   ref: z.string().optional(),
@@ -49,6 +61,8 @@ const tablesSearchSchema = z.object({
   tq: z.string().optional(),
   sort: z.string().optional(),
   hide: z.string().optional(),
+  // The page of rows in a table the server pages, e.g., a parquet file
+  tpage: z.number().int().min(1).optional(),
 })
 
 export const Route = createFileRoute(
@@ -89,6 +103,35 @@ function TableModal({
   onNext?: () => void
 }) {
   const subtleColor = useColorModeValue("gray.600", "gray.400")
+  const { accountName, projectName } = Route.useParams()
+  const { tpage } = Route.useSearch()
+  const navigate = useNavigate({ from: Route.fullPath })
+  // What's made from it, e.g., a figure, and so the reader can go there
+  const provenanceQuery = useQuery({
+    queryKey: [
+      "projects",
+      accountName,
+      projectName,
+      "provenance",
+      table.path,
+      gitRef,
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectProvenance({
+        owner_name: accountName,
+        project_name: projectName,
+        path: table.path,
+        ref: gitRef,
+      }).then((response) => response.data),
+    retry: false,
+  })
+  const usedInLinks = getUsedInLinks(
+    provenanceQuery.data?.used_in,
+    `/${accountName}/${projectName}`,
+    gitRef,
+  )
+  // Binary formats are read and paged by the server
+  const suffix = table.path.toLowerCase().split(".").pop() ?? ""
   // Left/right step through the gallery without closing the modal, the way
   // the figure carousel does.
   useEffect(() => {
@@ -168,10 +211,15 @@ function TableModal({
                       as={RouterLink}
                       to="../pipeline"
                       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      search={{ stage: table.stage, ref: gitRef } as any}
+                      search={
+                        {
+                          stage: getCalkitStageName(table.stage),
+                          ref: gitRef,
+                        } as any
+                      }
                     >
                       <Code fontSize="xs" cursor="pointer">
-                        {table.stage}
+                        {getCalkitStageName(table.stage)}
                       </Code>
                     </Link>
                   </Text>
@@ -183,7 +231,7 @@ function TableModal({
                 {table.url ? (
                   <Button
                     as="a"
-                    href={String(table.url)}
+                    href={safeHref(String(table.url))}
                     download
                     target="_blank"
                     rel="noopener noreferrer"
@@ -205,21 +253,60 @@ function TableModal({
               <Markdown>{table.description}</Markdown>
             </Box>
           ) : null}
-          <TableView
-            // Remount per table so the search box picks up the new table's
-            // query rather than keeping the one being left behind.
-            key={table.path}
-            table={table}
-            maxHeight="calc(92vh - 190px)"
-            highlight={highlight}
-            onHighlightChange={onHighlightChange}
-            search={search}
-            onSearchChange={onSearchChange}
-            sort={sort}
-            onSortChange={onSortChange}
-            hiddenColumns={hide}
-            onHiddenColumnsChange={onHiddenColumnsChange}
-          />
+          <Box mb={usedInLinks.length ? 2 : 0}>
+            <InputsRow
+              label="Used in"
+              items={usedInLinks}
+              onNavigate={onClose}
+            />
+          </Box>
+          {suffix === "parquet" ? (
+            <DatasetTable
+              key={table.path}
+              ownerName={accountName}
+              projectName={projectName}
+              dataset={table}
+              gitRef={gitRef}
+              state={{ q: search, sort, page: tpage }}
+              onStateChange={(patch) =>
+                navigate({
+                  search: (prev: Record<string, unknown>) => ({
+                    ...prev,
+                    ...getTableSearchParams(patch, {
+                      q: "tq",
+                      sort: "sort",
+                      page: "tpage",
+                    }),
+                  }),
+                  replace: true,
+                })
+              }
+            />
+          ) : suffix === "h5" || suffix === "hdf5" ? (
+            <Hdf5Browser
+              key={table.path}
+              ownerName={accountName}
+              projectName={projectName}
+              path={table.path}
+              gitRef={gitRef}
+            />
+          ) : (
+            <TableView
+              // Remount per table so the search box picks up the new table's
+              // query rather than keeping the one being left behind.
+              key={table.path}
+              table={table}
+              maxHeight="calc(92vh - 190px)"
+              highlight={highlight}
+              onHighlightChange={onHighlightChange}
+              search={search}
+              onSearchChange={onSearchChange}
+              sort={sort}
+              onSortChange={onSortChange}
+              hiddenColumns={hide}
+              onHiddenColumnsChange={onHiddenColumnsChange}
+            />
+          )}
         </ModalBody>
       </ModalContent>
     </Modal>
@@ -267,6 +354,7 @@ function Tables() {
   const perTable = {
     highlight: undefined,
     tq: undefined,
+    tpage: undefined,
     sort: undefined,
     hide: undefined,
   }

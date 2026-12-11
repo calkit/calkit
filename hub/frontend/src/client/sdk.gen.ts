@@ -19,10 +19,14 @@ import type {
   BodyLoginLoginAccessToken,
   BodyProjectsPostProjectDatasetUpload,
   BodyProjectsPostProjectFigure,
+  BodyProjectsPostProjectGoogleFileFigure,
   BodyProjectsPostProjectOverleafPublication,
   BodyProjectsPostProjectPublication,
   BodyProjectsPostProjectUpload,
   BodyProjectsPutProjectContents,
+  BodyUsersPostUserGooglePresentationFigure,
+  BoxAuthStartRequest,
+  CheckIn,
   CommentReply,
   ContentPatch,
   CreateReleaseGithubReleaseErrors,
@@ -32,9 +36,16 @@ import type {
   CreateUserErrors,
   CreateUserResponses,
   DatasetPost,
+  DeleteAccountStorageErrors,
+  DeleteAccountStorageResponses,
   DeleteCurrentUserResponses,
   DeleteFeatureVoteErrors,
   DeleteFeatureVoteResponses,
+  DeleteMachineErrors,
+  DeleteMachineResponses,
+  DeleteMachineSelfResponses,
+  DeleteOrgMemberErrors,
+  DeleteOrgMemberResponses,
   DeleteProjectByIdErrors,
   DeleteProjectByIdResponses,
   DeleteProjectCollaboratorErrors,
@@ -69,14 +80,19 @@ import type {
   DeleteUserOnboardingFlagErrors,
   DeleteUserOnboardingFlagResponses,
   DeleteUserResponses,
+  DeleteUserS3ConnectionErrors,
+  DeleteUserS3ConnectionResponses,
   DeleteUserTokenErrors,
   DeleteUserTokenResponses,
+  DeleteUserTotpErrors,
+  DeleteUserTotpResponses,
   DetectProjectPipelineStageInputsErrors,
   DetectProjectPipelineStageInputsResponses,
   DeviceAuthorizeRequest,
   DeviceAuthRequest,
   DeviceTokenRequest,
   DiscountCodePost,
+  EmailChangeCode,
   EmailVerificationConfirm,
   EmailVerificationToken,
   Environment,
@@ -90,6 +106,8 @@ import type {
   FsOpRequest,
   GetAccountErrors,
   GetAccountResponses,
+  GetAccountStorageErrors,
+  GetAccountStorageResponses,
   GetArxivPdfErrors,
   GetArxivPdfResponses,
   GetCurrentUserResponses,
@@ -106,6 +124,8 @@ import type {
   GetHubStatsErrors,
   GetHubStatsResponses,
   GetHubVersionResponses,
+  GetMachineSelfResponses,
+  GetMachinesResponses,
   GetNotificationsErrors,
   GetNotificationsResponses,
   GetOrgsErrors,
@@ -171,6 +191,14 @@ import type {
   GetProjectGitRemoteHeadResponses,
   GetProjectGitRepoErrors,
   GetProjectGitRepoResponses,
+  GetProjectGoogleFileComponentsErrors,
+  GetProjectGoogleFileComponentsResponses,
+  GetProjectGoogleFileErrors,
+  GetProjectGoogleFileExportErrors,
+  GetProjectGoogleFileExportResponses,
+  GetProjectGoogleFileResponses,
+  GetProjectGoogleFileSlidesErrors,
+  GetProjectGoogleFileSlidesResponses,
   GetProjectHistoryErrors,
   GetProjectHistoryResponses,
   GetProjectInvitationsErrors,
@@ -185,6 +213,10 @@ import type {
   GetProjectOverleafSyncStatusResponses,
   GetProjectPipelineErrors,
   GetProjectPipelineResponses,
+  GetProjectPipelineRunLogsErrors,
+  GetProjectPipelineRunLogsResponses,
+  GetProjectPipelineRunsErrors,
+  GetProjectPipelineRunsResponses,
   GetProjectPipelineStageErrors,
   GetProjectPipelineStageResponses,
   GetProjectPresentationsErrors,
@@ -214,8 +246,14 @@ import type {
   GetProjectSoftwareErrors,
   GetProjectSoftwareResponses,
   GetProjectsResponses,
+  GetProjectStorageErrors,
+  GetProjectStorageResponses,
+  GetProjectStorageUsageErrors,
+  GetProjectStorageUsageResponses,
   GetProjectTablesErrors,
   GetProjectTablesResponses,
+  GetProjectWorkspacesErrors,
+  GetProjectWorkspacesResponses,
   GetProjectZoteroCollectionsErrors,
   GetProjectZoteroCollectionsResponses,
   GetProjectZoteroItemPdfErrors,
@@ -244,23 +282,47 @@ import type {
   GetUserGithubReposErrors,
   GetUserGithubReposResponses,
   GetUserGithubTokenResponses,
+  GetUserGoogleFileErrors,
+  GetUserGoogleFileExportErrors,
+  GetUserGoogleFileExportResponses,
+  GetUserGoogleFileResponses,
+  GetUserGooglePickerResponses,
+  GetUserGooglePresentationComponentsErrors,
+  GetUserGooglePresentationComponentsResponses,
+  GetUserGooglePresentationSlidesErrors,
+  GetUserGooglePresentationSlidesResponses,
+  GetUserHuggingfaceAccountResponses,
   GetUserOnboardingFlagsResponses,
   GetUserOrgsResponses,
   GetUserOverleafSessionResponses,
   GetUserOverleafSyncErrors,
   GetUserOverleafSyncResponses,
   GetUserOverleafTokenResponses,
+  GetUserS3ConnectionsResponses,
+  GetUserServiceStorageErrors,
+  GetUserServiceStorageResponses,
   GetUserStorageByIdErrors,
   GetUserStorageByIdResponses,
   GetUserStorageResponses,
+  GetUserStorageTransferResponses,
   GetUserTokensErrors,
   GetUserTokensResponses,
+  GetUserTotpErrors,
+  GetUserTotpResponses,
   GetUserZenodoTokenResponses,
+  GetWorkspacesResponses,
   GitHubReleasePost,
+  GitHubTokenReq,
   GlobalSearchErrors,
   GlobalSearchResponses,
+  GoogleComponentsPut,
+  GooglePresentationPost,
+  GoogleSlidesPresentationPost,
+  GoogleSlideTagsPost,
+  HuggingFaceAuthStartRequest,
   ImportGithubReleasesErrors,
   ImportGithubReleasesResponses,
+  ImportUpdatePost,
   IssuePatch,
   IssuePost,
   LatexCommentPatch,
@@ -280,6 +342,8 @@ import type {
   LoginWithGithubTokenResponses,
   LoginWithGoogleErrors,
   LoginWithGoogleResponses,
+  LogoutRequest,
+  MachinePost,
   MapPathsPost,
   MarkAllNotificationsReadResponses,
   MarkNotificationReadErrors,
@@ -289,6 +353,7 @@ import type {
   NativeCollaboratorPost,
   NewPassword,
   OnboardingFlagPost,
+  OrgMemberPatch,
   OrgMemberPost,
   OrgPost,
   OrgSubscriptionUpdate,
@@ -311,6 +376,7 @@ import type {
   PatchUserTokenErrors,
   PatchUserTokenResponses,
   PipelinePut,
+  PipelineRunPost,
   PipelineStageEdit,
   PipelineStagePut,
   PostDiscountCodeErrors,
@@ -327,8 +393,29 @@ import type {
   PostLoginDeviceResponses,
   PostLoginDeviceTokenErrors,
   PostLoginDeviceTokenResponses,
+  PostLogoutErrors,
+  PostLogoutResponses,
+  PostMachineCheckInErrors,
+  PostMachineCheckInResponses,
+  PostMachineCliTokenRequestErrors,
+  PostMachineCliTokenRequestResponses,
+  PostMachineCliTokenResponses,
+  PostMachineErrors,
+  PostMachineGithubTokenErrors,
+  PostMachineGithubTokenResponses,
+  PostMachineRelayTokenErrors,
+  PostMachineRelayTokenResponses,
+  PostMachineResponses,
+  PostMachineRestartErrors,
+  PostMachineRestartResponses,
+  PostMachineSessionTokenErrors,
+  PostMachineSessionTokenResponses,
+  PostMachineWakeErrors,
+  PostMachineWakeResponses,
   PostOrgErrors,
   PostOrgResponses,
+  PostProjectBoxFolderErrors,
+  PostProjectBoxFolderResponses,
   PostProjectCollaboratorByEmailErrors,
   PostProjectCollaboratorByEmailResponses,
   PostProjectCommentErrors,
@@ -356,6 +443,18 @@ import type {
   PostProjectFsOpResponses,
   PostProjectGithubReleaseErrors,
   PostProjectGithubReleaseResponses,
+  PostProjectGoogleFileErrors,
+  PostProjectGoogleFileFigureErrors,
+  PostProjectGoogleFileFigureResponses,
+  PostProjectGoogleFileResponses,
+  PostProjectGoogleFileSlideTagsErrors,
+  PostProjectGoogleFileSlideTagsResponses,
+  PostProjectGoogleSlidesPresentationErrors,
+  PostProjectGoogleSlidesPresentationResponses,
+  PostProjectHfBucketErrors,
+  PostProjectHfBucketResponses,
+  PostProjectImportUpdateErrors,
+  PostProjectImportUpdateResponses,
   PostProjectInvitationErrors,
   PostProjectInvitationRedemptionErrors,
   PostProjectInvitationRedemptionResponses,
@@ -380,6 +479,8 @@ import type {
   PostProjectOverleafSyncResponses,
   PostProjectPipelineExportStageErrors,
   PostProjectPipelineExportStageResponses,
+  PostProjectPipelineRunErrors,
+  PostProjectPipelineRunResponses,
   PostProjectPipelineStageErrors,
   PostProjectPipelineStageResponses,
   PostProjectPublicationErrors,
@@ -395,6 +496,8 @@ import type {
   PostProjectReleaseErrors,
   PostProjectReleaseResponses,
   PostProjectResponses,
+  PostProjectS3BucketErrors,
+  PostProjectS3BucketResponses,
   PostProjectStageFromScriptOrNotebookErrors,
   PostProjectStageFromScriptOrNotebookResponses,
   PostProjectStatusErrors,
@@ -409,6 +512,12 @@ import type {
   PostProjectZoteroSyncResponses,
   PostReleaseCommentErrors,
   PostReleaseCommentResponses,
+  PostUserBoxAuthErrors,
+  PostUserBoxAuthResponses,
+  PostUserBoxAuthStartErrors,
+  PostUserBoxAuthStartResponses,
+  PostUserEmailChangeCodeErrors,
+  PostUserEmailChangeCodeResponses,
   PostUserEmailVerificationConfirmErrors,
   PostUserEmailVerificationConfirmResponses,
   PostUserEmailVerificationResponses,
@@ -416,8 +525,26 @@ import type {
   PostUserGithubAuthResponses,
   PostUserGoogleAuthErrors,
   PostUserGoogleAuthResponses,
+  PostUserGooglePresentationErrors,
+  PostUserGooglePresentationFigureErrors,
+  PostUserGooglePresentationFigureResponses,
+  PostUserGooglePresentationResponses,
+  PostUserGooglePresentationSlideTagsErrors,
+  PostUserGooglePresentationSlideTagsResponses,
+  PostUserHuggingfaceAuthErrors,
+  PostUserHuggingfaceAuthResponses,
+  PostUserHuggingfaceAuthStartErrors,
+  PostUserHuggingfaceAuthStartResponses,
+  PostUserS3ConnectionErrors,
+  PostUserS3ConnectionResponses,
+  PostUserSessionsEndOthersResponses,
   PostUserTokenErrors,
   PostUserTokenResponses,
+  PostUserTotpConfirmErrors,
+  PostUserTotpConfirmResponses,
+  PostUserTotpResponses,
+  PostUserTotpVerifyErrors,
+  PostUserTotpVerifyResponses,
   PostUserZenodoAuthErrors,
   PostUserZenodoAuthResponses,
   PostUserZoteroAuthErrors,
@@ -427,11 +554,14 @@ import type {
   PostVerifyEmailResponses,
   ProjectCommentPatch,
   ProjectCommentPost,
+  ProjectHfBucketPost,
   ProjectInvitationPost,
   ProjectPatch,
   ProjectPost,
   ProjectPushEventPost,
+  ProjectS3BucketPost,
   ProjectStatusPost,
+  ProjectStoragePut,
   PutOrgSubscriptionErrors,
   PutOrgSubscriptionResponses,
   PutProjectCollaboratorErrors,
@@ -440,6 +570,8 @@ import type {
   PutProjectContentsResponses,
   PutProjectDevContainerErrors,
   PutProjectDevContainerResponses,
+  PutProjectGoogleFileComponentsErrors,
+  PutProjectGoogleFileComponentsResponses,
   PutProjectPipelineErrors,
   PutProjectPipelineResponses,
   PutProjectPipelineStageErrors,
@@ -450,12 +582,18 @@ import type {
   PutProjectReferenceItemResponses,
   PutProjectReferenceNotesErrors,
   PutProjectReferenceNotesResponses,
+  PutProjectStorageErrors,
+  PutProjectStorageResponses,
+  PutUserGooglePresentationComponentsErrors,
+  PutUserGooglePresentationComponentsResponses,
   PutUserOnboardingFlagErrors,
   PutUserOnboardingFlagResponses,
   PutUserOverleafSessionErrors,
   PutUserOverleafSessionResponses,
   PutUserOverleafTokenErrors,
   PutUserOverleafTokenResponses,
+  PutUserS3ConnectionErrors,
+  PutUserS3ConnectionResponses,
   PutUserSubscriptionAdminErrors,
   PutUserSubscriptionAdminResponses,
   PutUserSubscriptionErrors,
@@ -479,6 +617,7 @@ import type {
   RefreshTokenRequest,
   RegisterUserErrors,
   RegisterUserResponses,
+  RelayTokenReq,
   ReleaseCommentPost,
   ReleaseCommentResolvePost,
   ReleasePost,
@@ -490,10 +629,13 @@ import type {
   ResetPasswordResponses,
   ResolveReleaseCommentErrors,
   ResolveReleaseCommentResponses,
+  S3ConnectionPost,
+  S3ConnectionPut,
   SearchProjectRefsErrors,
   SearchProjectRefsResponses,
   ServeProjectAppFileErrors,
   ServeProjectAppFileResponses,
+  SessionCredentialsReq,
   StageFromScriptOrNotebookPost,
   StagePost,
   SubscriptionUpdate,
@@ -503,10 +645,14 @@ import type {
   TokenPatch,
   TokenPost,
   TokenPut,
+  TotpCode,
+  TotpConfirm,
   UpdateCurrentUserErrors,
   UpdateCurrentUserPasswordErrors,
   UpdateCurrentUserPasswordResponses,
   UpdateCurrentUserResponses,
+  UpdateOrgMemberErrors,
+  UpdateOrgMemberResponses,
   UpdatePassword,
   UpdateUserErrors,
   UpdateUserResponses,
@@ -653,7 +799,8 @@ export class LoginService {
    *
    * The old token is rotated out but still honored for a short grace window
    * (REFRESH_ROTATION_GRACE_SECONDS) so an interrupted rotation, e.g. the client
-   * reloaded before storing the new token, doesn't strand the session.
+   * reloaded before storing the new token, doesn't strand the session. Using
+   * it after that ends the session, since someone else may have a copy.
    */
   public static refreshAccessToken<ThrowOnError extends boolean = true>(
     parameters: {
@@ -676,6 +823,40 @@ export class LoginService {
     >({
       responseType: "json",
       url: "/login/refresh",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Logout
+   *
+   * Sign out: end this sign-in's session, which the access token or
+   * refresh token names, and forget its second factor.
+   */
+  public static postLogout<ThrowOnError extends boolean = true>(
+    parameters?: {
+      body?: LogoutRequest | null
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<PostLogoutResponses, PostLogoutErrors, ThrowOnError> {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "body", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostLogoutResponses,
+      PostLogoutErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/logout",
       ...options,
       ...params,
       headers: {
@@ -718,7 +899,8 @@ export class LoginService {
   /**
    * Reset Password
    *
-   * Reset password.
+   * Reset password, which a link can do only once, since it stops
+   * working when the password changes.
    */
   public static resetPassword<ThrowOnError extends boolean = true>(
     parameters: {
@@ -992,8 +1174,9 @@ export class LoginService {
    *
    * Authorize a pending CLI device auth request.
    *
-   * The user must be authenticated. This endpoint is called by the frontend
-   * after the user has logged in and clicked "Authorize".
+   * The user must be signed in, not using a token, which could otherwise be
+   * traded for a login. This endpoint is called by the frontend after the
+   * user has logged in and clicked "Authorize".
    */
   public static postLoginDeviceAuthorize<ThrowOnError extends boolean = true>(
     parameters: {
@@ -1191,6 +1374,8 @@ export class UsersService {
    * Update Current User
    *
    * Update own user.
+   *
+   * Changing the email takes a signed-in session, not a token.
    */
   public static updateCurrentUser<ThrowOnError extends boolean = true>(
     parameters: {
@@ -1225,9 +1410,67 @@ export class UsersService {
   }
 
   /**
+   * Post User Email Change Code
+   *
+   * Email the current address a code for changing it to another, which
+   * only works for that address.
+   */
+  public static postUserEmailChangeCode<ThrowOnError extends boolean = true>(
+    parameters: {
+      emailChangeCode: EmailChangeCode
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserEmailChangeCodeResponses,
+    PostUserEmailChangeCodeErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "emailChangeCode", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserEmailChangeCodeResponses,
+      PostUserEmailChangeCodeErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/email-change-code",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post User Sessions End Others
+   *
+   * Sign out of every other session, e.g., other browsers and CLIs.
+   */
+  public static postUserSessionsEndOthers<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<PostUserSessionsEndOthersResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).post<
+      PostUserSessionsEndOthersResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/sessions/end-others",
+      ...options,
+    })
+  }
+
+  /**
    * Update Current User Password
    *
-   * Update own password.
+   * Update own password, signing out everywhere else.
    */
   public static updateCurrentUserPassword<ThrowOnError extends boolean = true>(
     parameters: {
@@ -1684,6 +1927,13 @@ export class UsersService {
 
   /**
    * Post User Token
+   *
+   * Create a personal access token.
+   *
+   * A full one takes a signed-in session, so a token can't mint more of
+   * itself, while one scoped to DVC, which the CLI makes, doesn't. Neither
+   * can be made with a linked machine's session token, which would then
+   * outlive it.
    */
   public static postUserToken<ThrowOnError extends boolean = true>(
     parameters: {
@@ -1900,6 +2150,178 @@ export class UsersService {
   }
 
   /**
+   * Post User Huggingface Auth Start
+   *
+   * Get the URL to send the user to for connecting Hugging Face.
+   *
+   * It's built here since the client ID is only configured on the backend.
+   */
+  public static postUserHuggingfaceAuthStart<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      huggingFaceAuthStartRequest: HuggingFaceAuthStartRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserHuggingfaceAuthStartResponses,
+    PostUserHuggingfaceAuthStartErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "huggingFaceAuthStartRequest", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserHuggingfaceAuthStartResponses,
+      PostUserHuggingfaceAuthStartErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/huggingface-auth/start",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post User Huggingface Auth
+   *
+   * Connect Hugging Face using an authorization code.
+   */
+  public static postUserHuggingfaceAuth<ThrowOnError extends boolean = true>(
+    parameters: {
+      appApiRoutesUsersOAuthCodeExchange: AppApiRoutesUsersOAuthCodeExchange
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserHuggingfaceAuthResponses,
+    PostUserHuggingfaceAuthErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "appApiRoutesUsersOAuthCodeExchange", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserHuggingfaceAuthResponses,
+      PostUserHuggingfaceAuthErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/huggingface-auth",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Huggingface Account
+   */
+  public static getUserHuggingfaceAccount<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetUserHuggingfaceAccountResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetUserHuggingfaceAccountResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/huggingface-account",
+      ...options,
+    })
+  }
+
+  /**
+   * Post User Box Auth Start
+   *
+   * Get the URL to send the user to for connecting Box.
+   *
+   * It's built here since the client ID is only configured on the backend.
+   */
+  public static postUserBoxAuthStart<ThrowOnError extends boolean = true>(
+    parameters: {
+      boxAuthStartRequest: BoxAuthStartRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserBoxAuthStartResponses,
+    PostUserBoxAuthStartErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "boxAuthStartRequest", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserBoxAuthStartResponses,
+      PostUserBoxAuthStartErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/box-auth/start",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post User Box Auth
+   *
+   * Connect Box using an authorization code.
+   */
+  public static postUserBoxAuth<ThrowOnError extends boolean = true>(
+    parameters: {
+      appApiRoutesUsersOAuthCodeExchange: AppApiRoutesUsersOAuthCodeExchange
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserBoxAuthResponses,
+    PostUserBoxAuthErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "appApiRoutesUsersOAuthCodeExchange", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserBoxAuthResponses,
+      PostUserBoxAuthErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/box-auth",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Get User Overleaf Token
    */
   public static getUserOverleafToken<ThrowOnError extends boolean = true>(
@@ -2007,6 +2429,355 @@ export class UsersService {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Post User Google Presentation
+   *
+   * Create a Google Slides presentation in the user's Google Drive.
+   */
+  public static postUserGooglePresentation<ThrowOnError extends boolean = true>(
+    parameters: {
+      googlePresentationPost: GooglePresentationPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserGooglePresentationResponses,
+    PostUserGooglePresentationErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "googlePresentationPost", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserGooglePresentationResponses,
+      PostUserGooglePresentationErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/presentations",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Google Picker
+   *
+   * Get what Google's file picker needs to let the user select files in
+   * their Drive for Calkit to open.
+   */
+  public static getUserGooglePicker<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetUserGooglePickerResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetUserGooglePickerResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/picker",
+      ...options,
+    })
+  }
+
+  /**
+   * Get User Google File
+   *
+   * Get a Google Workspace file's title and kind, and when it was last
+   * edited.
+   */
+  public static getUserGoogleFile<ThrowOnError extends boolean = true>(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGoogleFileResponses,
+    GetUserGoogleFileErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGoogleFileResponses,
+      GetUserGoogleFileErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post User Google Presentation Figure
+   *
+   * Put the latest version of a project figure in a Google Slides
+   * presentation, replacing the images tagged with its path.
+   */
+  public static postUserGooglePresentationFigure<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+      path: string
+      bodyUsersPostUserGooglePresentationFigure: BodyUsersPostUserGooglePresentationFigure
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserGooglePresentationFigureResponses,
+    PostUserGooglePresentationFigureErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { in: "query", key: "path" },
+            { key: "bodyUsersPostUserGooglePresentationFigure", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostUserGooglePresentationFigureResponses,
+      PostUserGooglePresentationFigureErrors,
+      ThrowOnError
+    >({
+      ...formDataBodySerializer,
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/figures",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": null,
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Google Presentation Slides
+   *
+   * Get a Google Slides presentation's slides, in order, with what's
+   * drawn on each, for exporting them as figures.
+   */
+  public static getUserGooglePresentationSlides<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGooglePresentationSlidesResponses,
+    GetUserGooglePresentationSlidesErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGooglePresentationSlidesResponses,
+      GetUserGooglePresentationSlidesErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/slides",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post User Google Presentation Slide Tags
+   *
+   * Say in slides' speaker notes which figures they're exported to,
+   * given slide IDs by figure path.
+   */
+  public static postUserGooglePresentationSlideTags<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+      googleSlideTagsPost: GoogleSlideTagsPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserGooglePresentationSlideTagsResponses,
+    PostUserGooglePresentationSlideTagsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { key: "googleSlideTagsPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostUserGooglePresentationSlideTagsResponses,
+      PostUserGooglePresentationSlideTagsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/slide-tags",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Google Presentation Components
+   *
+   * Get the project figures, values, and tables a Google Slides
+   * presentation shows.
+   */
+  public static getUserGooglePresentationComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGooglePresentationComponentsResponses,
+    GetUserGooglePresentationComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGooglePresentationComponentsResponses,
+      GetUserGooglePresentationComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/components",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Put User Google Presentation Components
+   *
+   * Put the latest values and tables in the text boxes and tables of a
+   * Google Slides presentation tagged with them.
+   */
+  public static putUserGooglePresentationComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+      googleComponentsPut: GoogleComponentsPut
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PutUserGooglePresentationComponentsResponses,
+    PutUserGooglePresentationComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { key: "googleComponentsPut", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).put<
+      PutUserGooglePresentationComponentsResponses,
+      PutUserGooglePresentationComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Google File Export
+   *
+   * Export a Google Workspace file, e.g., a drawing as a PNG, given the
+   * extension to export it to.
+   */
+  public static getUserGoogleFileExport<ThrowOnError extends boolean = true>(
+    parameters: {
+      file_id: string
+      format: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGoogleFileExportResponses,
+    GetUserGoogleFileExportErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { in: "query", key: "format" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetUserGoogleFileExportResponses,
+      GetUserGoogleFileExportErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/export",
+      ...options,
+      ...params,
     })
   }
 
@@ -2149,15 +2920,167 @@ export class UsersService {
   }
 
   /**
+   * Get User S3 Connections
+   *
+   * Get the current user's S3 connections, without their secrets.
+   */
+  public static getUserS3Connections<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetUserS3ConnectionsResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetUserS3ConnectionsResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/s3-connections",
+      ...options,
+    })
+  }
+
+  /**
+   * Post User S3 Connection
+   *
+   * Save keys for S3 or S3-compatible storage, e.g., OSN, as a new named
+   * connection.
+   */
+  public static postUserS3Connection<ThrowOnError extends boolean = true>(
+    parameters: {
+      s3ConnectionPost: S3ConnectionPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserS3ConnectionResponses,
+    PostUserS3ConnectionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "s3ConnectionPost", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserS3ConnectionResponses,
+      PostUserS3ConnectionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/s3-connections",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Delete User S3 Connection
+   *
+   * Remove an S3 connection, doing ``storage_action`` with any storage it
+   * reaches, as when disconnecting an account.
+   */
+  public static deleteUserS3Connection<ThrowOnError extends boolean = true>(
+    parameters: {
+      name: string
+      storage_action?: "transfer" | "orphan" | null
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteUserS3ConnectionResponses,
+    DeleteUserS3ConnectionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "name" },
+            { in: "query", key: "storage_action" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).delete<
+      DeleteUserS3ConnectionResponses,
+      DeleteUserS3ConnectionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/s3-connections/{name}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Put User S3 Connection
+   *
+   * Replace the keys of an S3 connection.
+   */
+  public static putUserS3Connection<ThrowOnError extends boolean = true>(
+    parameters: {
+      name: string
+      s3ConnectionPut: S3ConnectionPut
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PutUserS3ConnectionResponses,
+    PutUserS3ConnectionErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "name" },
+            { key: "s3ConnectionPut", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).put<
+      PutUserS3ConnectionResponses,
+      PutUserS3ConnectionErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/s3-connections/{name}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Delete User External Credential
    *
    * Disconnect an external account by deleting its credential.
+   *
+   * Storage reached with the account, e.g., HF buckets, would become
+   * unreachable, so if there is any, ``storage_action`` says what to do with
+   * it: ``transfer`` its objects to the hub's own storage first, which
+   * happens on the worker, with the account disconnected once it's done,
+   * or ``orphan`` them, i.e., leave them where they are, out of reach of
+   * their projects. Nothing is deleted from the service either way.
    */
   public static deleteUserExternalCredential<
     ThrowOnError extends boolean = true,
   >(
     parameters: {
       provider: string
+      storage_action?: "transfer" | "orphan" | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -2167,7 +3090,14 @@ export class UsersService {
   > {
     const params = buildClientParams(
       [parameters],
-      [{ args: [{ in: "path", key: "provider" }] }],
+      [
+        {
+          args: [
+            { in: "path", key: "provider" },
+            { in: "query", key: "storage_action" },
+          ],
+        },
+      ],
     )
     return (options?.client ?? client).delete<
       DeleteUserExternalCredentialResponses,
@@ -2294,6 +3224,162 @@ export class UsersService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/user/onboarding-flags",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Delete User Totp
+   *
+   * Turn off two-factor authentication, which takes a current code and
+   * signs out every other session.
+   */
+  public static deleteUserTotp<ThrowOnError extends boolean = true>(
+    parameters: {
+      totpCode: TotpCode
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteUserTotpResponses,
+    DeleteUserTotpErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "totpCode", map: "body" }] }],
+    )
+    return (options?.client ?? client).delete<
+      DeleteUserTotpResponses,
+      DeleteUserTotpErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/totp",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get User Totp
+   *
+   * Whether two-factor authentication is set up, and whether this session
+   * has entered a code recently.
+   */
+  public static getUserTotp<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetUserTotpResponses, GetUserTotpErrors, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetUserTotpResponses,
+      GetUserTotpErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/totp",
+      ...options,
+    })
+  }
+
+  /**
+   * Post User Totp
+   *
+   * Start setting up an authenticator app, emailing a code that
+   * confirming takes along with one from the app.
+   */
+  public static postUserTotp<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<PostUserTotpResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).post<
+      PostUserTotpResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/totp",
+      ...options,
+    })
+  }
+
+  /**
+   * Post User Totp Confirm
+   *
+   * Finish setting up an authenticator app with a code from it and the
+   * one emailed, in the session that started it.
+   */
+  public static postUserTotpConfirm<ThrowOnError extends boolean = true>(
+    parameters: {
+      totpConfirm: TotpConfirm
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserTotpConfirmResponses,
+    PostUserTotpConfirmErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "totpConfirm", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserTotpConfirmResponses,
+      PostUserTotpConfirmErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/totp/confirm",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post User Totp Verify
+   *
+   * Enter a code, getting an HttpOnly cookie that lets this session take
+   * sensitive actions for a while.
+   */
+  public static postUserTotpVerify<ThrowOnError extends boolean = true>(
+    parameters: {
+      totpCode: TotpCode
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserTotpVerifyResponses,
+    PostUserTotpVerifyErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "totpCode", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserTotpVerifyResponses,
+      PostUserTotpVerifyErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/totp/verify",
       ...options,
       ...params,
       headers: {
@@ -2873,11 +3959,15 @@ export class ProjectsService {
 
   /**
    * Delete Project
+   *
+   * Delete a project, and optionally its DVC objects in the hub's own
+   * storage. Connected storage, e.g., an HF bucket, is left alone.
    */
   public static deleteProject<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
+      delete_hub_storage?: boolean
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<DeleteProjectResponses, DeleteProjectErrors, ThrowOnError> {
@@ -2888,6 +3978,7 @@ export class ProjectsService {
           args: [
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
+            { in: "query", key: "delete_hub_storage" },
           ],
         },
       ],
@@ -2986,10 +4077,14 @@ export class ProjectsService {
 
   /**
    * Delete Project By Id
+   *
+   * Delete a project, and optionally its DVC objects in the hub's own
+   * storage. Connected storage, e.g., an HF bucket, is left alone.
    */
   public static deleteProjectById<ThrowOnError extends boolean = true>(
     parameters: {
       project_id: string
+      delete_hub_storage?: boolean
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -2999,7 +4094,14 @@ export class ProjectsService {
   > {
     const params = buildClientParams(
       [parameters],
-      [{ args: [{ in: "path", key: "project_id" }] }],
+      [
+        {
+          args: [
+            { in: "path", key: "project_id" },
+            { in: "query", key: "delete_hub_storage" },
+          ],
+        },
+      ],
     )
     return (options?.client ?? client).delete<
       DeleteProjectByIdResponses,
@@ -4775,7 +5877,9 @@ export class ProjectsService {
    *
    * The path has to exist in the project and not already be declared as a
    * figure, dataset, publication, or misc artifact, since those carry the
-   * same attribution and are edited as what they are.
+   * same attribution and are edited as what they are. One imported from a
+   * Git repo or another project is fetched from there instead, so it can
+   * be updated later.
    */
   public static postProjectMisc<ThrowOnError extends boolean = true>(
     parameters: {
@@ -4809,6 +5913,54 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/misc",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Import Update
+   *
+   * Bring in the latest of a file imported from a Git repo or another
+   * project, like ``calkit sync import``.
+   */
+  public static postProjectImportUpdate<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      importUpdatePost: ImportUpdatePost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectImportUpdateResponses,
+    PostProjectImportUpdateErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "importUpdatePost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectImportUpdateResponses,
+      PostProjectImportUpdateErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/imports/update",
       ...options,
       ...params,
       headers: {
@@ -4856,6 +6008,435 @@ export class ProjectsService {
       url: "/projects/{owner_name}/{project_name}/presentations",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Post Project Google Slides Presentation
+   *
+   * Create a Google Slides presentation in the user's Google Drive and
+   * add it to the project, with the stage that exports it.
+   */
+  public static postProjectGoogleSlidesPresentation<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      googleSlidesPresentationPost: GoogleSlidesPresentationPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleSlidesPresentationResponses,
+    PostProjectGoogleSlidesPresentationErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "googleSlidesPresentationPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleSlidesPresentationResponses,
+      PostProjectGoogleSlidesPresentationErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/presentations/google-slides",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Google File
+   *
+   * Get a project's Google Workspace file's title and kind, and when it
+   * was last edited, through the Google account of whoever linked it.
+   */
+  public static getProjectGoogleFile<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleFileResponses,
+    GetProjectGoogleFileErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleFileResponses,
+      GetProjectGoogleFileErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Google File
+   *
+   * Link a Google Workspace file to a project, so everyone with access to
+   * the project reaches it through the current user's Google account, and
+   * share it with the project's collaborators in Google.
+   */
+  public static postProjectGoogleFile<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleFileResponses,
+    PostProjectGoogleFileErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleFileResponses,
+      PostProjectGoogleFileErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Project Google File Export
+   *
+   * Export a project's Google Workspace file, e.g., a drawing as a PNG,
+   * given the extension to export it to.
+   */
+  public static getProjectGoogleFileExport<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      format: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleFileExportResponses,
+    GetProjectGoogleFileExportErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { in: "query", key: "format" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleFileExportResponses,
+      GetProjectGoogleFileExportErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/export",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Google File Figure
+   *
+   * Put the latest version of a project figure in a project's Google
+   * Slides presentation, replacing the images tagged with its path.
+   */
+  public static postProjectGoogleFileFigure<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      path: string
+      bodyProjectsPostProjectGoogleFileFigure: BodyProjectsPostProjectGoogleFileFigure
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleFileFigureResponses,
+    PostProjectGoogleFileFigureErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { in: "query", key: "path" },
+            { key: "bodyProjectsPostProjectGoogleFileFigure", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleFileFigureResponses,
+      PostProjectGoogleFileFigureErrors,
+      ThrowOnError
+    >({
+      ...formDataBodySerializer,
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/figures",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": null,
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Google File Slides
+   *
+   * Get a project's Google Slides presentation's slides, in order, with
+   * what's drawn on each, for exporting them as figures.
+   */
+  public static getProjectGoogleFileSlides<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleFileSlidesResponses,
+    GetProjectGoogleFileSlidesErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleFileSlidesResponses,
+      GetProjectGoogleFileSlidesErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slides",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Google File Slide Tags
+   *
+   * Say in a project's slides' speaker notes which figures they're
+   * exported to, given slide IDs by figure path.
+   */
+  public static postProjectGoogleFileSlideTags<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      googleSlideTagsPost: GoogleSlideTagsPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleFileSlideTagsResponses,
+    PostProjectGoogleFileSlideTagsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { key: "googleSlideTagsPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleFileSlideTagsResponses,
+      PostProjectGoogleFileSlideTagsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/slide-tags",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Google File Components
+   *
+   * Get the project figures, values, and tables a project's Google
+   * Slides presentation shows.
+   */
+  public static getProjectGoogleFileComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleFileComponentsResponses,
+    GetProjectGoogleFileComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleFileComponentsResponses,
+      GetProjectGoogleFileComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Put Project Google File Components
+   *
+   * Put the latest values and tables in the text boxes and tables of a
+   * project's Google Slides presentation tagged with them.
+   */
+  public static putProjectGoogleFileComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      googleComponentsPut: GoogleComponentsPut
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PutProjectGoogleFileComponentsResponses,
+    PutProjectGoogleFileComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { key: "googleComponentsPut", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).put<
+      PutProjectGoogleFileComponentsResponses,
+      PutProjectGoogleFileComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 
@@ -7382,7 +8963,6 @@ export class ProjectsService {
       project_name: string
       idx: string
       md5: string
-      scope?: string | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -7399,7 +8979,6 @@ export class ProjectsService {
             { in: "path", key: "project_name" },
             { in: "path", key: "idx" },
             { in: "path", key: "md5" },
-            { in: "query", key: "scope" },
           ],
         },
       ],
@@ -7426,7 +9005,6 @@ export class ProjectsService {
       project_name: string
       idx: string
       md5: string
-      scope?: string | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -7443,7 +9021,6 @@ export class ProjectsService {
             { in: "path", key: "project_name" },
             { in: "path", key: "idx" },
             { in: "path", key: "md5" },
-            { in: "query", key: "scope" },
           ],
         },
       ],
@@ -7675,7 +9252,9 @@ export class ProjectsService {
    * script isn't left in the project's clone before it's saved. With
    * ``save``, the script, its environment, and the stage are committed,
    * with each document that shows the output elsewhere changed to show it
-   * with ``\ckfigure`` from where it's made.
+   * with ``\ckfigure`` from where it's made. Data it reads from outside
+   * the project can come with it, and the script is changed to read the
+   * project's copy.
    */
   public static postProjectStageFromScriptOrNotebook<
     ThrowOnError extends boolean = true,
@@ -7825,6 +9404,149 @@ export class ProjectsService {
   }
 
   /**
+   * Get Project Pipeline Runs
+   *
+   * The pipeline's runs, newest first, and whether one can be started
+   * here.
+   *
+   * Only on GitHub Actions so far, where the default branch's runs of every
+   * workflow that runs the Calkit action are recorded, however each was
+   * started.
+   */
+  public static getProjectPipelineRuns<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      limit?: number
+      offset?: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectPipelineRunsResponses,
+    GetProjectPipelineRunsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "limit" },
+            { in: "query", key: "offset" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectPipelineRunsResponses,
+      GetProjectPipelineRunsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/pipeline/runs",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Pipeline Run
+   *
+   * Start the pipeline, on the default branch.
+   *
+   * Only on GitHub Actions so far, where a project without a workflow that
+   * runs the Calkit action gets one that only runs when started, since
+   * every Overleaf sync is a push.
+   */
+  public static postProjectPipelineRun<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      pipelineRunPost: PipelineRunPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectPipelineRunResponses,
+    PostProjectPipelineRunErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "pipelineRunPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectPipelineRunResponses,
+      PostProjectPipelineRunErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/pipeline/runs",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Pipeline Run Logs
+   *
+   * A pipeline run's logs, in parts, e.g., one per GitHub Actions job,
+   * with what each did.
+   */
+  public static getProjectPipelineRunLogs<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      run_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectPipelineRunLogsResponses,
+    GetProjectPipelineRunLogsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "run_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectPipelineRunLogsResponses,
+      GetProjectPipelineRunLogsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/pipeline/runs/{run_id}/logs",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
    * Get Project Provenance
    */
   public static getProjectProvenance<ThrowOnError extends boolean = true>(
@@ -7939,6 +9661,9 @@ export class ProjectsService {
       row_limit?: number
       col_offset?: number
       col_limit?: number
+      sort_col?: number | null
+      descending?: boolean
+      q?: string | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -7959,6 +9684,9 @@ export class ProjectsService {
             { in: "query", key: "row_limit" },
             { in: "query", key: "col_offset" },
             { in: "query", key: "col_limit" },
+            { in: "query", key: "sort_col" },
+            { in: "query", key: "descending" },
+            { in: "query", key: "q" },
           ],
         },
       ],
@@ -9351,6 +11079,89 @@ export class OrgsService {
   }
 
   /**
+   * Delete Org Member
+   */
+  public static deleteOrgMember<ThrowOnError extends boolean = true>(
+    parameters: {
+      org_name: string
+      username: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteOrgMemberResponses,
+    DeleteOrgMemberErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "org_name" },
+            { in: "path", key: "username" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).delete<
+      DeleteOrgMemberResponses,
+      DeleteOrgMemberErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/orgs/{org_name}/members/{username}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Update Org Member
+   */
+  public static updateOrgMember<ThrowOnError extends boolean = true>(
+    parameters: {
+      org_name: string
+      username: string
+      orgMemberPatch: OrgMemberPatch
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    UpdateOrgMemberResponses,
+    UpdateOrgMemberErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "org_name" },
+            { in: "path", key: "username" },
+            { key: "orgMemberPatch", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).patch<
+      UpdateOrgMemberResponses,
+      UpdateOrgMemberErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/orgs/{org_name}/members/{username}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Put Org Subscription
    */
   public static putOrgSubscription<ThrowOnError extends boolean = true>(
@@ -9716,6 +11527,906 @@ export class FeedbackService {
       security: [{ scheme: "bearer", type: "http" }],
       url: "/feature-votes",
       ...options,
+    })
+  }
+}
+
+export class StorageService {
+  /**
+   * Get Account Storage
+   */
+  public static getAccountStorage<ThrowOnError extends boolean = true>(
+    parameters: {
+      account_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetAccountStorageResponses,
+    GetAccountStorageErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "account_name" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetAccountStorageResponses,
+      GetAccountStorageErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/accounts/{account_name}/storage",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Delete Account Storage
+   *
+   * Disconnect storage from an account.
+   *
+   * Nothing is deleted from the storage itself. Storage any project has
+   * used can't be disconnected, since those projects may still need to read
+   * objects from it.
+   */
+  public static deleteAccountStorage<ThrowOnError extends boolean = true>(
+    parameters: {
+      account_name: string
+      storage_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteAccountStorageResponses,
+    DeleteAccountStorageErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "account_name" },
+            { in: "path", key: "storage_name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).delete<
+      DeleteAccountStorageResponses,
+      DeleteAccountStorageErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/accounts/{account_name}/storage/{storage_name}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get User Service Storage
+   *
+   * Get the storage reached with the current user's account on a service,
+   * e.g., HF, which disconnecting it would make unreachable.
+   *
+   * For S3, ``connection`` is the name of the connection.
+   */
+  public static getUserServiceStorage<ThrowOnError extends boolean = true>(
+    parameters: {
+      provider: "huggingface" | "box" | "s3"
+      connection?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserServiceStorageResponses,
+    GetUserServiceStorageErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "provider" },
+            { in: "query", key: "connection" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetUserServiceStorageResponses,
+      GetUserServiceStorageErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/storage/{provider}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get User Storage Transfer
+   *
+   * Get the status of moving the storage reached with one of the current
+   * user's accounts on a service to the hub's own storage.
+   */
+  public static getUserStorageTransfer<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetUserStorageTransferResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetUserStorageTransferResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/storage-transfer",
+      ...options,
+    })
+  }
+
+  /**
+   * Get Project Storage
+   */
+  public static getProjectStorage<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectStorageResponses,
+    GetProjectStorageErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectStorageResponses,
+      GetProjectStorageErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/storage",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Put Project Storage
+   *
+   * Change where a project's new DVC objects go.
+   *
+   * Existing objects aren't moved. Reads fall back through every storage the
+   * project has used, so nothing needs to move for pulls to keep working.
+   */
+  public static putProjectStorage<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      projectStoragePut: ProjectStoragePut
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PutProjectStorageResponses,
+    PutProjectStorageErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "projectStoragePut", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).put<
+      PutProjectStorageResponses,
+      PutProjectStorageErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/storage",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Storage Usage
+   *
+   * Get how much of the hub's storage a project and its owner use.
+   *
+   * It's separate from the project's storage settings since it's slow to
+   * measure.
+   */
+  public static getProjectStorageUsage<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectStorageUsageResponses,
+    GetProjectStorageUsageErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectStorageUsageResponses,
+      GetProjectStorageUsageErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/storage/usage",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Box Folder
+   *
+   * Send a project's new DVC objects to the current user's Box.
+   *
+   * They go in the ``Calkit`` folder at the root of the user's Box, which is
+   * created if it isn't there, under ``{owner}/{project}``. The folder is
+   * shared by every project the owner account has there, so it's kept as
+   * storage the account's projects can select.
+   */
+  public static postProjectBoxFolder<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectBoxFolderResponses,
+    PostProjectBoxFolderErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectBoxFolderResponses,
+      PostProjectBoxFolderErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/storage/box-folders",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Hf Bucket
+   *
+   * Create an HF bucket dedicated to a project, with the current user's
+   * HF account, and send the project's new DVC objects there.
+   *
+   * The bucket is public if the project is, and its visibility follows the
+   * project's from then on.
+   */
+  public static postProjectHfBucket<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      projectHfBucketPost: ProjectHfBucketPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectHfBucketResponses,
+    PostProjectHfBucketErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "projectHfBucketPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectHfBucketResponses,
+      PostProjectHfBucketErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/storage/hf-buckets",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project S3 Bucket
+   *
+   * Send a project's new DVC objects to an S3 bucket, reached with one of
+   * the current user's S3 connections.
+   *
+   * The bucket, or the prefix in it, is shared by the owner account's
+   * projects, each in an ``{owner}/{project}`` folder, so it's kept as
+   * storage they can select. If the keys can only read it, the project reads
+   * from it but new objects keep going where they did.
+   */
+  public static postProjectS3Bucket<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      projectS3BucketPost: ProjectS3BucketPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectS3BucketResponses,
+    PostProjectS3BucketErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "projectS3BucketPost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectS3BucketResponses,
+      PostProjectS3BucketErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/storage/s3-buckets",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
+export class MachinesService {
+  /**
+   * Get Machines
+   *
+   * List the user's machines that haven't been revoked.
+   */
+  public static getMachines<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetMachinesResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetMachinesResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines",
+      ...options,
+    })
+  }
+
+  /**
+   * Post Machine
+   *
+   * Register a machine as one of the user's.
+   *
+   * This issues a token that doesn't expire, so a token from a linked
+   * machine, i.e., one of its sessions' or its CLI token, can't.
+   */
+  public static postMachine<ThrowOnError extends boolean = true>(
+    parameters: {
+      machinePost: MachinePost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<PostMachineResponses, PostMachineErrors, ThrowOnError> {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "machinePost", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostMachineResponses,
+      PostMachineErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Delete Machine Self
+   *
+   * Revoke the machine making the request, e.g., when it's unlinked.
+   */
+  public static deleteMachineSelf<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<DeleteMachineSelfResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).delete<
+      DeleteMachineSelfResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/self",
+      ...options,
+    })
+  }
+
+  /**
+   * Get Machine Self
+   *
+   * Get the machine making the request, e.g., to check it's still
+   * registered without its owner's login.
+   */
+  public static getMachineSelf<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetMachineSelfResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetMachineSelfResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/self",
+      ...options,
+    })
+  }
+
+  /**
+   * Delete Machine
+   *
+   * Revoke a machine, which takes a signed-in session, not a token.
+   */
+  public static deleteMachine<ThrowOnError extends boolean = true>(
+    parameters: {
+      machine_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<DeleteMachineResponses, DeleteMachineErrors, ThrowOnError> {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "machine_id" }] }],
+    )
+    return (options?.client ?? client).delete<
+      DeleteMachineResponses,
+      DeleteMachineErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/{machine_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Machine Check In
+   *
+   * Record that a machine is alive and what it has, and tell it how
+   * to connect.
+   */
+  public static postMachineCheckIn<ThrowOnError extends boolean = true>(
+    parameters: {
+      checkIn: CheckIn
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostMachineCheckInResponses,
+    PostMachineCheckInErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "checkIn", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostMachineCheckInResponses,
+      PostMachineCheckInErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/check-in",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Machine Wake
+   *
+   * Ask a machine in cron mode to connect at its next check-in.
+   */
+  public static postMachineWake<ThrowOnError extends boolean = true>(
+    parameters: {
+      machine_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostMachineWakeResponses,
+    PostMachineWakeErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "machine_id" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostMachineWakeResponses,
+      PostMachineWakeErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/{machine_id}/wake",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Machine Restart
+   *
+   * Ask a machine to restart, e.g., to run a newer Calkit, once no
+   * session or run is using it.
+   */
+  public static postMachineRestart<ThrowOnError extends boolean = true>(
+    parameters: {
+      machine_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostMachineRestartResponses,
+    PostMachineRestartErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "machine_id" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostMachineRestartResponses,
+      PostMachineRestartErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/{machine_id}/restart",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Machine Relay Token
+   *
+   * Let the user's browser connect to one of their online machines.
+   *
+   * This opens a shell on their machine, so it takes a signed-in session,
+   * not a token, that entered a second factor recently.
+   */
+  public static postMachineRelayToken<ThrowOnError extends boolean = true>(
+    parameters: {
+      machine_id: string
+      relayTokenReq: RelayTokenReq
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostMachineRelayTokenResponses,
+    PostMachineRelayTokenErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "machine_id" },
+            { key: "relayTokenReq", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostMachineRelayTokenResponses,
+      PostMachineRelayTokenErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/{machine_id}/relay-token",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Machine Cli Token Request
+   *
+   * Let one of the user's machines fetch a CLI token for itself,
+   * within the next 10 minutes, so the token never crosses the relay.
+   */
+  public static postMachineCliTokenRequest<ThrowOnError extends boolean = true>(
+    parameters: {
+      machine_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostMachineCliTokenRequestResponses,
+    PostMachineCliTokenRequestErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "machine_id" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostMachineCliTokenRequestResponses,
+      PostMachineCliTokenRequestErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/{machine_id}/cli-token-request",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Machine Cli Token
+   *
+   * Issue the machine a CLI token, if its owner asked for one
+   * recently, replacing any it was issued before.
+   */
+  public static postMachineCliToken<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<PostMachineCliTokenResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).post<
+      PostMachineCliTokenResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/cli-token",
+      ...options,
+    })
+  }
+
+  /**
+   * Post Machine Session Token
+   *
+   * Issue a short-lived token for Calkit in one of the machine's sessions,
+   * for as long as the sign-in that opened it and its second factor last.
+   *
+   * It stops working once the machine is unlinked or that sign-in ends, and
+   * can't make other tokens.
+   */
+  public static postMachineSessionToken<ThrowOnError extends boolean = true>(
+    parameters: {
+      sessionCredentialsReq: SessionCredentialsReq
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostMachineSessionTokenResponses,
+    PostMachineSessionTokenErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "sessionCredentialsReq", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostMachineSessionTokenResponses,
+      PostMachineSessionTokenErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/session-token",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Machine Github Token
+   *
+   * Get a token for Git in one of the machine's sessions or actions, on
+   * the same terms as a session token, for a GitHub repo of a project on the
+   * hub its owner can access.
+   *
+   * It's the Calkit GitHub App's installation token for that repo alone,
+   * never the owner's own GitHub token, which could be traded for a login
+   * that outlives the session. A hub project for a repo can be made without
+   * any right to push to it, so, as the hub's own Git does, it's never more
+   * than GitHub lets the owner do, asked with their own token, or, for an
+   * owner without GitHub, than an invite to the project gives, nor more
+   * than the hub does.
+   */
+  public static postMachineGithubToken<ThrowOnError extends boolean = true>(
+    parameters: {
+      gitHubTokenReq: GitHubTokenReq
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostMachineGithubTokenResponses,
+    PostMachineGithubTokenErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "gitHubTokenReq", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostMachineGithubTokenResponses,
+      PostMachineGithubTokenErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/machines/github-token",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Workspaces
+   *
+   * List the workspaces on all of the user's machines.
+   */
+  public static getWorkspaces<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<GetWorkspacesResponses, unknown, ThrowOnError> {
+    return (options?.client ?? client).get<
+      GetWorkspacesResponses,
+      unknown,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/workspaces",
+      ...options,
+    })
+  }
+
+  /**
+   * Get Project Workspaces
+   *
+   * List a project's workspaces on the user's machines.
+   */
+  public static getProjectWorkspaces<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectWorkspacesResponses,
+    GetProjectWorkspacesErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectWorkspacesResponses,
+      GetProjectWorkspacesErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/workspaces",
+      ...options,
+      ...params,
     })
   }
 }

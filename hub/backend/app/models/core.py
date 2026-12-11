@@ -1,8 +1,9 @@
 """Core models that should make it into the top-level ``models`` namespace."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Union, get_args
+from urllib.parse import urlparse
 
 import sqlalchemy
 
@@ -16,7 +17,13 @@ if TYPE_CHECKING:
     # forward reference in Project.releases for type checkers without creating
     # a runtime circular import.
     from app.models.releases import Release
-from pydantic import BaseModel, EmailStr, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    EmailStr,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 from sqlmodel import Field, Relationship, SQLModel
 
 from app.subscriptions import (
@@ -100,6 +107,9 @@ class UserUpdateMe(SQLModel):
     email: EmailStr | None = Field(default=None, max_length=255)
     github_username: str | None = Field(default=None, max_length=255)
     analytics_consent: bool | None = None
+    # The code emailed to the current address, which changing a verified
+    # one takes
+    email_code: str | None = Field(default=None, max_length=8)
 
 
 class UpdatePassword(SQLModel):
@@ -189,6 +199,11 @@ class UserExternalCredential(SQLModel, table=True):
     user: "User" = Relationship(back_populates="external_credentials")
 
 
+# Whether everyone can link machines, for workspaces, rather than only
+# superusers
+MACHINES_FOR_EVERYONE = True
+
+
 # Database model, database table inferred from class name
 class User(UserBase, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -213,6 +228,11 @@ class User(UserBase, table=True):
         back_populates="user",
         cascade_delete=True,
     )
+    machines: list["Machine"] = Relationship(
+        back_populates="user",
+        cascade_delete=True,
+    )
+    totp: Union["UserTOTP", None] = Relationship(cascade_delete=True)
     external_credentials: list[UserExternalCredential] = Relationship(
         back_populates="user",
         cascade_delete=True,
@@ -276,6 +296,12 @@ class User(UserBase, table=True):
             and cred.provider_account_id.lower() == self.email.lower()
         )
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def can_link_machines(self) -> bool:
+        """Whether the user can link machines, for workspaces."""
+        return self.is_superuser or MACHINES_FOR_EVERYONE
+
     @computed_field
     @property
     def created(self) -> datetime:
@@ -311,6 +337,7 @@ class UserPublic(UserBase):
     created: datetime
     github_username: str | None
     email_verified: bool
+    can_link_machines: bool
     subscription: Union["UserSubscription", None]
     analytics_consent: bool | None = None
 
@@ -331,6 +358,19 @@ class UserEmailVerification(SQLModel, table=True):
     attempts: int = Field(default=0)
     # Relationships
     user: User = Relationship(back_populates="email_verification")
+
+
+class UserDailyCount(SQLModel, table=True):
+    """How many times today a user did something limited per day, e.g.,
+    entered a wrong emailed code.
+    """
+
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", primary_key=True, ondelete="CASCADE"
+    )
+    kind: str = Field(primary_key=True, max_length=32)
+    day: date
+    count: int = 0
 
 
 class UserAdminPublic(UserPublic):
@@ -547,6 +587,11 @@ class UserTokenPublic(SQLModel):
     is_active: bool
     description: str | None = Field(default=None, max_length=256)
     last_used: datetime | None = Field(default=None)
+    # The machine it was made for, as its CLI token, which
+    # revoking the machine deactivates
+    machine_id: uuid.UUID | None = Field(
+        default=None, foreign_key="machine.id", ondelete="CASCADE"
+    )
 
 
 class UserToken(UserTokenPublic, table=True):
@@ -563,6 +608,140 @@ class UserToken(UserTokenPublic, table=True):
         if self.expires is None:
             return False
         return self.expires < utcnow()
+
+
+class UserTOTP(SQLModel, table=True):
+    """An authenticator app generating time-based one-time passwords
+    (TOTP), used as a second factor before sensitive actions, e.g.,
+    opening sessions on a machine.
+    """
+
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", primary_key=True, ondelete="CASCADE"
+    )
+    # Encrypted with the app's Fernet keys
+    secret: str = Field(max_length=512)
+    # The sign-in that started setting it up, which only it can finish
+    setup_session_id: uuid.UUID | None = Field(default=None)
+    created: datetime = Field(default_factory=utcnow)
+    # Null until the user proves the app works by entering a code from it
+    confirmed_at: datetime | None = Field(default=None)
+    last_verified_at: datetime | None = Field(default=None)
+    # So a code can't be used twice
+    last_used_step: int | None = Field(
+        default=None, sa_type=sqlalchemy.BigInteger
+    )
+    # A code emailed when setting it up, so a leaked token alone can't add an
+    # attacker's app; stored as an HMAC like email verification codes
+    email_code_hash: str | None = Field(default=None, max_length=64)
+    email_code_expires: datetime | None = Field(default=None)
+    email_code_attempts: int = 0
+
+
+class MachinePublic(SQLModel):
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", index=True, ondelete="CASCADE"
+    )
+    name: str = Field(min_length=1, max_length=64)
+    hostname: str | None = Field(default=None, max_length=255)
+    system_machine_id: str | None = Field(default=None, max_length=255)
+    platform: str | None = Field(default=None, max_length=64)
+    calkit_version: str | None = Field(default=None, max_length=64)
+    # Hosts this machine serves, so stages whose environment names one can
+    # run through it
+    hosts: list[str] = Field(
+        default_factory=list,
+        sa_column=sqlalchemy.Column(
+            sqlalchemy.JSON, nullable=False, server_default="[]"
+        ),
+    )
+    created: datetime = Field(default_factory=utcnow)
+    last_seen: datetime | None = Field(default=None)
+    # How it runs: "service", "foreground", or "cron", which only connects
+    # when asked
+    mode: str | None = Field(default=None, max_length=16)
+    # Whether it was connected to the relay at its latest check-in, which a
+    # machine in cron mode that's only asking whether to connect isn't
+    connected: bool = False
+    # When the owner last asked it to connect, for machines in cron mode
+    connect_requested_at: datetime | None = Field(default=None)
+    # Whether it will restart once idle, e.g., after Calkit was upgraded
+    restart_pending: bool = False
+    # Whether its owner asked it to restart and it hasn't heard yet
+    restart_requested: bool = False
+    is_active: bool = True
+
+
+class Machine(MachinePublic, table=True):
+    # Names are unique among the user's active machines, so a revoked
+    # one's name can be used again
+    __table_args__ = (
+        sqlalchemy.Index(
+            "uq_machine_user_name_active",
+            "user_id",
+            "name",
+            unique=True,
+            postgresql_where=sqlalchemy.text("is_active"),
+        ),
+    )
+    selector: str = Field(index=True, unique=True, max_length=32)
+    hashed_verifier: str = Field(max_length=64)
+    # Its own P-256 public key as a JWK, which browsers check its replies
+    # with; set once, from registration or its first check-in
+    public_key: dict[str, str] | None = Field(
+        default=None, sa_column=sqlalchemy.Column(sqlalchemy.JSON)
+    )
+    # When its owner asked for a CLI token to be issued to it
+    cli_token_requested_at: datetime | None = Field(default=None)
+    # When a browser last connected to it, for counting who uses machines
+    last_used: datetime | None = Field(default=None)
+    # Relationships
+    user: User = Relationship(back_populates="machines")
+    workspaces: list["MachineWorkspace"] = Relationship(
+        back_populates="machine", cascade_delete=True
+    )
+
+
+class MachineWorkspace(SQLModel, table=True):
+    """A project checkout on a machine, as of its latest check-in."""
+
+    __table_args__ = (
+        sqlalchemy.UniqueConstraint(
+            "machine_id", "path", name="uq_machineworkspace_machine_path"
+        ),
+        sqlalchemy.Index(
+            "ix_machineworkspace_project", "owner_name", "project_name"
+        ),
+    )
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    machine_id: uuid.UUID = Field(
+        foreign_key="machine.id", index=True, ondelete="CASCADE"
+    )
+    path: str = Field(max_length=4096)
+    # "personal" checkouts, or "managed" ones Calkit uses to run stages
+    kind: str = Field(max_length=16)
+    # The project, lowercased for matching, if the machine could tell
+    owner_name: str | None = Field(default=None, max_length=255)
+    project_name: str | None = Field(default=None, max_length=255)
+    branch: str | None = Field(default=None, max_length=256)
+    commit: str | None = Field(default=None, max_length=64)
+    dirty: bool | None = None
+    ahead: int | None = None
+    behind: int | None = None
+    # Whether a pipeline run held DVC's lock at the check-in
+    running: bool = False
+    # Which stages were running and since when, and how the latest run
+    # ended, as the machine reported them
+    run_state: dict = Field(
+        default_factory=dict,
+        sa_column=sqlalchemy.Column(
+            sqlalchemy.JSON, nullable=False, server_default="{}"
+        ),
+    )
+    updated: datetime = Field(default_factory=utcnow)
+    # Relationships
+    machine: Machine = Relationship(back_populates="workspaces")
 
 
 class DeviceAuth(SQLModel, table=True):
@@ -608,6 +787,17 @@ class RefreshToken(SQLModel, table=True):
     expires: datetime
     is_active: bool = True
     description: str | None = Field(default=None, max_length=256)
+    # Shared by every token rotated from the same sign-in, so it names that
+    # sign-in for as long as it lasts
+    session_id: uuid.UUID | None = Field(default=None, index=True)
+    # Whether a person signed in through the web app, rather than a script
+    # or the CLI, which some actions, e.g., opening a shell, require
+    interactive: bool = Field(
+        default=False, sa_column_kwargs=dict(server_default=sqlalchemy.false())
+    )
+    # When it was exchanged for a new one, after which it only works for a
+    # short grace period, and using it later ends its session
+    rotated_at: datetime | None = Field(default=None)
     # Relationships
     user: "User" = Relationship(back_populates="refresh_tokens")
 
@@ -635,6 +825,9 @@ class ProjectBase(SQLModel):
     created: datetime | None = Field(default_factory=utcnow)
     updated: datetime | None = Field(default_factory=utcnow)
     git_repo_url: str = Field(max_length=2048)
+    # The folder in the repo holding the project's calkit.yaml, as a POSIX
+    # path, or None for the repo root
+    path: str | None = Field(default=None, max_length=512)
     latest_git_rev: str | None = Field(
         max_length=40, nullable=True, default=None
     )
@@ -643,18 +836,95 @@ class ProjectBase(SQLModel):
     status_message: str | None = Field(default=None, max_length=2048)
 
 
+# Joins the names along a subproject's chain in its address, e.g.,
+# 'paper~figs', which the API takes wherever it takes a project's name. Not
+# allowed in a name, so an address can't be read two ways. Never stored.
+SUBPROJECT_SEP = "~"
+
+
 class Project(ProjectBase, table=True):
+    # A top-level project has a name unique to its owner, and a subproject a
+    # name unique within its superproject, so a lookup by owner and name
+    # can't match a subproject (see docs/dev/hub/subprojects.md)
+    __table_args__ = (
+        sqlalchemy.CheckConstraint(
+            "(superproject_id IS NULL AND name IS NOT NULL"
+            " AND subproject_name IS NULL)"
+            " OR (superproject_id IS NOT NULL AND name IS NULL"
+            " AND subproject_name IS NOT NULL)",
+            name="ck_project_name_or_subproject_name",
+        ),
+        sqlalchemy.Index(
+            "uq_project_owner_name",
+            "owner_account_id",
+            sqlalchemy.text("lower(name)"),
+            unique=True,
+        ),
+        sqlalchemy.Index(
+            "uq_project_subproject_name",
+            "superproject_id",
+            sqlalchemy.text("lower(subproject_name)"),
+            unique=True,
+        ),
+        # One project per folder of a repo, except submodules nested under
+        # projects, of which each superproject has its own
+        sqlalchemy.Index(
+            "uq_project_repo_path",
+            sqlalchemy.text(
+                r"regexp_replace(lower(git_repo_url), '\.git$', '')"
+            ),
+            sqlalchemy.text("coalesce(path, '')"),
+            unique=True,
+            postgresql_where=sqlalchemy.text(
+                "superproject_id IS NULL OR path IS NOT NULL"
+            ),
+        ),
+    )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    # None for a subproject, which has a subproject_name instead
+    name: str | None = Field(  # type: ignore[assignment]
+        default=None, min_length=3, max_length=255
+    )
+    subproject_name: str | None = Field(
+        default=None, min_length=3, max_length=255
+    )
     owner_account_id: uuid.UUID = Field(foreign_key="account.id")
     # When this project's Overleaf links were last read out of its
     # calkit.yaml. Set even when nothing was found, so a project without
     # any links isn't re-read on every lookup.
     overleaf_scanned: datetime | None = Field(default=None)
-    parent_project_id: uuid.UUID | None = Field(
-        foreign_key="project.id", default=None
+    # The project this one was made from, e.g., a template, which it doesn't
+    # stay part of
+    derived_from_project_id: uuid.UUID | None = Field(
+        foreign_key="project.id", default=None, ondelete="SET NULL"
+    )
+    # The project whose calkit.yaml lists this one under 'subprojects', as a
+    # folder of its repo, or as a Git submodule whose repo isn't a project
+    # of its own, with that repo's URL and no path. Set from that file,
+    # never from this project's path: a project in a subfolder of the same
+    # repo can just as well be an unrelated neighbor.
+    superproject_id: uuid.UUID | None = Field(
+        foreign_key="project.id", default=None, ondelete="CASCADE"
+    )
+    # Where DVC objects go; null means the hub's own object storage
+    dvc_storage_id: uuid.UUID | None = Field(
+        foreign_key="storageresource.id", default=None, ondelete="SET NULL"
     )
     # Relationships
     owner_account: Account = Relationship(back_populates="owned_projects")
+    superproject: Union["Project", None] = Relationship(
+        sa_relationship_kwargs={
+            "remote_side": "Project.id",
+            "foreign_keys": "[Project.superproject_id]",
+        }
+    )
+    # Storage dedicated to a project points back at it, so the key is named
+    dvc_storage: Union["StorageResource", None] = Relationship(
+        sa_relationship_kwargs={"foreign_keys": "[Project.dvc_storage_id]"}
+    )
+    storage_history: list["ProjectStorageHistory"] = Relationship(
+        back_populates="project", cascade_delete=True
+    )
     user_access_records: list["UserProjectAccess"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -662,8 +932,6 @@ class Project(ProjectBase, table=True):
     invitations: list["ProjectInvitation"] = Relationship(
         back_populates="project", cascade_delete=True
     )
-    # TODO: Figure out how to do self-referential relationships with parent
-    # and children projects
     questions: list["Question"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -674,6 +942,9 @@ class Project(ProjectBase, table=True):
         back_populates="project", cascade_delete=True
     )
     overleaf_links: list["OverleafLink"] = Relationship(
+        back_populates="project", cascade_delete=True
+    )
+    google_files: list["ProjectGoogleFile"] = Relationship(
         back_populates="project", cascade_delete=True
     )
     project_comments: list["ProjectComment"] = Relationship(
@@ -691,11 +962,36 @@ class Project(ProjectBase, table=True):
     dvc_pushes: list["ProjectDvcPush"] = Relationship(
         back_populates="project", cascade_delete=True
     )
+    pipeline_runs: list["ProjectPipelineRun"] = Relationship(
+        back_populates="project", cascade_delete=True
+    )
 
     @computed_field
     @property
     def owner_account_name(self) -> str:
         return self.owner_account.name
+
+    @property
+    def address(self) -> str:
+        """The name the API takes for this project, its own for a top-level
+        one and its chain's joined, e.g., 'paper~figs', for a subproject.
+        """
+        if self.superproject_id is None:
+            assert self.name is not None
+            return self.name
+        assert self.superproject is not None
+        assert self.subproject_name is not None
+        return (
+            self.superproject.address + SUBPROJECT_SEP + self.subproject_name
+        )
+
+    @property
+    def root(self) -> "Project":
+        """The top-level project this one is nested in, or itself."""
+        project = self
+        while project.superproject is not None:
+            project = project.superproject
+        return project
 
     @computed_field
     @property
@@ -731,17 +1027,17 @@ class Project(ProjectBase, table=True):
 
     @current_user_access.setter
     def current_user_access(
-        self, val: Literal["read", "write", "admin", "owner"]
+        self, val: Literal["read", "write", "admin", "owner"] | None
     ):
         self._current_user_access = val
 
     @property
     def github_repo(self) -> str | None:
-        if not self.git_repo_url.startswith("https://github.com"):
-            return
-        return self.git_repo_url.removeprefix(
-            "https://github.com/"
-        ).removesuffix(".git")
+        # Any form project creation accepts, e.g., www. or http://
+        parsed = urlparse(self.git_repo_url or "")
+        if parsed.hostname not in ("github.com", "www.github.com"):
+            return None
+        return parsed.path.strip("/").removesuffix(".git") or None
 
 
 class ProjectPublic(ProjectBase):
@@ -753,6 +1049,22 @@ class ProjectPublic(ProjectBase):
     current_user_access: Literal["read", "write", "admin", "owner"] | None = (
         None
     )
+    superproject_id: uuid.UUID | None = None
+    subproject_name: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def use_address_as_name(cls, data: Any) -> Any:
+        # A subproject has no name of its own, so it goes by its address.
+        # Only these fields, since a subclass's may be named like a
+        # relationship, e.g., 'superproject', and are filled in separately.
+        if isinstance(data, Project):
+            return {
+                field: getattr(data, field)
+                for field in ProjectPublic.model_fields
+                if hasattr(data, field)
+            } | {"name": data.address}
+        return data
 
 
 class ProjectsPublic(SQLModel):
@@ -922,6 +1234,120 @@ class ProjectDvcPush(SQLModel, table=True):
     # Relationships
     project: "Project" = Relationship(back_populates="dvc_pushes")
     user: User = Relationship(back_populates="dvc_pushes")
+
+
+class StorageResource(SQLModel, table=True):
+    """External storage connected to an account, e.g., an HF bucket.
+
+    Storage dedicated to one project, e.g., an HF bucket of its own, has a
+    ``project_id``, and holds that project's DVC objects at its root.
+    Otherwise, it's a namespace that projects owned by the account can use,
+    each under its own ``{owner}/{project}`` folder. The credential used to reach
+    it is the external credential of the user who connected it, so it's
+    deleted with that user, since it can't be reached without them.
+    """
+
+    __table_args__ = (
+        sqlalchemy.UniqueConstraint(
+            "owner_account_id",
+            "name",
+            name="uq_storageresource_owner_account_name",
+        ),
+    )
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    owner_account_id: uuid.UUID = Field(
+        foreign_key="account.id", index=True, ondelete="CASCADE"
+    )
+    project_id: uuid.UUID | None = Field(
+        default=None, foreign_key="project.id", index=True, ondelete="CASCADE"
+    )
+    # Only namespace storage has a name, which projects select it by
+    name: str | None = Field(default=None, min_length=2, max_length=64)
+    # "hf-bucket", "box-folder", or "s3-bucket"
+    kind: str = Field(max_length=32)
+    # For HF buckets, the bucket ID, i.e., ``{namespace}/{bucket_name}``,
+    # for Box, the ID of the ``Calkit`` folder, and for S3, the bucket and
+    # any prefix in it, e.g., ``{bucket}/{prefix}``
+    bucket: str = Field(max_length=255)
+    credential_user_id: uuid.UUID = Field(
+        foreign_key="user.id", ondelete="CASCADE"
+    )
+    # For services a user can connect more than once, e.g., S3 with
+    # different keys, which of their credentials reaches it
+    credential_id: uuid.UUID | None = Field(
+        default=None,
+        foreign_key="userexternalcredential.id",
+        index=True,
+        ondelete="CASCADE",
+    )
+    # E.g., an S3 bucket's region, which presigned URLs are signed for
+    region: str | None = Field(default=None, max_length=64)
+    # Read-only storage is only read from, never written to, e.g., an S3
+    # bucket shared with read-only keys
+    read_only: bool = Field(default=False)
+    created: datetime = Field(default_factory=utcnow)
+    # Relationships
+    owner_account: Account = Relationship()
+    credential_user: User = Relationship()
+    credential: UserExternalCredential | None = Relationship()
+
+
+class ProjectStorageHistory(SQLModel, table=True):
+    """Every storage resource a project has used for DVC objects.
+
+    Objects aren't moved when a project switches storage, so reads fall
+    back through these (and the hub's own storage) to find older objects.
+    """
+
+    project_id: uuid.UUID = Field(
+        foreign_key="project.id", primary_key=True, ondelete="CASCADE"
+    )
+    storage_resource_id: uuid.UUID = Field(
+        foreign_key="storageresource.id", primary_key=True, ondelete="CASCADE"
+    )
+    first_used: datetime = Field(default_factory=utcnow)
+    # Relationships
+    project: "Project" = Relationship(back_populates="storage_history")
+    storage_resource: StorageResource = Relationship()
+
+
+class ProjectPipelineRun(SQLModel, table=True):
+    """A run of a project's pipeline, wherever it ran.
+
+    The ID is ours, so a run is named the same way wherever it runs, e.g.,
+    on GitHub Actions now and a linked machine later, with the location's
+    own ID beside it.
+    """
+
+    __table_args__ = (
+        sqlalchemy.UniqueConstraint("project_id", "github_run_id"),
+    )
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(
+        foreign_key="project.id", index=True, ondelete="CASCADE"
+    )
+    location: str = "github-actions"
+    status: str = "queued"
+    created: datetime = Field(default_factory=utcnow)
+    started: datetime | None = None
+    finished: datetime | None = None
+    git_rev: str | None = None
+    branch: str | None = None
+    # Who started it from Calkit, if it was
+    started_by_user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL"
+    )
+    # Who started it, as the location names them, e.g., a GitHub username
+    started_by: str | None = None
+    url: str | None = None
+    # By file name
+    github_workflow: str | None = None
+    # Unknown for one just started, until GitHub lists it
+    github_run_id: int | None = Field(
+        default=None, sa_type=sqlalchemy.BigInteger
+    )
+    # Relationships
+    project: Project = Relationship(back_populates="pipeline_runs")
 
 
 class OnboardingFlags(SQLModel):
@@ -1171,6 +1597,22 @@ class ProvenanceGap(SQLModel):
     unchecked: bool = False
 
 
+class ProvenanceUse(SQLModel):
+    """Something a stage makes from a path, e.g., a figure from data."""
+
+    path: str
+    stage: str
+    # What it is, if declared or it looks like one, e.g., "figure", or a
+    # document a stage builds, e.g., a PDF from Markdown
+    kind: (
+        Literal[
+            "figure", "publication", "document", "table", "result", "dataset"
+        ]
+        | None
+    ) = None
+    title: str | None = None
+
+
 class Provenance(SQLModel):
     """Where an artifact, or one value inside a results file, came from."""
 
@@ -1190,6 +1632,10 @@ class Provenance(SQLModel):
     # What a manual step says to do
     message: str | None = None
     inputs: list[str] = Field(default_factory=list)
+    # The stages that use it as an input or DVC dep
+    input_to_stages: list[str] = Field(default_factory=list)
+    # What those stages make from it
+    used_in: list[ProvenanceUse] = Field(default_factory=list)
     stage_status: StageStatus | None = None
     stale_reason: Literal["pipeline", "frozen"] | None = None
     # Where a copy, e.g., one a map-paths stage put beside a document, came
@@ -1202,6 +1648,10 @@ class Provenance(SQLModel):
     origin: str | None = None
     origin_url: str | None = None
     origin_path: str | None = None
+    # Imported from a Git repo or another project, so it can be updated
+    # from there, and whether there's anything newer, if that's known
+    updatable: bool = False
+    update_available: bool | None = None
     # Data behind it that nothing records the origin of, however far back
     gaps: list[ProvenanceGap] = Field(default_factory=list)
 
@@ -1455,6 +1905,59 @@ class OverleafLink(SQLModel, table=True):
     project: Project = Relationship(back_populates="overleaf_links")
 
 
+class ProjectGoogleFile(SQLModel, table=True):
+    """A Google Drive file linked to a project, e.g., a Google Slides
+    presentation its pipeline exports, and who linked it.
+
+    The project's calkit.yaml says what's done with the file. This records
+    whose Google account reaches it, since Calkit can only open files a
+    user created or opened with Calkit, so everyone with access to the
+    project reaches the file through the account of whoever linked it.
+    """
+
+    project_id: uuid.UUID = Field(foreign_key="project.id", primary_key=True)
+    file_id: str = Field(primary_key=True, max_length=255)
+    user_id: uuid.UUID = Field(foreign_key="user.id", ondelete="CASCADE")
+    created: datetime = Field(default_factory=utcnow)
+    # Whether Calkit let anyone with its link view it, so only that sharing
+    # is stopped when the project is made private
+    made_public: bool = False
+    # Relationships
+    project: Project = Relationship(back_populates="google_files")
+    user: User = Relationship()
+    grants: list["ProjectGoogleFileGrant"] = Relationship(
+        back_populates="file", cascade_delete=True
+    )
+
+
+class ProjectGoogleFileGrant(SQLModel, table=True):
+    """Edit access to a project's Google file that Calkit gave one of its
+    users in Google Drive, so it can be taken back when they leave.
+
+    Access someone already had isn't recorded, so it's never taken away.
+    """
+
+    __table_args__ = (
+        sqlalchemy.ForeignKeyConstraint(
+            ["project_id", "file_id"],
+            ["projectgooglefile.project_id", "projectgooglefile.file_id"],
+            ondelete="CASCADE",
+        ),
+    )
+    project_id: uuid.UUID = Field(primary_key=True)
+    file_id: str = Field(primary_key=True, max_length=255)
+    user_id: uuid.UUID = Field(
+        foreign_key="user.id", primary_key=True, ondelete="CASCADE"
+    )
+    # Drive's ID for the permission, which is the same for every project
+    # sharing the file with that account
+    permission_id: str = Field(max_length=255)
+    created: datetime = Field(default_factory=utcnow)
+    # Relationships
+    file: ProjectGoogleFile = Relationship(back_populates="grants")
+    user: User = Relationship()
+
+
 class FileLock(SQLModel, table=True):
     project_id: uuid.UUID = Field(foreign_key="project.id", primary_key=True)
     path: str = Field(primary_key=True)
@@ -1508,6 +2011,9 @@ class _ContentsItemBase(BaseModel):
 
 class ContentsItem(_ContentsItemBase):
     dir_items: list[_ContentsItemBase] | None = None
+    # Full hash of the commit this was read at, so an importer can record
+    # exactly what it got, even when it named a branch or nothing at all
+    commit_sha: str | None = None
 
 
 class PublicationOverleaf(BaseModel):
@@ -1654,6 +2160,12 @@ class MiscArtifact(BaseModel):
     created_by: list[dict[str, Any]] | None = None
     imported_from: dict[str, Any] | None = None
 
+    @field_validator("created_by", mode="before")
+    @classmethod
+    def get_creator_list(cls, value: Any) -> Any:
+        # calkit.yaml writes a single creator as one person, not a list
+        return [value] if isinstance(value, dict) else value
+
 
 # Question evidence models live here (after Figure, Result, and Publication) so
 # their resolved-artifact fields reference already-defined types.
@@ -1672,7 +2184,8 @@ class QuestionEvidenceValue(SQLModel):
 
 
 class QuestionEvidence(SQLModel):
-    kind: EvidenceKind
+    # None for a plain file cited by path, e.g., a log or a script
+    kind: EvidenceKind | None
     path: str
     key: str | None = None
     # For result evidence citing several values in its file, each by name,
@@ -1684,6 +2197,8 @@ class QuestionEvidence(SQLModel):
     section: str | None = None
     # A publication's source anchor, e.g., a LaTeX label
     label: str | None = None
+    # The lines a plain file is cited at, e.g., "8" or "8-12"
+    lines: str | None = None
     # Why this piece of evidence answers the question. Written inline in
     # calkit.yaml, or kept in a file and cited by path -- a paragraph of
     # reasoning belongs in a file the pipeline can rebuild, not in a YAML
@@ -1722,7 +2237,8 @@ class QuestionEvidence(SQLModel):
 
 
 class QuestionEvidencePost(SQLModel):
-    kind: EvidenceKind
+    # None for a plain file, which is written without a kind
+    kind: EvidenceKind | None
     path: str
     key: str | None = None
     # Name to key, for result evidence citing several values
@@ -1730,6 +2246,7 @@ class QuestionEvidencePost(SQLModel):
     name: str | None = None
     section: str | None = None
     label: str | None = None
+    lines: str | None = None
     explanation: str | None = None
     # Set instead of ``explanation`` to point at a file holding it. The two
     # are alternatives: a path wins, since the file is the record and the
@@ -1786,6 +2303,19 @@ class QuestionPut(SQLModel):
 PresentationKind = CkPresentationKind
 
 
+class ArtifactComponent(BaseModel):
+    """A project figure, value, or table shown in an artifact, e.g., a
+    Google Slides presentation, as its export recorded it.
+    """
+
+    kind: Literal["figure", "value", "table"]
+    path: str
+    key: str | None = None
+    format: str | None = None
+    # Where it is, e.g., the slide it's on
+    slide_id: str | None = None
+
+
 class Presentation(_DeclaredArtifact):
     """A presentation declared in calkit.yaml, or auto-detected in the repo."""
 
@@ -1799,6 +2329,75 @@ class Presentation(_DeclaredArtifact):
     stage_info: DvcPipelineStage | None = None
     url: str | None = None
     storage: Literal["git", "dvc", "dvc-zip"] | None = None
+    # Where it's edited, when that's somewhere else, e.g., Google Slides
+    edit_url: str | None = None
+    # The project figures, values, and tables it shows
+    components: list[ArtifactComponent] = []
+
+
+class GoogleFile(BaseModel):
+    id: str
+    title: str | None
+    # E.g., "presentation" or "drawing"
+    kind: str
+    url: str
+    modified_time: str
+
+
+class GoogleFigurePut(BaseModel):
+    replaced: int
+    added: bool
+    modified_time: str
+
+
+class GoogleSlide(BaseModel):
+    id: str
+    notes: str
+    notes_id: str | None
+    is_skipped: bool
+    bounds: list[float] | None
+
+
+class GoogleSlides(BaseModel):
+    page_size: list[float]
+    slides: list[GoogleSlide]
+
+
+class GoogleSlideTagsPost(BaseModel):
+    tags: dict[str, str]
+
+
+class GoogleSlideTagsResponse(BaseModel):
+    tagged: int
+
+
+class GoogleComponent(BaseModel):
+    """A project figure, value, or table a presentation shows, found by
+    its alt text title.
+    """
+
+    kind: Literal["figure", "value", "table"]
+    path: str
+    key: str | None = None
+    format: str | None = None
+    slide_id: str
+    element_id: str
+    tag: str
+    # What a value's text box, or each of a table's cells, says now
+    text: str | None = None
+    rows: list[list[str]] | None = None
+
+
+class GoogleComponentsPut(BaseModel):
+    # Text by tag, for values, and rows by tag, for tables
+    values: dict[str, str] = {}
+    tables: dict[str, list[list[str]]] = {}
+
+
+class GoogleComponentsPutResponse(BaseModel):
+    values: int
+    tables: int
+    modified_time: str
 
 
 class Notebook(BaseModel):

@@ -1,6 +1,22 @@
-import { Box, Flex, Icon, Image, Text } from "@chakra-ui/react"
-import { Suspense, lazy, useEffect, useState } from "react"
-import { FiFile } from "react-icons/fi"
+import {
+  Box,
+  Flex,
+  Icon,
+  IconButton,
+  Image,
+  Text,
+  Tooltip,
+  useColorModeValue,
+} from "@chakra-ui/react"
+import {
+  type MouseEvent,
+  Suspense,
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
+import { FiFile, FiMaximize, FiMinimize } from "react-icons/fi"
 
 const Plot = lazy(() => import("react-plotly.js"))
 
@@ -126,6 +142,77 @@ export function PlotlyThumbnail({
         maxH={`${height}px`}
       />
     </Flex>
+  )
+}
+
+/** An HTML figure: a page of its own, often an interactive one, such as a
+ * dashboard or an explorer with its own controls. It fills the space it's
+ * given, where the caller bounds the height, and can take the whole screen,
+ * since 400 pixels or a modal is cramped for a page laid out for a window.
+ */
+export function HtmlFigure({
+  figure,
+  width = "100%",
+  fillHeight,
+}: {
+  figure: Figure
+  width?: string
+  fillHeight?: boolean
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const [isFull, setIsFull] = useState(false)
+  // Known only in the browser, and false on, e.g., iPhone Safari, which
+  // can't make an element full screen
+  const [canFull, setCanFull] = useState(false)
+  // A page with no background of its own would otherwise sit on the black
+  // full-screen backdrop
+  const bg = useColorModeValue("white", "gray.800")
+  useEffect(() => {
+    setCanFull(Boolean(document.fullscreenEnabled))
+    const onChange = () => setIsFull(document.fullscreenElement === box.current)
+    document.addEventListener("fullscreenchange", onChange)
+    return () => document.removeEventListener("fullscreenchange", onChange)
+  }, [])
+  const toggle = (e: MouseEvent) => {
+    // A figure is often inside something clickable, e.g., an evidence card
+    e.stopPropagation()
+    if (document.fullscreenElement) {
+      document.exitFullscreen()
+    } else {
+      box.current?.requestFullscreen()
+    }
+  }
+  const label = isFull ? "Exit full screen" : "Full screen"
+  return (
+    <Box
+      ref={box}
+      position="relative"
+      width={isFull ? "100%" : width}
+      height={isFull || fillHeight ? "100%" : "400px"}
+      bg={bg}
+    >
+      <SandboxedHtml
+        title={figure.title || figure.path}
+        content={figure.content}
+        url={figure.url}
+      />
+      {canFull && (
+        <Tooltip label={label} placement="left" openDelay={300}>
+          <IconButton
+            aria-label={label}
+            icon={isFull ? <FiMinimize /> : <FiMaximize />}
+            size="xs"
+            variant="solid"
+            position="absolute"
+            top={1}
+            right={1}
+            opacity={0.6}
+            _hover={{ opacity: 1 }}
+            onClick={toggle}
+          />
+        </Tooltip>
+      )}
+    </Box>
   )
 }
 
@@ -260,13 +347,7 @@ function FigureView({ figure, width, fillHeight }: FigureViewProps) {
     }
   } else if (isHtml) {
     figView = (
-      <Box width={boxWidth} height="400px">
-        <SandboxedHtml
-          title={figure.title || figure.path}
-          content={figure.content}
-          url={figure.url}
-        />
-      </Box>
+      <HtmlFigure figure={figure} width={boxWidth} fillHeight={fillHeight} />
     )
   } else {
     figView = <Text>Cannot render this type of figure</Text>

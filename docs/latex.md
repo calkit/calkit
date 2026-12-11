@@ -94,13 +94,20 @@ calkit new publication paper \
 ```
 
 Available templates are `latex/article` (generic), `latex/ieee-conference`
-(IEEEtran), `latex/jfm` (Journal of Fluid Mechanics), and `latex/report`
+(IEEEtran), `latex/jfm` (Journal of Fluid Mechanics), `latex/pnas`
+(Proceedings of the National Academy of Sciences), and `latex/report`
 (chapters, for a thesis or technical report).
 
 <!-- TODO: needs human review -->
 
 The environment created is a [TeX Live environment](environments.md#tex-live),
 which downloads the packages a document uses the first time it's built.
+
+<!-- TODO: needs human review -->
+
+For a template whose class loads packages a build may not detect,
+e.g., `latex/pnas`, which uses Helvetica and English hyphenation,
+the environment lists them under `packages` from the start.
 
 ## Packages
 
@@ -137,6 +144,11 @@ any class or style file that loads others.
 Pass `--no-detect-inputs` to turn this off, and `--input` to add more.
 `calkit xr` detects the same inputs when the command it wraps builds a
 document.
+
+<!-- TODO: needs human review -->
+
+`calkit.sty` and the `_calkit` folder beside the document aren't inputs,
+since Calkit writes them for the build.
 
 The stage also depends on whatever the document includes this way when the
 pipeline is compiled, declared or not,

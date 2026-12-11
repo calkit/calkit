@@ -220,6 +220,17 @@ Figures, i.e., PNG, JPEG, PDF, and SVG files, go in Git unless they're over
 If a figure stored in Git grows past that,
 `calkit save` asks to move it to DVC.
 
+<!-- TODO: needs human review -->
+
+Office documents, e.g., `.docx`, `.xlsx`, and `.pptx` files, go in DVC,
+since each saved version would stay in Git's history at about full size.
+A directory headed for Git is sorted file by file,
+so a slide deck in a folder of notes still goes to DVC.
+The lock files Office (`~$*`) and LibreOffice (`.~lock.*#`) keep
+beside an open document are ignored rather than added,
+along with other files Calkit ignores automatically,
+unless `--no-auto-ignore` is passed.
+
 Options:
 
 - `--to`, `-t`: Manually specify `git`, `dvc`, or `dvc-zip` as the tracking

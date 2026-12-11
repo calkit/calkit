@@ -1596,8 +1596,67 @@ def add(
                 f"'calkit -C {os.path.relpath(owner_dir)} push dvc'"
             )
 
+    def auto_ignore(path: str) -> bool:
+        """Ignore a path rather than add it, if it's one Calkit ignores
+        automatically, returning whether it is.
+
+        Each line is written to the project's ``.gitignore`` once, however
+        many paths it covers.
+        """
+        # As written in the project's .gitignore
+        ignore_path = calkit.get_auto_ignore_path(
+            os.path.relpath(os.path.join(here, path), project_dir)
+        )
+        if ignore_path is None:
+            return False
+        if ignore_path in auto_ignored:
+            return True
+        gitignore_path = os.path.relpath(
+            os.path.join(project_dir, ".gitignore")
+        )
+        if os.path.isfile(gitignore_path):
+            with open(gitignore_path) as f:
+                if ignore_path in f.read().splitlines():
+                    typer.echo(f"Skipping {path} since it's ignored")
+                    return True
+        auto_ignored.add(ignore_path)
+        if dry_run:
+            typer.echo(f"Would ignore {ignore_path}")
+        else:
+            typer.echo(f"Automatically ignoring {ignore_path}")
+            with open(gitignore_path, "a") as f:
+                f.write("\n" + ignore_path + "\n")
+            # Staged now, since it may already have been visited
+            git_add(gitignore_path)
+        return True
+
+    def add_dir_files(dir_path: str) -> None:
+        """Queue a directory's new and changed files to be added one by
+        one, leaving out those Git ignores.
+        """
+        listed = repo.git.ls_files(
+            "-z",
+            "--modified",
+            "--others",
+            "--exclude-standard",
+            "--",
+            os.path.abspath(dir_path),
+        ).split("\0")
+        dir_files = calkit.git.get_paths_in_dir(
+            repo, [f for f in listed if f], dir_path
+        )
+        if not dir_files:
+            typer.echo(f"No new or changed files in {dir_path}")
+        # The loop over paths visits these after the rest
+        paths.extend([f for f in dict.fromkeys(dir_files) if f not in paths])
+
+    # A copy, since the queue grows as directories are split, and a caller,
+    # e.g., save, keeps what it asked for
+    paths = list(paths)
     # Absolute and posix, found once DVC's repo is open
     git_out_paths: list[str] = []
+    # Lines this call ignores, so each is written once
+    auto_ignored: set[str] = set()
     if dry_run:
         typer.echo("Dry run: No files will be added")
     if auto_commit_message:
@@ -1900,28 +1959,8 @@ def add(
                         "run 'calkit pull' to fetch their data"
                     )
             if not disable_auto_ignore and not existing_only:
-                auto_ignored = set()
                 for untracked_file in untracked_git_files:
-                    # As written in the project's .gitignore
-                    ignore_path = calkit.get_auto_ignore_path(
-                        os.path.relpath(
-                            os.path.join(here, untracked_file), project_dir
-                        )
-                    )
-                    if ignore_path is None or ignore_path in auto_ignored:
-                        continue
-                    auto_ignored.add(ignore_path)
-                    if dry_run:
-                        typer.echo(f"Would ignore {ignore_path}")
-                    else:
-                        typer.echo(f"Automatically ignoring {ignore_path}")
-                        gitignore_path = os.path.relpath(
-                            os.path.join(project_dir, ".gitignore")
-                        )
-                        with open(gitignore_path, "a") as f:
-                            f.write("\n" + ignore_path + "\n")
-                        if gitignore_path not in paths:
-                            paths.append(gitignore_path)
+                    auto_ignore(untracked_file)
             # TODO: Figure out if we should group large folders for dvc
             # Now add untracked files automatically
             if not existing_only:
@@ -1965,9 +2004,33 @@ def add(
                     typer.echo(f"Adding {path} via DVC zip")
                     calkit.dvc.zip.add(path)
                 continue
+            in_git = bool(repo.git.ls_files("--", os.path.abspath(path)))
+            is_dir = os.path.isdir(path)
+            # Whether it was named or found in a directory, it's never added
+            can_ignore = not (in_git or is_dir or disable_auto_ignore)
+            if can_ignore and auto_ignore(path):
+                continue
+            # A directory headed for Git has its files sized up one by one,
+            # so, e.g., a slide deck in it goes to DVC; submodules, links,
+            # and directories with outputs stored in Git are added whole
+            abs_posix = Path(path).resolve().as_posix().rstrip("/")
+            split_dir = (
+                is_dir
+                and not os.path.islink(path)
+                and not os.path.exists(os.path.join(path, ".git"))
+                and output_storage is None
+                and not any(
+                    out == abs_posix
+                    or out.startswith(abs_posix + "/")
+                    or abs_posix.startswith(out + "/")
+                    for out in git_out_paths
+                )
+            )
             # Detect if this file should be tracked with Git or DVC
             # First see if it's in Git
-            if repo.git.ls_files("--", os.path.abspath(path)):
+            if in_git and split_dir:
+                add_dir_files(path)
+            elif in_git:
                 if dry_run:
                     typer.echo(
                         f"Would add {path} to Git (already tracked in repo)"
@@ -2075,6 +2138,8 @@ def add(
                         f"{limit_mb:g} MB"
                     )
                     dvc_add(path)
+            elif split_dir:
+                add_dir_files(path)
             else:
                 if dry_run:
                     typer.echo(f"Would add {path} to Git")

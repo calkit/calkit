@@ -25,6 +25,7 @@ def test_get_templates():
     assert all(t.title and t.description for t in projects)
     latex = calkit.templates.get_templates(kind="latex")
     assert "latex/article" in [t.ref for t in latex]
+    assert "latex/pnas" in [t.ref for t in latex]
     # No kind is every kind, and nothing is listed twice
     every = calkit.templates.get_templates()
     refs = [t.ref for t in every]

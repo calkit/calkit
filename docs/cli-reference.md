@@ -3779,10 +3779,11 @@ Arguments:
 
 Options:
 
-| Option           | Type | Required | Default | Description                            |
-| ---------------- | ---- | -------- | ------- | -------------------------------------- |
-| `--output`, `-o` | str  | yes      |         | File to export to, e.g., a PNG or PDF. |
-| `--dpi`          | int  | no       |         | Resolution of a PNG.                   |
+| Option           | Type | Required | Default | Description                                          |
+| ---------------- | ---- | -------- | ------- | ---------------------------------------------------- |
+| `--output`, `-o` | str  | yes      |         | File to export to, e.g., a PNG or PDF.               |
+| `--dpi`          | int  | no       |         | Resolution of a PNG.                                 |
+| `--env`, `-e`    | str  | no       |         | Environment to run Inkscape in (default the system). |
 
 <a id="subcommand-export-gimp"></a>
 
@@ -3804,9 +3805,10 @@ Arguments:
 
 Options:
 
-| Option           | Type | Required | Default | Description                             |
-| ---------------- | ---- | -------- | ------- | --------------------------------------- |
-| `--output`, `-o` | str  | yes      |         | File to export to, e.g., a PNG or TIFF. |
+| Option           | Type | Required | Default | Description                                      |
+| ---------------- | ---- | -------- | ------- | ------------------------------------------------ |
+| `--output`, `-o` | str  | yes      |         | File to export to, e.g., a PNG or TIFF.          |
+| `--env`, `-e`    | str  | no       |         | Environment to run GIMP in (default the system). |
 
 <a id="subcommand-export-pptx"></a>
 

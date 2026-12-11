@@ -372,6 +372,17 @@ function makeComponent(name, kind, options) {
   };
 }
 
+// A value's text as nodes, with the math a format like .2m writes, e.g.,
+// 1.23 \times 10^{4}, as math, from the parts Calkit recorded it in
+function getValueNodes(role) {
+  if (!role.parts) {
+    return [text(role.text)];
+  }
+  return role.parts.map((part) => (part.math === undefined
+    ? text(part.text)
+    : { type: "inlineMath", value: part.math }));
+}
+
 // Where a value's view is, at the end of its document, unique to it
 function getValueId(projectDir, docPath, key) {
   const digest = crypto.createHash("sha1")
@@ -395,7 +406,7 @@ function makeValueRole(name) {
       }
       // As Calkit read and formatted it, since MyST doesn't read results
       // files, so a mark says when the file changed since
-      const out = [text(role.text)];
+      const out = getValueNodes(role);
       const value = (records.values || {})[role.key];
       if (!role.provenance || !value || !value.provenance || EXPORTS_ONLY) {
         return out;
@@ -415,7 +426,8 @@ function makeValueRole(name) {
         children: [{
           type: "abbreviation",
           // And what's wrong, if anything
-          title: `Where ${role.text} came from` + (warn ? `: ${summary}` : ""),
+          title: `Where ${role.text} came from`
+            + (warn ? `: ${summary}` : ""),
           children: [{
             type: "superscript",
             children: [text(warn ? WARNING_MARK : MARK)],

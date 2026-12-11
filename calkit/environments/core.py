@@ -2514,13 +2514,30 @@ KIND_APPS = {
     "uv": "uv",
     "uv-venv": "uv",
 }
-# The app each kind of stage runs from the system, which it needs whatever
-# environment it's in
+# The app each kind of stage runs from the system, which it needs here
+# whatever machine it names
 STAGE_KIND_APPS = {
     "gimp-export": "gimp",
     "inkscape-export": "inkscape",
     "word-to-pdf": "word",
 }
+# Those that run their app in their environment instead, unless it's only
+# a machine
+STAGE_KINDS_RUN_IN_ENV = frozenset({"gimp-export", "inkscape-export"})
+
+
+def get_stage_app_env_name(stage: dict, envs: dict) -> str | None:
+    """Get the name of the environment a stage runs its kind's app in,
+    rather than from the system, if it's in one, e.g., a Docker one.
+    """
+    if stage.get("kind") not in STAGE_KINDS_RUN_IN_ENV:
+        return None
+    # The inner one, since the app runs here whatever machine it names
+    names = str(stage.get("environment") or "_system").split(COMPOSITE_ENV_SEP)
+    name = names[-1]
+    if get_env(name, envs) is None or env_can_be_outer(name, envs):
+        return None
+    return name
 
 
 def describe_missing_app(env_name: str, app: str, env: dict) -> str:
@@ -2611,13 +2628,21 @@ def get_implied_stage_app(
     stage: dict, used: list[tuple[str, dict]], project_requirements: list
 ) -> str | None:
     """Get the app a stage's kind runs here from the system, e.g., Word,
-    unless it's declared here.
+    unless it's declared here, or runs in the stage's environment, e.g.,
+    Inkscape in a Docker one.
 
-    Such a stage runs here whatever environment it names, so what's
-    declared for another machine doesn't count.
+    Such a stage runs here whatever machine it names, so what's declared
+    for another machine doesn't count.
     """
-    app = STAGE_KIND_APPS.get(str(stage.get("kind")))
+    kind = str(stage.get("kind"))
+    app = STAGE_KIND_APPS.get(kind)
     if app is None:
+        return None
+    # A switch counts as what it picks, which is among those used
+    machine_kinds = (*VALID_OUTER_ENV_KINDS, SWITCH_KIND)
+    if kind in STAGE_KINDS_RUN_IN_ENV and any(
+        env.get("kind") not in machine_kinds for _, env in used
+    ):
         return None
     here = [(n, env) for n, env in used if not runs_elsewhere(env)]
     if app in get_declared_app_names(stage, here, project_requirements):

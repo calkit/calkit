@@ -1,0 +1,17 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  html,
+  body {
+    background: #1e1e1e;
+  }
+}
+#terminal {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 6px;
+}

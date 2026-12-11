@@ -113,7 +113,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["review.html", "graph.html"],
+      "resources": ["review.html", "terminal.html", "graph.html"],
       "matches": ["https://www.overleaf.com/*", "https://overleaf.com/*"]
     },
     {

@@ -109,6 +109,11 @@ CONCURRENT_REQUEST_TYPES = (
     "job.get",
     "job.log",
     "jobs.list",
+    "shell.open",
+    "shell.read",
+    "shell.write",
+    "shell.resize",
+    "shell.close",
 )
 # How many of a project's finished jobs are kept
 MAX_JOBS_KEPT = 20
@@ -545,6 +550,28 @@ def get_result(msg: dict) -> Any:
         result = get_origin_suggestions(
             path, get_content_paths(paths[0]), wdir=paths[0]
         )
+    elif kind == "shell.open":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = open_shell(
+            paths[0],
+            msg.get("cols", 80),
+            msg.get("rows", 24),
+            msg.get("command"),
+        )
+    elif kind == "shell.read":
+        result = read_shell(msg.get("shell"))
+    elif kind == "shell.write":
+        write_shell(msg.get("shell"), msg.get("data"))
+        result = {}
+    elif kind == "shell.resize":
+        resize_shell(msg.get("shell"), msg.get("cols"), msg.get("rows"))
+        result = {}
+    elif kind == "shell.close":
+        close_shell(msg.get("shell"))
+        result = {}
     elif kind == "project.printedNumbers":
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
@@ -754,6 +781,163 @@ def get_editor_info() -> dict[str, Any]:
         if find(editor) is not None:
             return {"editor": editor, "editor_installed": True}
     return {"editor": "vscode", "editor_installed": False}
+
+
+# How long a read of a shell waits for output, which keeps a terminal
+# responsive without a message going back and forth all the time
+SHELL_READ_WAIT_SECONDS = 1.0
+# The most of a shell's output in one reply, well under the browser's limit
+SHELL_READ_MAX_BYTES = 256 * 1024
+# Shells this host started, by ID, each with its terminal's file
+_shells: dict[str, dict[str, int]] = {}
+
+
+def open_shell(
+    wdir: str, cols: Any, rows: Any, command: Any = None
+) -> dict[str, str]:
+    """Start a login shell in a project, in a terminal of its own, typing a
+    command in first, if given, without running it, so it can be read
+    before Enter is pressed.
+    """
+    import atexit
+    import pty
+    import uuid
+
+    if os.name == "nt":
+        raise ValueError("Terminals aren't supported on Windows yet")
+    if command is not None and not isinstance(command, str):
+        raise ValueError("A command must be text")
+    # Everything the child needs is made before forking, since this process
+    # has threads, and the child may only make system calls before exec
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    if not os.path.isfile(shell):
+        shell = "/bin/sh"
+    env = dict(get_login_shell_env() or os.environ, TERM="xterm-256color")
+    argv = [os.fsencode(shell), b"-l"]
+    envb = {os.fsencode(k): os.fsencode(v) for k, v in env.items()}
+    cwd = os.fsencode(wdir)
+    try:
+        max_fd = min(os.sysconf("SC_OPEN_MAX"), 65536)
+    except (OSError, ValueError):
+        max_fd = 4096
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            # Not the host's stdin and stdout, which are Chrome's
+            os.closerange(3, max_fd)
+            os.chdir(cwd)
+            os.execve(argv[0], argv, envb)
+        finally:
+            os._exit(127)
+    os.set_inheritable(fd, False)
+    shell_id = uuid.uuid4().hex[:12]
+    _shells[shell_id] = {"pid": pid, "fd": fd}
+    if len(_shells) == 1:
+        # Closed with the page, which ends this host
+        atexit.register(close_shells)
+    resize_shell(shell_id, cols, rows)
+    if command:
+        os.write(fd, command.encode())
+    return {"id": shell_id}
+
+
+def close_shells() -> None:
+    """End every shell this host started."""
+    for shell_id in list(_shells):
+        close_shell(shell_id)
+
+
+def get_shell_fd(shell_id: Any) -> int:
+    shell = _shells.get(shell_id) if isinstance(shell_id, str) else None
+    if shell is None:
+        raise ValueError("That terminal has closed")
+    return shell["fd"]
+
+
+def get_foreground_program(fd: int) -> str | None:
+    """The name of what's running in front in a shell's terminal, as it was
+    started, e.g., "claude", or the shell itself, e.g., "zsh".
+    """
+    import psutil
+
+    try:
+        cmdline = psutil.Process(os.tcgetpgrp(fd)).cmdline()
+    except (OSError, psutil.Error):
+        return None
+    # A login shell's name starts with a dash
+    return (
+        os.path.basename(cmdline[0]).lstrip("-") or None if cmdline else None
+    )
+
+
+def read_shell(shell_id: Any) -> dict[str, Any]:
+    """What a shell has printed since the last read, base64-encoded, once
+    there's some or a moment has passed, whether it has exited, and what's
+    running in front, e.g., to tell an agent's terminal from a plain one.
+    """
+    import base64
+    import select
+
+    fd = get_shell_fd(shell_id)
+    data = b""
+    ready, _, _ = select.select([fd], [], [], SHELL_READ_WAIT_SECONDS)
+    while ready and len(data) < SHELL_READ_MAX_BYTES:
+        try:
+            chunk = os.read(fd, SHELL_READ_MAX_BYTES - len(data))
+        except OSError:
+            chunk = b""
+        if not chunk:
+            close_shell(shell_id)
+            return {"data": base64.b64encode(data).decode(), "exited": True}
+        data += chunk
+        ready, _, _ = select.select([fd], [], [], 0)
+    return {
+        "data": base64.b64encode(data).decode(),
+        "exited": False,
+        "program": get_foreground_program(fd),
+    }
+
+
+def write_shell(shell_id: Any, data: Any) -> None:
+    """Type into a shell, as text, e.g., keys pressed in its terminal."""
+    if not isinstance(data, str):
+        raise ValueError("Input must be text")
+    fd = get_shell_fd(shell_id)
+    encoded = data.encode()
+    while encoded:
+        encoded = encoded[os.write(fd, encoded) :]
+
+
+def resize_shell(shell_id: Any, cols: Any, rows: Any) -> None:
+    """Tell a shell its terminal's new size, in characters."""
+    import fcntl
+    import termios
+
+    fd = get_shell_fd(shell_id)
+    if not all(isinstance(n, int) and 0 < n < 10_000 for n in (cols, rows)):
+        raise ValueError("A terminal's size must be a number of characters")
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def close_shell(shell_id: Any) -> None:
+    """End a shell, and what it's running, if it hasn't exited."""
+    import signal
+
+    shell = _shells.pop(shell_id, None) if isinstance(shell_id, str) else None
+    if shell is None:
+        return
+    try:
+        os.killpg(shell["pid"], signal.SIGHUP)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        os.close(shell["fd"])
+    except OSError:
+        pass
+    try:
+        os.waitpid(shell["pid"], os.WNOHANG)
+    except ChildProcessError:
+        pass
 
 
 @functools.cache

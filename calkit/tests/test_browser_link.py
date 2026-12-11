@@ -1939,3 +1939,88 @@ def test_get_policy_blocks(tmp_path, monkeypatch):
     assert get_policy_blocks() == {
         "edge": "only hosts installed for all users allowed"
     }
+
+
+@pytest.mark.skipif(os.name == "nt", reason="No terminals on Windows yet")
+def test_shells(tmp_path, monkeypatch):
+    import base64
+
+    from calkit.browser_link import get_reply
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(
+        calkit.browser_link, "get_login_shell_env", lambda: None
+    )
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_checkout_paths",
+        lambda owner, name: [str(tmp_path)],
+    )
+    n_asked = 0
+
+    def ask(kind: str, **fields) -> dict:
+        # Through the messages the browser sends, each numbered by its id,
+        # as the extension numbers them
+        nonlocal n_asked
+        n_asked += 1
+        reply = get_reply({"type": kind, "id": n_asked, **fields})
+        assert reply["id"] == n_asked
+        if not reply["ok"]:
+            raise ValueError(reply["error"])
+        return reply["result"]
+
+    # Started in the project, with a command typed in but not run
+    shell = ask(
+        "shell.open",
+        project="me/proj",
+        cols=80,
+        rows=24,
+        command="echo typed",
+    )["id"]
+    output = ""
+
+    def read_until(text: str) -> None:
+        nonlocal output
+        for _ in range(50):
+            read = ask("shell.read", shell=shell)
+            output += base64.b64decode(read["data"]).decode(errors="replace")
+            if text in output or read["exited"]:
+                return
+
+    ask("shell.write", shell=shell, data="-$((40 + 2))\n")
+    read_until("typed-42")
+    assert "typed-42" in output
+    ask("shell.write", shell=shell, data="pwd; stty size\n")
+    # The size, printed after the folder, since its name is in the prompt
+    read_until("24 80")
+    assert str(tmp_path.resolve()) in output or str(tmp_path) in output
+
+    # What's in front is told apart, e.g., an agent from the shell, once
+    # the shell has the terminal back from the last command
+    def read_program(name: str) -> str | None:
+        for _ in range(10):
+            program = ask("shell.read", shell=shell)["program"]
+            if program == name:
+                break
+        return program
+
+    assert read_program("sh") == "sh"
+    ask("shell.write", shell=shell, data="sleep 3\n")
+    assert read_program("sleep") == "sleep"
+    ask("shell.write", shell=shell, data="\x03")
+    assert read_program("sh") == "sh"
+    ask("shell.resize", shell=shell, cols=100, rows=30)
+    output = ""
+    ask("shell.write", shell=shell, data="stty size\n")
+    read_until("30 100")
+    assert "30 100" in output
+    with pytest.raises(ValueError):
+        ask("shell.resize", shell=shell, cols=0, rows=30)
+    # Exiting ends it, and it's gone after
+    ask("shell.write", shell=shell, data="exit\n")
+    for _ in range(50):
+        if ask("shell.read", shell=shell).get("exited"):
+            break
+    with pytest.raises(ValueError, match="closed"):
+        ask("shell.read", shell=shell)
+    ask("shell.close", shell=shell)

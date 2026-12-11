@@ -38,6 +38,8 @@ ARTIFACT_LIST_KINDS = {
 }
 
 
+# Files a PowerPoint deck is kept in
+DECK_EXTENSIONS = (".pptx", ".pptm")
 # Environment kinds that run stages on another machine
 REMOTE_ENVIRONMENT_KINDS = ("slurm", "pbs")
 # What saves everything, to every place a project keeps things
@@ -70,6 +72,7 @@ def get_graph(
     overleaf_statuses: dict[str, dict] | None = None,
     hub_url: str | None = None,
     answers: list[str | None] | None = None,
+    decks: dict[str, list[dict]] | None = None,
 ) -> dict[str, list[dict]]:
     """A project's components, their parts, and the connections between
     them, as ``nodes`` and ``edges``, with the ``environments`` components
@@ -92,7 +95,8 @@ def get_graph(
 
     - ``component``: a pipeline stage, named for what someone edits, e.g.,
       a script, notebook, or document, with the ``system`` it's edited in
-      when that's another app, e.g., ``inkscape``.
+      when that's another app, e.g., ``inkscape``, or a PowerPoint deck no
+      stage exports, which has no ``stage``.
     - ``output``: something its ``parent`` component makes.
     - ``input``: something its ``parent`` document shows, e.g., a figure
       or value, which is ``missing`` when nothing records its origin.
@@ -107,7 +111,8 @@ def get_graph(
     ``stage_paths`` are each compiled stage's inputs and outputs, as
     ``calkit.pipeline.get_stage_inputs_and_outputs`` returns them.
     ``shown`` is what each document stage's source shows, each with a
-    ``path``, ``kind``, and for a value, ``key``. ``gap_paths`` are the
+    ``path``, ``kind``, and for a value, ``key``, and ``decks`` the same
+    for PowerPoint decks no stage exports, by path. ``gap_paths`` are the
     paths with no origin, and ``typed_numbers`` what
     ``calkit.reproducibility.find_literals_in_project`` found.
     """
@@ -332,27 +337,46 @@ def get_graph(
                 label=name,
                 stage=name,
             )
+    # Decks presented straight from PowerPoint, rather than exported
+    deck_ids = {
+        path: add_node(
+            f"deck:{path}",
+            role="component",
+            kind="presentation",
+            label=posixpath.basename(path),
+            path=path,
+            system=STAGE_KIND_SYSTEMS["pptx-export"],
+        )
+        for path in decks or {}
+    }
     # What each component makes
     for name, node_id in component_ids.items():
         for out in io.get(name, ([], []))[1]:
             if not out.startswith(".calkit/"):
                 resolve(out)
-    # What each uses
-    for name, node_id in component_ids.items():
+    # What each uses, and what each document or deck shows
+    users = [
+        (node_id, io.get(name, ([], []))[0], shown.get(name))
+        for name, node_id in component_ids.items()
+    ] + [
+        (node_id, [], (decks or {})[path])
+        for path, node_id in deck_ids.items()
+    ]
+    for node_id, deps, shown_parts in users:
         deps = [
             dep
-            for dep in io.get(name, ([], []))[0]
+            for dep in deps
             if not dep.startswith(".calkit/")
             and dep != "calkit.yaml"
             and dep != nodes[node_id].get("path")
         ]
-        if name not in shown:
+        if shown_parts is None:
             for dep in deps:
                 if (src := resolve(dep)) is not None:
                     add_edge(src, node_id)
             continue
         # A document's parts, then anything else it's built from
-        parts = list(shown[name])
+        parts = list(shown_parts)
         for dep in deps:
             if (
                 not any(
@@ -618,6 +642,8 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     """:func:`get_graph` for a project on disk, as its pipeline was last
     compiled.
     """
+    import subprocess
+
     import calkit
     import calkit.config
     import calkit.dvc
@@ -627,10 +653,54 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     import calkit.latex
     import calkit.markdown
     import calkit.pipeline
+    import calkit.pptx
     import calkit.provenance
     import calkit.questions
     import calkit.reproducibility
     from calkit.browser_link import get_checkout_status
+
+    def get_tracked_decks() -> list[str]:
+        # The decks kept in Git or DVC, including in folders DVC tracks
+        try:
+            listed = subprocess.run(
+                ["git", "ls-files", "-z", "--", "*.dvc"]
+                + [f":(icase)*{ext}" for ext in DECK_EXTENSIONS],
+                cwd=wdir,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.split("\0")
+        except (OSError, subprocess.CalledProcessError):
+            return []
+        decks = []
+        for path in filter(None, listed):
+            if path.lower().endswith(DECK_EXTENSIONS):
+                decks.append(path)
+                continue
+            try:
+                with open(os.path.join(wdir, path)) as f:
+                    outs = (calkit.ryaml.load(f) or {}).get("outs") or []
+            except Exception:
+                continue
+            for out in outs:
+                if not isinstance(out, dict) or not isinstance(
+                    out.get("path"), str
+                ):
+                    continue
+                out_path = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(path), out["path"])
+                )
+                if out_path.lower().endswith(DECK_EXTENSIONS):
+                    decks.append(out_path)
+                    continue
+                for root, _, fnames in os.walk(os.path.join(wdir, out_path)):
+                    rel = os.path.relpath(root, wdir).replace(os.sep, "/")
+                    decks += [
+                        posixpath.join(rel, fname)
+                        for fname in fnames
+                        if fname.lower().endswith(DECK_EXTENSIONS)
+                    ]
+        return decks
 
     def read_yaml(name: str) -> dict:
         fpath = os.path.join(wdir, name)
@@ -701,7 +771,44 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
             for path in calkit.latex.detect_inputs(document, wdir=wdir)
             if path not in cited
         ]
+    # What each PowerPoint deck shows, whether a stage exports it or it's
+    # presented as it is, i.e., listed or tracked with at least one link
+    exported = set()
+    for name, stage in ck_stages.items():
+        if not isinstance(stage, dict) or stage.get("kind") != "pptx-export":
+            continue
+        if not isinstance(stage.get("source_path"), str):
+            continue
+        deck_path = posixpath.normpath(
+            posixpath.join(stage.get("wdir") or "", stage["source_path"])
+        )
+        exported.add(deck_path)
+        linked = calkit.pptx.get_linked_components(deck_path, wdir)
+        if linked:
+            shown[name] = [
+                {"path": c.path, "kind": c.kind, "key": c.key} for c in linked
+            ]
+    listed = [
+        posixpath.normpath(entry["path"])
+        for entry in ck_info.get("presentations") or []
+        if isinstance(entry, dict)
+        and isinstance(entry.get("path"), str)
+        and entry["path"].lower().endswith(DECK_EXTENSIONS)
+    ]
+    decks: dict[str, list[dict]] = {}
+    for deck_path in list(dict.fromkeys(listed + get_tracked_decks())):
+        # One that isn't pulled can't be read
+        if deck_path in exported or not os.path.isfile(
+            os.path.join(wdir, deck_path)
+        ):
+            continue
+        linked = calkit.pptx.get_linked_components(deck_path, wdir)
+        if linked or deck_path in listed:
+            decks[deck_path] = [
+                {"path": c.path, "kind": c.kind, "key": c.key} for c in linked
+            ]
     paths = [part["path"] for parts in shown.values() for part in parts]
+    paths += [part["path"] for parts in decks.values() for part in parts]
     for deps, outs in stage_paths.values():
         paths += deps + outs
     gaps = calkit.provenance.find_project_provenance_gaps(
@@ -739,6 +846,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
         answer = rendered.get("answer") if isinstance(rendered, dict) else None
         answers.append(answer.strip() if isinstance(answer, str) else None)
     return get_graph(
+        decks=decks,
         answers=answers,
         hub_url=hub_url,
         git_url=git_url,

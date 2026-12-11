@@ -1,5 +1,8 @@
 """Tests for ``calkit.connections``."""
 
+import os
+from pathlib import Path
+
 
 def test_get_graph():
     from calkit.connections import get_component_kind, get_graph
@@ -325,3 +328,150 @@ def test_get_graph():
         "questions": [],
         "systems": [],
     }
+
+
+def test_get_project_graph(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    import calkit
+    from calkit.connections import get_project_graph
+
+    test_dir = os.path.join(os.path.dirname(__file__), "..", "..", "test")
+    # Decks with links, and ones with none
+    for name, paths in {
+        "components.pptx": [
+            "talk/talk.pptx",
+            "slides/listed.pptx",
+            "notes/tracked.pptx",
+            "archive/old.pptx",
+        ],
+        "slides.pptx": ["slides/empty.pptx", "notes/plain.pptx"],
+    }.items():
+        for path in paths:
+            os.makedirs(tmp_path / os.path.dirname(path), exist_ok=True)
+            shutil.copy(os.path.join(test_dir, name), tmp_path / path)
+    with open(tmp_path / "archive.dvc", "w") as f:
+        f.write("outs:\n- path: archive\n  md5: a.dir\n")
+    with open(tmp_path / "calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "pipeline": {
+                    "stages": {
+                        "stats": {
+                            "kind": "python-script",
+                            "script_path": "stats.py",
+                        },
+                        "export-talk": {
+                            "kind": "pptx-export",
+                            "source_path": "talk/talk.pptx",
+                            "outputs": ["talk/talk.pdf"],
+                        },
+                    }
+                },
+                "presentations": [
+                    {"path": "talk/talk.pdf", "stage": "export-talk"},
+                    {"path": "slides/listed.pptx"},
+                    {"path": "slides/empty.pptx"},
+                    {"path": "slides/gone.pptx"},
+                ],
+            },
+            f,
+        )
+    with open(tmp_path / "dvc.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "stages": {
+                    "stats": {
+                        "cmd": "python stats.py",
+                        "deps": ["stats.py"],
+                        "outs": ["results/stats.json", "figures/plot.png"],
+                    },
+                    "export-talk": {
+                        "cmd": "calkit office pptx-export talk/talk.pptx",
+                        "deps": [
+                            "talk/talk.pptx",
+                            "figures/plot.png",
+                            "results/stats.json",
+                        ],
+                        "outs": ["talk/talk.pdf"],
+                    },
+                }
+            },
+            f,
+        )
+    subprocess.check_call(["git", "init", "-q"], cwd=tmp_path)
+    subprocess.check_call(
+        ["git", "add", "notes", "slides", "archive.dvc"], cwd=tmp_path
+    )
+    graph = get_project_graph(wdir=str(tmp_path))
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    edges = {(edge["source"], edge["target"]) for edge in graph["edges"]}
+    # An exported deck shows what it's linked to, each with its kind and
+    # key, and a link to a file nothing makes is missing
+    parts = {
+        id: (n["kind"], n.get("key"), n.get("missing"))
+        for id, n in nodes.items()
+        if n.get("parent") == "stage:export-talk" and n["role"] == "input"
+    }
+    assert parts == {
+        "stage:export-talk:figures/plot.png": ("figure", None, None),
+        "stage:export-talk:results/stats.json#gain": ("value", "gain", None),
+        "stage:export-talk:results/cases.csv": ("table", None, True),
+    }
+    assert (
+        "results/stats.json#gain",
+        "stage:export-talk:results/stats.json#gain",
+    ) in edges
+    assert ("figures/plot.png", "stage:export-talk:figures/plot.png") in edges
+    # Decks no stage exports are edited in PowerPoint and show the same,
+    # whether listed, tracked in Git, or in a folder DVC tracks
+    decks = {
+        id: (n["kind"], n["label"], n["system"], n.get("stage"))
+        for id, n in nodes.items()
+        if id.startswith("deck:") and n["role"] == "component"
+    }
+    assert decks == {
+        "deck:slides/listed.pptx": (
+            "presentation",
+            "listed.pptx",
+            "powerpoint",
+            None,
+        ),
+        "deck:slides/empty.pptx": (
+            "presentation",
+            "empty.pptx",
+            "powerpoint",
+            None,
+        ),
+        "deck:notes/tracked.pptx": (
+            "presentation",
+            "tracked.pptx",
+            "powerpoint",
+            None,
+        ),
+        "deck:archive/old.pptx": (
+            "presentation",
+            "old.pptx",
+            "powerpoint",
+            None,
+        ),
+    }
+    for deck_id in ("deck:slides/listed.pptx", "deck:notes/tracked.pptx"):
+        assert (
+            "results/stats.json#gain",
+            f"{deck_id}:results/stats.json#gain",
+        ) in edges
+        assert ("figures/plot.png", f"{deck_id}:figures/plot.png") in edges
+        assert nodes[f"{deck_id}:results/cases.csv"]["missing"] is True
+    # A listed deck with no links shows nothing, and an unlisted one isn't
+    # shown at all
+    assert not any(
+        n.get("parent") == "deck:slides/empty.pptx" for n in graph["nodes"]
+    )
+    assert "deck:notes/plain.pptx" not in nodes
+    # Neither is one that isn't on this machine, nor the exported deck
+    assert "deck:slides/gone.pptx" not in nodes
+    assert "deck:talk/talk.pptx" not in nodes
+    # Asking again reads what decks link to from the cache
+    assert get_project_graph(wdir=str(tmp_path)) == graph

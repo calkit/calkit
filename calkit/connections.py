@@ -800,11 +800,22 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
         and isinstance(entry.get("path"), str)
         and entry["path"].lower().endswith(DECK_EXTENSIONS)
     ]
+    # A subproject's decks are in its own graph
+    subproject_paths = [
+        posixpath.normpath(entry["path"])
+        for entry in ck_info.get("subprojects") or []
+        if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+    ]
     decks: dict[str, list[dict]] = {}
     for deck_path in list(dict.fromkeys(listed + get_tracked_decks())):
         # One that isn't pulled can't be read
-        if deck_path in exported or not os.path.isfile(
-            os.path.join(wdir, deck_path)
+        if (
+            deck_path in exported
+            or not os.path.isfile(os.path.join(wdir, deck_path))
+            or any(
+                deck_path.startswith(sub.rstrip("/") + "/")
+                for sub in subproject_paths
+            )
         ):
             continue
         linked = calkit.pptx.get_linked_components(deck_path, wdir)

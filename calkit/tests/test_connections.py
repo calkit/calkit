@@ -346,6 +346,7 @@ def test_get_project_graph(tmp_path: Path) -> None:
             "notes/tracked.pptx",
             "archive/old.pptx",
             "slides/built.pptx",
+            "sub/deck.pptx",
         ],
         "slides.pptx": ["slides/empty.pptx", "notes/plain.pptx"],
     }.items():
@@ -370,6 +371,7 @@ def test_get_project_graph(tmp_path: Path) -> None:
                         },
                     }
                 },
+                "subprojects": [{"path": "sub"}],
                 "presentations": [
                     {"path": "talk/talk.pdf", "stage": "export-talk"},
                     {"path": "slides/listed.pptx"},
@@ -408,7 +410,7 @@ def test_get_project_graph(tmp_path: Path) -> None:
         )
     subprocess.check_call(["git", "init", "-q"], cwd=tmp_path)
     subprocess.check_call(
-        ["git", "add", "notes", "slides", "archive.dvc"], cwd=tmp_path
+        ["git", "add", "notes", "slides", "sub", "archive.dvc"], cwd=tmp_path
     )
     graph = get_project_graph(wdir=str(tmp_path))
     nodes = {node["id"]: node for node in graph["nodes"]}
@@ -489,7 +491,9 @@ def test_get_project_graph(tmp_path: Path) -> None:
         n.get("parent") == "deck:slides/empty.pptx" for n in graph["nodes"]
     )
     assert "deck:notes/plain.pptx" not in nodes
-    # Neither is one that isn't on this machine, nor the exported deck
+    # Neither is one that isn't on this machine, the exported deck, nor one
+    # in a subproject, which has its own graph
+    assert "deck:sub/deck.pptx" not in nodes
     assert "deck:slides/gone.pptx" not in nodes
     assert "deck:talk/talk.pptx" not in nodes
     # Asking again reads what decks link to from the cache

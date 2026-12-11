@@ -3818,6 +3818,9 @@ class AppExportStage(Stage):
         description="The file to export from."
     )
     environment: str = "_system"
+    # The environment its app runs in, rather than from the system, if any,
+    # set when the pipeline is compiled
+    _app_env: str | None = PrivateAttr(default=None)
 
     @property
     def output_path(self) -> str:
@@ -3839,16 +3842,30 @@ class AppExportStage(Stage):
 
     def get_app_versions(self) -> dict[str, str | None]:
         # The app runs from the system, so nothing else says which version
-        # made the output
+        # made the output, or else in its environment, which is asked
+        import calkit
+        from calkit.environments import get_stage_app_env_name
         from calkit.export import exporters
 
+        env_name = None
+        if self.environment != "_system":
+            env_name = get_stage_app_env_name(
+                {"kind": self.kind, "environment": self.environment},
+                calkit.load_calkit_info().get("environments") or {},
+            )
         return {
-            e.name: e.version() for e in exporters() if e.kind == self.kind
+            e.name: e.version(env_name)
+            for e in exporters()
+            if e.kind == self.kind
         }
 
 
 class InkscapeExportStage(AppExportStage):
-    """A figure Inkscape exports from an SVG, e.g., a PNG or PDF."""
+    """A figure Inkscape exports from an SVG, e.g., a PNG or PDF.
+
+    Inkscape runs from the system, unless the stage is in an environment
+    with it, e.g., a Docker one, which it then runs in.
+    """
 
     kind: Literal["inkscape-export"] = "inkscape-export"
     source_path: RelativeChildPathString = Field(
@@ -3873,11 +3890,17 @@ class InkscapeExportStage(AppExportStage):
         )
         if self.dpi is not None:
             cmd += f" --dpi {self.dpi}"
+        if self._app_env is not None:
+            cmd += f" --env {quote_path_arg(self._app_env)}"
         return cmd
 
 
 class GimpExportStage(AppExportStage):
-    """A figure GIMP exports, flattened, from an XCF file, e.g., a PNG."""
+    """A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.
+
+    GIMP runs from the system, unless the stage is in an environment with
+    it, e.g., a Docker one, which it then runs in.
+    """
 
     kind: Literal["gimp-export"] = "gimp-export"
     source_path: RelativeChildPathString = Field(
@@ -3893,10 +3916,13 @@ class GimpExportStage(AppExportStage):
 
     @property
     def dvc_cmd(self) -> str:
-        return (
+        cmd = (
             f"calkit export gimp {quote_path_arg(self.source_path)} "
             f"-o {quote_path_arg(self.output_path)}"
         )
+        if self._app_env is not None:
+            cmd += f" --env {quote_path_arg(self._app_env)}"
+        return cmd
 
 
 class PptxExportStage(AppExportStage):

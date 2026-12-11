@@ -2191,7 +2191,7 @@
     },
     "GimpExportStage": {
       "additionalProperties": false,
-      "description": "A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.",
+      "description": "A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.\n\nGIMP runs from the system, unless the stage is in an environment with\nit, e.g., a Docker one, which it then runs in.",
       "properties": {
         "always_run": {
           "default": false,
@@ -3582,7 +3582,7 @@
     },
     "InkscapeExportStage": {
       "additionalProperties": false,
-      "description": "A figure Inkscape exports from an SVG, e.g., a PNG or PDF.",
+      "description": "A figure Inkscape exports from an SVG, e.g., a PNG or PDF.\n\nInkscape runs from the system, unless the stage is in an environment\nwith it, e.g., a Docker one, which it then runs in.",
       "properties": {
         "always_run": {
           "default": false,

@@ -413,3 +413,19 @@ pipeline:
     out = subprocess.check_output(["calkit", "status"], text=True)
     assert "Pipeline is up to date." in out
     subprocess.check_call(["calkit", "check", "stage-runs"])
+
+
+def test_rename_path_commits_nothing_unrelated(tmp_dir):
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    head = calkit.git.get_repo().head.commit.hexsha
+    # An untracked file nothing refers to leaves nothing to commit, so what
+    # the user staged for something else stays staged
+    for path in ["notes.txt", "other.txt"]:
+        with open(path, "w") as f:
+            f.write("x\n")
+    subprocess.check_call(["git", "add", "other.txt"])
+    subprocess.check_call(["calkit", "mv", "path", "notes.txt", "todo.txt"])
+    assert os.path.isfile("todo.txt")
+    assert calkit.git.get_repo().head.commit.hexsha == head
+    assert calkit.git.get_staged_files() == ["other.txt"]

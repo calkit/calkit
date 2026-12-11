@@ -59,6 +59,10 @@ def _commit_paths(
         with contextlib.suppress(gitpython.GitCommandError):
             repo.git.add("--all", "--", path)
     pathspec = list(dict.fromkeys(abs_paths + abs_new_paths))
+    # Without paths, the diff would name everything staged, e.g., what the
+    # user staged for something else
+    if not pathspec:
+        return
     staged = repo.git.diff(
         "--staged", "--name-only", "--no-renames", "-z", "--", *pathspec
     ).split("\0")

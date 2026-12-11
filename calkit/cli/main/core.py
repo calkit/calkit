@@ -1626,8 +1626,8 @@ def add(
             typer.echo(f"Automatically ignoring {ignore_path}")
             with open(gitignore_path, "a") as f:
                 f.write("\n" + ignore_path + "\n")
-            if gitignore_path not in paths:
-                paths.append(gitignore_path)
+            # Staged now, since it may already have been visited
+            git_add(gitignore_path)
         return True
 
     def add_dir_files(dir_path: str) -> None:
@@ -1650,6 +1650,9 @@ def add(
         # The loop over paths visits these after the rest
         paths.extend([f for f in dict.fromkeys(dir_files) if f not in paths])
 
+    # A copy, since the queue grows as directories are split, and a caller,
+    # e.g., save, keeps what it asked for
+    paths = list(paths)
     # Absolute and posix, found once DVC's repo is open
     git_out_paths: list[str] = []
     # Lines this call ignores, so each is written once

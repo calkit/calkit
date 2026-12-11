@@ -1152,15 +1152,17 @@ def test_add_office_files(tmp_dir):
     assert "Would ignore .~lock.*#" in out
     assert "Would add presentations to Git" not in out
     assert calkit.git.get_staged_files() == staged_before
-    subprocess.check_call(["calkit", "add", "presentations"])
+    # A rule written after .gitignore is visited is still staged
+    subprocess.check_call(["calkit", "add", ".gitignore", "presentations"])
+    assert ".~lock.*#" in repo.git.show(":.gitignore").splitlines()
     staged = calkit.git.get_staged_files()
     assert "presentations/notes.txt" in staged
     assert "presentations/conference-1.pptx.dvc" in staged
     assert "presentations/conference-1.pptx" not in staged
     assert not [p for p in staged if "~" in p]
-    assert "presentations/conference-1.pptx" in calkit.dvc.list_paths(
-        recursive=True
-    )
+    assert os.path.join(
+        "presentations", "conference-1.pptx"
+    ) in calkit.dvc.list_paths(recursive=True)
     with open(".gitignore") as f:
         lines = f.read().splitlines()
     assert lines.count("~$*") == 1
@@ -1172,19 +1174,25 @@ def test_add_office_files(tmp_dir):
         f.write("another fake deck")
     with open("presentations/notes.txt", "w") as f:
         f.write("More notes")
-    subprocess.check_call(["calkit", "add", "presentations"])
-    staged = calkit.git.get_staged_files()
-    assert "presentations/notes.txt" in staged
-    assert "presentations/conference-2.pptx.dvc" in staged
-    assert "presentations/conference-2.pptx" not in staged
-    # One named again once its rule exists is skipped
-    with open("~$report.docx", "w") as f:
+    # Saving it still names it in the message, its files being split up
+    subprocess.check_call(
+        ["calkit", "save", "presentations", "-M", "--no-push"]
+    )
+    assert repo.head.commit.message.strip() == "Update presentations"
+    committed = repo.git.show("--name-only", "--format=", "HEAD").split()
+    assert "presentations/notes.txt" in committed
+    assert "presentations/conference-2.pptx.dvc" in committed
+    assert "presentations/conference-2.pptx" not in committed
+    # One named again once its rule exists is skipped, and it's named in a
+    # directory since Click on Windows expands a leading tilde
+    with open("presentations/~$report.docx", "w") as f:
         f.write("owner")
     out = subprocess.check_output(
-        ["calkit", "add", "~$report.docx"], text=True
+        ["calkit", "add", "presentations/~$report.docx"], text=True
     )
-    assert "Skipping ~$report.docx since it's ignored" in out
-    assert "~$report.docx" not in calkit.git.get_staged_files()
+    assert "Skipping presentations/~$report.docx since it's ignored" in out
+    staged = calkit.git.get_staged_files()
+    assert "presentations/~$report.docx" not in staged
 
 
 def test_add_pipeline_output_storage(tmp_dir):

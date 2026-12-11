@@ -1,5 +1,6 @@
 """Tests for ``cli.rename``."""
 
+import json
 import os
 import subprocess
 import sys
@@ -290,3 +291,125 @@ pipeline:
     assert "--name simulate " in lock["stages"]["simulate"]["cmd"]
     out = subprocess.check_output(["calkit", "status"], text=True)
     assert "Pipeline is up to date." in out
+
+
+def test_rename_environment(tmp_dir, monkeypatch):
+    monkeypatch.setenv("CALKIT_MOCK_SCHEDULER", "1")
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    ck_yaml = """\
+name: renames
+environments:
+  # Python
+  py:
+    kind: uv-venv
+    path: requirements.txt
+    python: "3.12"
+  py2:
+    kind: uv-venv
+    path: py2/requirements.txt
+    python: "3.12"
+  box:
+    kind: docker
+    path: Dockerfile
+notebooks:
+  - path: nb.ipynb
+    environment: py
+pipeline:
+  stages:
+    hello:
+      kind: shell-command
+      environment: py
+      command: echo hi > hello.txt
+      outputs:
+        - path: hello.txt
+          storage: git
+    each:
+      kind: shell-command
+      environment: "{env}"
+      command: echo {n} > each-{n}.txt
+      iterate_over:
+        - arg_name: [env, n]
+          values: [[py, 1], [py2, 2]]
+      outputs:
+        - path: each-{n}.txt
+          storage: git
+"""
+    with open("calkit.yaml", "a") as f:
+        f.write(ck_yaml)
+    os.makedirs("py2")
+    for path in ["requirements.txt", "py2/requirements.txt", "Dockerfile"]:
+        with open(path, "w") as f:
+            f.write("")
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Run pipeline"])
+    lock_names = list(calkit.read_stage_runs())
+    # A dry run changes nothing
+    out = subprocess.check_output(
+        ["calkit", "rename", "env", "py", "main", "--dry-run"], text=True
+    )
+    assert "pipeline.stages.hello.environment: py -> main" in out
+    assert "Would move .calkit/env-locks/py to .calkit/env-locks/main" in out
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+    # Renaming it moves its lock and updates the runs of the stages using
+    # it, including an iterated stage's item, so nothing reruns
+    subprocess.check_call(["calkit", "rename", "environment", "py", "main"])
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+    assert subprocess.check_output(
+        ["git", "log", "-1", "--format=%s"], text=True
+    ) == ("Rename environment py to main\n")
+    with open("calkit.yaml") as f:
+        text = f.read()
+    assert "  # Python\n  main:\n" in text
+    assert "values: [[main, 1], [py2, 2]]" in text
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["notebooks"][0]["environment"] == "main"
+    assert ck_info["pipeline"]["stages"]["hello"]["environment"] == "main"
+    assert os.path.isdir(".calkit/env-locks/main")
+    assert not os.path.exists(".calkit/env-locks/py")
+    with open(".calkit/env-spec-hashes.json") as f:
+        assert ".calkit/env-locks/main" in json.load(f)
+    renamed = [n.replace("@py-", "@main-") for n in lock_names]
+    assert sorted(calkit.read_stage_runs()) == sorted(renamed)
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out
+    subprocess.check_call(["calkit", "check", "stage-runs"])
+    # A Docker image named after it keeps its name
+    out = subprocess.check_output(
+        ["calkit", "mv", "env", "box", "container", "--no-commit"], text=True
+    )
+    assert "environments.container.image: renames.box (added)" in out
+    assert "calkit.yaml" in calkit.git.get_changed_files()
+    # What can't be renamed isn't
+    for args in [
+        ["missing", "other"],
+        ["main", "py2"],
+        ["main", "a:b"],
+        ["main", "_main"],
+    ]:
+        res = subprocess.run(
+            ["calkit", "rename", "env"] + args, capture_output=True
+        )
+        assert res.returncode != 0
+    # One that's part of another, e.g., a cluster's
+    if sys.platform == "win32":
+        return
+    subprocess.check_call(["git", "checkout", "calkit.yaml"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"]["cluster"] = {"kind": "slurm"}
+    ck_info["pipeline"]["stages"]["hello"]["environment"] = "cluster:main"
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Run on cluster"])
+    out = subprocess.check_output(
+        ["calkit", "rename", "env", "cluster", "hpc"], text=True
+    )
+    assert "pipeline.stages.hello.environment: cluster:main -> hpc:main" in out
+    with open("dvc.lock") as f:
+        lock = calkit.ryaml.load(f)
+    assert "--environment hpc " in lock["stages"]["hello"]["cmd"]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out
+    subprocess.check_call(["calkit", "check", "stage-runs"])

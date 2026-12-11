@@ -918,3 +918,309 @@ def rename_stage(
         changed_paths += _compile_pipeline(ck_info)
         if not no_commit:
             _commit_paths(repo, changed_paths, f"Rename stage {old} to {new}")
+
+
+@rename_app.command(name="environment|env")
+def rename_environment(
+    old: Annotated[str, typer.Argument(help="Name of the environment.")],
+    new: Annotated[str, typer.Argument(help="New name.")],
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            "--dry",
+            help="Show what would change without changing anything.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit the changes.")
+    ] = False,
+) -> None:
+    """Rename an environment, updating what refers to it.
+
+    Stages using it are updated, including as part of another, e.g.,
+    'cluster:main', as are other environments and notebooks.
+    Its lock file is moved, and its stages' runs updated in dvc.lock and
+    .calkit/stage-runs.json, so they aren't rerun.
+    """
+    import copy
+
+    import calkit.environments
+    import calkit.environments.docker
+    import calkit.git
+    import calkit.markdown
+    import calkit.pipeline
+
+    def get_new_env(value: str) -> str:
+        """An environment reference after the rename, e.g., 'cluster:main'
+        for 'cluster:old'."""
+        sep = calkit.environments.COMPOSITE_ENV_SEP
+        return sep.join(new if p == old else p for p in value.split(sep))
+
+    def set_env(node: Any, key: Any, location: str) -> None:
+        value = node[key]
+        if not isinstance(value, str):
+            return
+        new_value = get_new_env(value)
+        if new_value != value:
+            node[key] = new_value
+            references.append((location, value, new_value))
+
+    def get_new_name(name: str) -> str:
+        return item_renames.get(name, name)
+
+    def edit_cmd(cmd: str) -> str:
+        # Where it's named for a command to run in it
+        flag_re = re.compile(
+            r"(?<!\S)(?P<flag>(-n|-e|--environment|--env|--filter-env)( +|=))"
+            r"(?P<env>[^\s'\"]+)"
+        )
+        cmd = flag_re.sub(
+            lambda m: m.group("flag") + get_new_env(m.group("env")), cmd
+        )
+        for src, dst in path_moves:
+            cmd = _replace_path(cmd, src, dst)
+        return cmd
+
+    def edit_path(path: str) -> str:
+        for src, dst in path_moves:
+            path = _replace_path(path, src, dst)
+        return path
+
+    def edit_run(run: dict) -> bool:
+        # The environment it ran in, and what its switches picked
+        before = copy.deepcopy(run.get("environment"))
+        env = run.get("environment")
+        if isinstance(env, str):
+            run["environment"] = get_new_env(env)
+        elif isinstance(env, dict):
+            if isinstance(env.get("name"), str):
+                env["name"] = get_new_env(env["name"])
+            picks = env.get("switch")
+            if isinstance(picks, str):
+                env["switch"] = get_new_env(picks)
+            elif isinstance(picks, dict):
+                env["switch"] = {
+                    get_new_env(k): get_new_env(v) if isinstance(v, str) else v
+                    for k, v in picks.items()
+                }
+        return run.get("environment") != before
+
+    project_dir = calkit.find_project_dir()
+    with calkit.in_project(project_dir):
+        repo = calkit.git.get_repo()
+        ck_info = calkit.load_calkit_info()
+        envs = ck_info.get("environments") or {}
+        if not isinstance(envs, dict) or old not in envs:
+            raise_error(f"Environment '{old}' doesn't exist")
+        env = envs[old]
+        source = calkit.markdown.env_source_path(env)
+        if source is not None:
+            raise_error(f"Environment '{old}' is declared in {source}")
+        if new == old:
+            raise_error(f"Environment '{old}' is already named that")
+        if not calkit.pipeline.STAGE_NAME_RE.fullmatch(new):
+            raise_error(
+                f"'{new}' can't be an environment's name; use letters, "
+                "numbers, dots, dashes, or underscores, starting with a "
+                "letter or number"
+            )
+        if new in envs:
+            raise_error(f"Environment '{new}' already exists")
+        for name, e in envs.items():
+            # A switch's options without names of their own are named
+            # after it
+            if (
+                isinstance(e, dict)
+                and e.get("kind") == calkit.environments.SWITCH_KIND
+                and re.fullmatch(rf"{re.escape(name)}\.\d+", new)
+            ):
+                raise_error(f"Environment '{new}' already exists")
+        references: list[tuple[str, str, str]] = []
+        envs_before = dict(envs)
+        _rename_key(envs, old, new)
+        references.append(("environments", old, new))
+        # What's built for it is named after it unless it says otherwise,
+        # so it's kept rather than built again
+        if isinstance(env, dict) and env.get("kind") == "docker":
+            if not env.get("image") and env.get("path"):
+                try:
+                    image = calkit.environments.docker.get_image_name(old, env)
+                except ValueError:
+                    image = None
+                if image is not None:
+                    env["image"] = image
+                    references.append((f"environments.{new}.image", "", image))
+        if (
+            isinstance(env, dict)
+            and env.get("kind") in ("venv", "uv-venv")
+            and not env.get("prefix")
+            and env.get("path")
+        ):
+            prefix = calkit.environments.get_default_venv_prefix(
+                envs_before, env["path"], old
+            )
+            if prefix != calkit.environments.get_default_venv_prefix(
+                dict(envs), env["path"], new
+            ):
+                env["prefix"] = prefix
+                references.append((f"environments.{new}.prefix", "", prefix))
+        # Other environments using it
+        switches = []
+        for name, e in envs.items():
+            if not isinstance(e, dict):
+                continue
+            loc = f"environments.{name}"
+            with_ = e.get("with")
+            if isinstance(with_, str):
+                set_env(e, "with", f"{loc}.with")
+            elif isinstance(with_, list):
+                for i in range(len(with_)):
+                    set_env(with_, i, f"{loc}.with[{i}]")
+            for i, option in enumerate(e.get("switch") or []):
+                if isinstance(option, dict):
+                    if option.get("use") == old:
+                        switches.append(name)
+                    set_env(option, "use", f"{loc}.switch[{i}].use")
+            # One it defines in place is named after it
+            if name == new and any(
+                isinstance(option, dict)
+                and isinstance(option.get("use"), dict)
+                for option in e.get("switch") or []
+            ):
+                switches.append(name)
+        # Stages using it, including an iterated stage's items, which can
+        # be named after the environments they use
+        hints = []
+        params = ck_info.get("parameters")
+        item_renames: dict[str, str] = {}
+        stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+        for name, stage in stages.items():
+            if not isinstance(stage, dict):
+                continue
+            loc = f"pipeline.stages.{name}"
+            set_env(stage, "environment", f"{loc}.environment")
+            for key in ("diff_filter", "pdf"):
+                if isinstance(stage.get(key), dict):
+                    set_env(
+                        stage[key], "environment", f"{loc}.{key}.environment"
+                    )
+            env_field = stage.get("environment")
+            if not isinstance(env_field, str) or "{" not in env_field:
+                continue
+            try:
+                items_before = list(
+                    calkit.pipeline.get_iteration_items(dict(stage), params)
+                )
+            except Exception:
+                items_before = []
+            n_references = len(references)
+            for i, iteration in enumerate(stage.get("iterate_over") or []):
+                if not isinstance(iteration, dict):
+                    continue
+                arg_name = iteration.get("arg_name")
+                values = iteration.get("values")
+                arg_names = (
+                    arg_name if isinstance(arg_name, list) else [arg_name]
+                )
+                if not isinstance(values, list):
+                    continue
+                for k, arg in enumerate(arg_names):
+                    if (
+                        not isinstance(arg, str)
+                        or "{" + arg + "}" not in env_field
+                    ):
+                        continue
+                    for j, value in enumerate(values):
+                        # A list of values for a list of names
+                        if isinstance(arg_name, list):
+                            if isinstance(value, list) and k < len(value):
+                                set_env(
+                                    value,
+                                    k,
+                                    f"{loc}.iterate_over[{i}].values[{j}][{k}]",
+                                )
+                        else:
+                            set_env(
+                                values,
+                                j,
+                                f"{loc}.iterate_over[{i}].values[{j}]",
+                            )
+                    # Used in, e.g., its command or outputs, the value
+                    # changes what the items run or make
+                    rest = {
+                        key: value
+                        for key, value in stage.items()
+                        if key not in ("environment", "iterate_over")
+                    }
+                    if len(references) > n_references and "{" + arg + "}" in (
+                        json.dumps(rest, default=str)
+                    ):
+                        hints.append(
+                            f"Stage '{name}' uses '{{{arg}}}' in more than its "
+                            f"environment, so its items using '{new}' will "
+                            "rerun"
+                        )
+            try:
+                items_after = list(
+                    calkit.pipeline.get_iteration_items(dict(stage), params)
+                )
+            except Exception:
+                items_after = []
+            if len(items_before) == len(items_after):
+                for a, b in zip(items_before, items_after):
+                    if a != b:
+                        item_renames[f"{name}@{a}"] = f"{name}@{b}"
+        # Notebooks
+        for i, notebook in enumerate(ck_info.get("notebooks") or []):
+            if isinstance(notebook, dict):
+                set_env(notebook, "environment", f"notebooks[{i}].environment")
+        # Its lock, which stages depend on, wherever it's kept for its kind
+        lock_dir = ".calkit/env-locks"
+        path_moves = [(f"{lock_dir}/{old}", f"{lock_dir}/{new}")] + [
+            (f"{lock_dir}/{old}{ext}", f"{lock_dir}/{new}{ext}")
+            for ext in (".json", ".txt", ".yml", ".yaml")
+        ]
+        # Say what will change, or did, and do it
+        verb = "Would update" if dry_run else "Updated"
+        typer.echo(f"{verb} calkit.yaml:")
+        for location, old_value, new_value in references:
+            if old_value:
+                typer.echo(f"  {location}: {old_value} -> {new_value}")
+            else:
+                typer.echo(f"  {location}: {new_value} (added)")
+        changed_paths = _move_paths(repo, path_moves, dry_run)
+        changed_paths += _update_run_records(
+            get_new_name, edit_cmd, edit_path, dry_run, edit_run=edit_run
+        )
+        # The hashes of specs its lock was made from, by the lock's path
+        hashes_path = ".calkit/env-spec-hashes.json"
+        if os.path.isfile(hashes_path):
+            with open(hashes_path, encoding="utf-8") as f:
+                hashes = json.load(f)
+            new_hashes = {edit_path(k): v for k, v in hashes.items()}
+            if new_hashes != hashes:
+                typer.echo(f"{verb} {hashes_path}")
+                changed_paths.append(hashes_path)
+                if not dry_run:
+                    with open(
+                        hashes_path, "w", encoding="utf-8", newline="\n"
+                    ) as f:
+                        json.dump(new_hashes, f, indent=2, sort_keys=True)
+                        f.write("\n")
+        for name in dict.fromkeys(switches):
+            hints.append(
+                f"Switch '{name}' names its options in its lock, so stages "
+                "using it will rerun"
+            )
+        for hint in dict.fromkeys(hints):
+            warn(hint)
+        if dry_run:
+            return
+        calkit.save_calkit_info(ck_info)
+        changed_paths.append("calkit.yaml")
+        changed_paths += _compile_pipeline(ck_info)
+        if not no_commit:
+            _commit_paths(
+                repo, changed_paths, f"Rename environment {old} to {new}"
+            )

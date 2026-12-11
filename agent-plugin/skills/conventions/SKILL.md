@@ -281,6 +281,7 @@ DVC handles:
 | `calkit add <file>`             | Add a file to version control                           |
 | `calkit mv path <src> <dst>`    | Move a file or folder, updating what refers to it       |
 | `calkit mv stage <old> <new>`   | Rename a stage without rerunning it                     |
+| `calkit mv env <old> <new>`     | Rename an environment without rerunning its stages      |
 | `calkit check env --name <env>` | Verify an environment matches its spec                  |
 | `calkit new`                    | Create new project objects (notebook, dataset, etc.)    |
 | `calkit new question "<text>"`  | Record a research question                              |

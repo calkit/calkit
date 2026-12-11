@@ -268,8 +268,10 @@ Options:
 - `--force`, `-f`: Move it even if a stage writes it.
 - `--no-commit`: Don't commit the changes.
 
-Stages can be renamed too, with `calkit rename stage`;
-see [Renaming a stage](pipeline/index.md#renaming-a-stage).
+Stages and environments can be renamed too,
+with `calkit rename stage` and `calkit rename environment`;
+see [Renaming a stage](pipeline/index.md#renaming-a-stage)
+and [Renaming an environment](environments.md#renaming-an-environment).
 
 ## Merging branches
 

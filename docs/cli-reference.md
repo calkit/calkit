@@ -2178,10 +2178,11 @@ Options:
 
 Rename things, updating what refers to them.
 
-| Command                                | Description                                                  |
-| -------------------------------------- | ------------------------------------------------------------ |
-| [`path`](#subcommand-rename-mv-path)   | Move or rename a file or folder, updating what refers to it. |
-| [`stage`](#subcommand-rename-mv-stage) | Rename a pipeline stage, updating what refers to it.         |
+| Command                                                     | Description                                                  |
+| ----------------------------------------------------------- | ------------------------------------------------------------ |
+| [`path`](#subcommand-rename-mv-path)                        | Move or rename a file or folder, updating what refers to it. |
+| [`stage`](#subcommand-rename-mv-stage)                      | Rename a pipeline stage, updating what refers to it.         |
+| [`environment\|env`](#subcommand-rename-mv-environment-env) | Rename an environment, updating what refers to it.           |
 
 <a id="subcommand-rename-mv-path"></a>
 
@@ -2234,6 +2235,34 @@ Arguments:
 | -------- | ---- | -------- | ------- | ------------------ |
 | `old`    | str  | yes      |         | Name of the stage. |
 | `new`    | str  | yes      |         | New name.          |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit the changes.                        |
+
+<a id="subcommand-rename-mv-environment-env"></a>
+
+#### `calkit rename|mv environment|env`
+
+Rename an environment, updating what refers to it.
+
+Stages using it are updated, including as part of another, e.g., 'cluster:main', as are other environments and notebooks. Its lock file is moved, and its stages' runs updated in dvc.lock and .calkit/stage-runs.json, so they aren't rerun.
+
+Usage:
+
+```text
+calkit rename|mv environment|env [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description              |
+| -------- | ---- | -------- | ------- | ------------------------ |
+| `old`    | str  | yes      |         | Name of the environment. |
+| `new`    | str  | yes      |         | New name.                |
 
 Options:
 

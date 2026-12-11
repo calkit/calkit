@@ -7,6 +7,7 @@ import sys
 
 import calkit
 import calkit.git
+from calkit.cli.rename import ENV_FLAG_RE, _edit_calkit_args
 
 
 def test_rename_path(tmp_dir):
@@ -320,7 +321,7 @@ pipeline:
     hello:
       kind: shell-command
       environment: py
-      command: echo hi > hello.txt
+      command: echo hi -e py > hello.txt
       outputs:
         - path: hello.txt
           storage: git
@@ -370,6 +371,12 @@ pipeline:
     assert not os.path.exists(".calkit/env-locks/py")
     with open(".calkit/env-spec-hashes.json") as f:
         assert ".calkit/env-locks/main" in json.load(f)
+    # But not where the command it runs names it
+    with open("dvc.lock") as f:
+        lock = calkit.ryaml.load(f)
+    hello_cmd = lock["stages"]["hello"]["cmd"]
+    assert "-n main " in hello_cmd
+    assert "echo hi -e py >" in hello_cmd
     renamed = [n.replace("@py-", "@main-") for n in lock_names]
     assert sorted(calkit.read_stage_runs()) == sorted(renamed)
     out = subprocess.check_output(["calkit", "status"], text=True)
@@ -556,3 +563,38 @@ def test_rename_environment_with_defaults(tmp_dir):
     assert "environment" not in stages["doc"]
     assert "environment" not in stages["paper"]["diff_filter"]
     assert ck_info["notebooks"] == [{"path": "nb.ipynb"}]
+
+
+def test_edit_calkit_args():
+    def rename(cmd: str) -> str:
+        return _edit_calkit_args(
+            cmd,
+            lambda part: ENV_FLAG_RE.sub(
+                lambda m: (
+                    m.group("flag")
+                    + ("main" if m.group("env") == "py" else m.group("env"))
+                ),
+                part,
+            ),
+        )
+
+    # Calkit's own commands, including one a scheduler's job runs, but not
+    # what they run, nor args they pass on
+    assert rename("calkit xenv -n py --no-check -- grep -e py x.txt") == (
+        "calkit xenv -n main --no-check -- grep -e py x.txt"
+    )
+    assert rename(
+        "calkit scheduler batch --name s --environment hpc --command -- "
+        "calkit xenv -n py --no-check -- run --env=py"
+    ) == (
+        "calkit scheduler batch --name s --environment hpc --command -- "
+        "calkit xenv -n main --no-check -- run --env=py"
+    )
+    assert rename(
+        "calkit latex diff -e py --filter-env=py --filter-arg -e "
+        "--filter-arg --env=py"
+    ) == (
+        "calkit latex diff -e main --filter-env=main --filter-arg -e "
+        "--filter-arg --env=py"
+    )
+    assert rename("grep -e py x.txt") == "grep -e py x.txt"

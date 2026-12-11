@@ -29,6 +29,31 @@ SCHEDULER_NAME_RE = re.compile(
     r"^(?P<start>calkit [\w-]+ batch --name )(?P<name>[^\s'\"]+)"
 )
 
+# Where a Calkit command names an environment, e.g., 'calkit xenv -n py',
+# except as the value of an option passing an arg on, e.g., '--filter-arg'
+ENV_FLAG_RE = re.compile(
+    r"(?<!\S)(?<!--filter-arg )(?<!--latexmk-arg )(?<!--latexdiff-arg )"
+    r"(?<!--option )(?<!--setup )"
+    r"(?P<flag>(?:-n|-e|--environment|--env|--filter-env)(?: +|=))"
+    r"(?P<env>[^\s'\"]+)"
+)
+
+
+def _edit_calkit_args(cmd: str, edit: Callable[[str], str]) -> str:
+    """Edit the parts of a stage's recorded command that are Calkit's own,
+    e.g., 'calkit xenv -n py --', and not the command it runs.
+
+    A Calkit command runs what follows its ``--``, which is Calkit's too
+    only if it's another Calkit command, e.g., a scheduler's job running
+    ``calkit xenv``.
+    """
+    parts = re.split(r"(\s--(?=\s|$))", cmd)
+    for i in range(0, len(parts), 2):
+        if not parts[i].lstrip().startswith("calkit "):
+            break
+        parts[i] = edit(parts[i])
+    return "".join(parts)
+
 
 def _commit_paths(
     repo: git.Repo,
@@ -1031,13 +1056,12 @@ def rename_environment(
         return item_renames.get(name, name)
 
     def edit_cmd(cmd: str) -> str:
-        # Where it's named for a command to run in it
-        flag_re = re.compile(
-            r"(?<!\S)(?P<flag>(-n|-e|--environment|--env|--filter-env)( +|=))"
-            r"(?P<env>[^\s'\"]+)"
-        )
-        cmd = flag_re.sub(
-            lambda m: m.group("flag") + get_new_env(m.group("env")), cmd
+        # Where Calkit's commands name it to run something in it
+        cmd = _edit_calkit_args(
+            cmd,
+            lambda part: ENV_FLAG_RE.sub(
+                lambda m: m.group("flag") + get_new_env(m.group("env")), part
+            ),
         )
         for src, dst in path_moves:
             cmd = _replace_path(cmd, src, dst)

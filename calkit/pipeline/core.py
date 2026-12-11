@@ -4838,6 +4838,49 @@ def get_stages_that_would_run(
     return {name for name, found in upstream.items() if found & stale}
 
 
+def get_stages_in_repro(
+    targets: list[str] | None = None,
+    recursive: bool = False,
+    pipeline: bool = False,
+    all_pipelines: bool = False,
+    downstream: bool = False,
+    single_item: bool = False,
+    glob: bool = False,
+) -> set[str]:
+    """The stages ``dvc repro`` would reach with these arguments, whether or
+    not they're out of date, by address, e.g., ``sub/dvc.yaml:fit``.
+
+    They're planned as DVC plans them, so a selector, e.g., ``downstream``,
+    reaches what it does there.
+    """
+    from dvc.dvcfile import PROJECT_FILE
+    from dvc.repo.reproduce import (
+        collect_stages,
+        get_active_graph,
+        plan_repro,
+    )
+
+    import calkit.dvc
+
+    repo = calkit.dvc.get_dvc_repo()
+    if all_pipelines or pipeline:
+        single_item = False
+        downstream = False
+    stages = []
+    if not all_pipelines:
+        stages = collect_stages(
+            repo, targets or [PROJECT_FILE], recursive=recursive, glob=glob
+        )
+    if not single_item:
+        stages = plan_repro(
+            get_active_graph(repo.index.graph),
+            stages,
+            pipeline=pipeline,
+            downstream=downstream,
+        )
+    return {stage.addressing for stage in stages}
+
+
 def stages_by_output(
     ck_info: dict | None = None, wdir: str | None = None
 ) -> dict[str, list[str]]:

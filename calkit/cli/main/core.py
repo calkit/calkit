@@ -5267,76 +5267,6 @@ def run(
                 raise_error(f"Pipeline compilation failed: {e}")
             offered = [n for n in offered if n not in would_run]
         gate_failed_envs()
-        # Each cluster a stage that would run submits jobs to has to answer
-        # without a prompt, which is checked once per host, before anything
-        # runs, rather than failing partway through with an SSH error
-        from calkit.cli.scheduler import SCHEDULER_KINDS, _mock_enabled
-
-        # One skipped because its cluster couldn't be reached, e.g., to
-        # check its requirements, would fail the run, so that's said now too
-        unreachable_clusters = unreachable_stages & set(gate_errors)
-        on_clusters = {
-            stage_name: machine
-            for stage_name, machine in remote_machines.items()
-            if (
-                stage_name not in gated_stages
-                or stage_name in unreachable_clusters
-            )
-            and machine[1].get("kind") in SCHEDULER_KINDS
-            and (named is None or stage_name.split("@")[0] in named)
-        }
-        if (
-            on_clusters
-            and not dry
-            and not nothing_for_dvc
-            and not _mock_enabled()
-        ):
-            try:
-                would_run = calkit.pipeline.get_stages_that_would_run(
-                    list(on_clusters), force=force, single_item=single_item
-                )
-            except Exception:
-                # Without knowing, assume they would
-                would_run = set(on_clusters)
-            # A host is checked once per account and key it's logged in to
-            # with, since one may be let in where another isn't
-            hosts: dict[tuple[str, ...], tuple[str, dict, list[str]]] = {}
-            for cluster_stage in sorted(would_run):
-                machine_name, machine = on_clusters[cluster_stage]
-                connection = tuple(
-                    os.path.expandvars(str(machine.get(field) or ""))
-                    for field in ("host", "user", "ssh_key")
-                )
-                if connection not in hosts:
-                    hosts[connection] = (machine_name, machine, [])
-                hosts[connection][2].append(cluster_stage)
-            for connection, (machine_name, machine, names) in hosts.items():
-                # Whoever's there was already asked about one that couldn't
-                # be reached
-                may_ask = can_ask and not unreachable_clusters & set(names)
-                ssh_host, ssh_user, _ = connection
-                cluster_host = (
-                    f"{ssh_user}@{ssh_host}" if ssh_user else ssh_host
-                )
-                step(f"Checking connection to {cluster_host}", "🔌")
-                try:
-                    # Only connecting is checked, so where the workspace
-                    # goes doesn't matter yet
-                    ws = calkit.workspace.Workspace.from_env(
-                        env=machine | {"wdir": machine.get("wdir") or "~"},
-                        env_name=machine_name,
-                    )
-                    with paused() if may_ask else contextlib.nullcontext():
-                        calkit.workspace.ensure_ssh_host(
-                            ws, interactive=may_ask
-                        )
-                except (ValueError, subprocess.CalledProcessError) as e:
-                    os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
-                    raise_error(
-                        f"Can't reach host '{cluster_host}' to submit "
-                        f"{'stages' if len(names) > 1 else 'stage'} "
-                        f"{', '.join(repr(n) for n in names)}: {e}"
-                    )
     if nothing_for_dvc:
         os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
         md_stages = calkit.markdown.get_markdown_stages(ck_info)
@@ -5487,6 +5417,94 @@ def run(
         and not translated_targets_have_dvc_yaml
     ):
         args.append("--all-pipelines")
+    # Each cluster a stage this run would run submits jobs to has to answer
+    # without a prompt, which is checked once per login, before anything
+    # runs, rather than failing partway through with an SSH error
+    from calkit.cli.scheduler import SCHEDULER_KINDS, _mock_enabled
+
+    # One skipped because its cluster couldn't be reached, e.g., to check its
+    # requirements, would fail the run, so that's said now too
+    unreachable_clusters = unreachable_stages & set(gate_errors)
+    on_clusters = {
+        stage_name: machine
+        for stage_name, machine in remote_machines.items()
+        if (
+            stage_name not in gated_stages
+            or stage_name in unreachable_clusters
+        )
+        and machine[1].get("kind") in SCHEDULER_KINDS
+    }
+    if on_clusters and not dry and not _mock_enabled():
+        # Only those the run reaches, as its targets and selectors, e.g.,
+        # --downstream, decide
+        parent_targets = [a for a in args if not a.startswith("--")]
+        try:
+            # Targets only in isolated subprojects are run from their own DVC
+            # repos, and nothing here is
+            in_run = (
+                set()
+                if isolated_sp_targets and not parent_targets
+                else calkit.pipeline.get_stages_in_repro(
+                    parent_targets
+                    + ([pipeline] if pipeline is not None else [])
+                    + (downstream or []),
+                    recursive=recursive,
+                    pipeline=pipeline is not None,
+                    all_pipelines="--all-pipelines" in args,
+                    downstream=downstream is not None,
+                    single_item=single_item,
+                    glob=glob,
+                )
+            )
+            on_clusters = {n: m for n, m in on_clusters.items() if n in in_run}
+        except Exception:
+            # Without knowing, assume it reaches them all
+            pass
+        try:
+            would_run = calkit.pipeline.get_stages_that_would_run(
+                list(on_clusters), force=force, single_item=single_item
+            )
+        except Exception:
+            # Without knowing, assume they would
+            would_run = set(on_clusters)
+        # A host is checked once per account and key it's logged in to with,
+        # since one may be let in where another isn't
+        hosts: dict[tuple[str, ...], tuple[str, dict, list[str]]] = {}
+        for cluster_stage in sorted(would_run):
+            machine_name, machine = on_clusters[cluster_stage]
+            connection = tuple(
+                os.path.expandvars(str(machine.get(field) or ""))
+                for field in ("host", "user", "ssh_key")
+            )
+            if connection not in hosts:
+                hosts[connection] = (machine_name, machine, [])
+            hosts[connection][2].append(cluster_stage)
+        for connection, (machine_name, machine, names) in hosts.items():
+            ssh_host, ssh_user, _ = connection
+            cluster_host = f"{ssh_user}@{ssh_host}" if ssh_user else ssh_host
+            if not quiet:
+                calkit.echo(f"🔌 Checking connection to {cluster_host}")
+            try:
+                # Only connecting is checked, so where the workspace goes
+                # doesn't matter yet
+                ws = calkit.workspace.Workspace.from_env(
+                    env=machine | {"wdir": machine.get("wdir") or "~"},
+                    env_name=machine_name,
+                )
+                # Whoever's there was already asked about one that couldn't
+                # be reached
+                calkit.workspace.ensure_ssh_host(
+                    ws,
+                    interactive=can_ask
+                    and not unreachable_clusters & set(names),
+                )
+            except (ValueError, subprocess.CalledProcessError) as e:
+                os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                raise_error(
+                    f"Can't reach host '{cluster_host}' to submit "
+                    f"{'stages' if len(names) > 1 else 'stage'} "
+                    f"{', '.join(repr(n) for n in names)}: {e}"
+                )
     failed = False
     # Run isolated subproject stage targets directly inside their directories.
     if isolated_sp_targets:

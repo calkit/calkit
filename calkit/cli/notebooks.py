@@ -507,7 +507,8 @@ def execute_notebook(
         bool,
         typer.Option(
             "--no-replace",
-            help="Do not replace notebook outputs from executed version.",
+            help="Leave the notebook unchanged, rather than replacing its "
+            "outputs with the executed version's.",
         ),
     ] = False,
     cell_outputs: Annotated[
@@ -688,21 +689,24 @@ def execute_notebook(
         raise ValueError(
             "Language must be one of 'python', 'matlab', 'julia', or 'r'"
         )
-    # Try to set kernelspec metadata so execution uses the expected kernel.
+    # Try to set kernelspec metadata so execution uses the expected kernel,
+    # only in the copy that runs if the notebook is left unchanged.
     # Always read/write as UTF-8: notebooks routinely contain non-ASCII (e.g.,
     # Greek letters such as "ν" in code), and on Windows the default open()
     # encoding is cp1252, which mangles UTF-8 content into mojibake ("ν" ->
     # "Î½") and breaks execution.
+    source_nb: dict = {}
     try:
         with open(path, "r", encoding="utf-8") as f:
-            nb_json = json.load(f)
-        metadata = nb_json.setdefault("metadata", {})
+            source_nb = json.load(f)
+        metadata = source_nb.setdefault("metadata", {})
         kernelspec = metadata.setdefault("kernelspec", {})
         kernelspec["name"] = kernel_name
         kernelspec["display_name"] = display_name
         kernelspec["language"] = language.lower()
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(nb_json, f, indent=1)
+        if not no_replace:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(source_nb, f, indent=1)
     except Exception as e:
         if verbose:
             warn(f"Warning: failed to set kernelspec metadata: {e}")
@@ -750,15 +754,20 @@ def execute_notebook(
         typer.echo(f"Running with cwd: {notebook_dir}")
         typer.echo(f"Output will be saved to: {fpath_out_exec}")
     # Cell outputs are saved by cells added to a copy of the notebook, which
-    # is what runs, writing into a scratch folder beside the values file
+    # is what runs, writing into a scratch folder beside the values file.
+    # A notebook left unchanged also runs from a copy there.
     input_path = path
+    input_nb = None
     values_path = calkit.notebooks.get_notebook_values_path(
         path, parameters=parsed_params
     )
     scratch_dir = os.path.join(os.path.dirname(values_path), "_saving")
-    if outputs:
+    if (outputs or no_replace) and not source_nb:
         with open(path, encoding="utf-8") as f:
             source_nb = json.load(f)
+    if no_replace:
+        input_nb = source_nb
+    if outputs:
         if calkit.notebooks.has_ordinal_cell_ids(source_nb):
             warn(
                 f"{path}'s cell IDs look renumbered by nbstripout, so "
@@ -766,7 +775,7 @@ def execute_notebook(
                 "nbstripout with --keep-id)"
             )
         try:
-            capture_nb = calkit.notebooks.add_capture_cells(
+            input_nb = calkit.notebooks.add_capture_cells(
                 source_nb,
                 outputs=[
                     o.model_dump()
@@ -786,12 +795,14 @@ def execute_notebook(
             )
         except ValueError as e:
             raise_error(f"{e}; add its outputs again")
+    if input_nb is not None:
         if os.path.isdir(scratch_dir):
             shutil.rmtree(scratch_dir)
         os.makedirs(scratch_dir)
         input_path = Path(os.path.join(scratch_dir, "input.ipynb")).as_posix()
         with open(input_path, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(capture_nb, f, indent=1)
+            json.dump(input_nb, f, indent=1)
+    if outputs:
         # Each figure and table is written again, so a stale one isn't kept
         for o in outputs:
             if o.output_path is not None and os.path.isfile(o.output_path):
@@ -928,7 +939,7 @@ def execute_notebook(
                 f"--ExecutePreprocessor.kernel_name={kernel_name}",
                 "--output",
                 fpath_out_exec,
-                path,
+                input_path,
             ]
             run_in_env(
                 cmd, env_name=env_name, no_check=no_check, verbose=verbose
@@ -936,8 +947,11 @@ def execute_notebook(
         if outputs:
             save_cell_outputs()
     finally:
-        if outputs:
+        if input_path != path:
             shutil.rmtree(scratch_dir, ignore_errors=True)
+            # A notebook with no values leaves no folder for them
+            with contextlib.suppress(OSError):
+                os.rmdir(os.path.dirname(scratch_dir))
     if not no_replace:
         # Replace original notebook outputs with those from executed version
         with open(fpath_out_exec, "r", encoding="utf-8") as f:
@@ -1062,6 +1076,14 @@ def add_cell_output(
             "given, saves what the cell displays, e.g., a plot or df.head().",
         ),
     ] = None,
+    expressions: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--expression",
+            help="Value to save from a Python expression, as name=expression, "
+            "e.g., 'ratio=after / before' (can be repeated).",
+        ),
+    ] = None,
     output_path: Annotated[
         str | None,
         typer.Option(
@@ -1093,8 +1115,21 @@ def add_cell_output(
     names = variable_names or []
     if len(names) > 1 and kind != "value":
         raise_error(f"A {kind} is saved from one variable")
-    # What the cell shows, if no variable is named
-    saved_from: list[str | None] = [*names] or [None]
+    if expressions and kind != "value":
+        raise_error("Only values are saved from expressions")
+    # Each variable, then each named expression, e.g.,
+    # ratio=after / before, or what the cell shows if none
+    saved_from: list[tuple[str | None, str | None]] = [
+        (name, None) for name in names
+    ]
+    for text in expressions or []:
+        name, sep, expression = text.partition("=")
+        if not sep or not name.strip().isidentifier():
+            raise_error(
+                f"Give '{text}' as name=expression, e.g., "
+                "'ratio=after / before'"
+            )
+        saved_from.append((name.strip(), expression.strip()))
     try:
         added = calkit.notebooks.add_cell_outputs(
             path,
@@ -1103,10 +1138,11 @@ def add_cell_output(
                     "kind": kind,
                     "cell_id": cell_id,
                     "variable_name": name,
+                    "expression": expression,
                     "output_path": output_path,
                     "format": number_format,
                 }
-                for name in saved_from
+                for name, expression in saved_from or [(None, None)]
             ],
             stage=stage,
             cell_index=cell_index,
@@ -1119,7 +1155,7 @@ def add_cell_output(
         return
     if added["warning"]:
         warn(added["warning"])
-    saved = output_path or ", ".join(names)
+    saved = output_path or ", ".join(str(name) for name, _ in saved_from)
     typer.echo(
         f"Saving {saved} from {path} when stage '{added['stage']}' runs"
     )
@@ -1197,6 +1233,8 @@ def list_cell_outputs(
             )
         )
         text = f"{item['kind']} {item['output_path'] or item['variable_name']}"
+        if item.get("expression") is not None:
+            text += f" from '{item['expression']}'"
         if "saved_value" in item:
             text += f" = {json.dumps(item['saved_value'])}"
         typer.echo(f"{text} ({where})")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import json
 import os
@@ -3233,7 +3234,14 @@ class NotebookCellOutput(Model):
         "e.g., a number or a dict of them, a figure, e.g., a Matplotlib "
         "figure, or a table, e.g., a DataFrame. A figure without one is "
         "the image the cell shows, and a table the result it shows, e.g., "
-        "df.head() on its last line.",
+        "df.head() on its last line. With an 'expression', the name the "
+        "value is saved as.",
+    )
+    expression: str | None = Field(
+        default=None,
+        description="Python expression whose result is saved as a value "
+        "after the cell runs, e.g., 'after / before', for a "
+        "number the notebook doesn't keep in a variable of its own.",
     )
     output_path: str | None = Field(
         default=None,
@@ -3273,6 +3281,15 @@ class NotebookCellOutput(Model):
             r"[A-Za-z0-9_-]+", self.cell_id
         ):
             raise ValueError(f"'{self.cell_id}' isn't a cell ID")
+        if self.expression is not None:
+            if self.kind != "value":
+                raise ValueError("'expression' only applies to values")
+            try:
+                ast.parse(self.expression.strip(), mode="eval")
+            except SyntaxError:
+                raise ValueError(
+                    f"'{self.expression}' isn't a Python expression"
+                )
         if self.kind == "value":
             if name is None:
                 raise ValueError("Name the variable to save as a value")
@@ -3347,11 +3364,18 @@ class NotebookCellOutput(Model):
         return "dvc" if ext in DVC_EXTENSIONS else "git"
 
     def to_arg(self) -> str:
-        """This output as ``calkit nb execute --output`` takes it."""
+        """This output as ``calkit nb execute --output`` takes it, with an
+        expression encoded, since it can include commas and quotes.
+        """
         fields = {
             "kind": self.kind,
             "cell_id": self.cell_id,
             "variable_name": self.variable_name,
+            "expression_base64": (
+                None
+                if self.expression is None
+                else base64.b64encode(self.expression.encode()).decode()
+            ),
             "output_path": self.output_path,
             "format": self.format,
         }
@@ -3374,6 +3398,13 @@ class NotebookCellOutput(Model):
             if key in fields:
                 raise ValueError(f"'{key}' is given twice in '{arg}'")
             fields[key] = val.strip()
+        if "expression_base64" in fields:
+            try:
+                fields["expression"] = base64.b64decode(
+                    fields.pop("expression_base64"), validate=True
+                ).decode()
+            except ValueError:
+                raise ValueError(f"Can't decode the expression in '{arg}'")
         return cls.model_validate(fields)
 
 
@@ -3439,6 +3470,12 @@ class JupyterNotebookStage(Stage):
         description="Values, figures, and tables the notebook's cells make, "
         "saved by Calkit when the notebook runs, so it doesn't have to "
         "write them. Only for Python notebooks.",
+    )
+    no_replace: bool = Field(
+        default=False,
+        description="Leave the notebook unchanged when it runs, rather "
+        "than replacing its outputs with the executed version's, which "
+        "is still saved, along with its cell outputs.",
     )
 
     @model_validator(mode="after")
@@ -3519,6 +3556,8 @@ class JupyterNotebookStage(Stage):
             cmd += f" --language {self.language}"
         if self.html_storage:
             cmd += " --to html"
+        if self.no_replace:
+            cmd += " --no-replace"
         if self.parameters:
             # If we have parameters, we need to pass them as JSON, escaping
             # double quotes

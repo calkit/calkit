@@ -145,6 +145,16 @@ the latter of which allows some level of interactivity, e.g., Plotly figures.
 The cleaned `.ipynb` can be useful for diffing with Git in cases where
 `nbstripout` is not activated.
 
+<!-- TODO: needs human review -->
+
+Running the notebook in the pipeline also copies the executed version's
+outputs back into the notebook itself.
+To keep the notebook as you saved it instead,
+e.g., so its outputs don't show up in Git diffs,
+set `no_replace: true` on its stage.
+The executed copy and any cell outputs are still saved.
+Changing this reruns the stage.
+
 It's also possible to add a notebook to the pipeline
 inside a notebook with the `declare_notebook` function,
 which will update `calkit.yaml` automatically.
@@ -252,6 +262,32 @@ pipeline:
           variable_name: rates_df
           output_path: tables/rates.tex
           format: .3f
+```
+
+<!-- TODO: needs human review -->
+
+A number the paper quotes isn't always in a variable,
+e.g., a percent change between two of them.
+Rather than adding a line to the notebook just to save it,
+give the value a name and a Python expression with `--expression`,
+which can be repeated, and used along with `--variable-name`:
+
+```sh
+calkit nb add-output fit-rates.ipynb value --cell-id 3f9a1c2e \
+    --expression "k_pct_increase=100 * (k_35 / k_25 - 1)"
+```
+
+The expression is evaluated after the cell runs,
+with the notebook's variables,
+and saved under its name, which is how it's cited,
+e.g., `\ckvalue{fit-rates.ipynb}{k_pct_increase}`.
+In `calkit.yaml`, it's a value with an `expression`:
+
+```yaml
+- kind: value
+  cell_id: 3f9a1c2e
+  variable_name: k_pct_increase
+  expression: 100 * (k_35 / k_25 - 1)
 ```
 
 A value is saved right after its cell runs,

@@ -2286,7 +2286,7 @@ Options:
 | `--params-json`, `-j`   | str       | no       |          | JSON string to parse as parameters to pass to the notebook.                                                                                                                                              |
 | `--params-base64`, `-b` | str       | no       |          | Base64-encoded JSON string to parse as parameters to pass to the notebook.                                                                                                                               |
 | `--language`, `-l`      | str       | no       |          | Notebook language; if 'matlab', MATLAB kernel must be available in environment.                                                                                                                          |
-| `--no-replace`          | boolean   | no       | False    | Do not replace notebook outputs from executed version.                                                                                                                                                   |
+| `--no-replace`          | boolean   | no       | False    | Leave the notebook unchanged, rather than replacing its outputs with the executed version's.                                                                                                             |
 | `--output`, `-o`        | list[str] | no       |          | Value, figure, or table to save after a cell runs, e.g., 'kind=value,cell_id=3f9a1c2e,variable_name=k' or 'kind=figure,cell_id=8b77d0aa,variable_name=fig,output_path=figures/fit.pdf'. Can be repeated. |
 | `--verbose`, `-v`       | boolean   | no       | False    | Print verbose output.                                                                                                                                                                                    |
 
@@ -2316,6 +2316,7 @@ Options:
 | `--cell-id`             | str       | no       |         | ID of cell to save after.                                                                                             |
 | `--cell-index`          | int       | no       |         | Index of cell to save after, starting at 0 (adds cell IDs if the notebook has none).                                  |
 | `--variable-name`, `-v` | list[str] | no       |         | Variable to save (can be repeated for values). If not given, saves what the cell displays, e.g., a plot or df.head(). |
+| `--expression`          | list[str] | no       |         | Value to save from a Python expression, as name=expression, e.g., 'ratio=after / before' (can be repeated).           |
 | `--output-path`, `-o`   | str       | no       |         | Figure or table path, e.g., figures/fit.pdf or tables/rates.tex.                                                      |
 | `--format`              | str       | no       |         | Number format for tables, e.g., '.3f'.                                                                                |
 | `--stage`               | str       | no       |         | Stage name, if several run the notebook.                                                                              |

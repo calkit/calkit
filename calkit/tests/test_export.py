@@ -1,4 +1,6 @@
+import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -101,6 +103,43 @@ def test_exporter_here(tmp_path, monkeypatch):
     assert inkscape.find_executable() is None
     assert inkscape.version() is None
     assert stage.get_app_versions() == {"inkscape": None}
+    # In an environment, it's the one there, whatever machine the stage
+    # also names, but in a machine alone it's still the system's
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "calkit.yaml").write_text(
+        "environments:\n"
+        "  img: {kind: docker, image: inkscape}\n"
+        "  here: {kind: system}\n"
+    )
+    cmds = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        cmds.append(cmd)
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="Inkscape 1.4.2 (ebf0e940d0, 2025-05-08)\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    for env_name in ["img", "here:img"]:
+        stage = InkscapeExportStage(
+            source_path="a.svg", outputs=["a.png"], environment=env_name
+        )
+        assert stage.get_app_versions() == {"inkscape": "1.4.2"}
+    assert (
+        cmds
+        == [
+            ["calkit", "xenv", "-n", "img", "--no-check", "--"]
+            + ["inkscape", "--version"]
+        ]
+        * 2
+    )
+    stage = InkscapeExportStage(
+        source_path="a.svg", outputs=["a.png"], environment="here"
+    )
+    assert stage.get_app_versions() == {"inkscape": None}
+    assert len(cmds) == 2
+    # An app that can't run in one has no version there
+    assert calkit.export.POWERPOINT.version(env_name="img") is None
 
 
 def test_get_slide_environment() -> None:

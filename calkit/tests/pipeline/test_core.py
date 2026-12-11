@@ -2085,6 +2085,30 @@ def test_gitignore_updated_when_stage_output_renamed(tmp_dir):
     assert "/b_sparsity_plot.pdf" not in lines
     assert "/B_sparsity_plot.pdf" in lines
     assert repo.ignored("B_sparsity_plot.pdf")
+    # An iterated stage's outputs are unignored item by item, not by template
+    os.makedirs("out")
+    with open("out/.gitignore", "w") as f:
+        f.write("*.txt\n")
+    ck_info["pipeline"]["stages"]["each"] = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "touch out/{name}.txt",
+        "outputs": [{"path": "out/{name}.txt", "storage": "git"}],
+        "iterate_over": [{"arg_name": "name", "values": ["a", "b"]}],
+    }
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("out/.gitignore") as f:
+        lines = f.read().splitlines()
+    assert lines == ["*.txt", "!a.txt", "!b.txt"]
+    # Including when renamed
+    ck_info["pipeline"]["stages"]["each"]["outputs"][0]["path"] = (
+        "out/{name}-x.txt"
+    )
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("out/.gitignore") as f:
+        lines = f.read().splitlines()
+    assert not [line for line in lines if "{" in line]
+    assert "!a-x.txt" in lines and "!b-x.txt" in lines
 
 
 def test_to_dvc_output_ignores(tmp_dir):

@@ -181,13 +181,13 @@ stages:
       nfiles: 2
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: ee4b1ea638678a6f9b2d19f1f7405490
-      size: 36369
+      md5: 7308cee6228e27fac6ab938c041ca253
+      size: 36368
     outs:
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 86d4d0e0a5f30ef1bad70bc9459cb0ee
-      size: 125632
+      md5: 0cc5d1c2b45755aacf2478d9e887a3f6
+      size: 125644
   latex-word-round-trip-figure:
     cmd: uv run --locked --script scripts/plot-latex-word-round-trip.py
     deps:
@@ -201,8 +201,8 @@ stages:
       size: 173667
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 86d4d0e0a5f30ef1bad70bc9459cb0ee
-      size: 125632
+      md5: 0cc5d1c2b45755aacf2478d9e887a3f6
+      size: 125644
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -218,8 +218,8 @@ stages:
     outs:
     - path: docs/img/latex-word-round-trip.png
       hash: md5
-      md5: 5fd648da8076d397a5cecbc87ff5a7e5
-      size: 257900
+      md5: dd05e8b72e8b4684b22a4ef6cbaece10
+      size: 353783
   budget-2027:
     cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
       --supported=60 --indirect-rate=0

@@ -1398,6 +1398,133 @@ def get_implied_font_requirements(stage: dict, declared: list) -> list:
     return [{"kind": "font", "name": family}]
 
 
+def _get_stage_env_names(stage: dict) -> list[str]:
+    """The names of the environments a stage runs in, outer first."""
+    import calkit.environments as envs_mod
+    import calkit.environments.inline
+
+    # A script's own environment is named by its path
+    script_path = calkit.environments.inline.get_stage_script_path(stage)
+    if script_path is not None:
+        return [script_path]
+    return str(stage.get("environment") or "_system").split(
+        envs_mod.COMPOSITE_ENV_SEP
+    )
+
+
+def _resolve_stage_envs(
+    stage: dict,
+    env_names: list[str],
+    envs: dict,
+    picks: dict[str, str | None],
+) -> tuple[
+    list[tuple[str, dict]],
+    list[tuple[str, dict, str, dict]],
+    str | None,
+    bool,
+]:
+    """The environments a stage runs in, with what their switches pick.
+
+    Returns them, the machine locks of their switches, as the switch, its
+    lock environment, and what it picks, why they can't be resolved, if
+    they can't, and whether that's an error. ``picks`` keeps what each
+    switch picks, so it's resolved once.
+    """
+    import calkit.environments as envs_mod
+
+    resolved: list[tuple[str, dict]] = []
+    reason = None
+    is_error = False
+    switch_locks: list[tuple[str, dict, str, dict]] = []
+    for env_name in dict.fromkeys(env_names):
+        env = envs.get(env_name)
+        if env is None:
+            continue
+        resolved.append((env_name, env))
+        if env.get("kind") != envs_mod.SWITCH_KIND:
+            continue
+        try:
+            if env_name not in picks:
+                picks[env_name] = envs_mod.resolve_switch(env_name, envs)
+            picked = picks[env_name]
+        except ValueError as e:
+            reason, is_error = str(e), True
+            break
+        if picked is None:
+            reason = envs_mod.describe_switch_no_match(env_name, env)
+            break
+        resolved.append((picked, (envs_mod.get_env(picked, envs) or {})))
+        if env.get("lock"):
+            switch_locks.append(
+                (
+                    env_name,
+                    envs_mod.switch_machine_lock_env(env),
+                    picked,
+                    (envs_mod.get_env(picked, envs) or {}),
+                )
+            )
+    # A kind that runs an app here does so whatever machine it names
+    if stage.get("kind") in envs_mod.STAGE_KIND_APPS:
+        resolved = [
+            (n, env) for n, env in resolved if not envs_mod.runs_elsewhere(env)
+        ]
+    return resolved, switch_locks, reason, is_error
+
+
+def _get_stage_machine(
+    resolved: list[tuple[str, dict]],
+) -> tuple[str | None, dict, str | None]:
+    """The other machine a stage runs on, which a remote outer environment
+    names, if any, as its environment name and definition, and why it
+    can't be reached, if it can't."""
+    import calkit.environments as envs_mod
+
+    machine_name = None
+    machine: dict = {}
+    for env_name, env in resolved:
+        if not envs_mod.runs_elsewhere(env):
+            continue
+        if env.get("kind") == "system" and not env.get("host"):
+            # Named by its ID alone, so there's no reaching it
+            return (
+                machine_name,
+                machine,
+                (
+                    f"environment '{env_name}' is the machine with ID "
+                    f"{env.get('machine_id')!r}, which isn't this one, "
+                    "and has no 'host' to reach it from here"
+                ),
+            )
+        machine_name, machine = env_name, env
+    return machine_name, machine, None
+
+
+def get_stage_machines(ck_info: dict) -> dict[str, tuple[str, dict]]:
+    """The other machine each stage runs on, where that's another one, as
+    its environment name and definition, keyed by stage, or by item of an
+    iterated one, as DVC names them. Frozen stages are left out."""
+    envs = ck_info.get("environments", {})
+    stages = ck_info.get("pipeline", {}).get("stages", {})
+    picks: dict[str, str | None] = {}
+    machines: dict[str, tuple[str, dict]] = {}
+    for stage_name, stage in stages.items():
+        if not isinstance(stage, dict):
+            continue
+        items = get_stage_items(
+            stage_name, stage, params=ck_info.get("parameters")
+        )
+        for name, item in items.items():
+            if item.get("frozen"):
+                continue
+            resolved, _, _, _ = _resolve_stage_envs(
+                item, _get_stage_env_names(item), envs, picks
+            )
+            machine_name, machine, _ = _get_stage_machine(resolved)
+            if machine_name is not None:
+                machines[name] = (machine_name, machine)
+    return machines
+
+
 def get_gated_stages(
     ck_info: dict,
     stage_names: list[str] | set[str] | None = None,
@@ -1409,6 +1536,8 @@ def get_gated_stages(
     blocked_by: dict[str, set[str]] | None = None,
     failed_environments: dict[str, str] | None = None,
     checked: dict[str, str | None] | None = None,
+    machines_by_stage: dict[str, tuple[str, dict]] | None = None,
+    unreachable: set[str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Stages that can't run on this machine, with the reason for each.
 
@@ -1443,6 +1572,11 @@ def get_gated_stages(
     ``checked`` keeps what each requirement checked here came to, as for
     :func:`calkit.check_requirements`, so another call with it, e.g., to
     retry reaching machines, doesn't check or print them again.
+
+    Each stage that runs on another machine is added to
+    ``machines_by_stage`` with that machine's environment name and
+    definition, whether or not it's skipped, and each skipped because that
+    machine can't be reached is added to ``unreachable``.
     """
     import contextlib
     import json
@@ -1450,7 +1584,6 @@ def get_gated_stages(
     import sys
 
     import calkit.environments as envs_mod
-    import calkit.environments.inline
 
     if interactive is None:
         from calkit.core import is_tty
@@ -1506,6 +1639,10 @@ def get_gated_stages(
         ws = workspace.Workspace.from_env(
             env=machine, env_name=machine_name, ck_info=ck_info
         )
+        # A cluster's login node may ask for a second factor, which a shared
+        # connection gets past rather than a key
+        if machine.get("kind") in ("slurm", "pbs"):
+            return workspace.ensure_ssh_host(ws, interactive=interactive)
         return workspace.ensure_reachable(ws, interactive=interactive)
 
     def machine_requirements(env: dict) -> list:
@@ -1686,71 +1823,18 @@ def get_gated_stages(
                     f"installed to export {source}"
                 )
                 continue
-        env_names = str(stage.get("environment") or "_system").split(
-            envs_mod.COMPOSITE_ENV_SEP
-        )
-        # A script's own environment is checked by its path
-        script_path = calkit.environments.inline.get_stage_script_path(stage)
-        if script_path is not None:
-            env_names = [script_path]
+        env_names = _get_stage_env_names(stage)
         failed = [e for e in env_names if e in (failed_environments or {})]
         if failed:
             gated[name] = (failed_environments or {})[failed[0]]
             continue
-        resolved: list[tuple[str, dict]] = []
-        reason = None
-        is_error = False
-        switch_locks: list[tuple[str, dict, str, dict]] = []
-        for env_name in dict.fromkeys(env_names):
-            env = envs.get(env_name)
-            if env is None:
-                continue
-            resolved.append((env_name, env))
-            if env.get("kind") != envs_mod.SWITCH_KIND:
-                continue
-            try:
-                if env_name not in picks:
-                    picks[env_name] = envs_mod.resolve_switch(env_name, envs)
-                picked = picks[env_name]
-            except ValueError as e:
-                reason, is_error = str(e), True
-                break
-            if picked is None:
-                reason = envs_mod.describe_switch_no_match(env_name, env)
-                break
-            resolved.append((picked, (envs_mod.get_env(picked, envs) or {})))
-            if env.get("lock"):
-                switch_locks.append(
-                    (
-                        env_name,
-                        envs_mod.switch_machine_lock_env(env),
-                        picked,
-                        (envs_mod.get_env(picked, envs) or {}),
-                    )
-                )
-        # A kind that runs an app here does so whatever machine it names
-        if stage.get("kind") in envs_mod.STAGE_KIND_APPS:
-            resolved = [
-                (n, env)
-                for n, env in resolved
-                if not envs_mod.runs_elsewhere(env)
-            ]
-        # Checked on the machine the stage runs on, which a remote outer
-        # env names
-        machine_name = None
-        machine: dict = {}
-        for env_name, env in resolved:
-            if not envs_mod.runs_elsewhere(env):
-                continue
-            if env.get("kind") == "system" and not env.get("host"):
-                # Named by its ID alone, so there's no reaching it
-                reason = reason or (
-                    f"environment '{env_name}' is the machine with ID "
-                    f"{env.get('machine_id')!r}, which isn't this one, "
-                    "and has no 'host' to reach it from here"
-                )
-                break
-            machine_name, machine = env_name, env
+        resolved, switch_locks, reason, is_error = _resolve_stage_envs(
+            stage, env_names, envs, picks
+        )
+        machine_name, machine, machine_reason = _get_stage_machine(resolved)
+        reason = reason or machine_reason
+        if machine_name is not None and machines_by_stage is not None:
+            machines_by_stage[name] = (machine_name, machine)
         if machine_name is not None and not remote and reason is None:
             continue
         # Requirements that, once met here, would let the stage run
@@ -1770,6 +1854,14 @@ def get_gated_stages(
                     requirements, machine_name, machine
                 ),
             )
+            # Only connecting to another machine fails rather than finding
+            # what it lacks
+            if (
+                is_error
+                and machine_name is not None
+                and unreachable is not None
+            ):
+                unreachable.add(name)
             if reason is not None and not is_error and machine_name is None:
                 unmet = requirements
             # A machine that is only described here could run its stages
@@ -4953,6 +5045,49 @@ def get_stages_that_would_run(
         return set()
     stale = set(repo.status(targets=list(upstream), with_deps=not single_item))
     return {name for name, found in upstream.items() if found & stale}
+
+
+def get_stages_in_repro(
+    targets: list[str] | None = None,
+    recursive: bool = False,
+    pipeline: bool = False,
+    all_pipelines: bool = False,
+    downstream: bool = False,
+    single_item: bool = False,
+    glob: bool = False,
+) -> set[str]:
+    """The stages ``dvc repro`` would reach with these arguments, whether or
+    not they're out of date, by address, e.g., ``sub/dvc.yaml:fit``.
+
+    They're planned as DVC plans them, so a selector, e.g., ``downstream``,
+    reaches what it does there.
+    """
+    from dvc.dvcfile import PROJECT_FILE
+    from dvc.repo.reproduce import (
+        collect_stages,
+        get_active_graph,
+        plan_repro,
+    )
+
+    import calkit.dvc
+
+    repo = calkit.dvc.get_dvc_repo()
+    if all_pipelines or pipeline:
+        single_item = False
+        downstream = False
+    stages = []
+    if not all_pipelines:
+        stages = collect_stages(
+            repo, targets or [PROJECT_FILE], recursive=recursive, glob=glob
+        )
+    if not single_item:
+        stages = plan_repro(
+            get_active_graph(repo.index.graph),
+            stages,
+            pipeline=pipeline,
+            downstream=downstream,
+        )
+    return {stage.addressing for stage in stages}
 
 
 def stages_by_output(

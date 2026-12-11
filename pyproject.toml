@@ -31,6 +31,8 @@ dependencies = [
   "arithmeval",
   "bibtexparser",
   "checksumdir",
+  # Makes the localhost certificate PowerPoint's add-in reaches Calkit with
+  "cryptography",
   "docx2pdf",
   # 1.2.15 reports a folder ignored when only its contents are, e.g., by
   # 'data/*', so DVC skips the pointers in it that are unignored, e.g., by

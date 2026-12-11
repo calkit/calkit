@@ -834,16 +834,16 @@ def _expand_matrix_path(path: str, matrix: dict[str, list]) -> list[str]:
     """Get the paths a matrix stage's path takes, one per item."""
     if "${item." not in path:
         return [path]
-    paths = []
+    # A dict keeps their order while dropping duplicates
+    paths: dict[str, None] = {}
     for item in _expand_matrix(matrix):
         item_path = path
         for var_name, var_val in item.items():
             item_path = item_path.replace(
                 f"${{item.{var_name}}}", str(var_val)
             )
-        if item_path not in paths:
-            paths.append(item_path)
-    return paths
+        paths[item_path] = None
+    return list(paths)
 
 
 def _paths_overlap(a: str, b: str) -> bool:

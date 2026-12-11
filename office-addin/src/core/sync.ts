@@ -4,26 +4,23 @@
  */
 import { getPicture, type Picture } from "./figures";
 import type { LinkedShape, PresentationHost } from "./host";
-import type { HubClient, ProjectRef } from "./hub";
 import { getTableRows, padRows } from "./tables";
 import { getMarker, getTag, type Component } from "./tags";
 import { getValueText, MissingKeyError } from "./values";
 
 /** Reads a project's files once each, however many shapes show them. */
 export class ProjectFiles {
-  private readonly client: HubClient;
-  private readonly project: ProjectRef;
+  private readonly read: (path: string) => Promise<Uint8Array>;
   private readonly bytes = new Map<string, Promise<Uint8Array>>();
 
-  constructor(client: HubClient, project: ProjectRef) {
-    this.client = client;
-    this.project = project;
+  constructor(read: (path: string) => Promise<Uint8Array>) {
+    this.read = read;
   }
 
   getBytes(path: string): Promise<Uint8Array> {
     let found = this.bytes.get(path);
     if (!found) {
-      found = this.client.getFile(this.project, path);
+      found = this.read(path);
       this.bytes.set(path, found);
     }
     return found;

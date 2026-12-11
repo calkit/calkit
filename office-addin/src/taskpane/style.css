@@ -14,6 +14,8 @@
   --error: #b10e1c;
   --error-bg: #fdf3f4;
   --focus: #000000;
+  --ok: #0e700e;
+  --warn: #a35a00;
   --radius: 4px;
   font-family:
     "Segoe UI",
@@ -39,6 +41,8 @@
   --error: #f1707b;
   --error-bg: #3b1a1d;
   --focus: #ffffff;
+  --ok: #54b054;
+  --warn: #f2a33a;
 }
 [hidden] {
   display: none !important;
@@ -363,4 +367,33 @@ div.list-item {
 }
 .welcome #status {
   align-self: stretch;
+}
+
+/* The Project tab's sections, and what's out of date or saved. */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.row.wrap {
+  flex-wrap: wrap;
+}
+.ok {
+  color: var(--ok);
+}
+.warn {
+  color: var(--warn);
+}
+
+/* The selected linked shape, under the update button. */
+#selection:empty {
+  display: none;
+}
+.selected {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
 }

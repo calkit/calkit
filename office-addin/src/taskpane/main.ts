@@ -1,10 +1,11 @@
 /**
- * The task pane: sign in to the hub, select the deck's project, put its
- * figures, values, and tables in slides, and bring linked ones up to date.
+ * The task pane: the deck's project, from where the deck is saved or as
+ * chosen on the hub, its status and what to do with it, and its figures,
+ * values, and tables to put in slides and bring up to date.
  */
 import "./style.css";
 
-import type { PresentationHost } from "../core/host";
+import type { LinkedShape, PresentationHost } from "../core/host";
 import {
   getProjectRef,
   getServingHub,
@@ -14,6 +15,18 @@ import {
   type ProjectRef,
 } from "../core/hub";
 import { listLeaves } from "../core/leaves";
+import {
+  getJobLine,
+  getProjectName,
+  LocalLink,
+  parseProjectName,
+  type CheckoutStatus,
+  type DeckInfo,
+  type Job,
+  type JobKind,
+  type Pipeline,
+} from "../core/local";
+import { HubSource, LocalSource, type ProjectSource } from "../core/source";
 import {
   insertComponent,
   insertMarker,
@@ -29,13 +42,22 @@ import { button, debounce, el, errorMessage, isDarkColor } from "./ui";
 const RESULT_EXTENSIONS = [".json", ".yaml", ".yml", ".toml"];
 const FIGURE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".pdf"];
 
-type Tab = "figures" | "values" | "tables";
+type Tab = "project" | "figures" | "values" | "tables";
 
 interface State {
   client: HubClient;
   host: PresentationHost;
+  link: LocalLink;
+  /** Calkit's version on this machine, if the local link is running. */
+  localVersion: string | null;
+  /** Where the deck is saved, and the project it's in, if the link knows. */
+  deck: DeckInfo | null;
   email: string | null;
   project: ProjectRef | null;
+  /** The project's checkout on this machine, if there is one. */
+  checkout: string | null;
+  /** The linked shapes selected in the deck. */
+  selection: LinkedShape[];
   /** Whether the project picker shows, e.g., to change the deck's project. */
   picking: boolean;
   tab: Tab;
@@ -109,13 +131,14 @@ function render(): void {
     );
     return;
   }
-  if (!state.email) {
+  // The hub's needed unless the project's here, e.g., the deck is saved in it
+  if (!state.email && !(state.project && state.checkout && !state.picking)) {
     app.replaceChildren(renderSignIn());
     renderStatus();
     return;
   }
   const account = el("div", { class: "row" }, [
-    el("span", { class: "account muted", text: state.email }),
+    el("span", { class: "account muted", text: state.email ?? "" }),
     el("span", { class: "spacer" }),
     button("Sign out", signOut, { class: "link" }),
   ]);
@@ -145,31 +168,39 @@ function render(): void {
     return;
   }
   const project = state.project;
+  // A deck saved in a project belongs to it, so it isn't changed here
+  const inProject = Boolean(state.deck?.project);
   const projectRow = el("div", { class: "row" }, [
     el("span", {
       class: "project-name",
-      text: `${project.owner}/${project.name}`,
-      title: `${project.owner}/${project.name}`,
+      text: getProjectName(project),
+      title: state.checkout ?? getProjectName(project),
     }),
-    button(
-      "Change",
-      () => {
-        state.picking = true;
-        render();
-      },
-      { class: "link" },
-    ),
+    ...(inProject
+      ? []
+      : [
+          button(
+            "Change",
+            () => {
+              state.picking = true;
+              render();
+            },
+            { class: "link" },
+          ),
+        ]),
     el("span", { class: "spacer" }),
-    button("Sign out", signOut, { class: "link", title: state.email }),
+    state.email
+      ? button("Sign out", signOut, { class: "link", title: state.email })
+      : button("Sign in", () => signIn(), {
+          class: "link",
+          title: "Sign in to the hub, e.g., for other projects",
+        }),
   ]);
   const update = button(
     "Update all",
     () =>
       act("Updating", async () => {
-        const report = await updateAll(
-          state.host,
-          new ProjectFiles(state.client, project),
-        );
+        const report = await updateAll(state.host, getFiles());
         setStatus(
           `Updated ${report.nUpdated} of ${report.nLinked}`,
           report.errors,
@@ -183,7 +214,7 @@ function render(): void {
   const tabs = el(
     "div",
     { class: "tabs", role: "tablist" },
-    (["figures", "values", "tables"] as Tab[]).map((tab) =>
+    (["project", "figures", "values", "tables"] as Tab[]).map((tab) =>
       button(
         tab[0].toUpperCase() + tab.slice(1),
         () => {
@@ -204,18 +235,23 @@ function render(): void {
       projectRow,
       update,
       el("div", { id: "status" }),
+      el("div", { id: "selection" }),
       tabs,
     ]),
     panel,
   );
   renderStatus();
-  const files = new ProjectFiles(state.client, project);
-  if (state.tab === "figures") {
-    renderFigures(panel, project, files);
+  renderSelection();
+  const source = getSource(project);
+  const files = getFiles(source);
+  if (state.tab === "project") {
+    renderProject(panel, project);
+  } else if (state.tab === "figures") {
+    renderFigures(panel, source, files);
   } else if (state.tab === "values") {
-    renderValues(panel, project, files);
+    renderValues(panel, source, files);
   } else {
-    renderTables(panel, project, files);
+    renderTables(panel, source, files);
   }
 }
 
@@ -237,26 +273,44 @@ function renderSignIn(): HTMLElement {
     button(
       "Sign in",
       () =>
-        act("Approve sign-in in your browser", async () => {
-          cancelled = false;
-          cancel.hidden = false;
-          try {
-            const user = await state.client.signIn(
-              (url) => Office.context.ui.openBrowserWindow(url),
-              () => cancelled,
-            );
-            state.email = user.email;
-          } finally {
-            cancel.hidden = true;
-          }
-          render();
-          return "";
-        }),
+        signIn(
+          () => cancelled,
+          (signingIn) => {
+            cancelled = false;
+            cancel.hidden = !signingIn;
+          },
+        ),
       { class: "primary" },
     ),
     cancel,
+    el("p", {
+      class: "muted",
+      text: state.localVersion
+        ? "Or save this deck in a project's folder to use it without signing in."
+        : "Or run 'calkit office install' to use projects on this machine.",
+    }),
     el("div", { id: "status" }),
   ]);
+}
+
+function signIn(
+  isCancelled: () => boolean = () => false,
+  onSigningIn: (signingIn: boolean) => void = () => {},
+): Promise<void> {
+  return act("Approve sign-in in your browser", async () => {
+    onSigningIn(true);
+    try {
+      const user = await state.client.signIn(
+        (url) => Office.context.ui.openBrowserWindow(url),
+        isCancelled,
+      );
+      state.email = user.email;
+    } finally {
+      onSigningIn(false);
+    }
+    render();
+    return "";
+  });
 }
 
 function renderProjectPicker(): HTMLElement {
@@ -283,6 +337,7 @@ function renderProjectPicker(): HTMLElement {
               state.project = getProjectRef(p);
               state.picking = false;
               await state.host.setProject(state.project);
+              await findCheckout();
               render();
             },
           ),
@@ -338,7 +393,7 @@ function insert(files: ProjectFiles, component: Component): Promise<void> {
 
 function renderFigures(
   panel: HTMLElement,
-  project: ProjectRef,
+  source: ProjectSource,
   files: ProjectFiles,
 ): void {
   const grid = el("div", { class: "grid" });
@@ -353,7 +408,12 @@ function renderFigures(
             src: `data:image/webp;base64,${fig.thumbnail}`,
             alt: fig.title,
           })
-        : el("div", { class: "placeholder", text: ext.slice(1).toUpperCase() }),
+        : source.local && PREVIEW_EXTENSIONS.includes(ext)
+        ? getLocalPreview(files, fig)
+        : el("div", {
+            class: "placeholder",
+            text: ext.slice(1).toUpperCase(),
+          }),
       el("div", { class: "card-body" }, [
         el("div", { class: "card-title", text: fig.title || fig.path }),
         usable
@@ -380,10 +440,10 @@ function renderFigures(
     message.hidden = false;
     grid.replaceChildren();
     try {
-      const page = await state.client.listFigures(project, search.value.trim());
-      message.hidden = page.items.length > 0;
+      const figures = await source.listFigures(search.value.trim());
+      message.hidden = figures.length > 0;
       message.textContent = "No figures";
-      grid.replaceChildren(...page.items.map(card));
+      grid.replaceChildren(...figures.map(card));
     } catch (e) {
       message.hidden = true;
       grid.replaceChildren(
@@ -411,7 +471,7 @@ interface FileGroups {
 
 /** Files of some kinds: those the project declares, and the rest worth showing. */
 async function listFiles(
-  project: ProjectRef,
+  source: ProjectSource,
   declared: FileItem[],
   extensions: string[],
 ): Promise<FileGroups> {
@@ -419,7 +479,7 @@ async function listFiles(
   const seen = new Set(unique.map((d) => d.path));
   let others: string[] = [];
   try {
-    others = (await state.client.listPaths(project)).filter(
+    others = (await source.listPaths()).filter(
       (p) =>
         extensions.includes(getExtension(p)) &&
         !seen.has(p) &&
@@ -452,7 +512,10 @@ function showFileGroups(
     i.path.toLowerCase().includes(q) || i.title.toLowerCase().includes(q);
   const sections: Array<[string, FileItem[]]> = [
     [declaredLabel, groups.declared.filter(matches)],
-    ["Other files", groups.others.filter(matches)],
+    [
+      groups.declared.length ? "Other files" : "Files",
+      groups.others.filter(matches),
+    ],
   ];
   const shown = sections.filter(([, items]) => items.length > 0);
   container.replaceChildren(
@@ -472,7 +535,7 @@ function showFileGroups(
 
 function renderValues(
   panel: HTMLElement,
-  project: ProjectRef,
+  source: ProjectSource,
   files: ProjectFiles,
 ): void {
   const search = el("input", { type: "search", placeholder: "Search files" });
@@ -588,9 +651,9 @@ function renderValues(
   showList();
   void (async () => {
     try {
-      const results = await state.client.listResults(project);
+      const results = await source.listResults();
       const groups = await listFiles(
-        project,
+        source,
         results.map((r) => ({
           path: r.path,
           title: r.title || getFileName(r.path),
@@ -620,7 +683,7 @@ function renderValues(
 
 function renderTables(
   panel: HTMLElement,
-  project: ProjectRef,
+  source: ProjectSource,
   files: ProjectFiles,
 ): void {
   const search = el("input", { type: "search", placeholder: "Search tables" });
@@ -630,9 +693,9 @@ function renderTables(
   panel.replaceChildren(search, sections);
   void (async () => {
     try {
-      const tables = await state.client.listTables(project);
+      const tables = await source.listTables();
       const groups = await listFiles(
-        project,
+        source,
         tables.map((t) => ({
           path: t.path,
           title: t.title || getFileName(t.path),
@@ -673,6 +736,441 @@ function renderTables(
   })();
 }
 
+function getSource(project: ProjectRef): ProjectSource {
+  return state.checkout
+    ? new LocalSource(state.link, project)
+    : new HubSource(state.client, project);
+}
+
+function getFiles(
+  source: ProjectSource | null = state.project
+    ? getSource(state.project)
+    : null,
+): ProjectFiles {
+  if (source === null) {
+    throw new Error("Select a project");
+  }
+  return new ProjectFiles((path) => source.getFile(path));
+}
+
+/** Find the project's checkout on this machine, if the link is running. */
+async function findCheckout(): Promise<void> {
+  state.checkout = null;
+  const project = state.project;
+  if (!project || !state.localVersion) {
+    return;
+  }
+  if (state.deck?.project === getProjectName(project) && state.deck.root) {
+    state.checkout = state.deck.root;
+    return;
+  }
+  try {
+    state.checkout = await state.link.getCheckout(project);
+  } catch {
+    // The hub has it
+  }
+}
+
+const PREVIEW_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif"];
+
+/** A figure's preview, read from the checkout, since the hub's has none. */
+function getLocalPreview(files: ProjectFiles, fig: Figure): HTMLElement {
+  const img = el("img", { alt: fig.title });
+  void files.getBytes(fig.path).then(
+    (bytes) => {
+      const type =
+        getExtension(fig.path) === ".gif" ? "image/gif" : "image/png";
+      img.src = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+    },
+    () => {
+      img.alt = "Not here";
+    },
+  );
+  return img;
+}
+
+function getHubUrl(project: ProjectRef): string {
+  return (
+    state.deck?.hub_url ||
+    `${state.client.hub.webUrl}/${encodeURIComponent(
+      project.owner,
+    )}/${encodeURIComponent(project.name)}`
+  );
+}
+
+/** Run a job here, e.g., the pipeline, showing what it's doing. */
+async function runJob(
+  project: ProjectRef,
+  kind: JobKind,
+  running: string,
+  params: Record<string, unknown> = {},
+): Promise<Job> {
+  const job = await state.link.startJob(project, kind, params);
+  return state.link.waitForJob(job, (j) =>
+    setStatus(getJobLine(j) ? `${running}: ${getJobLine(j)}` : running),
+  );
+}
+
+async function runAndSync(
+  project: ProjectRef,
+  stages: string[] | null = null,
+): Promise<void> {
+  await act("Running", async () => {
+    await runJob(project, "run", "Running", {
+      sync: false,
+      ...(stages ? { stages } : {}),
+    });
+    const report = await updateAll(state.host, getFiles());
+    setStatus(
+      `Ran, and updated ${report.nUpdated} of ${report.nLinked}`,
+      report.errors,
+    );
+    refreshLocal();
+  });
+}
+
+function saveProject(project: ProjectRef): Promise<void> {
+  return act("Saving", async () => {
+    await runJob(project, "save", "Saving", {
+      message: "Save from PowerPoint",
+    });
+    refreshLocal();
+    return "Saved";
+  });
+}
+
+function section(label: string, children: Array<Node | string>): HTMLElement {
+  return el("div", { class: "section" }, [
+    el("div", { class: "section-label", text: label }),
+    ...children,
+  ]);
+}
+
+function renderProject(panel: HTMLElement, project: ProjectRef): void {
+  const link = state.link;
+  const actions = el("div", { class: "row wrap" }, [
+    ...(state.checkout
+      ? [
+          button(
+            "Open in VS Code",
+            () =>
+              act("Opening", async () => {
+                await link.open(project);
+                return "";
+              }),
+            { class: "small" },
+          ),
+        ]
+      : []),
+    button(
+      "Open on Calkit",
+      () => Office.context.ui.openBrowserWindow(getHubUrl(project)),
+      { class: "small" },
+    ),
+  ]);
+  const children: HTMLElement[] = [actions];
+  if (!state.localVersion) {
+    children.push(
+      el("div", {
+        class: "notice",
+        text: "Run 'calkit office install' to open, run, and save this project from here.",
+      }),
+    );
+    panel.replaceChildren(...children);
+    return;
+  }
+  if (!state.checkout) {
+    children.push(
+      el("div", {
+        class: "notice",
+        text: `Not on this machine; clone it with 'calkit clone ${getProjectName(
+          project,
+        )}'.`,
+      }),
+    );
+    panel.replaceChildren(...children);
+    return;
+  }
+  const pipeline = el("div", { class: "empty", text: "Loading" });
+  const changes = el("div", { class: "empty", text: "Loading" });
+  children.push(
+    el("div", { class: "path mono", text: state.checkout }),
+    section("Pipeline", [pipeline]),
+    section("Changes", [changes]),
+    section("This deck", [renderDeck(project)]),
+  );
+  panel.replaceChildren(...children);
+  void link.getPipeline(project).then(
+    (p) => pipeline.replaceWith(renderPipeline(project, p)),
+    (e) =>
+      pipeline.replaceWith(
+        el("div", { class: "error", text: errorMessage(e) }),
+      ),
+  );
+  void link.getStatus(project).then(
+    (s) => changes.replaceWith(renderChanges(project, s)),
+    (e) =>
+      changes.replaceWith(el("div", { class: "error", text: errorMessage(e) })),
+  );
+}
+
+function renderPipeline(project: ProjectRef, pipeline: Pipeline): HTMLElement {
+  const stale = Object.entries(pipeline.stages ?? {})
+    .filter(([, stage]) =>
+      ["stale", "not-run"].includes(String(stage.status?.status ?? "")),
+    )
+    .map(([name]) => name);
+  if (!Object.keys(pipeline.stages ?? {}).length) {
+    return el("div", { class: "empty", text: "No stages" });
+  }
+  if (!stale.length) {
+    return el("div", { class: "row" }, [
+      el("span", { class: "ok", text: "Up to date" }),
+    ]);
+  }
+  return el("div", { class: "list" }, [
+    el("div", { class: "list-item" }, [
+      el("span", { class: "text" }, [
+        el("span", {
+          class: "title warn",
+          text: `${stale.length} out of date`,
+        }),
+        el("span", { class: "path mono", text: stale.join(", ") }),
+      ]),
+      button("Run & sync", () => runAndSync(project), {
+        class: "small primary",
+        title: "Run the pipeline, then update this deck",
+      }),
+    ]),
+  ]);
+}
+
+function renderChanges(
+  project: ProjectRef,
+  status: CheckoutStatus | null,
+): HTMLElement {
+  const files = (status?.unsaved_files as string[] | undefined) ?? [];
+  const n = (status?.n_unsaved_files as number | undefined) ?? files.length;
+  const ahead = (status?.commits_ahead as number | undefined) ?? 0;
+  if (!n && !ahead) {
+    return el("div", { class: "row" }, [
+      el("span", { class: "ok", text: "Saved" }),
+    ]);
+  }
+  const shown = files.slice(0, 6);
+  const more = n - shown.length;
+  return el("div", { class: "list" }, [
+    el("div", { class: "list-item" }, [
+      el("span", { class: "text" }, [
+        el("span", {
+          class: "title",
+          text: n
+            ? `${n} unsaved ${n === 1 ? "file" : "files"}`
+            : `${ahead} ${ahead === 1 ? "commit" : "commits"} to push`,
+        }),
+        ...shown.map((f) => el("span", { class: "path mono", text: f })),
+        ...(more > 0
+          ? [el("span", { class: "path", text: `and ${more} more` })]
+          : []),
+      ]),
+      button("Save", () => saveProject(project), {
+        class: "small primary",
+        title: "Commit and push everything; save the deck in PowerPoint first",
+      }),
+    ]),
+  ]);
+}
+
+function renderDeck(project: ProjectRef): HTMLElement {
+  const deck = state.deck;
+  if (!deck?.local) {
+    return el("div", {
+      class: "empty",
+      text: "Save this deck in the project's folder to export it with the pipeline.",
+    });
+  }
+  if (deck.project !== getProjectName(project) || !deck.rel_path) {
+    return el("div", {
+      class: "empty",
+      text: "This deck isn't in the project's folder.",
+    });
+  }
+  const relPath = deck.rel_path;
+  const stages = deck.export_stages ?? [];
+  const output = relPath.replace(/\.[^./]+$/, ".pdf");
+  return el("div", { class: "list" }, [
+    el("div", { class: "list-item" }, [
+      el("span", { class: "text" }, [
+        el("span", { class: "title mono", text: relPath }),
+        el("span", {
+          class: "path",
+          text: stages.length
+            ? `Exported by ${stages.join(", ")}`
+            : "Not exported by the pipeline",
+        }),
+      ]),
+      stages.length
+        ? button("Run & sync", () => runAndSync(project, stages), {
+            class: "small",
+            title: "Update this deck, then export it",
+          })
+        : button(
+            "Add to pipeline",
+            () =>
+              act("Adding", async () => {
+                const added = await state.link.addExportStage(
+                  project,
+                  relPath,
+                  output,
+                );
+                await refreshDeck();
+                render();
+                return `Added ${added.name}, exporting ${output}`;
+              }),
+            {
+              class: "small primary",
+              title: `Export ${output} as the pipeline runs`,
+            },
+          ),
+    ]),
+  ]);
+}
+
+const provenanceCache = new Map<string, Promise<Record<string, unknown>>>();
+
+function getProvenance(
+  project: ProjectRef,
+  component: Component,
+): Promise<Record<string, unknown>> {
+  const key = `${component.path}#${component.key ?? ""}`;
+  let found = provenanceCache.get(key);
+  if (!found) {
+    found = state.link.getProvenance(project, component.path, component.key);
+    provenanceCache.set(key, found);
+  }
+  return found;
+}
+
+/** What's selected in the deck, where it's from, and what to do with it. */
+function renderSelection(): void {
+  const node = document.getElementById("selection");
+  const project = state.project;
+  if (!node || !project) {
+    return;
+  }
+  const shape = state.selection[0];
+  if (!shape) {
+    node.replaceChildren();
+    return;
+  }
+  const { component } = shape;
+  const detail = el("span", { class: "path" });
+  const edit = button("Edit source", () => {}, { class: "small", hidden: "" });
+  const run = button("Run & sync", () => {}, { class: "small", hidden: "" });
+  const sync = button(
+    "Sync",
+    () =>
+      act("Updating", async () => {
+        const report = await updateAll(state.host, getFiles());
+        setStatus(
+          `Updated ${report.nUpdated} of ${report.nLinked}`,
+          report.errors,
+        );
+      }),
+    { class: "small" },
+  );
+  node.replaceChildren(
+    el("div", { class: "selected" }, [
+      el("span", { class: "text" }, [
+        el("span", {
+          class: "title mono",
+          text: component.key
+            ? `${component.path} › ${component.key}`
+            : component.path,
+        }),
+        detail,
+      ]),
+      el("div", { class: "actions" }, [edit, run, sync]),
+    ]),
+  );
+  if (!state.checkout) {
+    detail.textContent = "From the hub";
+    return;
+  }
+  void getProvenance(project, component).then(
+    (prov) => {
+      const stage = prov.stage as string | null;
+      const source = prov.source as string | null;
+      const stale = Boolean(prov.stale_reason);
+      if (prov.exists === false) {
+        detail.textContent = "Missing from the project";
+      } else if (stage) {
+        detail.textContent = `Made by ${stage}${stale ? " · out of date" : ""}`;
+        detail.classList.toggle("warn", stale);
+      } else {
+        detail.textContent = "Not made by the pipeline";
+      }
+      if (source) {
+        edit.hidden = false;
+        edit.title = `Open ${source}`;
+        edit.onclick = () =>
+          void act("Opening", async () => {
+            if (prov.stage_app) {
+              await state.link.openInApp(project, source);
+            } else {
+              await state.link.open(project, source);
+            }
+            return `Opened ${source}; come back here to sync`;
+          });
+      }
+      if (stage) {
+        run.hidden = false;
+        run.classList.toggle("primary", stale);
+        run.title = `Run ${stage}, then update this deck`;
+        run.onclick = () => void runAndSync(project, [stage.split("@")[0]]);
+      }
+    },
+    (e) => {
+      detail.textContent = errorMessage(e);
+    },
+  );
+}
+
+async function refreshSelection(): Promise<void> {
+  try {
+    state.selection = await state.host.getSelectedLinks();
+  } catch {
+    state.selection = [];
+  }
+  renderSelection();
+}
+
+async function refreshDeck(): Promise<void> {
+  const url = state.host.getDocumentUrl();
+  if (!state.localVersion || !url) {
+    state.deck = null;
+    return;
+  }
+  try {
+    state.deck = await state.link.getDeck(url);
+  } catch {
+    state.deck = null;
+  }
+}
+
+/**
+ * Look again at what's here, e.g., on coming back from editing a script or
+ * another deck, so what's out of date shows.
+ */
+function refreshLocal(): void {
+  provenanceCache.clear();
+  if (state.tab === "project" && !state.busy) {
+    render();
+  } else {
+    renderSelection();
+  }
+}
+
 /** Match Office's theme, or else the system's, light or dark. */
 function applyTheme(): void {
   const root = document.documentElement;
@@ -697,24 +1195,52 @@ Office.onReady(async () => {
     .matchMedia("(prefers-color-scheme: dark)")
     .addEventListener("change", applyTheme);
   const client = new HubClient(
-    getServingHub(window.location, import.meta.env.VITE_API_URL),
+    getServingHub(
+      window.location,
+      import.meta.env.VITE_API_URL,
+      import.meta.env.VITE_HUB_URL,
+    ),
     window.localStorage,
   );
   const host = new PowerPointHost();
   state = {
     client,
     host,
+    link: new LocalLink(),
+    localVersion: null,
+    deck: null,
     email: null,
     project: null,
+    checkout: null,
+    selection: [],
     picking: false,
-    tab: "figures",
+    tab: "project",
     status: "",
     errors: [],
     busy: false,
   };
-  if (!host.getMissingSupport()) {
-    state.project = host.getProject();
+  if (host.getMissingSupport()) {
+    render();
+    return;
   }
+  state.localVersion = await state.link.ping();
+  await refreshDeck();
+  const deckProject = parseProjectName(state.deck?.project);
+  let saved: ProjectRef | null = null;
+  try {
+    saved = await host.getProject();
+  } catch {
+    // E.g., properties a version of PowerPoint can't read
+  }
+  state.project = deckProject ?? saved;
+  // A deck saved in a project says so, for anyone reading it elsewhere
+  if (
+    deckProject &&
+    (!saved || getProjectName(saved) !== getProjectName(deckProject))
+  ) {
+    void host.setProject(deckProject).catch(() => {});
+  }
+  await findCheckout();
   if (client.signedIn) {
     try {
       state.email = (await client.getUser()).email;
@@ -724,5 +1250,10 @@ Office.onReady(async () => {
       }
     }
   }
+  host.onSelectionChanged(debounce(() => void refreshSelection(), 150));
+  window.addEventListener("focus", () => {
+    void refreshDeck().then(refreshLocal);
+  });
   render();
+  void refreshSelection();
 });

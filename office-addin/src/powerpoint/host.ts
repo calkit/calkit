@@ -15,6 +15,11 @@ import { getComponent, readTag, setTagInDescription } from "../core/tags";
 // in 1.9, so one check covers everything
 export const REQUIRED_API = "1.10";
 const SETTINGS_PROJECT = "calkit.project";
+// The document property naming the deck's project, as 'owner/name', which
+// shows in PowerPoint's properties and is read by the CLI too
+const PROJECT_PROPERTY = "Calkit project";
+const SHAPE_PROPS =
+  "items/id,items/name,items/type,items/altTextTitle,items/altTextDescription";
 // The picture's content hash, so an update can skip one already current
 const FIGURE_HASH_TAG = "CALKIT_FIGURE_SHA256";
 // Where something new goes on a slide, in points
@@ -139,8 +144,7 @@ export class PowerPointHost implements PresentationHost {
       await context.sync();
       const linked: LinkedShape[] = [];
       const bad: BadLink[] = [];
-      const props =
-        "items/id,items/name,items/type,items/altTextTitle,items/altTextDescription";
+      const props = SHAPE_PROPS;
       // Groups are opened level by level, as they're found
       let level: Array<{
         slideId: string;
@@ -395,7 +399,21 @@ export class PowerPointHost implements PresentationHost {
     });
   }
 
-  getProject(): { owner: string; name: string } | null {
+  async getProject(): Promise<{ owner: string; name: string } | null> {
+    const named = await PowerPoint.run(async (context) => {
+      const prop =
+        context.presentation.properties.customProperties.getItemOrNullObject(
+          PROJECT_PROPERTY,
+        );
+      prop.load("value");
+      await context.sync();
+      return prop.isNullObject ? null : String(prop.value);
+    });
+    const parts = (named ?? "").split("/");
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      return { owner: parts[0], name: parts[1] };
+    }
+    // Where the add-in kept it before it was a document property
     const saved = Office.context.document.settings.get(SETTINGS_PROJECT);
     if (
       saved &&
@@ -407,19 +425,76 @@ export class PowerPointHost implements PresentationHost {
     return null;
   }
 
-  setProject(project: { owner: string; name: string } | null): Promise<void> {
+  async setProject(
+    project: { owner: string; name: string } | null,
+  ): Promise<void> {
+    await PowerPoint.run(async (context) => {
+      const props = context.presentation.properties.customProperties;
+      const prop = props.getItemOrNullObject(PROJECT_PROPERTY);
+      await context.sync();
+      if (!prop.isNullObject) {
+        prop.delete();
+      }
+      if (project !== null) {
+        props.add(PROJECT_PROPERTY, `${project.owner}/${project.name}`);
+      }
+      await context.sync();
+    });
     const settings = Office.context.document.settings;
-    if (project === null) {
-      settings.remove(SETTINGS_PROJECT);
-    } else {
-      settings.set(SETTINGS_PROJECT, project);
+    if (settings.get(SETTINGS_PROJECT) === null) {
+      return;
     }
-    return new Promise((resolve, reject) =>
+    settings.remove(SETTINGS_PROJECT);
+    await new Promise<void>((resolve, reject) =>
       settings.saveAsync((result) =>
         result.status === Office.AsyncResultStatus.Succeeded
           ? resolve()
           : reject(new Error(result.error.message)),
       ),
+    );
+  }
+
+  getDocumentUrl(): string | null {
+    return Office.context.document.url || null;
+  }
+
+  async getSelectedLinks(): Promise<LinkedShape[]> {
+    return PowerPoint.run(async (context) => {
+      const slides = context.presentation.slides;
+      slides.load("items/id");
+      const selectedSlides = context.presentation.getSelectedSlides();
+      selectedSlides.load("items/id");
+      const shapes = context.presentation.getSelectedShapes().load(SHAPE_PROPS);
+      await context.sync();
+      const slideId = selectedSlides.items[0]?.id ?? "";
+      const slideNumber = slides.items.findIndex((s) => s.id === slideId) + 1;
+      const linked: LinkedShape[] = [];
+      for (const shape of shapes.items) {
+        const tag = readTag(shape.altTextTitle, shape.altTextDescription);
+        if (tag === null) {
+          continue;
+        }
+        try {
+          linked.push({
+            id: shape.id,
+            slideId,
+            slideNumber,
+            name: shape.name,
+            tag,
+            component: getComponent(tag),
+          });
+        } catch {
+          // A bad link shows when updating, with why
+        }
+      }
+      return linked;
+    });
+  }
+
+  onSelectionChanged(handler: () => void): void {
+    Office.context.document.addHandlerAsync(
+      Office.EventType.DocumentSelectionChanged,
+      () => handler(),
     );
   }
 }

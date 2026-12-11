@@ -421,11 +421,15 @@ export function getServingHub(
     port: string;
   },
   apiUrl?: string,
+  webUrl?: string,
 ): Hub {
   if (apiUrl) {
     // A path, e.g., '/_api', is the dev server proxying the API
     const absolute = apiUrl.startsWith("/") ? location.origin + apiUrl : apiUrl;
-    return { webUrl: location.origin, apiUrl: absolute.replace(/\/+$/, "") };
+    return {
+      webUrl: (webUrl || location.origin).replace(/\/+$/, ""),
+      apiUrl: absolute.replace(/\/+$/, ""),
+    };
   }
   const host = location.hostname.startsWith("api.")
     ? location.hostname

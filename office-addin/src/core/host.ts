@@ -38,7 +38,16 @@ export interface PresentationHost {
   updateFigure(shape: LinkedShape, picture: Picture): Promise<boolean>;
   updateValue(shape: LinkedShape, text: string): Promise<boolean>;
   updateTable(shape: LinkedShape, rows: string[][]): Promise<boolean>;
-  /** The project the presentation shows, saved with it. */
-  getProject(): { owner: string; name: string } | null;
+  /**
+   * The project the presentation belongs to, saved with it where anyone
+   * reading it can see, e.g., a document property.
+   */
+  getProject(): Promise<{ owner: string; name: string } | null>;
   setProject(project: { owner: string; name: string } | null): Promise<void>;
+  /** Where the presentation is saved, e.g., a local path, if it's known. */
+  getDocumentUrl(): string | null;
+  /** The linked shapes selected now. */
+  getSelectedLinks(): Promise<LinkedShape[]>;
+  /** Call back whenever the selection changes. */
+  onSelectionChanged(handler: () => void): void;
 }

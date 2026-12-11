@@ -377,22 +377,10 @@ def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def find_named_tex_files(tex_file: str) -> list[str]:
-    """List the classes, packages, bibliography styles, and babel and
-    polyglossia languages a document names.
-
-    Read from the document and the files it inputs, so a missing package
-    can be found before compiling rather than one failed run at a time.
-    Names built from macros are skipped.
-    """
+def _read_tex_tree(tex_file: str) -> list[str]:
+    """Read a TeX file and the files it inputs, without comments."""
     tex_dir = os.path.dirname(tex_file)
-    exts = {
-        "documentclass": ".cls",
-        "usepackage": ".sty",
-        "RequirePackage": ".sty",
-        "bibliographystyle": ".bst",
-    }
-    names: list[str] = []
+    texts = []
     queue = [tex_file]
     seen = {os.path.normpath(tex_file)}
     while queue:
@@ -401,18 +389,72 @@ def find_named_tex_files(tex_file: str) -> list[str]:
                 tex = _strip_comments(f.read())
         except OSError:
             continue
+        texts.append(tex)
+        for command, arg in _INPUT_RE.findall(tex):
+            if command not in ("input", "include", "subfile"):
+                continue
+            for raw in [n.strip() for n in arg.split(",")]:
+                if not raw or "#" in raw or "\\" in raw:
+                    continue
+                for name in (raw, raw + ".tex"):
+                    path = os.path.normpath(os.path.join(tex_dir, name))
+                    if path not in seen and os.path.isfile(path):
+                        seen.add(path)
+                        queue.append(path)
+    return texts
+
+
+def find_class_options(tex_file: str) -> list[str]:
+    """List the options a document gives its class.
+
+    Every package sees them, so a babel a journal's class loads without
+    options gets its languages from them, e.g.,
+    ``\\documentclass[british]{journal}``.
+    """
+    options = []
+    for tex in _read_tex_tree(tex_file):
+        for opts in re.findall(r"\\documentclass\s*\[([^\]]*)\]", tex):
+            options += [o.strip() for o in opts.split(",") if o.strip()]
+    return options
+
+
+# \setdefaultlanguage[variant=british]{english} and the like
+_POLYGLOSSIA_RE = re.compile(
+    r"\\set(?:default|main|other)languages?\s*(?:\[([^\]]*)\])?\s*"
+    r"\{([^}]*)\}"
+)
+# Polyglossia variants named differently from their hyphenation patterns
+_VARIANT_ALIASES = {"uk": "british", "us": "american"}
+
+
+def find_named_tex_files(
+    tex_file: str, class_options: list[str] | None = None
+) -> list[str]:
+    """List the classes, packages, bibliography styles, and babel and
+    polyglossia languages a document names.
+
+    Read from the document and the files it inputs, so a missing package
+    can be found before compiling rather than one failed run at a time.
+    Names built from macros are skipped.
+
+    ``class_options`` are the options the document gives its class, for a
+    class or package that loads babel without its own, since babel reads
+    them too.
+    """
+    exts = {
+        "documentclass": ".cls",
+        "usepackage": ".sty",
+        "RequirePackage": ".sty",
+        "bibliographystyle": ".bst",
+    }
+    names: list[str] = []
+    for tex in _read_tex_tree(tex_file):
         for command, arg in _INPUT_RE.findall(tex):
             for raw in [n.strip() for n in arg.split(",")]:
                 if not raw or "#" in raw or "\\" in raw:
                     continue
                 if command in exts:
                     names.append(raw + exts[command])
-                elif command in ("input", "include", "subfile"):
-                    for name in (raw, raw + ".tex"):
-                        path = os.path.normpath(os.path.join(tex_dir, name))
-                        if path not in seen and os.path.isfile(path):
-                            seen.add(path)
-                            queue.append(path)
         # A class can build on another, e.g., a journal's on extarticle
         for arg in re.findall(
             r"\\LoadClass(?:WithOptions)?\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}", tex
@@ -431,21 +473,40 @@ def find_named_tex_files(tex_file: str) -> list[str]:
         )
         if loads:
             babel_opts += re.findall(r"\\documentclass\s*\[([^\]]*)\]", tex)
+            babel_opts += [",".join(class_options or [])]
         for opts in babel_opts:
             for opt in (o.strip() for o in opts.split(",")):
                 lang = opt.removeprefix("main=").strip()
                 if re.fullmatch(r"[A-Za-z]+", lang):
                     names.append(lang + ".ldf")
         # And each polyglossia loads, e.g., gloss-english.ldf
-        for langs in re.findall(
-            r"\\set(?:default|main|other)languages?\s*(?:\[[^\]]*\])?\s*"
-            r"\{([^}]*)\}",
-            tex,
-        ):
+        for _, langs in _POLYGLOSSIA_RE.findall(tex):
             for lang in (lang.strip() for lang in langs.split(",")):
                 if re.fullmatch(r"[A-Za-z]+", lang):
                     names.append(f"gloss-{lang}.ldf")
     return list(dict.fromkeys(names))
+
+
+def find_language_variants(tex_file: str) -> list[str]:
+    """List the names of the polyglossia language variants a document
+    selects, as hyphenation patterns may be named.
+
+    ``\\setdefaultlanguage[variant=british]{english}`` loads
+    gloss-english.ldf, but hyphenates with British English's patterns,
+    which are named british, and a Swiss German variant's are named
+    swissgerman, so each variant is given as is and joined to its language.
+    """
+    variants: list[str] = []
+    for tex in _read_tex_tree(tex_file):
+        for opts, langs in _POLYGLOSSIA_RE.findall(tex):
+            m = re.search(r"\bvariant\s*=\s*([A-Za-z]+)", opts)
+            if m is None:
+                continue
+            variant = _VARIANT_ALIASES.get(m.group(1), m.group(1))
+            for lang in (lang.strip() for lang in langs.split(",")):
+                if re.fullmatch(r"[A-Za-z]+", lang):
+                    variants += [variant, variant + lang]
+    return list(dict.fromkeys(variants))
 
 
 def _ref_dirname(ref: str) -> str:

@@ -1069,6 +1069,35 @@ def test_find_named_tex_files(tmp_dir):
         "article.cls",
         "babelbib.sty",
     ]
+    # A class that loads babel without options gets its languages from the
+    # document's class options, which every package sees
+    with open("paper/journal.cls", "w") as f:
+        f.write("\\LoadClass{article}\n\\RequirePackage{babel}\n")
+    with open("paper/main.tex", "w") as f:
+        f.write("\\documentclass[british, 10pt]{journal}\n")
+    options = calkit.latex.find_class_options("paper/main.tex")
+    assert options == ["british", "10pt"]
+    assert calkit.latex.find_named_tex_files(
+        "paper/journal.cls", class_options=options
+    ) == ["babel.sty", "article.cls", "british.ldf"]
+    # A polyglossia variant's patterns are named for the variant, with
+    # polyglossia's short names spelled out, or for it and its language
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\input{sections/intro}\n"
+            "\\setotherlanguage{french}\n"
+        )
+    with open("paper/sections/intro.tex", "w") as f:
+        f.write(
+            "\\setdefaultlanguage[variant=uk]{english}\n"
+            "\\setotherlanguage[spelling=new, variant=swiss]{german}\n"
+        )
+    assert calkit.latex.find_language_variants("paper/main.tex") == [
+        "british",
+        "britishenglish",
+        "swiss",
+        "swissgerman",
+    ]
 
 
 def test_get_latexmk_programs(tmp_dir):

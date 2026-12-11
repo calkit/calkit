@@ -1473,16 +1473,28 @@ def add_document_packages(
     scanned: set[str] = set()
     locked: set[str] | None = None
     files = [tex_file]
+    # A class or package that loads babel reads the document's class
+    # options for its languages too
+    class_options = calkit.latex.find_class_options(tex_file)
     for _ in range(max_rounds):
         scanned.update(os.path.abspath(f) for f in files)
         names = list(
             dict.fromkeys(
                 name
                 for fpath in files
-                for name in calkit.latex.find_named_tex_files(fpath)
+                for name in calkit.latex.find_named_tex_files(
+                    fpath, class_options=class_options
+                )
                 if name not in looked_up
             )
         )
+        # Patterns for a polyglossia variant, e.g., British English's,
+        # are named for the variant rather than its gloss file
+        variants = [
+            v
+            for fpath in files
+            for v in calkit.latex.find_language_variants(fpath)
+        ]
         if not names:
             break
         looked_up.update(names)
@@ -1501,7 +1513,7 @@ def add_document_packages(
             n.removeprefix("gloss-").removesuffix(".ldf")
             for n in names
             if n.endswith(".ldf") and (n in found or n in owners)
-        ]
+        ] + variants
         if languages:
             dat_fpath = os.path.join(
                 view_dir,

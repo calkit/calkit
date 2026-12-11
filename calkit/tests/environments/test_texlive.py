@@ -657,3 +657,20 @@ def test_check_and_run(tmp_dir, texlive_user_home, monkeypatch, capsys):
         texlive.check("tex", env),
         ["pdflatex", "-interaction=nonstopmode", "doc3.tex"],
     )
+    # A language the document gives its class reaches the class's babel,
+    # and gets its hyphenation patterns
+    with open("journal2.cls", "w") as f:
+        f.write("\\LoadClass{article}\n\\RequirePackage{babel}\n")
+    with open("doc4.tex", "w") as f:
+        f.write(
+            "\\documentclass[ngerman]{journal2}\n\\begin{document}\n"
+            "Farbe\n\\end{document}\n"
+        )
+    assert texlive.add_document_packages("tex", env, "doc4.tex") == {
+        "ngerman.ldf": "babel-german",
+        "loadhyph-de-1996.tex": "hyphen-german",
+    }
+    assert not texlive.run(
+        texlive.check("tex", env),
+        ["pdflatex", "-interaction=nonstopmode", "doc4.tex"],
+    )

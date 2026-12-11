@@ -17,6 +17,7 @@ import {
   errorMessage,
   loading,
   mountOverlay,
+  type Overlay,
   STYLES,
 } from "../core/ui";
 import { type EditorItem } from "./editor";
@@ -151,17 +152,61 @@ function renderStageCard(
   ]);
 }
 
+interface OpenTerminal {
+  key: string;
+  label: string;
+  overlay: Overlay;
+  frame: HTMLIFrameElement;
+  minimized: boolean;
+  busy: boolean;
+  bell: boolean;
+  exited: boolean;
+  idleTimer?: number;
+}
+
+// Long enough between bursts of output that a working agent reads as busy
+const TERMINAL_IDLE_MS = 2000;
+const terminals: OpenTerminal[] = [];
+let nTerminals = 0;
+let terminalDock: HTMLElement | null = null;
+
 /**
  * A terminal over Overleaf in the project's folder on this machine, with a
  * command typed in, if given, for Enter to run, e.g., an agent's prompt.
+ *
+ * Minimizing hides it in a dock with its shell still running, so a long
+ * session, e.g., an agent's, goes on while the paper's in view; without a
+ * command, the project's last terminal is shown again rather than a new one.
  */
 export function openTerminal(link: OverleafLinkPublic, command?: string): void {
+  const key = linkKey(link);
+  const existing = command
+    ? undefined
+    : [...terminals].reverse().find((t) => t.key === key);
+  if (existing) {
+    showTerminal(existing);
+    return;
+  }
+  if (terminals.length === 0) {
+    window.addEventListener("message", onTerminalMessage);
+  }
+  nTerminals += 1;
+  const label = nTerminals === 1 ? "Terminal" : `Terminal ${nTerminals}`;
   const overlay = mountOverlay({
-    id: "calkit-terminal",
-    title: link.local_path ?? "Terminal",
+    id: `calkit-terminal-${nTerminals}`,
+    title: `${label}: ${link.local_path ?? ""}`,
+    onClose: () => {
+      terminals.splice(terminals.indexOf(terminal), 1);
+      renderTerminalDock();
+    },
+    onMinimize: () => {
+      terminal.minimized = true;
+      renderTerminalDock();
+    },
   });
   const query = new URLSearchParams({
     project: `${link.project_owner_name}/${link.project_name}`,
+    parent: window.location.origin,
   });
   if (command) {
     query.set("command", command);
@@ -170,6 +215,133 @@ export function openTerminal(link: OverleafLinkPublic, command?: string): void {
   frame.src = `${chrome.runtime.getURL("terminal.html")}?${query}`;
   overlay.viewport.append(frame);
   frame.addEventListener("load", () => frame.focus());
+  const terminal: OpenTerminal = {
+    key,
+    label,
+    overlay,
+    frame,
+    minimized: false,
+    busy: false,
+    bell: false,
+    exited: false,
+  };
+  terminals.push(terminal);
+}
+
+/** Show a minimized terminal again, ready to type into. */
+function showTerminal(terminal: OpenTerminal): void {
+  terminal.minimized = false;
+  terminal.bell = false;
+  terminal.overlay.restore();
+  terminal.frame.focus();
+  renderTerminalDock();
+}
+
+/** Keep a terminal's state in the dock up to date with what its shell does. */
+function onTerminalMessage(event: MessageEvent): void {
+  const terminal = terminals.find(
+    (t) => t.frame.contentWindow === event.source,
+  );
+  const state = event.data?.calkit === "terminal" ? event.data.state : null;
+  if (!terminal || !state) {
+    return;
+  }
+  if (state === "output") {
+    terminal.busy = true;
+    window.clearTimeout(terminal.idleTimer);
+    terminal.idleTimer = window.setTimeout(() => {
+      terminal.busy = false;
+      renderTerminalDock();
+    }, TERMINAL_IDLE_MS);
+  } else if (state === "bell") {
+    terminal.bell = terminal.minimized;
+  } else if (state === "exited") {
+    terminal.exited = true;
+    terminal.busy = false;
+  }
+  renderTerminalDock();
+}
+
+/** List the minimized terminals at the page's corner, to show again. */
+function renderTerminalDock(): void {
+  const minimized = terminals.filter((t) => t.minimized);
+  if (minimized.length === 0) {
+    terminalDock?.remove();
+    terminalDock = null;
+    return;
+  }
+  if (!terminalDock) {
+    terminalDock = el("div", { attrs: { id: "calkit-terminal-dock" } });
+    Object.assign(terminalDock.style, {
+      position: "fixed",
+      right: "16px",
+      bottom: "16px",
+      zIndex: "2147483000",
+    });
+    const style = document.createElement("style");
+    style.textContent = `${STYLES}
+      .dock { display: flex; gap: 6px; }
+      .chip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 6px 4px 10px;
+        border-radius: 999px;
+        background: var(--ck-main);
+        color: #ffffff;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+        font-weight: 600;
+      }
+      .chip.exited { background: var(--ck-dim); }
+      .chip button {
+        background: transparent;
+        border: 0;
+        color: inherit;
+        font-weight: inherit;
+        cursor: pointer;
+        padding: 0 2px;
+        border-radius: 4px;
+      }
+      .chip button:hover { background: rgba(255, 255, 255, 0.2); }
+      .dot { width: 8px; height: 8px; border-radius: 50%; }
+      .dot.busy {
+        background: #ffffff;
+        animation: ck-pulse 1s ease-in-out infinite;
+      }
+      .dot.bell { background: var(--ck-warning); }
+      @keyframes ck-pulse { 50% { opacity: 0.3; } }
+    `;
+    terminalDock.attachShadow({ mode: "open" }).append(style);
+    document.body.append(terminalDock);
+  }
+  const root = terminalDock.shadowRoot as ShadowRoot;
+  root.querySelector(".dock")?.remove();
+  root.append(
+    el(
+      "div",
+      { class: "dock" },
+      minimized.map((t) => {
+        const dot = t.bell ? "bell" : t.busy ? "busy" : "";
+        return el("div", { class: t.exited ? "chip exited" : "chip" }, [
+          el("span", { class: `dot ${dot}` }),
+          el("button", {
+            text: t.exited ? `${t.label} (exited)` : t.label,
+            title: "Show",
+            onClick: () => showTerminal(t),
+          }),
+          el("button", {
+            text: "×",
+            title: t.exited ? "Close" : "Close and stop shell",
+            onClick: () => {
+              t.overlay.remove();
+              terminals.splice(terminals.indexOf(t), 1);
+              renderTerminalDock();
+            },
+          }),
+        ]);
+      }),
+    ),
+  );
 }
 
 export let railPipeline: {

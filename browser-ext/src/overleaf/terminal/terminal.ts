@@ -11,9 +11,16 @@ import { askLocal } from "../../core/local";
 // Longer than a read waits for output, so a quiet shell isn't taken for a
 // lost one
 const READ_TIMEOUT_MS = 10_000;
+// Often enough for the page to show a shell's busy while minimized
+const OUTPUT_REPORT_MS = 500;
 const params = new URLSearchParams(window.location.search);
 const project = params.get("project") ?? "";
 const command = params.get("command");
+// Only the pages it's shown on hear what its shell is doing
+const parentOrigin = params.get("parent") ?? "";
+if (!/^https:\/\/(www\.)?overleaf\.com$/.test(parentOrigin)) {
+  throw new Error(`Not shown on a page it works with: ${parentOrigin}`);
+}
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
 const terminal = new Terminal({
   cursorBlink: true,
@@ -28,6 +35,13 @@ terminal.loadAddon(fit);
 terminal.open(document.getElementById("terminal") as HTMLElement);
 fit.fit();
 terminal.focus();
+window.addEventListener("focus", () => terminal.focus());
+terminal.onBell(() => report("bell"));
+
+/** Tell the page what the shell's doing, e.g., for its minimized chip. */
+function report(state: "output" | "bell" | "exited"): void {
+  window.parent.postMessage({ calkit: "terminal", state }, parentOrigin);
+}
 
 /** Decode what the shell printed, as the browser link sends it. */
 function decode(data: string): Uint8Array {
@@ -58,6 +72,11 @@ async function run(): Promise<void> {
       .catch(() => undefined);
   });
   new ResizeObserver(() => {
+    // Minimized, it has no size, and a shell that narrow would mangle what
+    // it prints until shown again
+    if (document.body.clientWidth === 0) {
+      return;
+    }
     fit.fit();
     void askLocal({
       type: "shell.resize",
@@ -69,6 +88,7 @@ async function run(): Promise<void> {
   window.addEventListener("pagehide", () => {
     void askLocal({ type: "shell.close", id }).catch(() => undefined);
   });
+  let reportedAt = 0;
   for (;;) {
     try {
       const read = await askLocal<{ data: string; exited: boolean }>(
@@ -77,9 +97,14 @@ async function run(): Promise<void> {
       );
       if (read.data) {
         terminal.write(decode(read.data));
+        if (Date.now() - reportedAt > OUTPUT_REPORT_MS) {
+          reportedAt = Date.now();
+          report("output");
+        }
       }
       if (read.exited) {
         terminal.write("\r\n[Exited]\r\n");
+        report("exited");
         return;
       }
     } catch (e) {

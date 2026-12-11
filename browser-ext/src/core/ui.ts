@@ -534,6 +534,8 @@ export interface Overlay {
   /** Fills the rest of the card; the caller puts its frames here. */
   viewport: HTMLElement;
   remove: () => void;
+  /** Show it again after it was minimized. */
+  restore: () => void;
 }
 
 /**
@@ -550,6 +552,11 @@ export function mountOverlay(options: {
   id: string;
   title: string;
   onClose?: () => void;
+  /**
+   * Called when it's hidden rather than closed, so what runs in its frames
+   * keeps running; given, Escape and clicking outside minimize it too.
+   */
+  onMinimize?: () => void;
 }): Overlay {
   document.getElementById(options.id)?.remove();
   const host = el("div", { attrs: { id: options.id } });
@@ -562,12 +569,16 @@ export function mountOverlay(options: {
   const style = document.createElement("style");
   style.textContent = STYLES;
   const close = el("button", { text: "×", title: "Close" });
+  const minimizeButton = options.onMinimize
+    ? el("button", { text: "–", title: "Minimize" })
+    : null;
   const toolbar = el("div", { class: "toolbar" });
   const viewport = el("div", { class: "viewport" });
   const card = el("div", { class: "overlay" }, [
     el("div", { class: "header" }, [
       el("span", { text: options.title }),
       el("span", { class: "spacer" }),
+      minimizeButton,
       close,
     ]),
     toolbar,
@@ -582,25 +593,39 @@ export function mountOverlay(options: {
     remove();
     options.onClose?.();
   };
+  const minimize = () => {
+    host.style.display = "none";
+    options.onMinimize?.();
+  };
+  const leave = options.onMinimize ? minimize : dismiss;
   function onKeyDown(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && host.style.display !== "none") {
       event.stopPropagation();
-      dismiss();
+      leave();
     }
   }
   close.addEventListener("click", dismiss);
+  minimizeButton?.addEventListener("click", minimize);
   backdrop.addEventListener("click", (event) => {
     // Only the backdrop itself, so a click inside the card -- or a drag
     // that happens to end on it -- doesn't close what you're reading
     if (event.target === backdrop) {
-      dismiss();
+      leave();
     }
   });
   // Captured, since the host page may well stop keydown before it bubbles
   document.addEventListener("keydown", onKeyDown, true);
   root.append(style, backdrop);
   document.body.append(host);
-  return { host, toolbar, viewport, remove };
+  return {
+    host,
+    toolbar,
+    viewport,
+    remove,
+    restore: () => {
+      host.style.display = "";
+    },
+  };
 }
 
 function makeDraggable(host: HTMLElement, handle: HTMLElement): void {

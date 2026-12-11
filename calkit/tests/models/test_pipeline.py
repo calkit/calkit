@@ -1470,8 +1470,8 @@ def test_shellcommandstage():
         'calkit xenv -n py --no-check -- bash --noprofile --norc -c "make"'
     )
     # Several commands run in order in one shell, so in one environment,
-    # each only if the one before succeeded, with a block's trailing
-    # newline dropped
+    # each only if the one before succeeded, from a file, with a block's
+    # trailing newline dropped
     s = ShellCommandStage(
         kind="shell-command",
         name="b",
@@ -1480,11 +1480,25 @@ def test_shellcommandstage():
         shell="zsh",
         iterate_over=[StageIteration(arg_name="x", values=["1", "2"])],
     )
-    assert s.shell_command == 'python a.py {x} && python b.py --name "{x}.csv"'
-    assert s.to_dvc()["cmd"] == (
-        "calkit xenv -n py --no-check -- zsh -f -c "
-        '"python a.py {x} && python b.py --name \\"{x}.csv\\""'
+    assert s.shell_command == (
+        '{ python a.py {x}\n} && { python b.py --name "{x}.csv"\n}'
     )
+    assert s.to_dvc()["cmd"] == (
+        "calkit xenv -n py --no-check -- zsh -f .calkit/stage-commands/b.sh "
+        '"{x}"'
+    )
+    assert s.get_command_file_content() == (
+        "eval '{ python a.py '\"${1}\"'\n"
+        '} && { python b.py --name "\'"${1}"\'.csv"\n}\'\n'
+    )
+    # A value the items don't have can't be filled in
+    with pytest.raises(ValidationError):
+        ShellCommandStage(
+            kind="shell-command",
+            environment="py",
+            command=["echo {y}", "true"],
+            iterate_over=[StageIteration(arg_name="x", values=["1"])],
+        )
     # The list is written back as it was
     assert s.to_ck_dict()["command"] == s.command
     # A command is required, and a list can't be empty or have blank items

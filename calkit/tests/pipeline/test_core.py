@@ -1223,10 +1223,11 @@ def test_sbatch_stage_to_dvc(tmp_dir):
     assert sh_cmds["cmd"] == (
         "calkit scheduler batch --name sh-cmds@${item.case} "
         "--environment slurm-env "
+        "--dep .calkit/stage-commands/sh-cmds.sh "
         f"--dep uv.lock --dep {slurm_lock} "
         "--command -- calkit xenv -n py1 --no-check -- "
-        'bash --noprofile --norc -c "python run.py ${item.case} && '
-        'python post.py ${item.case}"'
+        "bash --noprofile --norc .calkit/stage-commands/sh-cmds.sh "
+        '"${item.case}"'
     )
     assert sh_cmds["matrix"] == {"case": ["a", "b"]}
 
@@ -6118,13 +6119,32 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
                     },
                     "chain": {
                         "kind": "shell-command",
-                        "command": ["false", "echo ran > c.txt"],
+                        "command": ["false", "true || echo ran > c.txt"],
                         "environment": "_system",
                     },
-                    "chain-var": {
+                    "chain-state": {
                         "kind": "shell-command",
-                        "command": ["X=2", 'echo "$X" > d.txt'],
+                        "command": [
+                            "mkdir -p out; cd out",
+                            'X="it ran"; # set X',
+                            'echo "$X" > d.txt # in out',
+                            "cat <<EOF >> d.txt\nheredoc\nEOF",
+                            "test -f d.txt",
+                        ],
                         "environment": "_system",
+                        "shell": "sh",
+                    },
+                    "chain-iter": {
+                        "kind": "shell-command",
+                        "command": [
+                            "echo {x}-{y} > '{x}.txt'",
+                            "cat <<EOF >> {x}.txt\n$HOME {{y}}\nEOF",
+                        ],
+                        "environment": "_system",
+                        "iterate_over": [
+                            {"arg_name": "x", "values": ["a"]},
+                            {"arg_name": "y", "values": ["b"]},
+                        ],
                     },
                 }
             }
@@ -6148,17 +6168,34 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
     subprocess.run(stages["var"]["cmd"], shell=True, check=True)
     with open("b.txt") as f:
         assert f.read().startswith("1 ")
-    # Several commands stop at the first that fails, and share one shell
+    # Several commands run from a file, since they span lines, and stop at
+    # the first that fails, each keeping its own boundaries
     assert stages["chain"]["cmd"] == (
-        'bash --noprofile --norc -c "false && echo ran > c.txt"'
+        "bash --noprofile --norc .calkit/stage-commands/chain.sh"
     )
+    with open(".calkit/stage-commands/chain.sh") as f:
+        assert f.read() == "{ false\n} && { true || echo ran > c.txt\n}\n"
     assert subprocess.run(stages["chain"]["cmd"], shell=True).returncode
     assert not os.path.exists("c.txt")
-    with open(".calkit/stage-commands/chain-var.sh") as f:
-        assert f.read() == 'X=2 && echo "$X" > d.txt\n'
-    subprocess.run(stages["chain-var"]["cmd"], shell=True, check=True)
-    with open("d.txt") as f:
-        assert f.read() == "2\n"
+    # They share one shell, and a trailing semicolon, comment, or heredoc
+    # ends with its command
+    subprocess.run(stages["chain-state"]["cmd"], shell=True, check=True)
+    with open("out/d.txt") as f:
+        assert f.read() == "it ran\nheredoc\n"
+    # An iterated stage's file is the same for every item, which passes it
+    # its values to fill in as text, as an inline command's are
+    cmd = stages["chain-iter"]["cmd"]
+    assert cmd == (
+        "bash --noprofile --norc .calkit/stage-commands/chain-iter.sh "
+        '"${item.x}" "${item.y}"'
+    )
+    assert (
+        ".calkit/stage-commands/chain-iter.sh" in stages["chain-iter"]["deps"]
+    )
+    cmd = cmd.replace("${item.x}", "a").replace("${item.y}", "b")
+    subprocess.run(cmd, shell=True, check=True)
+    with open("a.txt") as f:
+        assert f.read() == f"a-b\n{os.environ['HOME']} {{y}}\n"
     # A stage with a working directory reaches the file from there, names
     # that sanitize alike get their own files, and a file no stage needs
     # any more is removed

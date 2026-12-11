@@ -1176,9 +1176,12 @@ def test_new_shell_command_stage(tmp_dir):
     subprocess.check_call(["calkit", "check", "pipeline", "--compile"])
     pipeline = calkit.dvc.read_pipeline()
     assert pipeline["stages"]["several"]["cmd"] == (
-        'sh -c "echo ${item.x} > ${item.x}.txt && '
-        'cat ${item.x}.txt > ${item.x}-copy.txt"'
+        'sh .calkit/stage-commands/several.sh "${item.x}"'
     )
+    subprocess.check_call(["calkit", "run"])
+    for x in ["a", "b"]:
+        with open(f"{x}-copy.txt") as f:
+            assert f.read() == f"{x}\n"
     # An environment that doesn't exist is refused
     assert (
         subprocess.run(

@@ -180,15 +180,18 @@ For more details, see `calkit.models.pipeline`.
 <!-- TODO: needs human review -->
 
 With a list, the shell runs each in order and stops at the first
-that fails, i.e., they're joined with `&&`.
+that fails.
+Each item keeps its own boundaries,
+so it can end with, e.g., a comment, a `;`, or a heredoc,
+and they run in one shell,
+so, e.g., a `cd` or a variable set by one carries on to the next.
 They all run in the stage's environment,
 and on a [scheduler](../hpc.md#several-commands-in-one-job), in one job,
 with an iterated stage's values filled into each.
-The stage's shell joins them, rather than whatever runs the pipeline,
+The stage's shell runs them from a file in `.calkit/stage-commands`,
+rather than whatever runs the pipeline running them,
 e.g., cmd.exe on Windows,
 so a stage behaves the same on every machine with that shell.
-Write one command per item, without a trailing comment,
-which would hide the commands after it.
 Add one with, e.g.:
 
 ```sh

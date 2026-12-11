@@ -2936,6 +2936,29 @@ class MatlabCommandStage(MatlabStage):
 NORC_ARGS = {"bash": " --noprofile --norc", "zsh": " -f", "sh": ""}
 
 
+def join_shell_commands(commands: list[str]) -> str:
+    """Join commands into text a shell runs in order, stopping at the first
+    that fails.
+
+    Each is put in a brace group that ends on its own line, so it keeps its
+    own boundaries, e.g., a trailing comment, a heredoc, or an ``||``, and
+    they all run in one shell, so, e.g., a ``cd`` carries on to the next.
+
+    Parameters
+    ----------
+    commands : list[str]
+        The commands, in order.
+
+    Returns
+    -------
+    str
+        The text to run, which is the command itself if there's only one.
+    """
+    if len(commands) == 1:
+        return commands[0]
+    return " && ".join("{ " + c.rstrip() + "\n}" for c in commands)
+
+
 class ShellCommandStage(Stage):
     kind: Literal["shell-command"]
     command: str | Annotated[list[str], Field(min_length=1)] = Field(
@@ -2956,36 +2979,93 @@ class ShellCommandStage(Stage):
             raise ValueError("An item of 'command' is blank")
         return value
 
+    @model_validator(mode="after")
+    def check_command_file_content(self) -> "ShellCommandStage":
+        # Its file is only written when the pipeline is, so a value it can't
+        # fill in would otherwise go unnoticed until then
+        if self.command_file_path is not None:
+            self.get_command_file_content()
+        return self
+
+    @property
+    def commands(self) -> list[str]:
+        """The commands it runs, in order."""
+        if isinstance(self.command, str):
+            return [self.command]
+        return self.command
+
+    @property
+    def iter_arg_names(self) -> list[str]:
+        """The names of the values each item fills in, in order."""
+        names: list[str] = []
+        for iteration in self.iterate_over or []:
+            if isinstance(iteration.arg_name, list):
+                names += iteration.arg_name
+            else:
+                names.append(iteration.arg_name)
+        return names
+
     @property
     def shell_command(self) -> str:
-        """The command the shell runs: ``command``, or its items chained
-        with ``&&``, so each runs only if the one before it succeeded.
-
-        The stage's shell chains them, rather than the one running the
-        stage, e.g., cmd.exe, which DVC uses on Windows, so they all run in
-        the stage's environment and, on a scheduler, in one job.
-        """
-        if isinstance(self.command, str):
-            return self.command
-        return " && ".join(c.strip() for c in self.command)
+        """The text the stage's shell runs."""
+        return join_shell_commands(self.commands)
 
     @property
     def command_file_path(self) -> str | None:
-        """Where a command the calling shell would expand is written.
+        """Where a command is written to be run from a file, if it is.
 
         DVC runs a stage's command through a shell, which on POSIX expands
         ``$VAR`` and backticks before anything the stage runs in, e.g., a
         container, a job, or the environment's setup. Run from a file, the
-        command is only read by the shell meant to run it. Iterated stages
-        keep the command inline, since their arguments are filled into it.
+        command is only read by the shell meant to run it. Several commands
+        always run from a file, since they span lines, which cmd.exe, the
+        shell DVC uses on Windows, doesn't pass on. Otherwise, iterated
+        stages keep the command inline, since their values are filled into
+        it.
         """
-        if self.iterate_over is not None:
-            return None
-        if "$" not in self.shell_command and "`" not in self.shell_command:
-            return None
+        if len(self.commands) == 1:
+            if self.iterate_over is not None:
+                return None
+            if "$" not in self.shell_command and "`" not in self.shell_command:
+                return None
         return posixpath.join(
             ".calkit", "stage-commands", f"{self.file_stem}.sh"
         )
+
+    def get_command_file_content(self) -> str:
+        """Get what its command file holds.
+
+        An iterated stage's file is the same for every item, which passes
+        its values as arguments. They're filled into the commands as text,
+        as DVC fills an inline command, and the result run with ``eval``,
+        so the shell reads a value the same way either way.
+
+        Returns
+        -------
+        str
+            The file's content.
+        """
+        if self.iterate_over is None:
+            return self.shell_command.rstrip("\n") + "\n"
+        # Each value's place is marked with its argument's position, then
+        # the text around it quoted, so only eval reads it
+        marks = {
+            name: f"\0{n + 1}\0" for n, name in enumerate(self.iter_arg_names)
+        }
+        try:
+            commands = [c.format(**marks) for c in self.commands]
+        except Exception as e:
+            raise ValueError(
+                f"Failed to format command {self.command!r}: "
+                f"{e.__class__.__name__}: {e}"
+            )
+        parts = []
+        for n, part in enumerate(join_shell_commands(commands).split("\0")):
+            if n % 2:
+                parts.append(f'"${{{part}}}"')
+            elif part:
+                parts.append("'" + part.replace("'", "'\\''") + "'")
+        return "eval " + "".join(parts) + "\n"
 
     def write_command_file(self, wdir: str | None = None) -> str | None:
         """Write the command to its file, if it has one."""
@@ -2994,7 +3074,7 @@ class ShellCommandStage(Stage):
             return None
         fpath = os.path.join(wdir, rel_path) if wdir else rel_path
         os.makedirs(os.path.dirname(fpath), exist_ok=True)
-        content = self.shell_command.rstrip("\n") + "\n"
+        content = self.get_command_file_content()
         if os.path.isfile(fpath):
             with open(fpath) as f:
                 if f.read() == content:
@@ -3021,6 +3101,9 @@ class ShellCommandStage(Stage):
         if command_file is not None:
             command_file = self.path_from_wdir(command_file)
             cmd += f" {self.shell}{norc_args} {command_file}"
+            # Filled in with each item's values when compiled
+            for name in self.iter_arg_names:
+                cmd += f' "{{{name}}}"'
             return cmd.strip()
         shell_cmd = self.shell_command.replace('"', '\\"')
         cmd += f' {self.shell}{norc_args} -c "{shell_cmd}"'

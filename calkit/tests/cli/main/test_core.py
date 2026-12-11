@@ -3897,7 +3897,23 @@ def test_run_concurrent_scheduler_table_iteration_with_mock(tmp_dir):
                         }
                     ],
                     "outputs": ["out-{var1}-{var2}.txt"],
-                }
+                },
+                # Several commands in one job per item, sharing its shell
+                "chain": {
+                    "kind": "shell-command",
+                    "environment": "slurm",
+                    "command": [
+                        "mkdir -p chain-{var1}; cd chain-{var1}",
+                        'echo "{var2}" > out.txt # still in chain-{var1}',
+                    ],
+                    "iterate_over": [
+                        {
+                            "arg_name": ["var1", "var2"],
+                            "values": [[1, "a"], [2, "b"], [3, "c"]],
+                        }
+                    ],
+                    "outputs": ["chain-{var1}/out.txt"],
+                },
             }
         },
     }
@@ -3911,6 +3927,8 @@ def test_run_concurrent_scheduler_table_iteration_with_mock(tmp_dir):
         assert os.path.exists(path)
         with open(path) as f:
             assert f.read().strip() == f"{var1} {var2}"
+        with open(f"chain-{var1}/out.txt") as f:
+            assert f.read() == f"{var2}\n"
     # Scheduler job names use the comma-joined values, not the DVC index.
     queue = subprocess.check_output(
         ["calkit", "scheduler", "queue"], env=env, text=True

@@ -458,3 +458,64 @@ def test_rename_path_points_out_embedded_args(tmp_dir):
     )
     assert "Stage 'plot' has --input=data/raw.csv in its args" in out
     assert "--mode=data-raw" not in out
+
+
+def test_rename_markdown_stage(tmp_dir, monkeypatch):
+    if sys.platform == "win32":
+        return
+    monkeypatch.setenv("CALKIT_MOCK_SCHEDULER", "1")
+    monkeypatch.setenv("MY_VAR", "1")
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    ck_yaml = """\
+environments:
+  cluster:
+    kind: slurm
+    inputs:
+      - kind: env-var
+        name: MY_VAR
+pipeline:
+  stages:
+    doc:
+      kind: markdown
+      target_path: README.md
+    greet:
+      kind: shell-command
+      environment: _system
+      command: echo --name doc > greet.txt
+      outputs:
+        - path: greet.txt
+          storage: git
+"""
+    with open("calkit.yaml", "a") as f:
+        f.write(ck_yaml)
+    with open("README.md", "w") as f:
+        f.write(
+            "# Doc\n\n"
+            "```bash calkit stage name=sub environment=cluster "
+            "outputs=[out.txt]\n"
+            "echo hi > out.txt\n"
+            "```\n"
+        )
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Run pipeline"])
+    env_vars = os.listdir(".calkit/env-vars")
+    assert len(env_vars) == 1 and env_vars[0].startswith("doc_sub-")
+    assert os.path.isfile(".calkit/scheduler/logs/doc/sub.out")
+    # What's kept by the names of the stages the file declares is renamed
+    # with them, so they don't rerun, but not a --name of the user's own
+    subprocess.check_call(["calkit", "rename", "stage", "doc", "paper"])
+    env_vars = os.listdir(".calkit/env-vars")
+    assert len(env_vars) == 1 and env_vars[0].startswith("paper_sub-")
+    assert os.path.isfile(".calkit/scheduler/logs/paper/sub.out")
+    assert not os.path.exists(".calkit/scheduler/logs/doc")
+    with open("dvc.lock") as f:
+        lock = calkit.ryaml.load(f)
+    cmd = lock["stages"]["paper/sub"]["cmd"]
+    assert "--name paper/sub " in cmd
+    assert f".calkit/env-vars/{env_vars[0]}" in cmd
+    assert "--name doc " in lock["stages"]["greet"]["cmd"]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out
+    assert subprocess.check_output(["git", "status", "--short"]) == b""

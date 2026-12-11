@@ -23,6 +23,12 @@ if TYPE_CHECKING:
 
 rename_app = typer.Typer(cls=AliasGroup, no_args_is_help=True)
 
+# The job name in the command Calkit compiles for a stage a scheduler runs,
+# e.g., 'calkit scheduler batch --name plot@1 ...'
+SCHEDULER_NAME_RE = re.compile(
+    r"^(?P<start>calkit [\w-]+ batch --name )(?P<name>[^\s'\"]+)"
+)
+
 
 def _commit_paths(
     repo: git.Repo,
@@ -763,6 +769,7 @@ def rename_stage(
     import hashlib
 
     import calkit.git
+    import calkit.markdown
     import calkit.pipeline
 
     def get_file_stem(name: str) -> str:
@@ -785,11 +792,10 @@ def rename_stage(
         return name
 
     def edit_cmd(cmd: str) -> str:
-        # A scheduler's job is named after it
-        cmd = re.sub(
-            rf"(?<=--name ){re.escape(old)}(?=[@\s]|$)",
-            lambda _: new,
-            cmd,
+        # A scheduler's job is named after it, where Calkit's command names
+        # it, not where a command of the user's own has a --name
+        cmd = SCHEDULER_NAME_RE.sub(
+            lambda m: m.group("start") + get_new_name(m.group("name")), cmd
         )
         for src, dst in path_moves:
             cmd = _replace_path(cmd, src, dst)
@@ -837,30 +843,72 @@ def rename_stage(
                 dvc_stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
         if new in stages or new in dvc_stages:
             raise_error(f"Stage '{new}' already exists")
-        # The files Calkit keeps for it, by its name
-        old_stem, new_stem = get_file_stem(old), get_file_stem(new)
-        path_moves = [
-            (
-                f".calkit/{folder}/{old_stem}{ext}",
-                f".calkit/{folder}/{new_stem}{ext}",
-            )
-            for folder, ext in [
-                ("stage-commands", ".sh"),
-                ("stage-setup", ".json"),
-                ("env-vars", ".json"),
-                ("date-ranges", ""),
-                ("local/date-ranges", ""),
-                ("local/date-range-checks", ".json"),
+        # The stages it stands for in DVC, e.g., those a Markdown file
+        # declares, named 'old/sub', each keeping files by its own name
+        dvc_names = [old] + list(dvc_stages)
+        if os.path.isfile("dvc.lock"):
+            with open("dvc.lock", encoding="utf-8") as f:
+                dvc_names += list(
+                    (calkit.ryaml.load(f) or {}).get("stages") or {}
+                )
+        dvc_names += list(calkit.read_stage_runs())
+        stage = stages[old]
+        if isinstance(stage, dict) and stage.get("kind") == "markdown":
+            with contextlib.suppress(Exception):
+                dvc_names += calkit.markdown.get_stage_names(
+                    str(stage.get("target_path")),
+                    old,
+                    pdf=bool(stage.get("pdf")),
+                )
+        renamed = {
+            name: get_new_name(name)
+            for name in dict.fromkeys(n.split("@")[0] for n in dvc_names)
+            if get_new_name(name) != name
+        }
+        # The files Calkit keeps for each, by its name, its own first, so a
+        # folder of them, e.g., its date ranges, moves as a whole
+        path_moves = []
+        for name, new_name in renamed.items():
+            old_stem, new_stem = get_file_stem(name), get_file_stem(new_name)
+            path_moves += [
+                (
+                    f".calkit/{folder}/{old_stem}{ext}",
+                    f".calkit/{folder}/{new_stem}{ext}",
+                )
+                for folder, ext in [
+                    ("stage-commands", ".sh"),
+                    ("stage-setup", ".json"),
+                    ("env-vars", ".json"),
+                ]
             ]
-        ]
+            path_moves += [
+                (
+                    f".calkit/{folder}/{name}{ext}",
+                    f".calkit/{folder}/{new_name}{ext}",
+                )
+                for folder, ext in [
+                    ("date-ranges", ""),
+                    ("local/date-ranges", ""),
+                    ("local/date-range-checks", ".json"),
+                ]
+            ]
+        # Its scheduler logs, e.g., 'old.out', 'old@1.out', or 'old/sub.out'
+        # in a folder of its own
         log_dir = ".calkit/scheduler/logs"
         if os.path.isdir(log_dir):
             for fname in sorted(os.listdir(log_dir)):
-                if fname == old + ".out" or fname.startswith(old + "@"):
+                name = fname
+                if not os.path.isdir(f"{log_dir}/{fname}"):
+                    if not fname.endswith(".out"):
+                        continue
+                    name = fname[: -len(".out")]
+                name = name.split("@")[0]
+                if get_new_name(name) != name:
                     path_moves.append(
                         (
                             f"{log_dir}/{fname}",
-                            f"{log_dir}/{new}{fname[len(old) :]}",
+                            f"{log_dir}/{get_new_name(name)}"
+                            f"{fname[len(name) :]}",
                         )
                     )
         # Where calkit.yaml refers to it
@@ -872,7 +920,7 @@ def rename_stage(
             stage["name"] = new
             references.append((f"pipeline.stages.{new}.name", old, new))
         log_re = re.compile(
-            rf"(?<=^{re.escape(log_dir)}/){re.escape(old)}(?=@|\.out$)"
+            rf"(?<=^{re.escape(log_dir)}/){re.escape(old)}(?=[@/]|\.out$)"
         )
         for name, s in stages.items():
             if not isinstance(s, dict):

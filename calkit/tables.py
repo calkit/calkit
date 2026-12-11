@@ -321,7 +321,11 @@ def format_table_cell(
     if isinstance(value, (bool, int)):
         return str(value)
     if isinstance(value, float):
-        return format_with_spec(value, number_format or "g", unicode=unicode)
+        return format_with_spec(
+            value,
+            number_format or "g",
+            math_style="unicode" if unicode else "markdown",
+        )
     if isinstance(value, list):
         return ", ".join(
             format_table_cell(v, number_format, unicode) for v in value

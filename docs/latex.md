@@ -317,6 +317,8 @@ and text in a CSV file.
 Inline math shows wherever the Markdown is rendered with math, e.g.,
 on GitHub, but not by every Markdown renderer.
 Like `r`, it isn't one of Python's types.
+Unlike `e`, it can't be padded to a width, since math isn't laid out in
+characters.
 
 Without a format, siunitx's defaults apply, which print every digit,
 grouped in threes with thin spaces, e.g., 0.123 456.

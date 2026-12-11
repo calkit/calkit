@@ -122,7 +122,12 @@ def test_list_results(tmp_dir):
 
 
 def test_format_with_spec():
-    from calkit.results import SpecFormatter, format_with_spec
+    from calkit.results import (
+        SpecFormatter,
+        format_with_spec,
+        get_unicode_math,
+        split_math,
+    )
 
     # r is significant figures without exponents, where g would switch
     assert format(868.37, ".2g") == "8.7e+02"
@@ -164,6 +169,8 @@ def test_format_with_spec():
         (1, ".2m", r"$1.00 \times 10^{0}$"),
         (3.0, "m", r"$3.000000 \times 10^{0}$"),
         (float("nan"), "+.2m", "+nan"),
+        # A space for a sign is outside the math
+        (1.0, " .1m", r" $1.0 \times 10^{0}$"),
         # Other specs are Python's
         (868.37, ".2f", "868.37"),
         ("text", "", "text"),
@@ -176,13 +183,28 @@ def test_format_with_spec():
         (1.5e17, "+.1m", "+1.5 × 10¹⁷"),
         (float("-inf"), ".2m", "-inf"),
     ]:
-        assert format_with_spec(value, spec, unicode=True) == text, value
-    for spec in [".2r", ".2m"]:
+        assert format_with_spec(value, spec, "unicode") == text, value
+    # Or marked, to tell from dollar signs in a template's text
+    marked = SpecFormatter("marked").format("${:.1m} USD", 868.37)
+    assert split_math(marked) == [
+        ("$", False),
+        (r"8.7 \times 10^{2}", True),
+        (" USD", False),
+    ]
+    assert get_unicode_math(r"-8.7 \times 10^{-2}") == "\u22128.7 × 10⁻²"
+    # Math isn't padded, since a fill could read as its sign, e.g., -
+    for value, spec in [
+        ("text", ".2r"),
+        ("text", ".2m"),
+        (1.0, "->12.2m"),
+        (1.0, "012.2m"),
+        (1.0, "^9m"),
+    ]:
         with pytest.raises(ValueError):
-            format_with_spec("text", spec)
+            format_with_spec(value, spec)
     assert SpecFormatter().format("{value:.2r} kg/h", value=868.37) == (
         "870 kg/h"
     )
-    assert SpecFormatter(unicode=True).format("{:.1m} kg/h", 868.37) == (
+    assert SpecFormatter("unicode").format("{:.1m} kg/h", 868.37) == (
         "8.7 × 10² kg/h"
     )

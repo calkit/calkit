@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 import string
-from typing import Any
+from typing import Any, Literal
 
 # Extensions whose keys can be read, which are the ones a question's
 # value evidence can cite
@@ -17,15 +17,55 @@ EXTENSIONS = (".json", ".toml", ".yaml", ".yml")
 # A format spec for significant figures without exponents, e.g., .2r, as in
 # d3-format, which extends Python's specs with it
 _FIGURES_SPEC_RE = re.compile(r"^(?P<head>.*?)(?:\.(?P<figures>\d+))?r$")
-# Scientific notation as e writes it, which m, for math, a type neither
-# Python nor d3-format uses, writes as math, e.g., .2m
+# A format spec for scientific notation written as math, e.g., .2m, with m,
+# for math, a type neither Python nor d3-format uses, taking what e does
+# but padding, since math isn't laid out in characters
+_MATH_SPEC_RE = re.compile(r"^[-+ ]?z?#?[,_]?(?:\.\d+)?m$")
+# Scientific notation as e writes it, which m writes as math
 _EXPONENT_RE = re.compile(
-    r"(?P<sign>[-+]?)(?P<mantissa>\d+(?:\.\d*)?)e(?P<exp>[-+]\d+)"
+    r"(?P<sign>[-+ ]?)(?P<mantissa>\d+(?:\.\d*)?)e(?P<exp>[-+]\d+)"
+)
+# The math m writes, as LaTeX
+_MATH_RE = re.compile(
+    r"(?P<sign>[-+]?)(?P<mantissa>[\d.]+) \\times 10\^\{(?P<exp>-?\d+)\}"
 )
 _SUPERSCRIPTS = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+# Around the math in text formatted with math_style="marked", control
+# characters that text in a document or results file doesn't hold, so the
+# math can be told from dollar signs in a template's text
+MATH_START = "\x02"
+MATH_END = "\x03"
+_MARKED_MATH_RE = re.compile(f"{MATH_START}([^{MATH_END}]*){MATH_END}")
 
 
-def format_with_spec(value: Any, spec: str, unicode: bool = False) -> str:
+def get_unicode_math(tex: str) -> str:
+    """The math ``m`` writes, e.g., ``1.23 \\times 10^{-4}``, as Unicode
+    text, e.g., ``1.23 × 10⁻⁴``, with a minus sign rather than a hyphen.
+    """
+    match = _MATH_RE.fullmatch(tex)
+    if match is None:
+        raise ValueError(f"{tex!r} isn't math a format wrote")
+    sign, mantissa, exponent = match.group("sign", "mantissa", "exp")
+    return (
+        ("\u2212" if sign == "-" else sign)
+        + f"{mantissa} × 10"
+        + exponent.translate(_SUPERSCRIPTS)
+    )
+
+
+def split_math(text: str) -> list[tuple[str, bool]]:
+    """Text formatted with ``math_style="marked"`` as pieces of text, and
+    of math, as LaTeX, each with whether it's math.
+    """
+    parts = _MARKED_MATH_RE.split(text)
+    return [(part, i % 2 == 1) for i, part in enumerate(parts) if part]
+
+
+def format_with_spec(
+    value: Any,
+    spec: str,
+    math_style: Literal["markdown", "unicode", "marked"] = "markdown",
+) -> str:
     """Format a value with a Python format spec, with ``r`` for
     significant figures without exponents, e.g., 868.37 as ``870`` with
     ``.2r``, where ``.2g`` would give ``8.7e+02``, or ``m`` for scientific
@@ -45,10 +85,11 @@ def format_with_spec(value: Any, spec: str, unicode: bool = False) -> str:
         What to format.
     spec : str
         The format spec, e.g., ``.2f`` or ``,.3r``.
-    unicode : bool
-        Whether to write ``m``'s math as Unicode text, e.g.,
-        ``1.23 × 10⁴``, for text that isn't read as Markdown, rather than
-        as LaTeX between dollar signs.
+    math_style : {"markdown", "unicode", "marked"}
+        How to write ``m``'s math: as LaTeX between dollar signs, as
+        Unicode text, e.g., ``1.23 × 10⁴``, for text that isn't read as
+        Markdown, or as LaTeX between ``MATH_START`` and ``MATH_END``,
+        which ``split_math`` splits text at.
 
     Returns
     -------
@@ -59,19 +100,27 @@ def format_with_spec(value: Any, spec: str, unicode: bool = False) -> str:
     import math
     import numbers
 
-    def write_math(match: re.Match) -> str:
-        sign, mantissa = match.group("sign", "mantissa")
-        exponent = int(match.group("exp"))
-        if unicode:
-            return (
-                ("\u2212" if sign == "-" else sign)
-                + f"{mantissa} × 10"
-                + str(exponent).translate(_SUPERSCRIPTS)
-            )
-        return f"${sign}{mantissa} \\times 10^{{{exponent}}}$"
-
     if spec.endswith("m") and isinstance(value, numbers.Real):
-        return _EXPONENT_RE.sub(write_math, format(value, spec[:-1] + "e"))
+        if not _MATH_SPEC_RE.match(spec):
+            raise ValueError(
+                f"Can't pad math, as format '{spec}' would; 'm' takes a "
+                "sign, a ',' or '_' separator, and a precision"
+            )
+        text = format(value, spec[:-1] + "e")
+        match = _EXPONENT_RE.fullmatch(text)
+        # One that isn't finite is as e writes it
+        if match is None:
+            return text
+        sign, mantissa = match.group("sign", "mantissa")
+        # A space for a sign is outside the math, which would drop it
+        space = " " if sign == " " else ""
+        sign = sign.strip()
+        tex = f"{sign}{mantissa} \\times 10^{{{int(match.group('exp'))}}}"
+        if math_style == "unicode":
+            return space + get_unicode_math(tex)
+        if math_style == "marked":
+            return f"{space}{MATH_START}{tex}{MATH_END}"
+        return f"{space}${tex}$"
     match = _FIGURES_SPEC_RE.match(spec)
     if match is None or not isinstance(value, numbers.Real):
         return format(value, spec)
@@ -105,11 +154,14 @@ class SpecFormatter(string.Formatter):
     ``format_with_spec`` takes them.
     """
 
-    def __init__(self, unicode: bool = False) -> None:
-        self.unicode = unicode
+    def __init__(
+        self,
+        math_style: Literal["markdown", "unicode", "marked"] = "markdown",
+    ) -> None:
+        self.math_style = math_style
 
     def format_field(self, value: Any, format_spec: str) -> Any:
-        return format_with_spec(value, format_spec, unicode=self.unicode)
+        return format_with_spec(value, format_spec, math_style=self.math_style)
 
 
 def list_results(

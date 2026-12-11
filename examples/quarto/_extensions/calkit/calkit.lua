@@ -318,18 +318,17 @@ local superscripts = {
   ["-"] = "⁻",
 }
 -- A value's text as inlines, with the math a format like .2m writes, e.g.,
--- $1.23 \times 10^{4}$, as math
-local function get_value_inlines(text, has_math)
+-- 1.23 \times 10^{4}, which it puts between \2 and \3, which text in a
+-- document or results file doesn't hold, as math
+local function get_value_inlines(text)
   local out = pandoc.Inlines({})
   local pos = 1
-  if has_math then
-    for start, tex, stop in text:gmatch("()%$([^$]*)%$()") do
-      if start > pos then
-        out:insert(pandoc.Str(text:sub(pos, start - 1)))
-      end
-      out:insert(pandoc.Math("InlineMath", tex))
-      pos = stop
+  for start, tex, stop in text:gmatch("()\2([^\3]*)\3()") do
+    if start > pos then
+      out:insert(pandoc.Str(text:sub(pos, start - 1)))
     end
+    out:insert(pandoc.Math("InlineMath", tex))
+    pos = stop
   end
   if pos <= #text then
     out:insert(pandoc.Str(text:sub(pos)))
@@ -337,11 +336,8 @@ local function get_value_inlines(text, has_math)
   return out
 end
 -- A value's text with its math as Unicode, e.g., 1.23 × 10⁴, for a label
-local function get_plain_text(text, has_math)
-  if not has_math then
-    return text
-  end
-  return (text:gsub("%$([^$]*)%$", function(tex)
+local function get_plain_text(text)
+  return (text:gsub("\2([^\3]*)\3", function(tex)
     return (tex:gsub("^%-", "\u{2212}"):gsub(
       " \\times 10%^{(%-?%d+)}",
       function(exp)
@@ -350,8 +346,8 @@ local function get_plain_text(text, has_math)
     ))
   end))
 end
-local function with_provenance(text, key, path, kwargs, has_math)
-  local out = get_value_inlines(text, has_math)
+local function with_provenance(text, key, path, kwargs)
+  local out = get_value_inlines(text)
   local flag = pandoc.utils.stringify(kwargs.provenance or ""):lower()
   if flag == "false" or flag == "no" or flag == "0" or flag == "off"
     or not quarto.doc.is_format("html:js") then
@@ -369,7 +365,7 @@ local function with_provenance(text, key, path, kwargs, has_math)
   local id = "ck-value-" .. n_popovers
   local summary = get_summary(provenance, changed)
   local warn = provenance.state ~= "ok" or changed ~= nil
-  local label = "Where " .. get_plain_text(text, has_math) .. " came from"
+  local label = "Where " .. get_plain_text(text) .. " came from"
   if warn then
     label = label .. ": " .. pandoc.utils.stringify(summary)
   end
@@ -391,7 +387,7 @@ local function with_provenance(text, key, path, kwargs, has_math)
   )
   -- Flagged with CSS, so a title, which Quarto makes text, gets only the
   -- value
-  local inner = get_value_inlines(text, has_math)
+  local inner = get_value_inlines(text)
   local classes = {"ck-value", "ck-" .. (provenance.state or "ok")}
   if changed then
     table.insert(classes, "ck-outdated")
@@ -917,8 +913,7 @@ local function group_digits(text, sep)
   return pre .. int:gsub("^%" .. sep, "") .. post
 end
 
--- A value with one spec of Python's format mini-language, and whether
--- it's written as math, as with .2m
+-- A value with one spec of Python's format mini-language
 local function format_spec(value, spec)
   local sign, sep, prec, kind = spec:match(
     "^([+%-]?)([,_]?)%.?(%d*)([fFeEgGdmr%%s]?)$"
@@ -953,7 +948,8 @@ local function format_spec(value, spec)
       end
     elseif kind == "m" then
       -- Scientific notation as e writes it, but as math, e.g.,
-      -- $1.23 \times 10^{4}$, and one that isn't finite as Python writes it
+      -- 1.23 \times 10^{4}, between \2 and \3, and one that isn't finite
+      -- as Python writes it
       if n ~= n or n == math.huge or n == -math.huge then
         text = to_figures(n, 1)
         if sign == "+" and text:sub(1, 1) ~= "-" then
@@ -963,8 +959,8 @@ local function format_spec(value, spec)
         local s, mantissa, exp = string.format(
           "%" .. sign .. "." .. prec .. "e", n
         ):match("^([+-]?)([%d.]+)e([-+]%d+)$")
-        text = "$" .. s .. mantissa .. " \\times 10^{"
-          .. math.tointeger(tonumber(exp)) .. "}$"
+        text = "\2" .. s .. mantissa .. " \\times 10^{"
+          .. math.tointeger(tonumber(exp)) .. "}\3"
       end
     else
       text = string.format("%" .. sign .. "." .. prec .. kind, n)
@@ -973,34 +969,29 @@ local function format_spec(value, spec)
   if sep ~= "" then
     text = group_digits(text, sep)
   end
-  return text, kind == "m"
+  return text
 end
 
 -- A value with a format as Calkit takes one: a bare spec, e.g., .2f, or a
--- template with fields, e.g., {value:.1f} m/s, and whether it has math
+-- template with fields, e.g., {value:.1f} m/s
 local function format_value(value, fmt)
   if fmt == "" then
-    return to_text(value), false
+    return to_text(value)
   end
   if not fmt:find("{", 1, true) then
     return format_spec(value, fmt)
   end
   local ok = true
-  local has_math = false
   local text = fmt:gsub("{([^{}]*)}", function(field)
     local spec = field:match("^[%w_]*:?(.*)$")
-    local formatted, is_math = format_spec(value, spec or "")
+    local formatted = format_spec(value, spec or "")
     if formatted == nil then
       ok = false
       return ""
     end
-    has_math = has_math or is_math
     return formatted
   end)
-  if not ok then
-    return nil
-  end
-  return text, has_math
+  return ok and text or nil
 end
 
 return {
@@ -1033,17 +1024,14 @@ return {
       return pandoc.Str("??")
     end
     local value = lookup(data, key)
-    local text, has_math = nil, false
-    if value ~= nil then
-      text, has_math = format_value(value, fmt)
-    end
+    local text = value ~= nil and format_value(value, fmt) or nil
     if text == nil then
       quarto.log.warning(
         "Can't show ckvalue " .. source .. " " .. key .. " " .. fmt
       )
       return pandoc.Str("??")
     end
-    return with_provenance(text, path .. ":" .. key, path, kwargs, has_math)
+    return with_provenance(text, path .. ":" .. key, path, kwargs)
   end,
   -- A value quoted from a reference: its citation key, its name, and
   -- optionally a format, from the file Calkit writes them all to
@@ -1081,7 +1069,7 @@ return {
       )
       return pandoc.Str("??")
     end
-    local text, has_math = format_value(value, fmt)
+    local text = format_value(value, fmt)
     if text == nil then
       quarto.log.warning(
         "Can't show ckrefval " .. key .. " " .. name .. " " .. fmt
@@ -1089,7 +1077,7 @@ return {
       return pandoc.Str("??")
     end
     return with_provenance(
-      text, "ref:" .. key .. ":" .. name, values_path, kwargs, has_math
+      text, "ref:" .. key .. ":" .. name, values_path, kwargs
     )
   end,
 }

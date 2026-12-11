@@ -65,6 +65,10 @@ def test_values(tmp_path, monkeypatch):
         "0.12",
         r"$1.23 \times 10^{-1}$",
     ]
+    # Or with math marked, apart from any dollar signs, for MyST
+    assert calkit.quarto.check_values(
+        values[-1:], "doc.qmd", math_style="marked"
+    ) == ["\x021.23 \\times 10^{-1}\x03"]
     # A notebook stands for the values its cells save
     fit_values = calkit.quarto.extract_values(
         "{{< ckvalue nbs/fit.ipynb k_25 .3f >}}", "doc.qmd"
@@ -276,6 +280,7 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
         ("results/r.json", "x", ".2m"),
         ("results/r.json", "neg", "+.1m"),
         ("results/r.json", "x", "{value:.1m} m/s"),
+        ("results/r.json", "x", "${value:.1m} USD"),
         ("metrics", "big", ".2m"),
     ]
     cases += math_cases
@@ -311,12 +316,14 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
         r"$1.23 \times 10^{3}$",
         r"$-1.2 \times 10^{-5}$",
         r"$1.2 \times 10^{3}$ m/s",
+        r"$$1.2 \times 10^{3}$ USD",
         "inf",
     ]
     assert [" ".join(text.split()) for text in shown[n:]] == [
         "1.23 × 10³",
         "\u22121.2 × 10⁻⁵",
         "1.2 × 10³ m/s",
+        "$1.2 × 10³ USD",
         "inf",
     ]
     # A value that can't be read shows as missing

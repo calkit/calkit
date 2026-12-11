@@ -372,34 +372,18 @@ function makeComponent(name, kind, options) {
   };
 }
 
-// Where a value's view is, at the end of its document, unique to it
-const SUPERSCRIPTS = {
-  0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸",
-  9: "⁹", "-": "⁻",
-};
-
 // A value's text as nodes, with the math a format like .2m writes, e.g.,
-// $1.23 \times 10^{4}$, as math
+// 1.23 \times 10^{4}, as math, from the parts Calkit recorded it in
 function getValueNodes(role) {
-  if (!role.math) {
+  if (!role.parts) {
     return [text(role.text)];
   }
-  return role.text.split(/\$([^$]*)\$/)
-    .map((part, i) => (i % 2 ? { type: "inlineMath", value: part } : text(part)))
-    .filter((node) => node.type === "inlineMath" || node.value);
+  return role.parts.map((part) => (part.math === undefined
+    ? text(part.text)
+    : { type: "inlineMath", value: part.math }));
 }
 
-// A value's text with its math as Unicode, e.g., 1.23 × 10⁴, for a title
-function getPlainText(role) {
-  if (!role.math) {
-    return role.text;
-  }
-  return role.text.replace(/\$([^$]*)\$/g, (_, tex) => tex
-    .replace(/^-/, "−")
-    .replace(/ \\times 10\^\{(-?\d+)\}/, (__, exp) => " × 10"
-      + [...exp].map((c) => SUPERSCRIPTS[c]).join("")));
-}
-
+// Where a value's view is, at the end of its document, unique to it
 function getValueId(projectDir, docPath, key) {
   const digest = crypto.createHash("sha1")
     .update(getRel(projectDir, docPath) + "\0" + key).digest("hex");
@@ -442,7 +426,7 @@ function makeValueRole(name) {
         children: [{
           type: "abbreviation",
           // And what's wrong, if anything
-          title: `Where ${getPlainText(role)} came from`
+          title: `Where ${role.text} came from`
             + (warn ? `: ${summary}` : ""),
           children: [{
             type: "superscript",

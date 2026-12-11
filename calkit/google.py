@@ -421,7 +421,7 @@ def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
         data = parse_evidence_text(f.read(), path)
     value = resolve_key(data, key)
     if fmt and isinstance(value, (int, float)) and not isinstance(value, bool):
-        return format_with_spec(value, fmt, unicode=True)
+        return format_with_spec(value, fmt, math_style="unicode")
     return str(value)
 
 

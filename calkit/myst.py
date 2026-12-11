@@ -1209,36 +1209,33 @@ def get_build_stage(
             if paths == wanted:
                 return name
     # A command stage's target is what follows the command, after its
-    # options, from its wdir
+    # options, from its wdir, in any of its commands
     for name, stage in stages.items():
         command = stage.get("command")
-        commands = command if isinstance(command, list) else [command]
-        found = [
-            re.search(r"\bcalkit myst build\b(.*)", c)
-            for c in commands
-            if isinstance(c, str)
-        ]
-        match = next((m for m in found if m is not None), None)
-        if match is None:
-            continue
-        try:
-            tokens = shlex.split(match.group(1))
-        except ValueError:
-            continue
-        target = "."
-        i = 0
-        while i < len(tokens) and tokens[i] != "--":
-            if tokens[i] in ("-e", "--environment"):
+        for c in command if isinstance(command, list) else [command]:
+            if not isinstance(c, str):
+                continue
+            match = re.search(r"\bcalkit myst build\b(.*)", c)
+            if match is None:
+                continue
+            try:
+                tokens = shlex.split(match.group(1))
+            except ValueError:
+                continue
+            target = "."
+            i = 0
+            while i < len(tokens) and tokens[i] != "--":
+                if tokens[i] in ("-e", "--environment"):
+                    i += 1
+                elif not tokens[i].startswith("-"):
+                    target = tokens[i]
+                    break
                 i += 1
-            elif not tokens[i].startswith("-"):
-                target = tokens[i]
-                break
-            i += 1
-        stage_myst_dir, _ = get_target_paths(
-            posixpath.join(stage.get("wdir") or "", target), wdir=wdir
-        )
-        if stage_myst_dir == myst_dir:
-            return name
+            stage_myst_dir, _ = get_target_paths(
+                posixpath.join(stage.get("wdir") or "", target), wdir=wdir
+            )
+            if stage_myst_dir == myst_dir:
+                return name
     return None
 
 

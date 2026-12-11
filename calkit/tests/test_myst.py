@@ -419,10 +419,14 @@ def test_directives(tmp_path: Path) -> None:
         "from-root"
     )
     del stages["from-root"]
-    # Or one of a shell-command stage's commands
+    # Or any of a shell-command stage's commands
     stages["chained"] = {
         "kind": "shell-command",
-        "command": ["make data", "calkit myst build -e _system elsewhere"],
+        "command": [
+            "make data",
+            "calkit myst build -e _system nowhere",
+            "calkit myst build -e _system elsewhere",
+        ],
     }
     assert calkit.myst.get_build_stage("elsewhere", ck_info, root) == (
         "chained"

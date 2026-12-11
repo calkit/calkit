@@ -1291,7 +1291,7 @@ def test_get_path_provenance():
                 "two-steps": {
                     "kind": "shell-command",
                     "environment": "py",
-                    "command": ["python a.py", "python b.py"],
+                    "command": ["python a.py # note", "python b.py"],
                     "outputs": ["results/two.csv"],
                 },
                 "copy-figs": {
@@ -1335,7 +1335,7 @@ def test_get_path_provenance():
                 "outs": ["results/plot.json"],
             },
             "two-steps": {
-                "cmd": 'bash -c "python a.py && python b.py"',
+                "cmd": "bash .calkit/stage-commands/two-steps.sh",
                 "deps": [],
                 "outs": ["results/two.csv"],
             },
@@ -1448,8 +1448,14 @@ def test_get_path_provenance():
     assert notes["stage"] == "notes/pdf"
     assert notes["stage_kind"] == "markdown"
     assert notes["source"] == "docs/notes.md"
-    # A stage running several commands shows them as its shell runs them
-    assert get("results/two.csv")["command"] == "python a.py && python b.py"
+    # A stage running several commands shows them as its shell runs them,
+    # so a comment ends with its command
+    assert get("results/two.csv")["command"] == (
+        "{ python a.py # note\n}\n"
+        'calkit_status=$?; [ "$calkit_status" -eq 0 ] || '
+        'exit "$calkit_status"\n'
+        "{ python b.py\n}"
+    )
     # Something nothing makes or records is a gap itself
     assert [g["path"] for g in get("data/raw.csv")["gaps"]] == ["data/raw.csv"]
     assert not get("missing.png")["exists"]

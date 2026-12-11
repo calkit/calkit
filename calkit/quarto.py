@@ -2270,7 +2270,12 @@ def get_provenance_records(
                 )
             )
         elif isinstance(ck_stage.get("command"), list):
-            command = " && ".join(str(c).strip() for c in ck_stage["command"])
+            from calkit.models.pipeline import join_shell_commands
+
+            # As the shell runs them, so each keeps its boundaries
+            command = join_shell_commands(
+                [str(c) for c in ck_stage["command"]]
+            )
             blocks.append(
                 make_paragraph(make_text("Runs "), make_code(command))
             )

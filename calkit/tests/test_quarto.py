@@ -850,6 +850,31 @@ def test_provenance_records(tmp_path: Path) -> None:
     assert get_text(records["ref:liu2025:other"]["provenance"]["summary"]) == (
         "⛔ Not recorded for its reference"
     )
+    # A stage running several commands shows them as its shell runs them,
+    # so a comment ends with its command
+    ck_info["pipeline"]["stages"]["steps"] = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": ["echo first # note", "echo second > figures/steps.png"],
+    }
+    dvc_stages["steps"] = {
+        "cmd": "bash .calkit/stage-commands/steps.sh",
+        "outs": ["figures/steps.png"],
+    }
+    lock_stages["steps"] = {
+        "cmd": "bash .calkit/stage-commands/steps.sh",
+        "deps": [],
+        "outs": [get_entry("figures/steps.png")],
+    }
+    records = get_records(
+        "::: {.ckfigure src=figures/steps.png}\n:::\n",
+        files | {"figures/steps.png"},
+    )["components"]
+    assert (
+        "Runs { echo first # note\n}\ncalkit_status=$?; "
+        '[ "$calkit_status" -eq 0 ] || exit "$calkit_status"\n'
+        "{ echo second > figures/steps.png\n}\n"
+    ) in get_text(records["figures/steps.png"]["provenance"]["view"])
     # Written where what renders it reads it
     assert calkit.quarto.get_provenance_path("pub/report.qmd") == (
         ".calkit/local/provenance/pub/report.qmd.json"

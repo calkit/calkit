@@ -1183,14 +1183,16 @@ def test_add_office_files(tmp_dir):
     assert "presentations/notes.txt" in committed
     assert "presentations/conference-2.pptx.dvc" in committed
     assert "presentations/conference-2.pptx" not in committed
-    # One named again once its rule exists is skipped
-    with open("~$report.docx", "w") as f:
+    # One named again once its rule exists is skipped, and it's named in a
+    # directory since Click on Windows expands a leading tilde
+    with open("presentations/~$report.docx", "w") as f:
         f.write("owner")
     out = subprocess.check_output(
-        ["calkit", "add", "~$report.docx"], text=True
+        ["calkit", "add", "presentations/~$report.docx"], text=True
     )
-    assert "Skipping ~$report.docx since it's ignored" in out
-    assert "~$report.docx" not in calkit.git.get_staged_files()
+    assert "Skipping presentations/~$report.docx since it's ignored" in out
+    staged = calkit.git.get_staged_files()
+    assert "presentations/~$report.docx" not in staged
 
 
 def test_add_pipeline_output_storage(tmp_dir):

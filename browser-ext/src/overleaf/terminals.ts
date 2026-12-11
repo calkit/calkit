@@ -372,9 +372,15 @@ function updateSession(session: TerminalSession): void {
   tabDot.className = dot;
   tabLabel.textContent = running ? `${name} · ${running}` : name;
   session.tab.style.display = session.view === "minimized" ? "" : "none";
+  if (session.view === "minimized" && tabBar) {
+    // Past Overleaf's rail on the left, away from the Calkit badge at the
+    // right, which may have moved since
+    const rail = document.querySelector(".ide-rail-tab-link");
+    tabBar.style.left = `${(rail?.getBoundingClientRect().right ?? 0) + 16}px`;
+  }
 }
 
-/** The bar at the page's bottom holding minimized terminals' tabs. */
+/** The bar at the page's bottom left holding minimized terminals' tabs. */
 function getTabBar(): HTMLElement {
   if (tabBar?.isConnected) {
     return tabBar.shadowRoot?.querySelector(".tabs") as HTMLElement;
@@ -382,7 +388,7 @@ function getTabBar(): HTMLElement {
   tabBar = el("div", { class: "calkit-terminal-tabs" });
   Object.assign(tabBar.style, {
     position: "fixed",
-    right: "24px",
+    left: "16px",
     bottom: "0",
     zIndex: "2147399999",
   });

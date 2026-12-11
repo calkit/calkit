@@ -3909,7 +3909,7 @@ Options:
 | --------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `--output`, `-o`      | list[str] | yes      |         | File to export to, after the slides it shows, e.g., '3=figures/setup.png' or '2,4-6=talk.pdf'; a PDF without them shows every slide. |
 | `--dpi`               | int       | no       |         | Resolution of a PNG (default 300).                                                                                                   |
-| `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several).                                                             |
+| `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several or the whole deck).                                           |
 | `--env`, `-e`         | str       | no       |         | Environment whose app exports them (default the system).                                                                             |
 | `--project-dir`       | str       | no       | .       | Project the figures, values, and tables shown come from.                                                                             |
 

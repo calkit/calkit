@@ -22,17 +22,25 @@ export interface DeckInfo {
 /** What a checkout has that isn't committed and pushed. */
 export interface CheckoutStatus {
   path: string;
-  unsaved?: string[];
+  branch: string | null;
+  /** Up to 50 of them. */
+  unsaved_files: string[];
+  n_unsaved_files: number;
+  commits_ahead: number;
   [key: string]: unknown;
 }
 
 export interface StageStatus {
-  state: "up-to-date" | "stale" | "not-run" | "always-run" | string;
+  status: "up-to-date" | "stale" | "not-run" | "always-run";
   [key: string]: unknown;
 }
 
+/** A checkout's pipeline, as the hub summarizes one. */
 export interface Pipeline {
-  stages: Record<string, { status?: StageStatus; [key: string]: unknown }>;
+  /** The stages, in calkit.yaml's order. */
+  ck_stages: string[];
+  stage_statuses: Record<string, StageStatus>;
+  error?: string | null;
   [key: string]: unknown;
 }
 
@@ -189,14 +197,14 @@ export class LocalLink {
     });
   }
 
+  /** Add a stage exporting a deck to a PDF beside it, committed. */
   addExportStage(
     project: ProjectRef,
-    source: string,
-    output: string,
-  ): Promise<{ name: string }> {
+    path: string,
+  ): Promise<{ name: string; output: string }> {
     return this.request(
-      "project.addExportStage",
-      { project: getProjectName(project), source, output },
+      "office.addExportStage",
+      { project: getProjectName(project), path },
       120_000,
     );
   }

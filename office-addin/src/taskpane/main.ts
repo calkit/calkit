@@ -915,12 +915,13 @@ function renderProject(panel: HTMLElement, project: ProjectRef): void {
 }
 
 function renderPipeline(project: ProjectRef, pipeline: Pipeline): HTMLElement {
-  const stale = Object.entries(pipeline.stages ?? {})
-    .filter(([, stage]) =>
-      ["stale", "not-run"].includes(String(stage.status?.status ?? "")),
-    )
-    .map(([name]) => name);
-  if (!Object.keys(pipeline.stages ?? {}).length) {
+  if (pipeline.error) {
+    return el("div", { class: "error", text: pipeline.error });
+  }
+  const stale = pipeline.ck_stages.filter((name) =>
+    ["stale", "not-run"].includes(pipeline.stage_statuses[name]?.status),
+  );
+  if (!pipeline.ck_stages.length) {
     return el("div", { class: "empty", text: "No stages" });
   }
   if (!stale.length) {
@@ -949,9 +950,9 @@ function renderChanges(
   project: ProjectRef,
   status: CheckoutStatus | null,
 ): HTMLElement {
-  const files = (status?.unsaved_files as string[] | undefined) ?? [];
-  const n = (status?.n_unsaved_files as number | undefined) ?? files.length;
-  const ahead = (status?.commits_ahead as number | undefined) ?? 0;
+  const files = status?.unsaved_files ?? [];
+  const n = status?.n_unsaved_files ?? files.length;
+  const ahead = status?.commits_ahead ?? 0;
   if (!n && !ahead) {
     return el("div", { class: "row" }, [
       el("span", { class: "ok", text: "Saved" }),
@@ -1018,14 +1019,10 @@ function renderDeck(project: ProjectRef): HTMLElement {
             "Add to pipeline",
             () =>
               act("Adding", async () => {
-                const added = await state.link.addExportStage(
-                  project,
-                  relPath,
-                  output,
-                );
+                const added = await state.link.addExportStage(project, relPath);
                 await refreshDeck();
                 render();
-                return `Added ${added.name}, exporting ${output}`;
+                return `Added ${added.name}, exporting ${added.output}`;
               }),
             {
               class: "small primary",

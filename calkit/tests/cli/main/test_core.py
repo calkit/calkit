@@ -4120,6 +4120,55 @@ def test_run_checks_cluster_host(tmp_dir, tmp_path_factory):
 @pytest.mark.skipif(
     sys.platform == "win32", reason="Fakes ssh with a shell script"
 )
+def test_run_checks_cluster_host_with_requirements(tmp_dir, tmp_path_factory):
+    # A stage whose requirements are checked on a cluster that can't be
+    # reached is skipped for it, which fails the run before anything runs,
+    # as for one with nothing to check
+    env, ssh_log = _fake_ssh(tmp_path_factory)
+    subprocess.check_call(["calkit", "init"], env=env)
+    ck_info = {
+        "environments": {"cluster": {"kind": "slurm", "host": "c1"}},
+        "pipeline": {
+            "stages": {
+                "here": {
+                    "kind": "shell-command",
+                    "command": "echo hi > here.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "here.txt", "storage": "git"}],
+                },
+                "there": {
+                    "kind": "shell-command",
+                    "command": "echo hi > there.txt",
+                    "environment": "cluster",
+                    "requirements": ["git"],
+                    "outputs": [{"path": "there.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    out = res.stdout + res.stderr
+    assert "Can't reach host 'c1' to submit stage 'there'" in out
+    assert not os.path.exists("here.txt")
+    # Nor is it checked once it's skipped as asked
+    res = subprocess.run(
+        ["calkit", "run", "--skip", "there"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert os.path.exists("here.txt")
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
 def test_run_checks_each_cluster_login(tmp_dir, tmp_path_factory):
     # A host that lets one account or key in needn't let in another, so
     # each is checked, and this one refuses connections with a key

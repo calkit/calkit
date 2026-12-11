@@ -4616,6 +4616,7 @@ def run(
                     blocked_by=blocked_by,
                     checked=gate_checked,
                     machines_by_stage=remote_machines,
+                    unreachable=unreachable_stages,
                 )
             # A machine that couldn't be reached may only need asking about,
             # e.g., for its host
@@ -4852,6 +4853,8 @@ def run(
     gate_checked: dict[str, str | None] = {}
     # The machine each stage runs on, where that's another one
     remote_machines: dict[str, tuple[str, dict]] = {}
+    # Those of them skipped because it couldn't be reached
+    unreachable_stages: set[str] = set()
     # Those skipped for requirements, with them, which are offered for each
     # one that would run, and those skipped for another's missing output
     unmet_requirements: dict[str, list] = {}
@@ -5269,10 +5272,16 @@ def run(
         # runs, rather than failing partway through with an SSH error
         from calkit.cli.scheduler import SCHEDULER_KINDS, _mock_enabled
 
+        # One skipped because its cluster couldn't be reached, e.g., to
+        # check its requirements, would fail the run, so that's said now too
+        unreachable_clusters = unreachable_stages & set(gate_errors)
         on_clusters = {
             stage_name: machine
             for stage_name, machine in remote_machines.items()
-            if stage_name not in gated_stages
+            if (
+                stage_name not in gated_stages
+                or stage_name in unreachable_clusters
+            )
             and machine[1].get("kind") in SCHEDULER_KINDS
             and (named is None or stage_name.split("@")[0] in named)
         }
@@ -5302,6 +5311,9 @@ def run(
                     hosts[connection] = (machine_name, machine, [])
                 hosts[connection][2].append(cluster_stage)
             for connection, (machine_name, machine, names) in hosts.items():
+                # Whoever's there was already asked about one that couldn't
+                # be reached
+                may_ask = can_ask and not unreachable_clusters & set(names)
                 ssh_host, ssh_user, _ = connection
                 cluster_host = (
                     f"{ssh_user}@{ssh_host}" if ssh_user else ssh_host
@@ -5314,9 +5326,9 @@ def run(
                         env=machine | {"wdir": machine.get("wdir") or "~"},
                         env_name=machine_name,
                     )
-                    with paused() if can_ask else contextlib.nullcontext():
+                    with paused() if may_ask else contextlib.nullcontext():
                         calkit.workspace.ensure_ssh_host(
-                            ws, interactive=can_ask
+                            ws, interactive=may_ask
                         )
                 except (ValueError, subprocess.CalledProcessError) as e:
                     os.environ.pop("CALKIT_PIPELINE_RUNNING", None)

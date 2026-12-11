@@ -1262,6 +1262,7 @@ def get_gated_stages(
     failed_environments: dict[str, str] | None = None,
     checked: dict[str, str | None] | None = None,
     machines_by_stage: dict[str, tuple[str, dict]] | None = None,
+    unreachable: set[str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Stages that can't run on this machine, with the reason for each.
 
@@ -1299,7 +1300,8 @@ def get_gated_stages(
 
     Each stage that runs on another machine is added to
     ``machines_by_stage`` with that machine's environment name and
-    definition, whether or not it's skipped.
+    definition, whether or not it's skipped, and each skipped because that
+    machine can't be reached is added to ``unreachable``.
     """
     import contextlib
     import json
@@ -1633,6 +1635,14 @@ def get_gated_stages(
                     requirements, machine_name, machine
                 ),
             )
+            # Only connecting to another machine fails rather than finding
+            # what it lacks
+            if (
+                is_error
+                and machine_name is not None
+                and unreachable is not None
+            ):
+                unreachable.add(name)
             if reason is not None and not is_error and machine_name is None:
                 unmet = requirements
             # A machine that is only described here could run its stages

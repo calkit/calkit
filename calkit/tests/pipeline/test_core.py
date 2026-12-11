@@ -5597,12 +5597,14 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     by_requirements: dict[str, list] = {}
     blocked_by: dict[str, set[str]] = {}
     machines: dict[str, tuple[str, dict]] = {}
+    unreachable: set[str] = set()
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info,
         interactive=False,
         requirements_by_stage=by_requirements,
         blocked_by=blocked_by,
         machines_by_stage=machines,
+        unreachable=unreachable,
     )
     no_sbatch = shutil.which("sbatch") is None
     assert set(gated) - {"queued"} == {
@@ -5649,6 +5651,9 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
         "far-free": "far-free",
         "far-queued": "far-queue",
     }
+    # Of those, the ones skipped because their machine couldn't be reached
+    # are said to be
+    assert unreachable == {"far-away"}
     assert "picks no environment" in gated["no-pick"]
     # Those skipped for requirements are kept with them, to be offered, and
     # say where that's done, unless it's the machine itself that's wrong

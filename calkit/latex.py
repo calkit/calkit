@@ -1290,6 +1290,8 @@ def move_references(
     dst: str,
     dirs: list[tuple[str, str]],
     exists: Callable[[str], bool] | None = None,
+    also: list[tuple[str, str]] | None = None,
+    unresolved: list[str] | None = None,
 ) -> tuple[str, list[tuple[str, str]]]:
     """Point a LaTeX source's references to ``src``, or a path under it, at
     where they are after it moves to ``dst``, changing nothing else.
@@ -1297,7 +1299,8 @@ def move_references(
     calkit.sty's commands, e.g., ``\\ckfigure``, name paths relative to the
     project, like ``src`` and ``dst``. Plain includes, e.g.,
     ``\\includegraphics`` and ``\\input``, are relative to a folder TeX
-    looks in, e.g., the root document's.
+    looks in, e.g., the root document's, so when that folder moves, one of
+    the project's files that didn't is pointed at from where it is now.
     A path written without its extension is kept that way.
 
     Parameters
@@ -1314,7 +1317,15 @@ def move_references(
     exists : Callable[[str], bool], optional
         Whether a project path exists before the move, so a name without
         an extension is only taken for ``src`` if TeX would find it first,
-        e.g., not ``plot`` for ``plot.png`` when ``plot.pdf`` exists too.
+        e.g., not ``plot`` for ``plot.png`` when ``plot.pdf`` exists too,
+        and so a file that didn't move can be found to point at.
+    also : list[tuple[str, str]], optional
+        Other paths moved at the same time, each before and after, e.g.,
+        the PDF built from a moved document.
+    unresolved : list[str], optional
+        Collects the names of includes that may no longer be found, since
+        the first folder TeX looks in moved, and they're of no file in the
+        project, e.g., a figure that isn't made yet.
 
     Returns
     -------
@@ -1329,8 +1340,31 @@ def move_references(
         "table": _TABLE_EXTS,
         "include": [".tex"],
     }
+    # Names TeX looks for in its own files too, e.g., a package, so one
+    # that isn't in the project isn't missing, and one that is, e.g., a
+    # class beside the document, is better kept by name than by path
+    tex_commands = {
+        "documentclass",
+        "usepackage",
+        "RequirePackage",
+        "templatetype",
+        "bibliographystyle",
+    }
+    moves = [(src, dst)] + list(also or [])
 
-    def move(name: str, exts: list[str], dirs: list[tuple[str, str]]) -> str:
+    def get_moved(path: str) -> str | None:
+        for move_src, move_dst in moves:
+            moved = get_moved_path(path, move_src, move_dst)
+            if moved is not None:
+                return moved
+        return None
+
+    def move(
+        name: str,
+        exts: list[str],
+        dirs: list[tuple[str, str]],
+        command: str | None = None,
+    ) -> str:
         """The name of where a file is after the move, or the name itself."""
         if not name or "#" in name or "\\" in name or "://" in name:
             return name
@@ -1340,39 +1374,60 @@ def move_references(
         for old_dir, new_dir in dirs:
             for candidate, ext in names:
                 full = posixpath.normpath(posixpath.join(old_dir, candidate))
-                moved = get_moved_path(full, src, dst)
+                moved = get_moved(full)
                 if moved is None:
                     # TeX stops at the first file it finds, here or in an
                     # earlier folder, so it refers to that one, not to what
                     # moved; the name as written is only the file if it's
                     # the only candidate, since TeX tries extensions first
-                    if (
+                    if not (
                         (ext or len(names) == 1)
                         and exists is not None
                         and exists(full)
                     ):
+                        continue
+                    if new_dir == old_dir:
                         return name
-                    continue
+                    if command in tex_commands:
+                        if unresolved is not None:
+                            unresolved.append(name)
+                        return name
+                    # It's still where it was, from where it's looked for
+                    # now
+                    moved = full
                 new = posixpath.relpath(moved, new_dir) if new_dir else moved
                 if ext and new.endswith(ext):
                     new = new[: -len(ext)]
                 return new
+        if (
+            unresolved is not None
+            and exists is not None
+            and command not in tex_commands
+            and dirs
+            and dirs[0][0] != dirs[0][1]
+        ):
+            unresolved.append(name)
         return name
 
-    def replace(arg: str, exts: list[str], dirs: list[tuple[str, str]]) -> str:
+    def replace(
+        arg: str, exts: list[str], dirs: list[tuple[str, str]], command: str
+    ) -> str:
         # Each of a list of names, e.g., \bibliography{refs,more}, keeping
         # the spaces around it
         parts = []
         for part in arg.split(","):
             name = part.strip()
-            new = move(name, exts, dirs)
+            new = move(name, exts, dirs, command)
             parts.append(part.replace(name, new, 1) if new != name else part)
         return ",".join(parts)
 
     spans = []
     for match in _INPUT_RE.finditer(text):
-        exts = _INPUT_COMMANDS[match.group(1)]
-        spans.append((match.span(2), replace(match.group(2), exts, dirs)))
+        command = match.group(1)
+        exts = _INPUT_COMMANDS[command]
+        spans.append(
+            (match.span(2), replace(match.group(2), exts, dirs, command))
+        )
     for match in _CK_COMMAND_RE.finditer(text):
         first = match.group("first")
         exts = ck_exts[match.group("kind")]

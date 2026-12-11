@@ -577,28 +577,29 @@ def rename_path(
                         ]
                     )
                 )
-                changes = []
-                for move_src, move_dst in moves:
-                    text, moved = calkit.latex.move_references(
-                        text,
-                        move_src,
-                        move_dst,
-                        dirs,
-                        exists=lambda p: (
-                            os.path.exists(p) or os.path.isfile(p + ".dvc")
-                        ),
-                    )
-                    changes += moved
+                # All at once, since an include that didn't move is
+                # pointed at from where it's looked for now
+                unresolved: list[str] = []
+                text, changes = calkit.latex.move_references(
+                    text,
+                    src_path,
+                    dst_path,
+                    dirs,
+                    exists=lambda p: (
+                        os.path.exists(p) or os.path.isfile(p + ".dvc")
+                    ),
+                    also=moves[1:],
+                    unresolved=unresolved,
+                )
                 if changes:
                     doc_edits[source] = (text, changes)
-            target_dir = posixpath.dirname(target)
-            if posixpath.dirname(new_target) != target_dir and (
-                calkit.get_moved_path(target_dir, src_path, dst_path) is None
-            ):
-                hints.append(
-                    f"{new_target} is in another folder now, so check the "
-                    "paths it includes relative to it"
-                )
+                if unresolved:
+                    hints.append(
+                        f"{get_new_path(source)} is looked for from another "
+                        "folder now, where TeX may not find "
+                        + ", ".join(dict.fromkeys(unresolved))
+                        + "; check the paths it includes"
+                    )
         # What can't be updated safely is pointed out instead, e.g., a
         # script reading the path
         for name, stage in old_stages.items():

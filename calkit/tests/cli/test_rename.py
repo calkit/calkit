@@ -716,3 +716,53 @@ def test_rename_path_moves_wdir(tmp_dir):
     assert stage["wdir"] == "nested/analysis"
     assert stage["inputs"] == ["../../data.csv"]
     assert stage["outputs"] == ["fit.txt"]
+
+
+def test_rename_path_moves_document_folder(tmp_dir):
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"] = {
+        "stages": {
+            "build-paper": {
+                "kind": "latex",
+                "environment": "_system",
+                "target_path": "paper/main.tex",
+            }
+        }
+    }
+    calkit.save_calkit_info(ck_info)
+    paper = (
+        "\\documentclass{article}\n"
+        "\\usepackage{graphicx}\n"
+        "\\begin{document}\n"
+        "\\includegraphics{../figures/plot.pdf}\n"
+        "\\includegraphics{../figures/missing}\n"
+        "\\input{intro}\n"
+        "\\end{document}\n"
+    )
+    for path, content in {
+        "paper/main.tex": paper,
+        "paper/intro.tex": "Hi\n",
+        "figures/plot.pdf": "PDF",
+    }.items():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(content)
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Add paper"])
+    # What it includes that didn't move is pointed at from where it is now,
+    # and what isn't there yet is pointed out
+    out = subprocess.check_output(
+        ["calkit", "mv", "path", "paper", "docs/paper"],
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert "TeX may not find ../figures/missing" in out
+    with open("docs/paper/main.tex") as f:
+        assert f.read() == paper.replace(
+            "{../figures/plot", "{../../figures/plot"
+        )
+    stage = calkit.load_calkit_info()["pipeline"]["stages"]["build-paper"]
+    assert stage["target_path"] == "docs/paper/main.tex"
+    assert subprocess.check_output(["git", "status", "--short"]) == b""

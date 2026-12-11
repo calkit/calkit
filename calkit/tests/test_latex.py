@@ -594,6 +594,47 @@ def test_move_references():
         exists=lambda p: p == "paper/sections/plot.png",
     )
     assert new == "\\includegraphics{fig}\n"
+    # Moving the folder TeX looks in points at what didn't move from there,
+    # with what can't be pointed at collected
+    source = (
+        "\\documentclass{pnas-new}\n"
+        "\\usepackage{graphicx}\n"
+        "\\includegraphics{../figures/plot.pdf}\n"
+        "\\includegraphics{../figures/missing}\n"
+        "\\input{sections/intro}\n"
+    )
+    files = {
+        "figures/plot.pdf",
+        "paper/sections/intro.tex",
+        "paper/pnas-new.cls",
+    }
+    unresolved: list[str] = []
+    new, _ = calkit.latex.move_references(
+        source,
+        "paper",
+        "docs/paper",
+        [("paper", "docs/paper")],
+        exists=lambda p: p in files,
+        unresolved=unresolved,
+    )
+    assert new == source.replace("{../figures/plot", "{../../figures/plot")
+    assert unresolved == ["../figures/missing"]
+    # As does moving the document by itself, with its PDF at once, but not
+    # to a class beside it, which TeX finds by name
+    unresolved = []
+    new, _ = calkit.latex.move_references(
+        source,
+        "paper/main.tex",
+        "main.tex",
+        [("paper", "")],
+        exists=lambda p: p in files,
+        also=[("paper/main.pdf", "main.pdf")],
+        unresolved=unresolved,
+    )
+    assert new == source.replace("{../figures/plot", "{figures/plot").replace(
+        "{sections/", "{paper/sections/"
+    )
+    assert unresolved == ["pnas-new", "../figures/missing"]
     assert calkit.latex.move_references(text, "figure", "x", dirs) == (
         text,
         [],

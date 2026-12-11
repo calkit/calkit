@@ -574,6 +574,26 @@ def test_move_references():
         text, "figures/other.png", "figs/other.png", [("paper", "")]
     )
     assert "\\includegraphics{figs/other}" in new
+    # A file TeX finds in an earlier folder is the one referred to
+    nested = [("paper", "paper"), ("paper/sections", "paper/sections")]
+    for name in ["plot", "plot.png"]:
+        source = f"\\includegraphics{{{name}}}\n"
+        new, changes = calkit.latex.move_references(
+            source,
+            "paper/sections/plot.png",
+            "paper/sections/fig.png",
+            nested,
+            exists=lambda p: p in {"paper/plot.pdf", "paper/plot.png"},
+        )
+        assert (new, changes) == (source, [])
+    new, _ = calkit.latex.move_references(
+        "\\includegraphics{plot}\n",
+        "paper/sections/plot.png",
+        "paper/sections/fig.png",
+        nested,
+        exists=lambda p: p == "paper/sections/plot.png",
+    )
+    assert new == "\\includegraphics{fig}\n"
     assert calkit.latex.move_references(text, "figure", "x", dirs) == (
         text,
         [],

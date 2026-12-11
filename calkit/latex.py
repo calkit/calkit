@@ -1342,9 +1342,16 @@ def move_references(
                 full = posixpath.normpath(posixpath.join(old_dir, candidate))
                 moved = get_moved_path(full, src, dst)
                 if moved is None:
-                    # TeX stops at the first extension it finds
-                    if ext and exists is not None and exists(full):
-                        break
+                    # TeX stops at the first file it finds, here or in an
+                    # earlier folder, so it refers to that one, not to what
+                    # moved; the name as written is only the file if it's
+                    # the only candidate, since TeX tries extensions first
+                    if (
+                        (ext or len(names) == 1)
+                        and exists is not None
+                        and exists(full)
+                    ):
+                        return name
                     continue
                 new = posixpath.relpath(moved, new_dir) if new_dir else moved
                 if ext and new.endswith(ext):

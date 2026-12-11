@@ -4055,12 +4055,14 @@ def to_dvc(
                 == "matlab-docker"
                 for env_name in env_names
             )
-        # An app that exports runs in the stage's environment, if it's in one
+        # An app that exports runs in the stage's environment, if it's in
+        # one, as each item's is when it depends on their values
         if isinstance(stage, AppExportStage):
-            stage._app_env = get_stage_app_env_name(
-                {"kind": stage.kind, "environment": stage.environment},
-                environments,
-            )
+            item_env = (stage._item_environments or [stage.environment])[0]
+            if get_stage_app_env_name(
+                {"kind": stage.kind, "environment": item_env}, environments
+            ):
+                stage._app_env = stage.inner_environment
         if (
             isinstance(stage, MatlabStage)
             and stage.finds_matlab

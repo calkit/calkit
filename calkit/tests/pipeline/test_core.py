@@ -6109,6 +6109,13 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
             f"installed; {hint}"
         )
     }
+    # One that depends on an item's values is each item's
+    fig["environment"] = "far:{env}"
+    fig["iterate_over"] = [{"arg_name": "env", "values": ["img", "uv-env"]}]
+    assert get_fig_cmd() == (
+        'calkit export inkscape fig.svg -o fig.pdf --env "${item.env}"'
+    )
+    del fig["iterate_over"]
     # A machine alone has no app of its own, so it's still the system's
     fig["environment"] = "far"
     gated, errors = calkit.pipeline.get_gated_stages(

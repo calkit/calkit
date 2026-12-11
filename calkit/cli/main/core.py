@@ -5836,26 +5836,38 @@ def run(
                 from calkit.install import NAME_ALIASES
                 from calkit.models.pipeline import Pipeline
 
+                item = ck_stage
                 try:
+                    items = calkit.pipeline.get_stage_items(
+                        base_name, ck_stage, params=ck_info.get("parameters")
+                    )
+                    item = items.get(lock_name) or items.get(
+                        base_name, ck_stage
+                    )
+                    reqs = calkit.pipeline.get_stage_requirements(
+                        item, run_envs, picks
+                    )
+                except Exception as e:
+                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
+                    reqs = []
+                try:
+                    # In the item's environment, if it depends on its values
                     model = Pipeline.model_validate(
-                        {"stages": {base_name: ck_stage}}
+                        {
+                            "stages": {
+                                base_name: ck_stage
+                                | {
+                                    k: v
+                                    for k, v in item.items()
+                                    if k == "environment"
+                                }
+                            }
+                        }
                     ).stages[base_name]
                     undeclared = model.get_app_versions()
                 except Exception as e:
                     warn(f"Couldn't read what {stage_name} records: {e}")
                     undeclared = {}
-                try:
-                    items = calkit.pipeline.get_stage_items(
-                        base_name, ck_stage, params=ck_info.get("parameters")
-                    )
-                    reqs = calkit.pipeline.get_stage_requirements(
-                        items.get(lock_name) or items.get(base_name, ck_stage),
-                        run_envs,
-                        picks,
-                    )
-                except Exception as e:
-                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
-                    reqs = []
                 for req in reqs:
                     binary = NAME_ALIASES.get(req["name"], req["name"])
                     version_key = f"{binary.lower()}_version"

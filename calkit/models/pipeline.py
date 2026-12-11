@@ -613,6 +613,10 @@ class Stage(Model):
     # For a machine switch, only the stage's own, since the pick's defaults
     # are merged where it runs.
     _system_env_setup: list[str] = PrivateAttr(default_factory=list)
+    # Whether its system env leaves 'calkit xenv' nothing to do, with no
+    # machine to reach, setup to run, or lock to check, so a command that
+    # takes the env itself needn't be wrapped in it
+    _system_env_passive: bool = PrivateAttr(default=False)
     # Env vars whose values this stage depends on, from its own inputs and
     # its environments', resolved when the pipeline is compiled
     _env_var_names: list[str] = PrivateAttr(default_factory=list)
@@ -3862,8 +3866,9 @@ class PptxExportStage(AppExportStage):
     def dvc_cmd(self) -> str:
         cmd = ""
         # A system environment can be another machine, so the command runs
-        # there; any other is where the app runs, which the command reads
-        if self._system_env is not None:
+        # there; any other is where the app runs, which the command reads,
+        # as it does a system one with nothing else for 'xenv' to do
+        if self._system_env is not None and not self._system_env_passive:
             if self.inner_environment != self.outer_environment:
                 raise ValueError(
                     "Slides are exported by the app one environment "
@@ -4769,6 +4774,7 @@ class Pipeline(Model):
             env_can_be_outer,
             merge_setup_commands,
             switch_is_outer,
+            system_env_locks_anything,
         )
 
         # Stage kinds that don't require a separate inner runtime, so they
@@ -4874,6 +4880,12 @@ class Pipeline(Model):
                     env.get("default_setup"),
                     stage.setup,
                     stage.env_default_setup,
+                )
+                stage._system_env_passive = not (
+                    env.get("host")
+                    or env.get("machine_id")
+                    or stage._system_env_setup
+                    or system_env_locks_anything(env)
                 )
                 if (
                     stage.inner_environment == stage.outer_environment

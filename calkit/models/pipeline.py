@@ -308,11 +308,14 @@ class StageIteration(Model):
                 "the same state_storage, or none may have one"
             )
         # Each period is an item, so no two ranges can share one, nor can
-        # days and half-months, which are named alike
+        # days and half-months, which are named alike. With two arg names,
+        # items are windows, named by their bounds instead.
         spans = [
             v.span
             for v in self.values
-            if isinstance(v, DateRangeIteration) and not v.used_arg_names
+            if isinstance(v, DateRangeIteration)
+            and not v.used_arg_names
+            and not isinstance(self.arg_name, list)
         ]
         alike = {"day", "half-month"}
         for n, (unit, first, end) in enumerate(spans):

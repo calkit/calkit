@@ -1368,6 +1368,16 @@ def test_stageiteration(monkeypatch, tmp_path):
         {"start": "2025-04-01", "end": "2025-08-01"},
     ]
     assert i.exclusions == [{"start": "2025-01-15"}]
+    # Windows are named by their bounds, so ranges can share a period
+    early = halves | {"start": "2025-01-01", "stop": "2025-01-10"}
+    late = halves | {"start": "2025-01-10", "stop": "2025-01-15"}
+    with pytest.raises(ValidationError, match="overlap"):
+        StageIteration(arg_name="start", values=[early, late])
+    i = StageIteration(arg_name=["start", "end"], values=[early, late])
+    assert i.expand_values(params={}) == [
+        {"start": "2025-01-01", "end": "2025-01-10"},
+        {"start": "2025-01-10", "end": "2025-01-15"},
+    ]
     assert StageIteration(
         arg_name="n", values=[1, 2], exclude=[2]
     ).exclusions == [{"n": 2}]

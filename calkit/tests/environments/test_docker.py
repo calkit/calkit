@@ -215,6 +215,17 @@ def test_get_docker_platform_arch() -> None:
     assert get_docker_platform_arch("windows/amd64") is None
 
 
+def test_image_matches_arch() -> None:
+    from calkit.environments.docker import image_matches_arch
+
+    assert image_matches_arch({"Architecture": "amd64"}, "amd64")
+    assert not image_matches_arch({"Architecture": "arm64"}, "amd64")
+    assert image_matches_arch({"Architecture": "aarch64"}, "arm64")
+    # The variant isn't inspected, so it can't count against an image
+    assert image_matches_arch({"Architecture": "arm"}, "arm-v7")
+    assert image_matches_arch({"Architecture": None}, "amd64")
+
+
 def test_lock_digest_refs_stay_with_their_repo() -> None:
     # A digest recorded against another repository is left over from an
     # image the project no longer uses. Pulling it would go on building

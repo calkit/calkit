@@ -1382,6 +1382,46 @@ def test_check_docker_env_locks_its_pinned_platform(
     assert os.listdir(".calkit/env-locks/main") == [f"{arch}.json"]
 
 
+def test_check_docker_env_keeps_locks_without_the_pinned_platform_image(
+    tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import typer
+
+    from calkit.environments import docker as env_docker
+
+    state = _fake_docker_host(monkeypatch, "arm64")
+    env = {"kind": "docker", "image": "example/img:1"}
+    lock_dir = ".calkit/env-locks/main"
+    # Locked, and cached, for this machine before the platform was pinned
+    env_docker.check("main", env)
+    os.remove(f"{lock_dir}/amd64.json")
+    with open(f"{lock_dir}/arm64.json", "rb") as f:
+        arm64_bytes = f.read()
+    env["platform"] = "linux/amd64"
+    # The cached image carries the digest the arm64 lock names, which names
+    # every platform's image at once, so it's no sign the image is amd64.
+    # Unable to pull the right one, the check fails rather than locking the
+    # cached one as amd64's and removing the lock that describes it.
+    monkeypatch.setattr(
+        calkit.docker, "pull_image_with_login", lambda ref, platform: False
+    )
+    with pytest.raises(typer.Exit):
+        env_docker.check("main", env)
+    assert state["local"]["Architecture"] == "arm64"
+    assert os.listdir(lock_dir) == ["arm64.json"]
+    with open(f"{lock_dir}/arm64.json", "rb") as f:
+        assert f.read() == arm64_bytes
+    # A pinned platform's lock that records another architecture's image,
+    # which an earlier version could write, isn't taken as matching the
+    # cached image it describes either
+    shutil.copy(f"{lock_dir}/arm64.json", f"{lock_dir}/amd64.json")
+    with pytest.raises(typer.Exit):
+        env_docker.check("main", env)
+    assert sorted(os.listdir(lock_dir)) == ["amd64.json", "arm64.json"]
+    with open(f"{lock_dir}/amd64.json", "rb") as f:
+        assert f.read() == arm64_bytes
+
+
 def test_check_docker_env_locks_every_platform_when_unpinned(
     tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -115,7 +115,10 @@ def check_image(
     from calkit import docker as ck_docker
     from calkit.cli import raise_error, warn
     from calkit.core import get_md5, is_tty
-    from calkit.environments import get_docker_lock_arch
+    from calkit.environments import (
+        get_docker_lock_arch,
+        get_docker_platform_arch,
+    )
 
     if fpath is None and lock_fpath is None:
         raise_error(
@@ -133,6 +136,9 @@ def check_image(
     except ck_docker.DockerNotReadyError as e:
         raise_error(str(e))
     outfile = open(os.devnull, "w") if quiet else None
+    # The architecture a pinned platform runs as, which every image this
+    # environment ends up with has to be, wherever it came from
+    platform_arch = get_docker_platform_arch(platform)
     if fpath is not None:
         typer.echo(f"Reading Dockerfile from {fpath}", file=outfile)
         dockerfile_md5 = get_md5(fpath)
@@ -316,7 +322,10 @@ def check_image(
         # same spec, so it stands rather than being rebuilt for a lock that
         # was never able to describe it. A pinned one has to carry the
         # locked digest, though, since a tag like 'latest' moves, and
-        # locking whatever it left here would relock every platform to it
+        # locking whatever it left here would relock every platform to it.
+        # One for another architecture than a pinned platform's can carry
+        # the same digest, which names every platform's image at once, so it
+        # has to be for the pinned one too.
         if (
             not obtained
             and identity is not None
@@ -326,6 +335,10 @@ def check_image(
                 not pinned
                 or set(ck_docker.get_content_digests(identity))
                 & set(ck_docker.get_content_digests(lock))
+            )
+            and (
+                platform_arch is None
+                or image_matches_arch(identity, platform_arch)
             )
         ):
             obtained = True
@@ -444,6 +457,23 @@ def check_image(
     if identity is None:
         raise_error(f"Failed to inspect image with tag {tag}")
     assert identity is not None
+    # Whatever got us this image, locking one for another architecture than
+    # the pinned platform's would record it as what every machine runs, so
+    # the locks are left as they were instead
+    if platform_arch is not None and not image_matches_arch(
+        identity, platform_arch
+    ):
+        relock = (
+            f"'calkit update env -n {env_name} --lock'"
+            if env_name
+            else "this command with --rebuild"
+        )
+        raise_error(
+            f"The image tagged {tag} is for {identity.get('Architecture')}, "
+            f"not the {platform} this environment runs as, so the lock files "
+            f"were left as they were; to get the right one and relock, run "
+            f"{relock}"
+        )
     # Checking an environment doesn't publish it: that's what 'calkit push'
     # is for. A multi-platform build is the exception, since buildx has
     # nowhere but the registry to put the image it assembles.
@@ -905,6 +935,22 @@ def lock_matches_spec(
     if image is not None and lock.get("Image", image) != image:
         return False
     return True
+
+
+def image_matches_arch(identity: dict, arch: str) -> bool:
+    """Return True if an image is built for a lock architecture, e.g.,
+    'amd64' or 'arm-v7'.
+
+    An image's variant isn't among what's inspected for a lock, so only the
+    architecture itself is compared, and an image that doesn't say what
+    it's built for is taken as matching.
+    """
+    from calkit.environments import get_docker_platform_arch
+
+    actual = identity.get("Architecture")
+    if not actual:
+        return True
+    return get_docker_platform_arch(f"linux/{actual}") == arch.split("-")[0]
 
 
 def lock_matches_image(lock: dict, image_info: dict) -> bool:

@@ -2582,6 +2582,35 @@ def test_save_missing_path(tmp_dir):
     assert "No changes staged for gone-a.txt; skipping" in out
     assert "No changes staged for gone-b.txt; skipping" in out
     assert git.Repo().head.commit.message.strip() == "Add second"
+    # A pipeline output's change is its record in dvc.lock
+    with open("dvc.yaml", "w") as f:
+        f.write(
+            "stages:\n"
+            "  make:\n"
+            "    cmd: python -c \"open('out.txt', 'w').write('hi')\"\n"
+            "    outs:\n"
+            "      - out.txt\n"
+        )
+    subprocess.check_call(["git", "add", "dvc.yaml"])
+    subprocess.check_call(["git", "commit", "-qm", "Add pipeline"])
+    subprocess.check_call(["dvc", "repro", "-q"])
+    out = subprocess.check_output(
+        [
+            "calkit",
+            "save",
+            "out.txt",
+            "gone-c.txt",
+            "-m",
+            "Run pipeline",
+            "--no-push",
+        ],
+        text=True,
+    )
+    assert "No changes staged for out.txt" not in out
+    assert "No changes staged for gone-c.txt; skipping" in out
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Run pipeline"
+    assert "dvc.lock" in repo.git.show("--name-only", "--format=", "HEAD")
 
 
 def test_save_ignores_nested_auto_ignored_files(tmp_dir):

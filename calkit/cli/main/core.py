@@ -2258,6 +2258,16 @@ def commit(
     restrict = bool(requested_paths) and not merging
     if restrict:
         zip_path_map = calkit.dvc.zip.get_zip_path_map()
+        # A pipeline output is recorded in dvc.lock, so that's its own change
+        lock_path = posixpath.normpath(
+            posixpath.join(project_path, "dvc.lock")
+        )
+        lock_out_paths: list[str] = []
+        if lock_path in staged_paths:
+            lock_out_paths = [
+                posixpath.normpath(posixpath.join(project_path, p))
+                for p in calkit.dvc.get_lock_out_paths(wdir=project_dir)
+            ]
 
         def staged_for(path: str) -> tuple[list[str], list[str]]:
             # A requested path is often not what ends up staged for it, e.g.,
@@ -2268,15 +2278,21 @@ def commit(
             candidates.add(path + ".dvc")
             if path in zip_path_map:
                 candidates.add(zip_path_map[path] + ".dvc")
-            # Bookkeeping Calkit writes on behalf of whatever is being added
-            # rides along with the path it was written for, but can't count as
-            # staging for a path with nothing of its own, since one requested
-            # path would vouch for another and hide the one that's missing
+            if any(
+                path == out
+                or path.startswith(out + "/")
+                or out.startswith(path + "/")
+                for out in lock_out_paths
+            ):
+                candidates.add(lock_path)
+            # Bookkeeping Calkit writes for whatever is being added rides
+            # along, but alone doesn't count as a change to this path
             shared = {
-              posixpath.normpath(posixpath.join(project_path, p))
-              for p in ["dvc.lock", calkit.dvc.zip.PATH_MAP_PATH]
+                lock_path,
+                posixpath.normpath(
+                    posixpath.join(project_path, calkit.dvc.zip.PATH_MAP_PATH)
+                ),
             }
-          
             # What .dvcignore excludes decides the hashes in dvc.lock
             for parent in [Path(path)] + list(Path(path).parents):
                 shared.add((parent / ".gitignore").as_posix())
@@ -2290,10 +2306,7 @@ def commit(
         for requested_path in requested_paths:
             owned, shared = staged_for(requested_path)
             if not owned:
-                # A path the user named resolved to nothing staged for it
-                # alone. Keep going so the rest of the save still lands, but
-                # say so: silently dropping one is how a caller ends up
-                # believing a file was committed when it wasn't
+                # Commit the rest, but don't drop this one silently
                 warn(f"No changes staged for {requested_path}; skipping")
                 continue
             for staged_path in owned + shared:

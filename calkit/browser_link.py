@@ -422,6 +422,12 @@ def get_result(msg: dict) -> Any:
                 )
             raise ValueError(error)
         result = {}
+    elif kind == "project.openInApp":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = {"app": open_in_app(paths[0], msg.get("path"))}
     elif kind == "project.status":
         owner, name = split_project(msg.get("project"))
         result = {
@@ -627,6 +633,63 @@ def start_detached(cmd: list[str], **kwargs: Any) -> subprocess.Popen:
         )
     except OSError:
         return subprocess.Popen(cmd, creationflags=flags, **kwargs)
+
+
+def open_in_app(wdir: str, path: Any) -> str | None:
+    """Open a file an export stage reads, e.g., a slide deck, in an app on
+    this machine for someone to edit, returning the app's name if it's
+    known.
+
+    Slides open in PowerPoint when it's installed, since it's what they're
+    made in, and anything else in the app that opens its kind of file here.
+    Only files an app exports from are opened, since opening some files,
+    e.g., a '.command' on macOS, runs them.
+    """
+    import calkit.export
+    import calkit.office
+
+    if not isinstance(path, str) or not path:
+        raise ValueError("A path must be a string")
+    ext = os.path.splitext(path)[1].lower()
+    if not any(ext in e.source_exts for e in calkit.export.exporters()):
+        raise ValueError(f"Can't open {path} to edit it")
+    root = os.path.realpath(wdir)
+    full_path = os.path.realpath(os.path.join(root, *path.split("/")))
+    if os.path.commonpath([full_path, root]) != root:
+        raise ValueError(f"{path} isn't in the project")
+    if not os.path.isfile(full_path):
+        raise ValueError(f"{path} isn't on this machine")
+    app_path = None
+    if ext in calkit.export.POWERPOINT.source_exts:
+        app_path = calkit.office.find_app_path("powerpoint")
+    if sys.platform == "win32":
+        if app_path is None:
+            os.startfile(full_path)
+            return None
+        start_detached(
+            [app_path, full_path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return "PowerPoint"
+    # Both return once the app has the file
+    if sys.platform == "darwin":
+        cmd = ["open"] + (["-a", app_path] if app_path else []) + [full_path]
+    else:
+        cmd = ["xdg-open", full_path]
+    opened = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=OPEN_TIMEOUT_SECONDS,
+    )
+    if opened.returncode != 0:
+        raise ValueError(
+            (opened.stderr or opened.stdout).strip() or f"Couldn't open {path}"
+        )
+    return "PowerPoint" if app_path else None
 
 
 def check_clone_location(location: str) -> None:

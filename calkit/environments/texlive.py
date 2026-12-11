@@ -1447,22 +1447,37 @@ def add_document_packages(
     """
 
     def find_files(names: list[str]) -> dict[str, str]:
-        # Each name the environment has, mapped to its file
+        # Each name the environment has, mapped to its file. Bare names are
+        # looked up together, and known by the file kpsewhich gives, but a
+        # name with a folder alone, since two folders can each have a file
+        # of one name, e.g., \usepackage{a/lang,b/lang}
         env_vars = get_run_env_vars(view_dir)
-        result = subprocess.run(
-            get_run_cmd(["kpsewhich", *names], env_vars),
-            cwd=tex_dir,
-            env=env_vars,
-            capture_output=True,
-            text=True,
-        )
-        return {
-            os.path.basename(line.strip()): norm(
-                os.path.join(tex_dir, line.strip())
+
+        def kpsewhich(args: list[str]) -> list[str]:
+            result = subprocess.run(
+                get_run_cmd(["kpsewhich", *args], env_vars),
+                cwd=tex_dir,
+                env=env_vars,
+                capture_output=True,
+                text=True,
             )
-            for line in result.stdout.splitlines()
-            if line.strip()
+            return [
+                norm(os.path.join(tex_dir, line.strip()))
+                for line in result.stdout.splitlines()
+                if line.strip()
+            ]
+
+        bare = [name for name in names if "/" not in name]
+        files = {
+            os.path.basename(fpath): fpath
+            for fpath in (kpsewhich(bare) if bare else [])
         }
+        for name in names:
+            if "/" in name:
+                found_paths = kpsewhich([name])
+                if found_paths:
+                    files[name] = found_paths[0]
+        return files
 
     def norm(fpath: str) -> str:
         # One spelling of each path, so a file from the store is known by

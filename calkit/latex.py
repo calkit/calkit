@@ -357,8 +357,23 @@ def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
     taken to be the first EC or TC font in ``fls``, the build's list of
     files read, or ecrm1000 without one.
     """
-    # TeX wraps its log at 79 bytes, which can split a message in two
-    log = re.sub(r"(?m)^(.{79})\n", r"\1", log)
+
+    # TeX wraps its log at 79 columns, which can split a message in two:
+    # bytes for pdfTeX, so a path like José's ends a line a character
+    # early, and characters for XeTeX and LuaTeX
+    def is_wrapped(line: str) -> bool:
+        # A byte that wasn't UTF-8 was read as one replacement character
+        n_bytes = len(line.encode("utf-8", "surrogateescape"))
+        n_bytes -= 2 * line.count("\ufffd")
+        return 79 in (len(line), n_bytes)
+
+    joined: list[list[str]] = []
+    for line in log.split("\n"):
+        if joined and is_wrapped(joined[-1][-1]):
+            joined[-1].append(line)
+        else:
+            joined.append([line])
+    log = "\n".join("".join(parts) for parts in joined)
     unscalable = []
     if _UNSCALABLE_FONT_RE.search(log):
         unscalable = _EC_FONT_TFM_RE.findall(fls or "")[:1]

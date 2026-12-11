@@ -674,3 +674,20 @@ def test_check_and_run(tmp_dir, texlive_user_home, monkeypatch, capsys):
         texlive.check("tex", env),
         ["pdflatex", "-interaction=nonstopmode", "doc4.tex"],
     )
+    # Two styles of one name in different folders are each read
+    for folder, package in [("a", "lipsum"), ("b", "blindtext")]:
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "lang.sty"), "w") as f:
+            f.write(f"\\RequirePackage{{{package}}}\n")
+    with open("doc5.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\usepackage{a/lang,b/lang}\n"
+            "\\begin{document}\nText\n\\end{document}\n"
+        )
+    added = texlive.add_document_packages("tex", env, "doc5.tex")
+    assert added["lipsum.sty"] == "lipsum"
+    assert added["blindtext.sty"] == "blindtext"
+    assert not texlive.run(
+        texlive.check("tex", env),
+        ["pdflatex", "-interaction=nonstopmode", "doc5.tex"],
+    )

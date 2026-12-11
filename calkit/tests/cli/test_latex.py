@@ -1841,6 +1841,16 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
         "8r.enc",
         "english.ldf",
     ]
+    # pdfTeX counts bytes, so a line with a non-ASCII character in it wraps
+    # a character early
+    head = "/Jos\u00e9/pdflatex (file 8r.e"
+    log = (
+        "!pdfTeX error: /".ljust(78 - len(head), "x")
+        + head
+        + "\nnc): cannot open encoding file for reading\n"
+    )
+    assert len(log.split("\n")[0]) == 78
+    assert find_missing_tex_files(log) == ["8r.enc"]
     # A font that can't be expanded is the EC font the build read, where
     # it recorded what it read, and nothing where it read none
     log = (

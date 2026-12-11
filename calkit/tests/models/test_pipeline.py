@@ -1476,7 +1476,7 @@ def test_shellcommandstage():
         kind="shell-command",
         name="b",
         environment="py",
-        commands=["python a.py {x}", 'python b.py --name "{x}.csv"\n'],
+        command=["python a.py {x}", 'python b.py --name "{x}.csv"\n'],
         shell="zsh",
         iterate_over=[StageIteration(arg_name="x", values=["1", "2"])],
     )
@@ -1485,22 +1485,16 @@ def test_shellcommandstage():
         "calkit xenv -n py --no-check -- zsh -f -c "
         '"python a.py {x} && python b.py --name \\"{x}.csv\\""'
     )
-    # Only what was set is written back
-    assert "command" not in s.to_ck_dict()
-    assert s.to_ck_dict()["commands"] == s.commands
-    # Exactly one of them, and no empty commands
-    for kwargs in [
-        {},
-        {"command": "a", "commands": ["b"]},
-        {"commands": []},
-        {"commands": ["a", "  "]},
-    ]:
+    # The list is written back as it was
+    assert s.to_ck_dict()["command"] == s.command
+    # A command is required, and a list can't be empty or have blank items
+    for kwargs in [{}, {"command": []}, {"command": ["a", "  "]}]:
         with pytest.raises(ValidationError):
             ShellCommandStage(kind="shell-command", environment="e", **kwargs)
     schema = ShellCommandStage.model_json_schema()
-    assert [o["required"] for o in schema["oneOf"]] == [
-        ["command"],
-        ["commands"],
+    assert schema["properties"]["command"]["anyOf"] == [
+        {"type": "string"},
+        {"items": {"type": "string"}, "minItems": 1, "type": "array"},
     ]
 
 

@@ -1211,7 +1211,8 @@ def get_build_stage(
     # A command stage's target is what follows the command, after its
     # options, from its wdir
     for name, stage in stages.items():
-        commands = stage.get("commands") or [stage.get("command")]
+        command = stage.get("command")
+        commands = command if isinstance(command, list) else [command]
         found = [
             re.search(r"\bcalkit myst build\b(.*)", c)
             for c in commands

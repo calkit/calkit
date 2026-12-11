@@ -70,11 +70,12 @@ def test_stages_are_similar():
     assert stages_are_similar(cmd1, cmd2)
     cmd3 = {"kind": "shell-command", "command": "echo 'Goodbye'"}
     assert not stages_are_similar(cmd1, cmd3)
-    cmds1 = {"kind": "shell-command", "commands": ["echo a", "echo b"]}
-    cmds2 = {"kind": "shell-command", "commands": ["echo a", "echo b"]}
+    cmds1 = {"kind": "shell-command", "command": ["echo a", "echo b"]}
+    cmds2 = {"kind": "shell-command", "command": ["echo a", "echo b"]}
     assert stages_are_similar(cmds1, cmds2)
-    cmds3 = {"kind": "shell-command", "commands": ["echo a", "echo c"]}
+    cmds3 = {"kind": "shell-command", "command": ["echo a", "echo c"]}
     assert not stages_are_similar(cmds1, cmds3)
+    assert not stages_are_similar(cmds1, {**cmds1, "command": "echo a"})
     # Test notebook stages
     nb1 = {"kind": "jupyter-notebook", "notebook_path": "analysis.ipynb"}
     nb2 = {"kind": "jupyter-notebook", "notebook_path": "analysis.ipynb"}
@@ -1082,7 +1083,7 @@ def test_sbatch_stage_to_dvc(tmp_dir):
             # in each
             "sh-cmds": {
                 "kind": "shell-command",
-                "commands": ["python run.py {case}", "python post.py {case}"],
+                "command": ["python run.py {case}", "python post.py {case}"],
                 "environment": "slurm-env:py1",
                 "iterate_over": [{"arg_name": "case", "values": ["a", "b"]}],
             },
@@ -1219,7 +1220,6 @@ def test_sbatch_stage_to_dvc(tmp_dir):
     assert "uv.lock" in sh_stage["deps"]
     assert slurm_lock in sh_stage["deps"]
     sh_cmds = stages["sh-cmds"]
-    print(sh_cmds)
     assert sh_cmds["cmd"] == (
         "calkit scheduler batch --name sh-cmds@${item.case} "
         "--environment slurm-env "
@@ -6118,12 +6118,12 @@ def test_shell_command_runs_from_a_file_when_the_shell_would_expand_it(
                     },
                     "chain": {
                         "kind": "shell-command",
-                        "commands": ["false", "echo ran > c.txt"],
+                        "command": ["false", "echo ran > c.txt"],
                         "environment": "_system",
                     },
                     "chain-var": {
                         "kind": "shell-command",
-                        "commands": ["X=2", 'echo "$X" > d.txt'],
+                        "command": ["X=2", 'echo "$X" > d.txt'],
                         "environment": "_system",
                     },
                 }

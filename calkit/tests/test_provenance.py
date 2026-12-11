@@ -1291,7 +1291,7 @@ def test_get_path_provenance():
                 "two-steps": {
                     "kind": "shell-command",
                     "environment": "py",
-                    "commands": ["python a.py", "python b.py"],
+                    "command": ["python a.py", "python b.py"],
                     "outputs": ["results/two.csv"],
                 },
                 "copy-figs": {

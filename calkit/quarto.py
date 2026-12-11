@@ -2269,8 +2269,8 @@ def get_provenance_records(
                     make_text("Runs "), make_code(ck_stage["command"])
                 )
             )
-        elif isinstance(ck_stage.get("commands"), list):
-            command = " && ".join(str(c).strip() for c in ck_stage["commands"])
+        elif isinstance(ck_stage.get("command"), list):
+            command = " && ".join(str(c).strip() for c in ck_stage["command"])
             blocks.append(
                 make_paragraph(make_text("Runs "), make_code(command))
             )

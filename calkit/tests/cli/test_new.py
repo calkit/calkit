@@ -1169,11 +1169,10 @@ def test_new_shell_command_stage(tmp_dir):
         ]
     )
     stages = calkit.load_calkit_info()["pipeline"]["stages"]
-    assert stages["several"]["commands"] == [
+    assert stages["several"]["command"] == [
         "echo {x} > {x}.txt",
         "cat {x}.txt > {x}-copy.txt",
     ]
-    assert "command" not in stages["several"]
     subprocess.check_call(["calkit", "check", "pipeline", "--compile"])
     pipeline = calkit.dvc.read_pipeline()
     assert pipeline["stages"]["several"]["cmd"] == (

@@ -174,12 +174,12 @@ For more details, see `calkit.models.pipeline`.
 
 ### `shell-command`
 
-- `command`, or `commands` (list) to run several
+- `command` (a list to run several)
 - `shell` (optional, e.g., `bash`, `sh`, `zsh`; default: `bash`)
 
 <!-- TODO: needs human review -->
 
-With `commands`, the shell runs each in order and stops at the first
+With a list, the shell runs each in order and stops at the first
 that fails, i.e., they're joined with `&&`.
 They all run in the stage's environment,
 and on a [scheduler](../hpc.md#several-commands-in-one-job), in one job,
@@ -1071,11 +1071,10 @@ Model class: `SBatchStage`
 
 Model class: `ShellCommandStage`
 
-| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                       |
-| ----------------------- | ---------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `command`               | str \| None                  | no       | null    | Shell command to run. Set this or 'commands'.                                                                                     |
-| `commands`              | list[str] \| None            | no       | null    | Shell commands to run in order, in the same shell, environment, and job, stopping at the first that fails. Set this or 'command'. |
-| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command.                                                                                                |
+| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                         |
+| ----------------------- | ---------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `command`               | str \| list[str]             | yes      |         | Shell command to run, or a list of them to run in order, in the same shell, environment, and job, stopping at the first that fails. |
+| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command.                                                                                                  |
 
 ### `shell-script`
 

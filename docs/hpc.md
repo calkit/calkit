@@ -170,8 +170,8 @@ the cache; just editing a script invalidates the affected cases without
 A stage runs one command,
 so when two steps need the same job,
 e.g., processing a case and then a step that reads what it wrote,
-use a `shell-command` stage with `commands` rather than chaining them
-inside a script.
+use a `shell-command` stage with a list of commands as its `command`,
+rather than chaining them inside a script.
 The commands run in order in one job, in the stage's environment,
 stopping at the first that fails,
 and each iteration's values are filled into every command.
@@ -185,7 +185,7 @@ pipeline:
     average-rotated:
       kind: shell-command
       environment: cluster:main # SLURM outer, uv inner
-      commands:
+      command:
         - >-
           python run_avgs.py --run --only rotated --sites {site}
           --window {start} {end}
@@ -205,8 +205,7 @@ pipeline:
         - tempo_output/{site}_{start}_{end}_windrotated_wind_hours.csv
 ```
 
-Changing any of the commands reruns the stage,
-as changing a `command` does.
+Changing any of the commands reruns the stage.
 
 ## Limiting queue usage
 

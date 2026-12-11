@@ -795,7 +795,7 @@ with open('output.txt', 'w') as f:
     # the next isn't an input
     stage = {
         "kind": "shell-command",
-        "commands": ["cat input.dat > mid.dat", "cp mid.dat final.dat"],
+        "command": ["cat input.dat > mid.dat", "cp mid.dat final.dat"],
         "environment": "_system",
     }
     result = detect_io(stage)

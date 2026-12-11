@@ -2938,64 +2938,36 @@ NORC_ARGS = {"bash": " --noprofile --norc", "zsh": " -f", "sh": ""}
 
 class ShellCommandStage(Stage):
     kind: Literal["shell-command"]
-    command: str | None = Field(
-        default=None,
-        description="Shell command to run. Set this or 'commands'.",
-    )
-    commands: list[str] | None = Field(
-        default=None,
-        min_length=1,
-        description="Shell commands to run in order, in the same shell, "
-        "environment, and job, stopping at the first that fails. Set this "
-        "or 'command'.",
+    command: str | Annotated[list[str], Field(min_length=1)] = Field(
+        description=(
+            "Shell command to run, or a list of them to run in order, in the "
+            "same shell, environment, and job, stopping at the first that "
+            "fails."
+        )
     )
     shell: Literal["sh", "bash", "zsh"] = Field(
         default="bash", description="Shell in which to run the command."
     )
-    # Mirrors the validator below, so editors flag a stage with neither or
-    # both. A key written as null is the same as one left out.
-    model_config = ConfigDict(
-        json_schema_extra={
-            "oneOf": [
-                {
-                    "required": ["command"],
-                    "properties": {"command": {"type": "string"}},
-                },
-                {
-                    "required": ["commands"],
-                    "properties": {"commands": {"type": "array"}},
-                },
-            ]
-        },
-    )
 
-    @model_validator(mode="after")
-    def _check_one_command_field(self) -> "ShellCommandStage":
-        if self.command is not None and self.commands is not None:
-            raise ValueError(
-                "Set 'command' or 'commands' on a shell-command stage, "
-                "not both"
-            )
-        if self.command is None and self.commands is None:
-            raise ValueError(
-                "A shell-command stage needs 'command' or 'commands'"
-            )
-        if any(not c.strip() for c in self.commands or []):
-            raise ValueError("An item of 'commands' is empty")
-        return self
+    @field_validator("command")
+    @classmethod
+    def check_no_blank_command(cls, value: str | list[str]) -> Any:
+        if isinstance(value, list) and any(not c.strip() for c in value):
+            raise ValueError("An item of 'command' is blank")
+        return value
 
     @property
     def shell_command(self) -> str:
-        """The command the shell runs: ``command``, or ``commands`` chained
+        """The command the shell runs: ``command``, or its items chained
         with ``&&``, so each runs only if the one before it succeeded.
 
         The stage's shell chains them, rather than the one running the
         stage, e.g., cmd.exe, which DVC uses on Windows, so they all run in
         the stage's environment and, on a scheduler, in one job.
         """
-        if self.command is not None:
+        if isinstance(self.command, str):
             return self.command
-        return " && ".join(c.strip() for c in self.commands or [])
+        return " && ".join(c.strip() for c in self.command)
 
     @property
     def command_file_path(self) -> str | None:

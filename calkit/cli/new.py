@@ -4306,12 +4306,11 @@ def new_shell_command_stage(
             i = [StageIteration(arg_name=arg_name, values=vals.split(","))]  # type: ignore
         else:
             i = None
-        # One command is written as 'command', as it always has been
+        # One command is written as a string, as it always has been
         stage = calkit.models.pipeline.ShellCommandStage(
             kind="shell-command",
             environment=environment or "_system",
-            command=commands[0] if len(commands) == 1 else None,
-            commands=commands if len(commands) > 1 else None,
+            command=commands[0] if len(commands) == 1 else commands,
             shell=shell,  # type: ignore
             inputs=inputs,  # type: ignore
             outputs=ck_outs,

@@ -296,7 +296,15 @@ def export_slides(
     pres.fill(project_dir=project_dir)
     every = list(range(1, len(pres.slides) + 1))
     shown: list[tuple[list[int], str]] = []
+    trims = []
     for wanted, out in outputs:
+        # A deck's own PDF keeps whole slides, even when it has only one
+        trims.append(
+            trim
+            if trim is not None
+            else (wanted is not None and len(set(wanted)) == 1)
+            or (not out.lower().endswith(".pdf") and len(every) == 1)
+        )
         wanted = list(dict.fromkeys(wanted)) if wanted is not None else every
         for n in wanted:
             if n < 1:
@@ -308,9 +316,6 @@ def export_slides(
             )
         shown.append((wanted, out))
     numbers = sorted({n for wanted, _ in shown for n in wanted})
-    trims = [
-        trim if trim is not None else len(wanted) == 1 for wanted, _ in shown
-    ]
     exporter, docker_env = get_slide_exporter(
         env, ck_info=None if env == "_system" else calkit.load_calkit_info()
     )
@@ -577,7 +582,7 @@ def export_pptx(
             "--trim/--no-trim",
             help=(
                 "Crop to what's drawn on each slide (default unless a PDF "
-                "shows several)."
+                "shows several or the whole deck)."
             ),
         ),
     ] = None,

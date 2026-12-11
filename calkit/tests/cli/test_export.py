@@ -1,8 +1,10 @@
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import sys
+import zipfile
 from typing import Any
 
 import pytest
@@ -226,6 +228,22 @@ def test_export_slides(
     assert [w < 500 for w, _ in pdf_sizes("two.pdf")] == [True, True]
     export("slides.pptx", "-o", "2=whole.png", "--no-trim")
     assert Image.open("whole.png").size == (pytest.approx(4000, abs=1), 2250)
+    # A one-slide deck's own PDF keeps the whole slide
+    with (
+        zipfile.ZipFile("slides.pptx") as src,
+        zipfile.ZipFile("one.pptx", "w") as dst,
+    ):
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename == "ppt/presentation.xml":
+                data = re.sub(
+                    rb"(<p:sldIdLst><p:sldId [^>]*/>).*?(</p:sldIdLst>)",
+                    rb"\1\2",
+                    data,
+                )
+            dst.writestr(item, data)
+    export("one.pptx", "-o", "one.pdf")
+    assert pdf_sizes("one.pdf") == [(960.0, 540.0)]
     result = CliRunner().invoke(
         app, ["export", "pptx", "slides.pptx", "-o", "4-=a.pdf"]
     )

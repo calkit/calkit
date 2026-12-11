@@ -9843,7 +9843,7 @@
             }
           ],
           "default": null,
-          "description": "Crop each slide to what's drawn on it, which it does unless a PDF shows several.",
+          "description": "Crop each slide to what's drawn on it, which it does unless a PDF shows several or the whole deck.",
           "title": "Trim"
         },
         "wdir": {

@@ -921,7 +921,7 @@ first, so they're inputs too.
 | `outputs`               | list[str \| SlideOutput] | no       |            | Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide. |
 | `source_path`           | str                      | yes      |            | The PowerPoint file to export from.                                                                                            |
 | `dpi`                   | int \| None              | no       | null       | Resolution of an exported PNG.                                                                                                 |
-| `trim`                  | bool \| None             | no       | null       | Crop each slide to what's drawn on it, which it does unless a PDF shows several.                                               |
+| `trim`                  | bool \| None             | no       | null       | Crop each slide to what's drawn on it, which it does unless a PDF shows several or the whole deck.                             |
 
 ### `procedure`
 

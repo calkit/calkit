@@ -3819,7 +3819,7 @@ class PptxExportStage(AppExportStage):
     trim: bool | None = Field(
         default=None,
         description="Crop each slide to what's drawn on it, which it does "
-        "unless a PDF shows several.",
+        "unless a PDF shows several or the whole deck.",
     )
 
     @property

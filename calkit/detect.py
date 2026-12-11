@@ -1737,6 +1737,12 @@ def detect_io(stage: dict) -> dict[str, list[str]]:
                 words = shlex.split(c)
             except ValueError:
                 words = c.split()
+            # A word starting with '#' starts a comment, whose words aren't
+            # operands, though a '#' within a word, e.g., 'a#b', doesn't
+            for i, w in enumerate(words):
+                if w.startswith("#"):
+                    words = words[:i]
+                    break
             operands = [w for w in words[1:] if not w.startswith("-")]
             removed = []
             if words and words[0] == "mv":

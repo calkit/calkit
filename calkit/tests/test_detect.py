@@ -815,6 +815,15 @@ with open('output.txt', 'w') as f:
             ["input.dat", "other.dat"],
             ["b.dat", "input.dat"],
         ),
+        (
+            [
+                "cp input.dat a.dat",
+                "cp input.dat b.dat",
+                "rm a.dat c#d.dat # keep b.dat",
+            ],
+            ["input.dat"],
+            ["b.dat"],
+        ),
     ]:
         stage = {
             "kind": "shell-command",

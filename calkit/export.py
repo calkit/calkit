@@ -35,6 +35,8 @@ class Exporter:
     source_app: str | None = None
     # Where it is when it's found some other way, e.g., the Windows registry
     locate: Callable[[], str | None] | None = None
+    # What runs it in an environment, if it can run in one
+    env_command: str | None = None
 
     def find_executable(self) -> str | None:
         """Its executable here, if it's installed."""
@@ -49,12 +51,28 @@ class Exporter:
                 return candidate
         return self.locate() if self.locate is not None else None
 
-    def version(self) -> str | None:
-        """The version installed here, if it's installed and says."""
+    def version(self, env_name: str | None = None) -> str | None:
+        """The version installed here, or in an environment, if it's
+        installed and says.
+        """
         import subprocess
 
         from calkit.core import extract_version
 
+        if env_name is not None:
+            if self.env_command is None:
+                return None
+            try:
+                result = subprocess.run(
+                    ["calkit", "xenv", "-n", env_name, "--no-check", "--"]
+                    + [self.env_command, "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            return extract_version(result.stdout or "")
         exe = self.find_executable()
         if exe is None:
             return None
@@ -116,6 +134,7 @@ INKSCAPE = Exporter(
         "/Applications/Inkscape.app/Contents/MacOS/inkscape",
         r"C:\Program Files\Inkscape\bin\inkscape.exe",
     ],
+    env_command="inkscape",
 )
 GIMP = Exporter(
     name="gimp",
@@ -134,6 +153,7 @@ GIMP = Exporter(
         r"C:\Program Files\GIMP 3\bin\gimp-console-3.0.exe",
         r"C:\Program Files\GIMP 2\bin\gimp-console-2.10.exe",
     ],
+    env_command="gimp-console",
 )
 # Slides can be exported by either; which one is up to the environment
 LIBREOFFICE = Exporter(
@@ -150,6 +170,7 @@ LIBREOFFICE = Exporter(
         r"C:\Program Files\LibreOffice\program\soffice.exe",
     ],
     source_app="PowerPoint",
+    env_command="soffice",
 )
 POWERPOINT = Exporter(
     name="powerpoint",
@@ -358,23 +379,7 @@ def get_slide_exporter_version(
     """The version of the app that exports slides, which in a Docker
     environment is the one in its image.
     """
-    import subprocess
-
-    from calkit.core import extract_version
-
-    if docker_env is None:
-        return exporter.version()
-    try:
-        result = subprocess.run(
-            ["calkit", "xenv", "-n", docker_env, "--no-check", "--"]
-            + ["soffice", "--version"],
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return extract_version(result.stdout or "")
+    return exporter.version(docker_env)
 
 
 def exporter_for(

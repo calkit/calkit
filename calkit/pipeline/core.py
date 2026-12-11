@@ -16,6 +16,7 @@ import calkit
 import calkit.file_parts
 from calkit.models.iteration import expand_project_parameters
 from calkit.models.pipeline import (
+    AppExportStage,
     InputsFromStageOutputs,
     LatexStage,
     MatlabStage,
@@ -3533,6 +3534,7 @@ def to_dvc(
         get_env_input_paths,
         get_env_lock_fpath,
         get_guest_envs,
+        get_stage_app_env_name,
         get_switch_options,
         resolve_env_var,
         write_switch_env_lock,
@@ -4052,6 +4054,12 @@ def to_dvc(
                 (get_env(env_name, environments) or {}).get("kind")
                 == "matlab-docker"
                 for env_name in env_names
+            )
+        # An app that exports runs in the stage's environment, if it's in one
+        if isinstance(stage, AppExportStage):
+            stage._app_env = get_stage_app_env_name(
+                {"kind": stage.kind, "environment": stage.environment},
+                environments,
             )
         if (
             isinstance(stage, MatlabStage)

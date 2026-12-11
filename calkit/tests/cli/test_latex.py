@@ -1823,6 +1823,34 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
         "ecrm1000.pfb",
         "texgyretermes-regular.otf",
     ]
+    # And for a language babel has no file for, and the encoding and
+    # outlines a font map names, even where TeX wrapped the line at 79
+    # characters
+    head = "/pdflatex (file 8r.e"
+    log = (
+        "! Package babel Error: Unknown option 'english'.\n"
+        "(babel)                Suggested actions:\n"
+        "!pdfTeX error: pdflatex (file utmr8a.pfb): cannot open Type 1 font "
+        "file for reading\n"
+        + "!pdfTeX error: /".ljust(79 - len(head), "x")
+        + head
+        + "\nnc): cannot open encoding file for reading\n"
+    )
+    assert find_missing_tex_files(log) == [
+        "utmr8a.pfb",
+        "8r.enc",
+        "english.ldf",
+    ]
+    # pdfTeX counts bytes, so a line with a non-ASCII character in it wraps
+    # a character early
+    head = "/Jos\u00e9/pdflatex (file 8r.e"
+    log = (
+        "!pdfTeX error: /".ljust(78 - len(head), "x")
+        + head
+        + "\nnc): cannot open encoding file for reading\n"
+    )
+    assert len(log.split("\n")[0]) == 78
+    assert find_missing_tex_files(log) == ["8r.enc"]
     # A font that can't be expanded is the EC font the build read, where
     # it recorded what it read, and nothing where it read none
     log = (

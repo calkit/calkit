@@ -116,14 +116,14 @@
     }
   },
   "latex-word-round-trip-docx-pdf": {
-    "start_time": "2026-12-11T00:54:37.097000",
-    "end_time": "2026-12-11T00:54:46.133000",
+    "start_time": "2026-12-11T22:16:39.425000",
+    "end_time": "2026-12-11T22:16:43.869000",
     "environment": "libreoffice",
-    "git_rev": "9a6fe778dd24f378c90a17cd6fb2855200518391",
+    "git_rev": "fb2b5ce45fe6ecf22a2c0e4889558d43ca0f557f",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:780182045bfd6d84a95f6259aa6b19dc8d9ddac2a6ede023d46b4d47e5c52fba",
-    "calkit_version": "0.55.3.dev15+g9a6fe778d",
-    "calkit_git_rev": "9a6fe778dd24f378c90a17cd6fb2855200518391",
+    "dvc_lock_hash": "sha256:8bc77178d3110e0dd4cc11e22d508302a178e060b5e971c2bf97553dcf84161b",
+    "calkit_version": "0.55.3.dev41+gfb2b5ce45",
+    "calkit_git_rev": "fb2b5ce45fe6ecf22a2c0e4889558d43ca0f557f",
     "system": {
       "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
       "os": "Linux",
@@ -135,21 +135,21 @@
     }
   },
   "latex-word-round-trip-figure": {
-    "start_time": "2026-12-11T22:13:51.361000",
-    "end_time": "2026-12-11T22:13:53.125000",
-    "git_rev": "4dbc2551384edbaf626cf4ea2007de7c538c3150",
+    "start_time": "2026-12-11T22:16:43.869000",
+    "end_time": "2026-12-11T22:16:47.155000",
+    "git_rev": "fb2b5ce45fe6ecf22a2c0e4889558d43ca0f557f",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:f0e303363212ea3ce41c9a1235bf6f19da7996c4740f866d28d5a0e7d1a109c8",
-    "calkit_version": "0.55.3.dev40+g4dbc25513",
-    "calkit_git_rev": "4dbc2551384edbaf626cf4ea2007de7c538c3150",
+    "dvc_lock_hash": "sha256:4b9707bc04af487dde65a688c3c983486e9f19ff2ce8aa6e05182cf9b48679f4",
+    "calkit_version": "0.55.3.dev41+gfb2b5ce45",
+    "calkit_git_rev": "fb2b5ce45fe6ecf22a2c0e4889558d43ca0f557f",
     "system": {
-      "machine_id": "680295DC-2853-59C0-82C9-87907FA3FEDB",
-      "os": "Darwin",
-      "os_version": "27.2.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 14,
-      "memory_gb": 24.0
+      "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
+      "os": "Linux",
+      "os_version": "7.0.0-1020-azure",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.6
     }
   },
   "one-pager-font": {

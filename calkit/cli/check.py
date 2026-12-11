@@ -1518,7 +1518,8 @@ def check_docker_env(
             "--lock-arch",
             help=(
                 "Architecture to write an additional lock file for, "
-                "alongside this machine's, e.g., 'amd64'."
+                "alongside this machine's, or with --platform, the "
+                "platform's, e.g., 'amd64'."
             ),
         ),
     ] = [],

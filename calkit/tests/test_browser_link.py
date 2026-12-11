@@ -1984,8 +1984,24 @@ def test_shells(tmp_path, monkeypatch):
     read_until("typed-42")
     assert "typed-42" in output
     ask("shell.write", shell=shell, data="pwd; stty size\n")
-    read_until(str(tmp_path.resolve()).split("/")[-1])
+    # The size, printed after the folder, since its name is in the prompt
+    read_until("24 80")
     assert str(tmp_path.resolve()) in output or str(tmp_path) in output
+
+    # What's in front is told apart, e.g., an agent from the shell, once
+    # the shell has the terminal back from the last command
+    def read_program(name: str) -> str | None:
+        for _ in range(10):
+            program = ask("shell.read", shell=shell)["program"]
+            if program == name:
+                break
+        return program
+
+    assert read_program("sh") == "sh"
+    ask("shell.write", shell=shell, data="sleep 3\n")
+    assert read_program("sleep") == "sleep"
+    ask("shell.write", shell=shell, data="\x03")
+    assert read_program("sh") == "sh"
     ask("shell.resize", shell=shell, cols=100, rows=30)
     output = ""
     ask("shell.write", shell=shell, data="stty size\n")

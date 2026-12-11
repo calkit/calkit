@@ -843,9 +843,26 @@ def get_shell_fd(shell_id: Any) -> int:
     return shell["fd"]
 
 
+def get_foreground_program(fd: int) -> str | None:
+    """The name of what's running in front in a shell's terminal, as it was
+    started, e.g., "claude", or the shell itself, e.g., "zsh".
+    """
+    import psutil
+
+    try:
+        cmdline = psutil.Process(os.tcgetpgrp(fd)).cmdline()
+    except (OSError, psutil.Error):
+        return None
+    # A login shell's name starts with a dash
+    return (
+        os.path.basename(cmdline[0]).lstrip("-") or None if cmdline else None
+    )
+
+
 def read_shell(shell_id: Any) -> dict[str, Any]:
     """What a shell has printed since the last read, base64-encoded, once
-    there's some or a moment has passed, and whether it has exited.
+    there's some or a moment has passed, whether it has exited, and what's
+    running in front, e.g., to tell an agent's terminal from a plain one.
     """
     import base64
     import select
@@ -863,7 +880,11 @@ def read_shell(shell_id: Any) -> dict[str, Any]:
             return {"data": base64.b64encode(data).decode(), "exited": True}
         data += chunk
         ready, _, _ = select.select([fd], [], [], 0)
-    return {"data": base64.b64encode(data).decode(), "exited": False}
+    return {
+        "data": base64.b64encode(data).decode(),
+        "exited": False,
+        "program": get_foreground_program(fd),
+    }
 
 
 def write_shell(shell_id: Any, data: Any) -> None:

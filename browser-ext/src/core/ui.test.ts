@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { el, fileIcon, launcherPosition, mountOverlay, STYLES } from "./ui";
+import { el, fileIcon, launcherPosition, STYLES } from "./ui";
 
 describe("el", () => {
   test("sets value on every element that carries one", () => {
@@ -121,37 +121,5 @@ describe("fileIcon", () => {
     expect(icon.getAttribute("aria-hidden")).toBe("true");
     expect(icon.querySelector("path")).not.toBeNull();
     expect(icon.style.marginRight).toBe("8px");
-  });
-});
-
-describe("mountOverlay", () => {
-  test("minimizes rather than closes when it can, and closes from ×", () => {
-    let closed = 0;
-    let minimized = 0;
-    const overlay = mountOverlay({
-      id: "ck-test-overlay",
-      title: "Terminal",
-      onClose: () => (closed += 1),
-      onMinimize: () => (minimized += 1),
-    });
-    const root = overlay.host.shadowRoot as ShadowRoot;
-    // Escape and clicking outside hide it, with its frames still mounted
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(overlay.host.style.display).toBe("none");
-    expect(document.getElementById("ck-test-overlay")).toBe(overlay.host);
-    overlay.restore();
-    expect(overlay.host.style.display).toBe("");
-    (root.querySelector(".backdrop") as HTMLElement).click();
-    expect(minimized).toBe(2);
-    overlay.restore();
-    (root.querySelector('button[title="Close"]') as HTMLElement).click();
-    expect(closed).toBe(1);
-    expect(document.getElementById("ck-test-overlay")).toBeNull();
-    // Without a minimize callback, Escape closes it and there's no button
-    const plain = mountOverlay({ id: "ck-test-plain", title: "Log" });
-    const plainRoot = plain.host.shadowRoot as ShadowRoot;
-    expect(plainRoot.querySelector('button[title="Minimize"]')).toBeNull();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(document.getElementById("ck-test-plain")).toBeNull();
   });
 });

@@ -38,9 +38,15 @@ terminal.focus();
 window.addEventListener("focus", () => terminal.focus());
 terminal.onBell(() => report("bell"));
 
-/** Tell the page what the shell's doing, e.g., for its minimized chip. */
-function report(state: "output" | "bell" | "exited"): void {
-  window.parent.postMessage({ calkit: "terminal", state }, parentOrigin);
+/** Tell the page what the shell's doing, e.g., for its row in the sidebar. */
+function report(
+  state: "output" | "bell" | "exited" | "program" | "closed",
+  details: Record<string, unknown> = {},
+): void {
+  window.parent.postMessage(
+    { calkit: "terminal", state, ...details },
+    parentOrigin,
+  );
 }
 
 /** Decode what the shell printed, as the browser link sends it. */
@@ -48,18 +54,41 @@ function decode(data: string): Uint8Array {
   return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 }
 
-/** Start the shell, then show what it prints and send what's typed. */
+// Sent as its own field, since askLocal numbers each request by its id
+let shell: string | null = null;
+const opening = askLocal<{ id: string }>({
+  type: "shell.open",
+  project,
+  cols: terminal.cols,
+  rows: terminal.rows,
+  ...(command ? { command } : {}),
+}).then(({ id }) => {
+  shell = id;
+});
+
+// Closing its window ends the shell first, rather than leaving it to the
+// browser link noticing the page is gone
+window.addEventListener("message", (event) => {
+  if (
+    event.source !== window.parent ||
+    event.origin !== parentOrigin ||
+    event.data?.calkit !== "terminal" ||
+    event.data.do !== "close"
+  ) {
+    return;
+  }
+  void opening
+    .then(() =>
+      shell ? askLocal({ type: "shell.close", shell }, 5_000) : undefined,
+    )
+    .catch(() => undefined)
+    .finally(() => report("closed"));
+});
+
+/** Show what the shell prints and send what's typed. */
 async function run(): Promise<void> {
-  // Sent as its own field, since askLocal numbers each request by its id
-  let shell: string;
   try {
-    ({ id: shell } = await askLocal<{ id: string }>({
-      type: "shell.open",
-      project,
-      cols: terminal.cols,
-      rows: terminal.rows,
-      ...(command ? { command } : {}),
-    }));
+    await opening;
   } catch (e) {
     terminal.write(`${e instanceof Error ? e.message : String(e)}\r\n`);
     return;
@@ -90,18 +119,25 @@ async function run(): Promise<void> {
     void askLocal({ type: "shell.close", shell }).catch(() => undefined);
   });
   let reportedAt = 0;
+  let program: string | null = null;
   for (;;) {
     try {
-      const read = await askLocal<{ data: string; exited: boolean }>(
-        { type: "shell.read", shell },
-        READ_TIMEOUT_MS,
-      );
+      const read = await askLocal<{
+        data: string;
+        exited: boolean;
+        program?: string | null;
+      }>({ type: "shell.read", shell }, READ_TIMEOUT_MS);
       if (read.data) {
         terminal.write(decode(read.data));
         if (Date.now() - reportedAt > OUTPUT_REPORT_MS) {
           reportedAt = Date.now();
           report("output");
         }
+      }
+      // Unknown for a moment between commands, so kept from the last read
+      if (read.program && read.program !== program) {
+        program = read.program;
+        report("program", { program });
       }
       if (read.exited) {
         terminal.write("\r\n[Exited]\r\n");

@@ -562,6 +562,10 @@ def stages_are_similar(stage1: dict, stage2: dict) -> bool:
     return True
 
 
+# Where an item of a matrix made one table keeps its name; see
+# get_iteration_matrix
+_ITEM_NAME_KEY = "_name"
+
 _TABLE_ITEM_RE = re.compile(r"\$\{item\._arg\d+\.([^}]+)\}")
 
 
@@ -593,9 +597,30 @@ def _name_table_items(
     """
     from dvc.parsing.interpolate import to_str
 
+    def unnest(obj: Any) -> Any:
+        if isinstance(obj, str):
+            return _TABLE_ITEM_RE.sub(r"${item.\1}", obj)
+        if isinstance(obj, list):
+            return [unnest(o) for o in obj]
+        if isinstance(obj, dict):
+            return {unnest(k): unnest(v) for k, v in obj.items()}
+        return obj
+
     matrix = dvc_stage.get("matrix")
     if not matrix or not any(_is_table_key(k, v) for k, v in matrix.items()):
         return dvc_stage, {}
+    body = {k: unnest(v) for k, v in dvc_stage.items() if k != "matrix"}
+    # Items of a matrix made one table already have names; see
+    # get_iteration_matrix
+    rows = matrix.get("_arg0") or []
+    if list(matrix) == ["_arg0"] and all(_ITEM_NAME_KEY in r for r in rows):
+        named = {
+            r[_ITEM_NAME_KEY]: {
+                k: v for k, v in r.items() if k != _ITEM_NAME_KEY
+            }
+            for r in rows
+        }
+        return {"foreach": named, "do": body}, {}
     items: dict[str, dict] = {}
     renames: dict[str, str] = {}
     keys = list(matrix)
@@ -631,18 +656,29 @@ def _name_table_items(
             return dvc_stage, {}
         items[name] = item
         renames["-".join(old_fragments)] = name
-
-    def unnest(obj: Any) -> Any:
-        if isinstance(obj, str):
-            return _TABLE_ITEM_RE.sub(r"${item.\1}", obj)
-        if isinstance(obj, list):
-            return [unnest(o) for o in obj]
-        if isinstance(obj, dict):
-            return {unnest(k): unnest(v) for k, v in obj.items()}
-        return obj
-
-    body = {k: unnest(v) for k, v in dvc_stage.items() if k != "matrix"}
     return {"foreach": items, "do": body}, renames
+
+
+def _get_item_names(matrix: dict[str, list]) -> list[str]:
+    """The name of each item of a matrix, in the order DVC crosses them, as
+    compiling names them: by their values, or where a table's would be
+    ambiguous, as DVC does, e.g., ``_arg01-2``.
+    """
+    from dvc.parsing.interpolate import to_str
+
+    named, _ = _name_table_items({"matrix": matrix})
+    if "foreach" in named:
+        return list(named["foreach"])
+    keys = list(matrix)
+    return [
+        "-".join(
+            f"{key}{i}" if isinstance(value, (dict, list)) else to_str(value)
+            for key, (i, value) in zip(keys, combination)
+        )
+        for combination in itertools.product(
+            *[list(enumerate(matrix[k])) for k in keys]
+        )
+    ]
 
 
 class _MappingReference:
@@ -675,9 +711,10 @@ def get_iteration_matrix(
     Each iteration is a key of the matrix, which DVC crosses, unless some
     items are left out, an iteration's values are mappings, or its date
     ranges depend on another's values, none of which DVC can do. Then the
-    matrix is one table, ``_arg0``, of the items, each named as it would be
-    in the crossed matrix, since naming joins a row's values the same way.
-    ``params`` are the project's, with ranges expanded.
+    matrix is one table, ``_arg0``, of the items, each keeping the name it
+    has with none left out under ``_ITEM_NAME_KEY``, so leaving one out
+    renames, and reruns, none of the rest. ``params`` are the project's,
+    with ranges expanded.
     """
     params = params or {}
     matrix: dict[str, list] = {}
@@ -722,6 +759,11 @@ def get_iteration_matrix(
                 else:
                     crossed.append(row | {key: value})
         rows = crossed
+    # Named as they are with none left out: crossed, unless DVC can't cross
+    # them anyway
+    names = _get_item_names(
+        {"_arg0": rows} if mapping_keys or dependent else matrix
+    )
 
     def has(row: dict, name: str, value: Any) -> bool:
         if name not in row:
@@ -734,7 +776,8 @@ def get_iteration_matrix(
     # Each with its own mappings, or YAML would write them as aliases
     rows = [
         {k: dict(v) if isinstance(v, dict) else v for k, v in row.items()}
-        for row in rows
+        | {_ITEM_NAME_KEY: item_name}
+        for row, item_name in zip(rows, names)
         if not any(
             all(has(row, name, value) for name, value in exclusion.items())
             for exclusion in exclusions

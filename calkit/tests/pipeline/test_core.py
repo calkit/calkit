@@ -5181,6 +5181,53 @@ def test_table_iteration_names(tmp_dir):
         assert "matrix" in calkit.ryaml.load(f)["stages"]["ev"]
 
 
+def test_exclusions_keep_item_names(tmp_dir):
+    from dvc.repo import Repo
+
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["dvc", "init", "-q"])
+
+    def dvc_items(iterate_over: list[dict]) -> dict[str, str]:
+        # Each item DVC lists, by name, with the command it runs
+        stage = {
+            "kind": "shell-command",
+            "environment": "_system",
+            "command": "echo " + " ".join(f"{{{n}}}" for n in arg_names),
+            "iterate_over": iterate_over,
+        }
+        calkit.pipeline.to_dvc(
+            ck_info={"pipeline": {"stages": {"s": stage}}}, write=True
+        )
+        items = {s.addressing: s.cmd for s in Repo(".").index.stages}
+        assert list(calkit.pipeline.get_iteration_items(stage)) == [
+            name.removeprefix("s@") for name in items
+        ]
+        return items
+
+    # Leaving items out, or not, renames none of the rest, including those
+    # named with an empty value, or by position, since by value they'd be
+    # ambiguous
+    sites = [{"name": "A", "lat": 1}, {"name": "A", "lat": 2}]
+    for first, arg_names in [
+        ({"arg_name": "sfx", "values": ["", "x"]}, ["sfx", "n"]),
+        (
+            {"arg_name": ["a", "b"], "values": [["a", ""], ["", "a"]]},
+            ["a", "b", "n"],
+        ),
+        (
+            {"arg_name": ["a", "b"], "values": [["a", "b"], ["", "c"]]},
+            ["a", "b", "n"],
+        ),
+        ({"arg_name": "site", "values": sites}, ["site", "n"]),
+    ]:
+        n = {"arg_name": "n", "values": [1, 2]}
+        everything = dvc_items([first, n])
+        assert dvc_items([first, n | {"exclude": [3]}]) == everything
+        left = dvc_items([first, n | {"exclude": [2]}])
+        assert len(left) == len(everything) / 2
+        assert left.items() <= everything.items()
+
+
 def test_get_stage_items(tmp_dir):
     subprocess.check_call(["git", "init", "-q"])
     subprocess.check_call(["dvc", "init", "-q"])

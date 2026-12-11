@@ -514,6 +514,11 @@ need that app too, whatever environment they're in:
 | `inkscape-export` | `inkscape` |
 | `gimp-export`     | `gimp`     |
 
+An `inkscape-export` or `gimp-export` stage in an environment,
+e.g., a Docker one, runs its app there instead,
+so it needs what the environment is built with rather than the app,
+unless the environment only names a machine.
+
 If one of these is declared where the stage runs, i.e., in the
 project's requirements, or, unless the stage runs on another machine,
 in its own or those of its environments,

@@ -6867,6 +6867,39 @@ def test_run_records_app_version(tmp_dir):
         record = json.load(f)["export-setup"]
     assert record["requirements"] == {"apps": {"inkscape": "1.3.2"}}
     assert record["system"]["os"] == platform.system()
+    # In an environment, including one that depends on an item's values,
+    # the app runs there, and its version is asked there
+    with open("requirements.txt", "w") as f:
+        f.write("")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {
+                    "py": {"kind": "uv-venv", "path": "requirements.txt"}
+                },
+                "pipeline": {
+                    "stages": {
+                        "export-setup": {
+                            "kind": "inkscape-export",
+                            "source_path": "setup.svg",
+                            "environment": "{env}",
+                            "iterate_over": [
+                                {"arg_name": "env", "values": ["py"]}
+                            ],
+                            "outputs": ["setup-{env}.png"],
+                        }
+                    }
+                },
+            },
+            f,
+        )
+    subprocess.check_call(["calkit", "run"], env=env)
+    with open("dvc.yaml") as f:
+        assert "--env" in f.read()
+    assert os.path.isfile("setup-py.png")
+    with open(STAGE_RUNS_FPATH) as f:
+        record = json.load(f)["export-setup@py"]
+    assert record["requirements"]["apps"]["inkscape"] == "1.3.2"
 
 
 def test_clone_data_not_available(tmp_dir, monkeypatch):

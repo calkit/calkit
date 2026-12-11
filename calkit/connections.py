@@ -354,6 +354,11 @@ def get_graph(
         for out in io.get(name, ([], []))[1]:
             if not out.startswith(".calkit/"):
                 resolve(out)
+    # A deck a stage makes, e.g., with python-pptx, is wired to it
+    for path, node_id in deck_ids.items():
+        if get_producer(path) is not None:
+            if (src := resolve(path, gaps=False)) is not None:
+                add_edge(src, node_id)
     # What each uses, and what each document or deck shows
     users = [
         (node_id, io.get(name, ([], []))[0], shown.get(name))

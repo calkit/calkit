@@ -345,6 +345,7 @@ def test_get_project_graph(tmp_path: Path) -> None:
             "slides/listed.pptx",
             "notes/tracked.pptx",
             "archive/old.pptx",
+            "slides/built.pptx",
         ],
         "slides.pptx": ["slides/empty.pptx", "notes/plain.pptx"],
     }.items():
@@ -395,6 +396,11 @@ def test_get_project_graph(tmp_path: Path) -> None:
                             "results/stats.json",
                         ],
                         "outs": ["talk/talk.pdf"],
+                    },
+                    "build-deck": {
+                        "cmd": "python build_deck.py",
+                        "deps": ["build_deck.py"],
+                        "outs": [{"slides/built.pptx": {"cache": False}}],
                     },
                 }
             },
@@ -456,7 +462,20 @@ def test_get_project_graph(tmp_path: Path) -> None:
             "powerpoint",
             None,
         ),
+        "deck:slides/built.pptx": (
+            "presentation",
+            "built.pptx",
+            "powerpoint",
+            None,
+        ),
     }
+    # One a stage makes is wired to it
+    assert nodes["slides/built.pptx"]["parent"] == "stage:build-deck"
+    assert ("slides/built.pptx", "deck:slides/built.pptx") in edges
+    assert not any(
+        target == "deck:archive/old.pptx" and not source.startswith("deck:")
+        for source, target in edges
+    )
     for deck_id in ("deck:slides/listed.pptx", "deck:notes/tracked.pptx"):
         assert (
             "results/stats.json#gain",

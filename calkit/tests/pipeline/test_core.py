@@ -665,6 +665,13 @@ def test_to_dvc_from_matrix_outs():
                 f"out-{var1}-{var2}.out" in dvc_stages["process-data"]["deps"]
             )
     assert "something.else.txt" in dvc_stages["process-data"]["deps"]
+    # One item's outputs can be taken, named as it is to run it
+    ck_info["pipeline"]["stages"]["process-data"]["inputs"] = [
+        {"from_stage_outputs": "get-data@2-b"}
+    ]
+    dvc_stages = calkit.pipeline.to_dvc(ck_info=ck_info, write=False)
+    outs = [d for d in dvc_stages["process-data"]["deps"] if "out-" in d]
+    assert outs == ["out-2-b.out"]
 
 
 def test_to_dvc_notebook_stage():
@@ -5054,6 +5061,13 @@ def test_table_iteration_names(tmp_dir):
                     "inputs": [{"from_stage_outputs": "ev"}],
                     "outputs": ["all.txt"],
                 },
+                "collect-one": {
+                    "kind": "shell-command",
+                    "environment": "_system",
+                    "command": "cat s3-2.txt > one.txt",
+                    "inputs": [{"from_stage_outputs": "ev@3-_mm-2"}],
+                    "outputs": ["one.txt"],
+                },
             }
         }
     }
@@ -5099,6 +5113,8 @@ def test_table_iteration_names(tmp_dir):
         "s3-1.txt",
         "s3-2.txt",
     ]
+    # One can be taken by the name its values give it
+    assert written["collect-one"]["deps"] == ["s3-2.txt"]
     # Lock entries follow, so what ran under the old names is still current
     with open("dvc.lock") as f:
         lock = calkit.ryaml.load(f)["stages"]
@@ -5107,6 +5123,7 @@ def test_table_iteration_names(tmp_dir):
     names = subprocess.check_output(["dvc", "stage", "list", "--name-only"])
     assert "ev@3-_mm-2" in names.decode()
     # Rows that would share a name keep DVC's positional names
+    del ck_info["pipeline"]["stages"]["collect-one"]
     ck_info["pipeline"]["stages"]["ev"] = stage([["a", ""], ["", "a"]])
     calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     with open("dvc.yaml") as f:
@@ -5832,14 +5849,26 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     for name, needs in [
         ("uses-path", "made/calkit-no-such-app.txt"),
         ("uses-stage", {"from_stage_outputs": "engines"}),
+        (
+            "uses-item",
+            {"from_stage_outputs": "engines@calkit-no-such-app"},
+        ),
         ("uses-other", "made/git.txt"),
+        ("uses-other-item", {"from_stage_outputs": "engines@git"}),
     ]:
         stages[name] = {
             "kind": "shell-command",
             "command": "ls made",
             "inputs": [needs],
         }
-    names = ["engines", "uses-path", "uses-stage", "uses-other"]
+    names = [
+        "engines",
+        "uses-path",
+        "uses-stage",
+        "uses-item",
+        "uses-other",
+        "uses-other-item",
+    ]
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info, stage_names=names, interactive=False
     )
@@ -5847,6 +5876,7 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
         "engines@calkit-no-such-app",
         "uses-path",
         "uses-stage",
+        "uses-item",
     }
     assert "'made/calkit-no-such-app.txt'" in gated["uses-stage"]
     # Naming an item, e.g., to retry it, checks only that item
@@ -7323,6 +7353,46 @@ def test_expand_found_paths(tmp_dir):
         "'each'.",
     }
     assert expand(listed) == listed
+    # A stage taking the stage's outputs takes the listed ones too, and can
+    # take one item's, named as it is to run it
+    takers = {
+        name: {
+            "kind": "command",
+            "command": "echo",
+            "environment": "_system",
+            "inputs": [{"from_stage_outputs": source}],
+        }
+        for name, source in [
+            ("take-all", "each"),
+            ("take-a", "each@a"),
+            ("take-b", "each@b"),
+        ]
+    }
+    run_each = each | {"environment": "_system"}
+    taken = calkit.pipeline.to_dvc(
+        ck_info={"pipeline": {"stages": {"each": run_each} | takers}}
+    )
+    assert taken["take-all"]["deps"] == [
+        "results/a.json",
+        "figs/a.png",
+        "tables/a.csv",
+        "results/b.json",
+    ]
+    assert taken["take-a"]["deps"] == [
+        "results/a.json",
+        "figs/a.png",
+        "tables/a.csv",
+    ]
+    assert taken["take-b"]["deps"] == ["results/b.json"]
+    for source, match in [
+        ("each@c", "stage 'each' has no item 'c'"),
+        ("none", "'none', which isn't a stage"),
+    ]:
+        takers["take-a"]["inputs"] = [{"from_stage_outputs": source}]
+        with pytest.raises(ValueError, match=match):
+            calkit.pipeline.to_dvc(
+                ck_info={"pipeline": {"stages": {"each": run_each} | takers}}
+            )
     # Those another stage makes are hashed by a stage of the item's own,
     # after it, so neither finding them nor another item waits on it
     os.makedirs(".calkit/detected-inputs/each")

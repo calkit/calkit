@@ -2178,9 +2178,10 @@ Options:
 
 Rename things, updating what refers to them.
 
-| Command                              | Description                                                  |
-| ------------------------------------ | ------------------------------------------------------------ |
-| [`path`](#subcommand-rename-mv-path) | Move or rename a file or folder, updating what refers to it. |
+| Command                                | Description                                                  |
+| -------------------------------------- | ------------------------------------------------------------ |
+| [`path`](#subcommand-rename-mv-path)   | Move or rename a file or folder, updating what refers to it. |
+| [`stage`](#subcommand-rename-mv-stage) | Rename a pipeline stage, updating what refers to it.         |
 
 <a id="subcommand-rename-mv-path"></a>
 
@@ -2212,6 +2213,34 @@ Options:
 | `--force`, `-f`      | boolean | no       | False   | Move it even if a stage writes it, leaving the stage's code to change by hand. |
 | `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything.                              |
 | `--no-commit`        | boolean | no       | False   | Do not commit the changes.                                                     |
+
+<a id="subcommand-rename-mv-stage"></a>
+
+#### `calkit rename|mv stage`
+
+Rename a pipeline stage, updating what refers to it.
+
+Its runs are renamed in dvc.lock and .calkit/stage-runs.json too, along with the files Calkit keeps for it, e.g., its scheduler logs, so it isn't rerun.
+
+Usage:
+
+```text
+calkit rename|mv stage [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description        |
+| -------- | ---- | -------- | ------- | ------------------ |
+| `old`    | str  | yes      |         | Name of the stage. |
+| `new`    | str  | yes      |         | New name.          |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit the changes.                        |
 
 <a id="command-group-notebooks-nb"></a>
 

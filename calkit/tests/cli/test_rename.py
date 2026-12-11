@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 
 import calkit
 import calkit.git
@@ -172,3 +173,120 @@ pipeline:
         )
         assert res.returncode != 0
     assert os.path.isfile("scripts/plot.py")
+
+
+def test_rename_stage(tmp_dir, monkeypatch):
+    monkeypatch.setenv("CALKIT_MOCK_SCHEDULER", "1")
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    ck_yaml = """\
+figures:
+  - path: out-1.txt
+    stage: loop
+pipeline:
+  stages:
+    # Makes the data
+    make-data:
+      kind: shell-command
+      environment: _system
+      command: echo $((1 + 1)) > data.txt
+      outputs:
+        - path: data.txt
+          storage: git
+    loop:
+      kind: shell-command
+      environment: _system
+      command: cat data.txt > out-{n}.txt
+      iterate_over:
+        - arg_name: n
+          values: [1, 2]
+      inputs:
+        - from_stage_outputs: make-data
+      outputs:
+        - path: out-{n}.txt
+          storage: git
+"""
+    with open("calkit.yaml", "a") as f:
+        f.write(ck_yaml)
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Run pipeline"])
+    assert os.path.isfile(".calkit/stage-commands/make-data.sh")
+    # A dry run changes nothing
+    out = subprocess.check_output(
+        ["calkit", "rename", "stage", "make-data", "gen", "--dry-run"],
+        text=True,
+    )
+    assert "pipeline.stages: make-data -> gen" in out
+    assert (
+        "pipeline.stages.loop.inputs[0].from_stage_outputs: make-data -> gen"
+        in out
+    )
+    assert "Would update dvc.lock" in out
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+    # Renaming it renames its runs and the files kept for it, so nothing
+    # reruns, and is committed
+    subprocess.check_call(["calkit", "rename", "stage", "make-data", "gen"])
+    subprocess.check_call(["calkit", "mv", "stage", "loop", "copy"])
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+    assert subprocess.check_output(
+        ["git", "log", "-2", "--format=%s"], text=True
+    ).split("\n")[:2] == [
+        "Rename stage loop to copy",
+        "Rename stage make-data to gen",
+    ]
+    with open("calkit.yaml") as f:
+        text = f.read()
+    assert "# Makes the data\n    gen:" in text
+    assert "    stage: copy\n" in text
+    assert "from_stage_outputs: gen\n" in text
+    assert os.path.isfile(".calkit/stage-commands/gen.sh")
+    assert not os.path.exists(".calkit/stage-commands/make-data.sh")
+    with open("dvc.lock") as f:
+        lock = calkit.ryaml.load(f)
+    assert list(lock["stages"]) == ["gen", "copy@1", "copy@2"]
+    assert sorted(calkit.read_stage_runs()) == ["copy@1", "copy@2", "gen"]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out
+    subprocess.check_call(["calkit", "check", "stage-runs"])
+    # What can't be renamed isn't
+    for args in [
+        ["missing", "other"],
+        ["gen", "copy"],
+        ["gen", "has space"],
+        ["gen", "a@b"],
+    ]:
+        res = subprocess.run(
+            ["calkit", "rename", "stage"] + args, capture_output=True
+        )
+        assert res.returncode != 0
+    # A scheduler's job, and its log, are named after it
+    if sys.platform == "win32":
+        return
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {"cluster": {"kind": "slurm"}}
+    ck_info["pipeline"]["stages"]["sim"] = {
+        "kind": "shell-command",
+        "environment": "cluster",
+        "command": "echo hi > sim.txt",
+        "outputs": [{"path": "sim.txt", "storage": "git"}],
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Run pipeline"])
+    assert os.path.isfile(".calkit/scheduler/logs/sim.out")
+    out = subprocess.check_output(
+        ["calkit", "rename", "stage", "sim", "simulate", "--no-commit"],
+        text=True,
+    )
+    assert (
+        "Moved .calkit/scheduler/logs/sim.out to "
+        ".calkit/scheduler/logs/simulate.out" in out
+    )
+    assert "calkit.yaml" in calkit.git.get_changed_files()
+    with open("dvc.lock") as f:
+        lock = calkit.ryaml.load(f)
+    assert "--name simulate " in lock["stages"]["simulate"]["cmd"]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out

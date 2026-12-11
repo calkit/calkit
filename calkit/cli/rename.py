@@ -14,9 +14,11 @@ from typing import TYPE_CHECKING, Any
 import typer
 from typing_extensions import Annotated
 
-from calkit.cli import AliasGroup, raise_error, warn
+from calkit.cli import AliasGroup, complete_stage_names, raise_error, warn
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import git
 
 rename_app = typer.Typer(cls=AliasGroup, no_args_is_help=True)
@@ -64,6 +66,170 @@ def _commit_paths(
     staged_paths = [os.path.join(top_dir, p) for p in staged if p]
     if staged_paths:
         repo.git.commit("-m", message, "--", *staged_paths)
+
+
+def _rename_key(mapping: dict, old: str, new: str) -> None:
+    """Rename a key in place, keeping its position and comments."""
+    keys = list(mapping)
+    position = keys.index(old)
+    value = mapping[old]
+    comments = getattr(mapping, "ca", None)
+    comment = comments.items.pop(old, None) if comments is not None else None
+    del mapping[old]
+    if hasattr(mapping, "insert"):
+        mapping.insert(position, new, value)
+    else:
+        rest = {k: mapping.pop(k) for k in keys[position + 1 :]}
+        mapping[new] = value
+        mapping.update(rest)
+    if comment is not None and comments is not None:
+        comments.items[new] = comment
+
+
+def _replace_path(text: str, old_path: str, new_path: str) -> str:
+    """Replace a project path, or one under it, wherever it's written in
+    text, e.g., a command, including after ``../``."""
+    return re.sub(
+        rf"(?<![\w.-]){re.escape(old_path)}(?![\w.@-])",
+        lambda _: new_path,
+        text,
+    )
+
+
+def _move_paths(
+    repo: git.Repo, moves: list[tuple[str, str]], dry_run: bool
+) -> list[str]:
+    """Move files Calkit keeps for something renamed, with Git if it tracks
+    them, returning the paths that changed.
+
+    Each is moved only if it exists, and isn't replaced if its new path
+    does.
+    """
+    changed = []
+    verb = "Would move" if dry_run else "Moved"
+    for src, dst in moves:
+        if not os.path.lexists(src) or os.path.lexists(dst):
+            continue
+        tracked = bool(repo.git.ls_files("--", os.path.abspath(src)))
+        how = " with Git" if tracked else ""
+        typer.echo(f"{verb} {src} to {dst}{how}")
+        changed += [src, dst]
+        if dry_run:
+            continue
+        os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+        if tracked:
+            repo.git.mv(os.path.abspath(src), os.path.abspath(dst))
+        else:
+            shutil.move(src, dst)
+    return changed
+
+
+def _update_run_records(
+    rename_stage: Callable[[str], str],
+    edit_cmd: Callable[[str], str],
+    edit_path: Callable[[str], str],
+    dry_run: bool,
+    edit_run: Callable[[dict], bool] | None = None,
+) -> list[str]:
+    """Rename and edit the stages ``dvc.lock`` and ``.calkit/stage-runs.json``
+    record running, so they're still up to date once what they refer to is
+    renamed, returning the files that changed.
+
+    A run's recorded ``dvc.lock`` hash is updated only if it matched before,
+    so a run that didn't still doesn't.
+
+    Parameters
+    ----------
+    rename_stage : Callable[[str], str]
+        A stage's name in the records after the rename, e.g., ``plot@1``.
+    edit_cmd : Callable[[str], str]
+        A stage's command after the rename.
+    edit_path : Callable[[str], str]
+        A dependency's or output's path after the rename.
+    dry_run : bool
+        Whether to only say what would change.
+    edit_run : Callable[[dict], bool], optional
+        Edits a run record in place, returning whether it changed it.
+    """
+    import ruamel.yaml
+
+    import calkit.dvc
+
+    changed = []
+    # Written the way DVC writes it
+    lock_yaml = ruamel.yaml.YAML()
+    lock_yaml.default_flow_style = False
+    lock_hashes: dict[str, tuple[str, str]] = {}
+    verb = "Would update" if dry_run else "Updated"
+    if os.path.isfile("dvc.lock"):
+        with open("dvc.lock", encoding="utf-8") as f:
+            lock = lock_yaml.load(f) or {}
+        stages = lock.get("stages") or {}
+        lock_changed = False
+        for name in list(stages):
+            entry = stages[name]
+            if not isinstance(entry, dict):
+                continue
+            old_hash = calkit.dvc.stage_lock_hash(entry)
+            if isinstance(entry.get("cmd"), str):
+                entry["cmd"] = edit_cmd(entry["cmd"])
+            for key in ("deps", "outs"):
+                for item in entry.get(key) or []:
+                    if isinstance(item, dict) and isinstance(
+                        item.get("path"), str
+                    ):
+                        item["path"] = edit_path(item["path"])
+            new_hash = calkit.dvc.stage_lock_hash(entry)
+            new_name = rename_stage(name)
+            lock_hashes[name] = (old_hash, new_hash)
+            if new_name != name:
+                _rename_key(stages, name, new_name)
+            if new_name != name or new_hash != old_hash:
+                lock_changed = True
+        if lock_changed:
+            typer.echo(f"{verb} dvc.lock")
+            changed.append("dvc.lock")
+            if not dry_run:
+                with open("dvc.lock", "w", encoding="utf-8") as f:
+                    lock_yaml.dump(lock, f)
+    runs = calkit.read_stage_runs()
+    runs_changed = False
+    for name in list(runs):
+        run = runs[name]
+        if not isinstance(run, dict):
+            continue
+        old_hash, new_hash = lock_hashes.get(name, ("", ""))
+        if run.get("dvc_lock_hash") == old_hash and new_hash != old_hash:
+            run["dvc_lock_hash"] = new_hash
+            runs_changed = True
+        if edit_run is not None and edit_run(run):
+            runs_changed = True
+        new_name = rename_stage(name)
+        if new_name != name:
+            runs[new_name] = runs.pop(name)
+            runs_changed = True
+    if runs_changed:
+        runs_path = calkit.STAGE_RUNS_FPATH.replace(os.sep, "/")
+        typer.echo(f"{verb} {runs_path}")
+        changed.append(runs_path)
+        if not dry_run:
+            # Sorted, as they're written after a run
+            with open(calkit.STAGE_RUNS_FPATH, "w", encoding="utf-8") as f:
+                json.dump(dict(sorted(runs.items())), f, indent=2)
+    return changed
+
+
+def _compile_pipeline(ck_info: dict) -> list[str]:
+    """Compile the pipeline into dvc.yaml for what was renamed, returning
+    the files written."""
+    import calkit.pipeline
+
+    try:
+        calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    except Exception as e:
+        warn(f"Couldn't compile the pipeline: {e}")
+        return []
+    return ["dvc.yaml"] if os.path.isfile("dvc.yaml") else []
 
 
 @rename_app.command(name="path")
@@ -555,3 +721,200 @@ def rename_path(
             typer.echo(
                 "Stages that use it will rerun the next time the pipeline runs"
             )
+
+
+@rename_app.command(name="stage")
+def rename_stage(
+    old: Annotated[
+        str,
+        typer.Argument(
+            help="Name of the stage.", autocompletion=complete_stage_names
+        ),
+    ],
+    new: Annotated[str, typer.Argument(help="New name.")],
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            "--dry",
+            help="Show what would change without changing anything.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit the changes.")
+    ] = False,
+) -> None:
+    """Rename a pipeline stage, updating what refers to it.
+
+    Its runs are renamed in dvc.lock and .calkit/stage-runs.json too, along
+    with the files Calkit keeps for it, e.g., its scheduler logs, so it
+    isn't rerun.
+    """
+    import hashlib
+
+    import calkit.git
+    import calkit.pipeline
+
+    def get_file_stem(name: str) -> str:
+        # As the stage's model names its files
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+        if safe != name:
+            safe += "-" + hashlib.md5(name.encode()).hexdigest()[:8]
+        return safe
+
+    def get_new_name(name: str) -> str:
+        """A stage's name in DVC after the rename, e.g., an item's, or a
+        stage generated from it, e.g., a document's diff."""
+        if name == old:
+            return new
+        for sep in ("@", "/"):
+            if name.startswith(old + sep):
+                return new + name[len(old) :]
+        if name.startswith(old + "-diff-") and name not in stages:
+            return new + name[len(old) :]
+        return name
+
+    def edit_cmd(cmd: str) -> str:
+        # A scheduler's job is named after it
+        cmd = re.sub(
+            rf"(?<=--name ){re.escape(old)}(?=[@\s]|$)",
+            lambda _: new,
+            cmd,
+        )
+        for src, dst in path_moves:
+            cmd = _replace_path(cmd, src, dst)
+        return cmd
+
+    def edit_path(path: str) -> str:
+        for src, dst in path_moves:
+            path = _replace_path(path, src, dst)
+        return path
+
+    def walk(node: Any, location: str) -> None:
+        # What's made by it, e.g., a figure, or a notebook or app
+        if isinstance(node, list):
+            for i, item in enumerate(node):
+                walk(item, f"{location}[{i}]")
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                loc = f"{location}.{key}" if location else str(key)
+                if key == "stage" and isinstance(value, str):
+                    new_value = get_new_name(value)
+                    if new_value != value:
+                        node[key] = new_value
+                        references.append((loc, value, new_value))
+                else:
+                    walk(value, loc)
+
+    project_dir = calkit.find_project_dir()
+    with calkit.in_project(project_dir):
+        repo = calkit.git.get_repo()
+        ck_info = calkit.load_calkit_info()
+        stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+        if old not in stages:
+            raise_error(f"Stage '{old}' doesn't exist")
+        if new == old:
+            raise_error(f"Stage '{old}' is already named that")
+        if not calkit.pipeline.STAGE_NAME_RE.fullmatch(new):
+            raise_error(
+                f"'{new}' can't be a stage's name; use letters, numbers, "
+                "dots, dashes, or underscores, starting with a letter or "
+                "number"
+            )
+        dvc_stages: dict = {}
+        if os.path.isfile("dvc.yaml"):
+            with open("dvc.yaml", encoding="utf-8") as f:
+                dvc_stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+        if new in stages or new in dvc_stages:
+            raise_error(f"Stage '{new}' already exists")
+        # The files Calkit keeps for it, by its name
+        old_stem, new_stem = get_file_stem(old), get_file_stem(new)
+        path_moves = [
+            (
+                f".calkit/{folder}/{old_stem}{ext}",
+                f".calkit/{folder}/{new_stem}{ext}",
+            )
+            for folder, ext in [
+                ("stage-commands", ".sh"),
+                ("stage-setup", ".json"),
+                ("env-vars", ".json"),
+                ("date-ranges", ""),
+                ("local/date-ranges", ""),
+                ("local/date-range-checks", ".json"),
+            ]
+        ]
+        log_dir = ".calkit/scheduler/logs"
+        if os.path.isdir(log_dir):
+            for fname in sorted(os.listdir(log_dir)):
+                if fname == old + ".out" or fname.startswith(old + "@"):
+                    path_moves.append(
+                        (
+                            f"{log_dir}/{fname}",
+                            f"{log_dir}/{new}{fname[len(old) :]}",
+                        )
+                    )
+        # Where calkit.yaml refers to it
+        references: list[tuple[str, str, str]] = []
+        _rename_key(stages, old, new)
+        references.append(("pipeline.stages", old, new))
+        stage = stages[new]
+        if isinstance(stage, dict) and stage.get("name") == old:
+            stage["name"] = new
+            references.append((f"pipeline.stages.{new}.name", old, new))
+        log_re = re.compile(
+            rf"(?<=^{re.escape(log_dir)}/){re.escape(old)}(?=@|\.out$)"
+        )
+        for name, s in stages.items():
+            if not isinstance(s, dict):
+                continue
+            for key in ("inputs", "outputs"):
+                items = s.get(key) or []
+                for i, item in enumerate(items):
+                    loc = f"pipeline.stages.{name}.{key}[{i}]"
+                    if isinstance(item, dict):
+                        if item.get("from_stage_outputs") == old:
+                            item["from_stage_outputs"] = new
+                            references.append(
+                                (f"{loc}.from_stage_outputs", old, new)
+                            )
+                        path = item.get("path")
+                        if isinstance(path, str) and log_re.search(path):
+                            item["path"] = log_re.sub(new, path)
+                            references.append(
+                                (f"{loc}.path", path, item["path"])
+                            )
+                    elif isinstance(item, str) and log_re.search(item):
+                        items[i] = log_re.sub(new, item)
+                        references.append((loc, item, items[i]))
+            scheduler = s.get("scheduler")
+            if not isinstance(scheduler, dict):
+                continue
+            log_path = scheduler.get("log_path")
+            if isinstance(log_path, str) and log_re.search(log_path):
+                scheduler["log_path"] = log_re.sub(new, log_path)
+                references.append(
+                    (
+                        f"pipeline.stages.{name}.scheduler.log_path",
+                        log_path,
+                        scheduler["log_path"],
+                    )
+                )
+        for key, value in ck_info.items():
+            if key not in ("pipeline", "environments"):
+                walk(value, str(key))
+        # Say what will change, or did, and do it
+        verb = "Would update" if dry_run else "Updated"
+        typer.echo(f"{verb} calkit.yaml:")
+        for location, old_value, new_value in references:
+            typer.echo(f"  {location}: {old_value} -> {new_value}")
+        changed_paths = _move_paths(repo, path_moves, dry_run)
+        changed_paths += _update_run_records(
+            get_new_name, edit_cmd, edit_path, dry_run
+        )
+        if dry_run:
+            return
+        calkit.save_calkit_info(ck_info)
+        changed_paths.append("calkit.yaml")
+        changed_paths += _compile_pipeline(ck_info)
+        if not no_commit:
+            _commit_paths(repo, changed_paths, f"Rename stage {old} to {new}")

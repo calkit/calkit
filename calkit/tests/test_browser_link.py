@@ -810,9 +810,44 @@ def test_start_job(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="already saving"):
         start_job({"kind": "save", "project": "me/proj"})
     os.remove(calkit.browser_link.get_job_path(saving["id"]))
+    # Or with a message of its own, e.g., from PowerPoint
+    saving = start_job(
+        {"kind": "save", "project": "me/proj", "message": "Save deck "}
+    )
+    assert saving["cmd"][-2:] == ["-m", "Save deck"]
+    os.remove(calkit.browser_link.get_job_path(saving["id"]))
+    for message in ["", 5, "x" * 501]:
+        with pytest.raises(ValueError, match="save message"):
+            start_job(
+                {"kind": "save", "project": "me/proj", "message": message}
+            )
     run_only = start_job({"kind": "run", "project": "me/proj", "sync": False})
     assert run_only["cmd"] == calkit_cmd + ["run"]
+    assert run_only["stages"] is None
     os.remove(calkit.browser_link.get_job_path(run_only["id"]))
+    # A run limited to some of the pipeline's stages
+    (project / "calkit.yaml").write_text(
+        "owner: me\nname: proj\npipeline:\n  stages:\n"
+        "    a: {kind: command, command: echo a}\n"
+        "    b: {kind: command, command: echo b}\n"
+    )
+    some = start_job(
+        {"kind": "run", "project": "me/proj", "stages": ["b", "a", "b"]}
+    )
+    assert some["cmd"] == calkit_cmd + ["run", "--save", "--overleaf"] + [
+        "b",
+        "a",
+    ]
+    assert some["stages"] == ["b", "a"]
+    os.remove(calkit.browser_link.get_job_path(some["id"]))
+    for stages, error in [
+        (["c"], "No stage 'c'"),
+        (["--force"], "No stage '--force'"),
+        ([], "list of names"),
+        ("a", "list of names"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            start_job({"kind": "run", "project": "me/proj", "stages": stages})
     # A project made from a folder here, signing in first, then importing
     # the paper and saving everything
     analysis = home / "calkit" / "analysis"

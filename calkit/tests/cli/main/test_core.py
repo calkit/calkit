@@ -3862,6 +3862,11 @@ def test_run_checks_cluster_host(tmp_dir, tmp_path_factory):
     } | {
         "PATH": f"{ssh_path.parent}{os.pathsep}{os.environ['PATH']}",
         "HOME": str(fake / "home"),
+        # Git's identity is in the real HOME
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
     }
     subprocess.check_call(["calkit", "init"], env=env)
     ck_info = {

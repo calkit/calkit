@@ -4762,7 +4762,7 @@ Options:
 | `--arg`, `-a`      | list[str] | no       |         | Declare an explicit run argument for the container.                                                                                                               |
 | `--platform-build` | list[str] | no       |         | Platform to build the image for, as opposed to --platform, which is the one it's pulled and run as. Repeat for a multi-platform image, which requires a registry. |
 | `--registry`       | str       | no       |         | Registry prefix to push built images to and pull them from, e.g., 'ghcr.io/someone/some-project', or 'none' to disable.                                           |
-| `--lock-arch`      | list[str] | no       |         | Architecture to write an additional lock file for, alongside this machine's, e.g., 'amd64'.                                                                       |
+| `--lock-arch`      | list[str] | no       |         | Architecture to write an additional lock file for, alongside this machine's, or with --platform, the platform's, e.g., 'amd64'.                                   |
 | `--quiet`, `-q`    | boolean   | no       | False   | Be quiet.                                                                                                                                                         |
 | `--rebuild`        | boolean   | no       | False   | Build the image from scratch, pulling its base image, rather than reusing a cached or locked one.                                                                 |
 

@@ -548,6 +548,15 @@ environments:
 Building for multiple platforms requires a registry,
 since a multi-platform image can only be kept in one.
 
+<!-- TODO: needs human review -->
+
+An environment that sets `platform`, e.g., `linux/amd64`,
+runs that platform's image on every machine, emulating it where it must,
+so it has one lock file, for that platform's architecture,
+whichever machine checks it.
+Checking it removes lock files left in its folder for other architectures,
+since they'd describe images it never runs.
+
 #### How images are fetched
 
 The lock file for a Docker environment records the exact image its stages

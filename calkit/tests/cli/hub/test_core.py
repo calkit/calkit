@@ -15,6 +15,8 @@ def patch_hub(monkeypatch, **fakes) -> None:
     for module in (calkit.hub, calkit.hub.core):
         for name, fake in fakes.items():
             monkeypatch.setattr(module, name, fake)
+    # Logging in is refused in CI, which the suite also runs in
+    monkeypatch.delenv("CI", raising=False)
 
 
 def test_use_hub(monkeypatch, tmp_dir):
@@ -212,6 +214,65 @@ def test_cloud_login_device_code_not_found(monkeypatch):
     monkeypatch.setattr(hub_cli.calkit.hub.core.time, "sleep", lambda _s: None)
     with pytest.raises(typer.Exit):
         hub_cli.login()
+
+
+def test_cloud_login_in_ci(monkeypatch, capsys):
+    errors: list[Exception] = [ValueError("No token found; set CALKIT_TOKEN")]
+    flows = []
+
+    def _get(path):
+        if errors:
+            raise errors[0]
+        return {"email": "user@example.com"}
+
+    def _run_device_flow():
+        flows.append(1)
+        return "ckp_new"
+
+    patch_hub(monkeypatch, get=_get, run_device_flow=_run_device_flow)
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setattr("calkit.core.is_tty", lambda: False)
+    # With nobody to authorize a device, the flow isn't started, and the
+    # error says why there's no token
+    with pytest.raises(typer.Exit):
+        hub_cli.login()
+    assert "in CI: No token found; set CALKIT_TOKEN" in capsys.readouterr().err
+    # A rejected token is named
+    errors[:] = [HTTPError("403: Token has expired")]
+    with pytest.raises(typer.Exit):
+        hub_cli.login()
+    assert "in CI: 403: Token has expired" in capsys.readouterr().err
+    # Advice to run this command isn't repeated
+    errors[:] = [ValueError("No token found; Run 'calkit hub login'")]
+    with pytest.raises(typer.Exit):
+        hub_cli.login()
+    assert "in CI; set CALKIT_TOKEN" in capsys.readouterr().err
+    with pytest.raises(typer.Exit):
+        hub_cli.login(force=True)
+    assert "in CI; set CALKIT_TOKEN" in capsys.readouterr().err
+    assert not flows
+    # A token that works, e.g., from GitHub OIDC, is all it takes
+    errors.clear()
+    hub_cli.login()
+    assert "Authenticated successfully" in capsys.readouterr().out
+    # Including one that only works for a repo's projects
+    bound = "Token only works for pulling and pushing projects in o/r"
+    errors[:] = [HTTPError(f"403: {bound}")]
+    hub_cli.login()
+    out = capsys.readouterr().out
+    assert "Authenticated successfully" in out
+    assert f"\n{bound}\n" in out
+    assert not flows
+    # Someone at a terminal can still log in, whatever CI is set to
+    errors[:] = [ValueError("No token found")]
+    monkeypatch.setattr("calkit.core.is_tty", lambda: True)
+    hub_cli.login()
+    assert flows == [1]
+    # As can a caller without one where CI is set to say it isn't
+    monkeypatch.setattr("calkit.core.is_tty", lambda: False)
+    monkeypatch.setenv("CI", "false")
+    hub_cli.login()
+    assert flows == [1, 1]
 
 
 def test_git_credential(monkeypatch):

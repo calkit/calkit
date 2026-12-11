@@ -35,7 +35,6 @@
   },
   "background": {
     "service_worker": "worker.js",
-    "scripts": ["worker.js"],
     "type": "module"
   },
   "permissions": ["storage", "tabs", "scripting", "activeTab", "cookies"],
@@ -114,7 +113,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["review.html"],
+      "resources": ["review.html", "graph.html"],
       "matches": ["https://www.overleaf.com/*", "https://overleaf.com/*"]
     },
     {

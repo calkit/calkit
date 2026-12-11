@@ -12,6 +12,7 @@ import {
   getSlug,
   getTypedNumbers,
   getUnlinkedDocuments,
+  getUpstreamGraph,
   getWrappedLines,
   insertIntoDocument,
 } from "../connections/core";
@@ -441,4 +442,72 @@ test("insertIntoDocument shows a figure, table, or value in a document", () => {
     boxes.map((b) => !!b.accepts),
     [true, false],
   );
+});
+
+test("getUpstreamGraph keeps components and everything upstream", () => {
+  const wider: ConnectionGraph = {
+    ...graph,
+    nodes: [
+      ...graph.nodes,
+      // Downstream of the paper's figure, and unrelated to the paper
+      {
+        id: "stage:slides",
+        role: "component",
+        kind: "presentation",
+        label: "slides",
+      },
+      {
+        id: "stage:slides:figures/fit.png",
+        role: "input",
+        kind: "figure",
+        label: "fit.png",
+        parent: "stage:slides",
+      },
+      {
+        id: "stage:other",
+        role: "component",
+        kind: "script",
+        label: "other.py",
+        environment: "py",
+      },
+      {
+        id: "other.csv",
+        role: "output",
+        kind: "dataset",
+        label: "other.csv",
+        parent: "stage:other",
+      },
+    ],
+    edges: [
+      ...graph.edges,
+      { source: "figures/fit.png", target: "stage:slides:figures/fit.png" },
+    ],
+    environments: [
+      { ...graph.environments![0], components: ["stage:fit", "stage:other"] },
+      { id: "env:r", name: "r", kind: "renv", components: ["stage:other"] },
+    ],
+  };
+  const paper = getUpstreamGraph(wider, ["stage:paper"]);
+  // The paper, what it shows, and what makes that, with its own parts
+  assert.deepEqual(
+    paper.nodes.map((n) => n.id),
+    graph.nodes.map((n) => n.id),
+  );
+  assert.deepEqual(paper.edges, graph.edges);
+  // Where copies of it are, not where things are stored, and only the
+  // environments and questions about what's kept
+  assert.deepEqual(paper.systems?.map((s) => s.id), ["overleaf:paper"]);
+  assert.deepEqual(paper.environments, [
+    { ...graph.environments![0], components: ["stage:fit"] },
+  ]);
+  assert.deepEqual(
+    paper.questions?.map((q) => [q.id, q.evidence, q.n_evidence]),
+    [["question:0", ["figures/fit.png"], 1]],
+  );
+  // Upstream of the fit, there's only its data
+  assert.deepEqual(
+    getUpstreamGraph(wider, ["stage:fit"]).nodes.map((n) => n.id),
+    ["stage:fit", "data/raw.csv", "figures/fit.png"],
+  );
+  assert.deepEqual(getUpstreamGraph(wider, ["gone"]).nodes, []);
 });

@@ -1246,11 +1246,63 @@ export function renderProvenance(
         }),
       );
     } else if (provenance.source) {
+      const sourcePath = provenance.source;
       const source = el("a", {
-        text: provenance.source,
-        href: fileUrl(provenance.source),
+        text: sourcePath,
+        href: fileUrl(sourcePath),
         attrs: { target: "_blank" },
       });
+      // What a figure's exported from opens in its app here to edit, rather
+      // than on the hub, and runs and syncs once it's saved
+      const editing: HTMLElement[] = [];
+      if (
+        provenance.stage_app &&
+        link.local_path &&
+        link.current_user_access !== "read"
+      ) {
+        const app =
+          provenance.stage_kind === "pptx-export" ? "PowerPoint" : null;
+        const message = el("div", { class: "small" });
+        const edit = el("button", {
+          class: "action secondary",
+          text: app ? `Edit in ${app}` : "Edit",
+          title: `Open ${sourcePath} on this machine`,
+          style: { padding: "4px 8px" },
+        });
+        const openIt = async () => {
+          edit.disabled = true;
+          clear(message).append(loading("Opening"));
+          try {
+            const opened = await send({
+              type: "local.openInApp",
+              project: `${link.project_owner_name}/${link.project_name}`,
+              path: sourcePath,
+            });
+            clear(message).append(
+              el("span", {
+                class: "dim",
+                text: `Save in ${opened.app ?? "its app"}, then run and sync`,
+              }),
+            );
+          } catch (e) {
+            clear(message).append(
+              errorMessage(e instanceof Error ? e.message : String(e)),
+            );
+          }
+          edit.disabled = false;
+        };
+        edit.addEventListener("click", () => void openIt());
+        source.removeAttribute("target");
+        source.title = edit.title;
+        source.addEventListener("click", (event) => {
+          event.preventDefault();
+          void openIt();
+        });
+        editing.push(
+          el("div", { class: "actions", style: { marginTop: "4px" } }, [edit]),
+          message,
+        );
+      }
       container.append(
         el(
           "div",
@@ -1273,7 +1325,17 @@ export function renderProvenance(
                 ),
               ],
         ),
+        ...editing,
       );
+    }
+    // Out of date, e.g., its source just saved, so it's brought up to date
+    // from its card; the sidebar has its own buttons
+    if (
+      named &&
+      provenance.stale_reason === "pipeline" &&
+      link.current_user_access !== "read"
+    ) {
+      container.append(renderRuns(link, true));
     }
     if (provenance.inputs.length) {
       container.append(

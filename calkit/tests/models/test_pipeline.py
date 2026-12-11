@@ -465,6 +465,52 @@ def test_appexportstage():
     # Every slide into one PDF
     deck = PptxExportStage(source_path="talk.pptx", outputs=["talk.pdf"])
     assert deck.to_dvc()["cmd"] == "calkit export pptx talk.pptx -o talk.pdf"
+    # The command reads a system environment itself, so it's only run
+    # through it when there's another machine to reach, setup to run, or a
+    # lock to check
+    import calkit.pipeline
+
+    envs = {
+        "libreoffice": {"kind": "system", "requirements": ["libreoffice"]},
+        "lab": {
+            "kind": "system",
+            "host": "lab",
+            "requirements": ["powerpoint"],
+        },
+        "prep": {
+            "kind": "system",
+            "requirements": ["libreoffice"],
+            "default_setup": ["echo hi"],
+        },
+        "pinned": {
+            "kind": "system",
+            "requirements": ["libreoffice"],
+            "lock": ["os"],
+        },
+    }
+    stages = {
+        name: {
+            "kind": "pptx-export",
+            "source_path": "setup.pptx",
+            "outputs": ["setup.pdf"],
+            "environment": name,
+        }
+        for name in envs
+    }
+    cmds = {
+        name: stage["cmd"]
+        for name, stage in calkit.pipeline.to_dvc(
+            ck_info={"environments": envs, "pipeline": {"stages": stages}}
+        ).items()
+    }
+    assert cmds["libreoffice"] == (
+        "calkit export pptx setup.pptx -o setup.pdf --env libreoffice"
+    )
+    for name in ["lab", "prep", "pinned"]:
+        assert cmds[name].startswith(f"calkit xenv -n {name} --no-check ")
+        assert cmds[name].endswith(
+            f"-- calkit export pptx setup.pptx -o setup.pdf --env {name}"
+        )
     # A diagram is drawn in its environment, which with its config is an
     # input
     diagram = MermaidExportStage(

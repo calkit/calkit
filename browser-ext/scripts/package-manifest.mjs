@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { addFirefoxBackground } from "./firefox-manifest.mjs";
 
-// The manifest that goes to the Chrome Web Store, made from the one used
-// for development.
+// The manifest that goes to the Chrome Web Store and Firefox Add-ons, made
+// from the one used for development, with Firefox's background script.
 //
 // The development hubs are the difference: local and staging are reachable
 // only by people working on Calkit itself (staging is hidden from the hub
@@ -13,7 +14,7 @@ const path = process.argv[2];
 if (!path) {
   throw new Error("Usage: node scripts/package-manifest.mjs <manifest path>");
 }
-const manifest = JSON.parse(readFileSync(path, "utf8"));
+const manifest = addFirefoxBackground(JSON.parse(readFileSync(path, "utf8")));
 const before = manifest.host_permissions.length;
 const developmentOnly = (host) =>
   host.startsWith("http://") || host.includes("staging.");

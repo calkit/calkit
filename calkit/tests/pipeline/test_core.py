@@ -5605,6 +5605,7 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
                 "requirements": ["git"],
             },
             "far-free": {"kind": "system", "host": "calkit-test.invalid"},
+            "far-queue": {"kind": "slurm", "host": "calkit-test.invalid"},
             "by-id": {"kind": "system", "machine_id": "ef-01"},
             "needs-app": {
                 "kind": "system",
@@ -5705,6 +5706,11 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
                     "command": "true",
                     "environment": "far-free",
                 },
+                "far-queued": {
+                    "kind": "shell-command",
+                    "command": "true",
+                    "environment": "far-queue",
+                },
                 "by-id": {
                     "kind": "shell-command",
                     "command": "true",
@@ -5765,11 +5771,15 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     os.makedirs("made")
     by_requirements: dict[str, list] = {}
     blocked_by: dict[str, set[str]] = {}
+    machines: dict[str, tuple[str, dict]] = {}
+    unreachable: set[str] = set()
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info,
         interactive=False,
         requirements_by_stage=by_requirements,
         blocked_by=blocked_by,
+        machines_by_stage=machines,
+        unreachable=unreachable,
     )
     no_sbatch = shutil.which("sbatch") is None
     assert set(gated) - {"queued"} == {
@@ -5809,6 +5819,18 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     # A local system env that can't run here could from here with a host
     assert "giving environment 'lab' a 'host'" in gated["in-lab"]
     assert "can't reach host 'calkit-test.invalid'" in errors["far-away"]
+    # Each stage on another machine is said to be, skipped or not, and a
+    # cluster with nothing to check isn't connected to until it's needed
+    assert {k: v[0] for k, v in machines.items()} == {
+        "far-away": "far",
+        "far-free": "far-free",
+        "far-queued": "far-queue",
+    }
+    # Of those, the ones skipped because their machine couldn't be reached
+    # are said to be
+    assert unreachable == {"far-away"}
+    # Which can be found without checking anything
+    assert calkit.pipeline.get_stage_machines(ck_info) == machines
     assert "picks no environment" in gated["no-pick"]
     # Those skipped for requirements are kept with them, to be offered, and
     # say where that's done, unless it's the machine itself that's wrong

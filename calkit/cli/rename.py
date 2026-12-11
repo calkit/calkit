@@ -1016,6 +1016,9 @@ def rename_environment(
         return sep.join(new if p == old else p for p in value.split(sep))
 
     def set_env(node: Any, key: Any, location: str) -> None:
+        # One without it uses its default, e.g., a word-to-pdf stage
+        if isinstance(node, dict) and key not in node:
+            return
         value = node[key]
         if not isinstance(value, str):
             return

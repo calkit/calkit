@@ -519,3 +519,40 @@ pipeline:
     out = subprocess.check_output(["calkit", "status"], text=True)
     assert "Pipeline is up to date." in out
     assert subprocess.check_output(["git", "status", "--short"]) == b""
+
+
+def test_rename_environment_with_defaults(tmp_dir):
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    # What leaves out its environment uses the default, so isn't changed
+    ck_info = calkit.load_calkit_info()
+    ck_info["environments"] = {"py": {"kind": "uv-venv", "path": "req.txt"}}
+    ck_info["notebooks"] = [{"path": "nb.ipynb"}]
+    ck_info["pipeline"] = {
+        "stages": {
+            "doc": {
+                "kind": "word-to-pdf",
+                "word_doc_path": "doc.docx",
+            },
+            "paper": {
+                "kind": "latex",
+                "environment": "_system",
+                "target_path": "paper.tex",
+                "diff_filter": {"script_path": "filter.py"},
+            },
+            "plot": {
+                "kind": "python-script",
+                "environment": "py",
+                "script_path": "plot.py",
+            },
+        }
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "mv", "env", "py", "main", "--dry"])
+    subprocess.check_call(["calkit", "mv", "env", "py", "main", "--no-commit"])
+    ck_info = calkit.load_calkit_info()
+    stages = ck_info["pipeline"]["stages"]
+    assert stages["plot"]["environment"] == "main"
+    assert "environment" not in stages["doc"]
+    assert "environment" not in stages["paper"]["diff_filter"]
+    assert ck_info["notebooks"] == [{"path": "nb.ipynb"}]

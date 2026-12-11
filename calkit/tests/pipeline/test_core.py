@@ -20,7 +20,7 @@ import calkit.git
 import calkit.notebooks
 import calkit.pipeline
 from calkit.environments import get_env_lock_fpath
-from calkit.models.pipeline import LatexStage, Pipeline
+from calkit.models.pipeline import LatexStage, Pipeline, StageIteration
 from calkit.pipeline import (
     StaleStage,
     collapse_dvc_stages,
@@ -31,6 +31,7 @@ from calkit.pipeline.core import (
     _expand_dep_excluding_subprojects,
     _status_target_matches,
     _warn_on_latexmkrc_out_dir_mismatch,
+    get_iteration_matrix,
 )
 
 
@@ -5168,6 +5169,20 @@ def test_table_iteration_names(tmp_dir):
     assert list(
         calkit.pipeline.get_iteration_items(windows, ck_info["parameters"])
     ) == list(written["windows"]["foreach"])
+    # A row's keys can be any names
+    _, refs = get_iteration_matrix(
+        [
+            StageIteration(
+                arg_name="site",
+                values=[{"name": "A", "_path": "p", "_keys": "k"}],
+                exclude=[{"site": "B"}],
+            )
+        ]
+    )
+    assert "{site} {site._path} {site._keys}".format(**refs) == (
+        "${item._arg0.site.name} ${item._arg0.site._path} "
+        "${item._arg0.site._keys}"
+    )
     # A key a row doesn't have is an error
     windows["command"] = "echo {site.lat}"
     with pytest.raises(ValueError, match="has no 'lat'"):

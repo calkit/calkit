@@ -690,21 +690,33 @@ def _get_item_names(matrix: dict[str, list]) -> list[str]:
 class _MappingReference:
     """How a stage refers to an item's mapping value in DVC, e.g., to a
     site's first value as ``{site}`` and to its ``lat`` as ``{site.lat}``.
+
+    Any name a row can have, e.g., ``_path``, refers to its value, so the
+    reference keeps nothing under a name a row could use.
     """
 
     def __init__(self, path: str, keys: list[str]) -> None:
-        self._path = path
-        self._keys = keys
+        self.__dict__["__ref__"] = (path, keys)
 
     def __format__(self, spec: str) -> str:
-        first = f".{self._keys[0]}" if self._keys else ""
-        return f"${{item.{self._path}{first}}}"
+        path, keys = _get_mapping_ref(self)
+        first = f".{keys[0]}" if keys else ""
+        return f"${{item.{path}{first}}}"
 
-    def __getattr__(self, name: str) -> str:
-        if self._keys and name not in self._keys:
-            arg_name = self._path.rsplit(".", 1)[-1]
+    def __getattribute__(self, name: str) -> Any:
+        if name.startswith("__") and name.endswith("__"):
+            return object.__getattribute__(self, name)
+        path, keys = _get_mapping_ref(self)
+        if keys and name not in keys:
+            arg_name = path.rsplit(".", 1)[-1]
             raise AttributeError(f"'{arg_name}' has no '{name}'")
-        return f"${{item.{self._path}.{name}}}"
+        return f"${{item.{path}.{name}}}"
+
+
+def _get_mapping_ref(ref: _MappingReference) -> tuple[str, list[str]]:
+    """A mapping reference's path in the item and the mapping's keys."""
+    path, keys = object.__getattribute__(ref, "__dict__")["__ref__"]
+    return str(path), list(keys)
 
 
 def get_iteration_matrix(

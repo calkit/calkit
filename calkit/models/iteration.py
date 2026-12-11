@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import datetime
+import re
 from functools import cached_property
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from calkit.models.base import Model
 
@@ -55,7 +63,7 @@ class RangeIteration(Model):
 
 
 # A date range is named in days or longer, so every name is a valid path
-_DATE_RANGE_UNITS = ["day", "week", "month", "quarter", "year"]
+_DATE_RANGE_UNITS = ["day", "week", "half-month", "month", "quarter", "year"]
 
 
 def _parse_date_bound(value: str | int | datetime.date) -> datetime.datetime:
@@ -87,6 +95,67 @@ def _parse_date_bound(value: str | int | datetime.date) -> datetime.datetime:
         )
 
 
+def format_dates(value: Any) -> Any:
+    """Write the dates YAML reads from unquoted text, e.g., 2025-03-15, as
+    that text, including within lists and mappings.
+    """
+    if isinstance(value, (datetime.date, datetime.datetime)):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [format_dates(v) for v in value]
+    if isinstance(value, dict):
+        return {k: format_dates(v) for k, v in value.items()}
+    return value
+
+
+def fill_item_values(obj: Any, values: dict) -> Any:
+    """Fill an item's values into strings, e.g., ``{engine}``, in ``obj``.
+
+    A mapping value, e.g., a site's, is filled in as its first value, or
+    as one of its others by name, e.g., ``{site.lat}``. Only the item's own
+    names are filled in, so other braces, e.g., awk's or a shell's
+    ``${HOME}``, stay as they are.
+    """
+    from dvc.parsing.interpolate import to_str
+
+    def fill(m: re.Match) -> str:
+        name, key = m.group(1), m.group(2)
+        value = values.get(name)
+        if isinstance(value, dict):
+            value = value.get(key) if key else next(iter(value.values()), None)
+            known = value is not None
+        else:
+            known = name in values and not key
+        return str(to_str(value)) if known else m.group(0)
+
+    if isinstance(obj, str):
+        return re.sub(r"\{(\w+)(?:\.(\w+))?\}", fill, obj)
+    if isinstance(obj, list):
+        return [fill_item_values(o, values) for o in obj]
+    if isinstance(obj, dict):
+        return {
+            fill_item_values(k, values): fill_item_values(v, values)
+            for k, v in obj.items()
+        }
+    return obj
+
+
+def _check_row(value: dict) -> dict:
+    # These keys mark ranges and project parameters
+    for key in ["kind", "parameter"]:
+        if key in value:
+            raise ValueError(f"a mapping with '{key}' isn't a row of values")
+    return value
+
+
+# A row of a table of values, e.g., a site's name and location, by column
+TableRow = Annotated[
+    dict[str, int | float | str],
+    BeforeValidator(format_dates),
+    AfterValidator(_check_row),
+]
+
+
 def get_date_range_state_dir(stage_name: str, storage: str) -> str:
     """Where a stage's date-range periods keep their state, relative to the
     project.
@@ -113,7 +182,8 @@ class DateRangeIteration(Model):
     start: str | int | datetime.date = Field(
         description="When the range starts, either a day, e.g., "
         "'2024-03-22', or a period, e.g., '2024-03', '2024Q1', or 2024; "
-        "the first item is the period containing it."
+        "the first item is the period containing it. It can be an earlier "
+        "iteration's value, e.g., '{site.start}', for a range per item."
     )
     stop: str | int | datetime.date = Field(
         default="today",
@@ -125,10 +195,11 @@ class DateRangeIteration(Model):
     step: str = Field(
         default="1 month",
         description="The length of each period, e.g., '1 day', '1 week', "
-        "'1 month', '1 quarter', or '1 year', which names it as it starts, "
-        "e.g., '2026-11-10', '2026-W46', '2026-11', '2026Q4', or '2026'. "
-        "Multiples are counted from 1970, so '2 months' always start in an "
-        "odd month.",
+        "'half-month', '1 month', '1 quarter', or '1 year', which names it "
+        "as it starts, e.g., '2026-11-10', '2026-W46', '2026-11-15', "
+        "'2026-11', '2026Q4', or '2026'. Half-months start on the 1st and "
+        "15th. Multiples are counted from 1970, so '2 months' always start "
+        "in an odd month.",
     )
     timezone: str = Field(
         default="UTC",
@@ -168,6 +239,14 @@ class DateRangeIteration(Model):
 
     @model_validator(mode="after")
     def _readable_bounds(self) -> DateRangeIteration:
+        # Bounds from an item's values are read once they're filled in
+        if self.used_arg_names:
+            if self.state_storage is not None:
+                raise ValueError(
+                    "a date range whose bounds use other values can't keep "
+                    "state, since its periods differ by item"
+                )
+            return self
         start = _parse_date_bound(self.start)
         if self.stop == "today":
             return self
@@ -177,6 +256,24 @@ class DateRangeIteration(Model):
                 f"'{self.start}'"
             )
         return self
+
+    @property
+    def used_arg_names(self) -> set[str]:
+        """The names of other args whose values its bounds use, e.g.,
+        ``site`` for ``{site.stop}``.
+        """
+        bounds = [b for b in [self.start, self.stop] if isinstance(b, str)]
+        return {n for b in bounds for n in re.findall(r"\{(\w+)", b)}
+
+    def fill(self, values: dict) -> DateRangeIteration:
+        """The range with an item's values filled into its bounds."""
+        return DateRangeIteration.model_validate(
+            self.model_dump()
+            | {
+                "start": fill_item_values(self.start, values),
+                "stop": fill_item_values(self.stop, values),
+            }
+        )
 
     @property
     def span(self) -> tuple[str, datetime.datetime, datetime.datetime | None]:
@@ -192,6 +289,36 @@ class DateRangeIteration(Model):
         last_day = _parse_date_bound(self.stop) - datetime.timedelta(days=1)
         last = floor_period(last_day, count, unit)
         return unit, first, next_period(last, count, unit)
+
+    def shares_period_names(self, other: DateRangeIteration) -> bool:
+        """Whether a period of each range has the same name, as two ranges
+        of a unit can, or of days and half-months, both named by the day
+        they start.
+        """
+        from calkit.models.io import floor_period, next_period, parse_period
+
+        count, unit = parse_period(self.step)
+        other_count, other_unit = parse_period(other.step)
+        if unit != other_unit and {unit, other_unit} != {"day", "half-month"}:
+            return False
+        _, first, end = self.span
+        _, other_first, other_end = other.span
+        ends = [e for e in [end, other_end] if e is not None]
+        # Two ranges running on can't be checked period by period, so are
+        # taken to share one
+        if not ends:
+            return True
+        # A period of this range within both is named like one of the
+        # other's only if it starts one of the other's too
+        begin, stop = max(first, other_first), min(ends)
+        current = floor_period(begin, count, unit)
+        if current < begin:
+            current = next_period(current, count, unit)
+        while current < stop:
+            if floor_period(current, other_count, other_unit) == current:
+                return True
+            current = next_period(current, count, unit)
+        return False
 
     @cached_property
     def periods(self) -> list[dict[str, str]]:
@@ -248,10 +375,13 @@ class DateRangeIteration(Model):
 
 ParametersType = dict[
     str,
-    int | float | str | list[int | float | str | RangeIteration],
+    int | float | str | list[int | float | str | RangeIteration | TableRow],
 ]
 
-ExpandedParametersType = dict[str, int | float | str | list[int | float | str]]
+ExpandedParametersType = dict[
+    str,
+    int | float | str | list[int | float | str | dict[str, int | float | str]],
+]
 
 
 class ParameterIteration(Model):
@@ -269,11 +399,17 @@ class ParameterIteration(Model):
         param_value = params[self.parameter]
         if not isinstance(param_value, list):
             raise ValueError("Parameter iteration must be over a list")
-        vals = []
+        vals: list = []
         for val in param_value:
-            if isinstance(val, dict):
+            # A row can have a column named 'range', so only a mapping
+            # there marks a range written nested, as before ranges had kinds
+            if isinstance(val, dict) and (
+                "kind" in val or isinstance(val.get("range"), dict)
+            ):
                 range_iter = RangeIteration.model_validate(val)
                 vals += range_iter.values
+            elif isinstance(val, dict):
+                vals.append(format_dates(val))
             else:
                 vals.append(val)
         return vals
@@ -283,10 +419,10 @@ def expand_project_parameters(
     params: ParametersType,
 ) -> ExpandedParametersType:
     """Expand any range iterations in project parameters."""
-    expanded = {}
+    expanded: ExpandedParametersType = {}
     for key, value in params.items():
         if isinstance(value, list):
-            expanded_list = []
+            expanded_list: list = []
             for item in value:
                 try:
                     range_iter = RangeIteration.model_validate(item)

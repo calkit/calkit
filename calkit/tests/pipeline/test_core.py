@@ -2085,6 +2085,30 @@ def test_gitignore_updated_when_stage_output_renamed(tmp_dir):
     assert "/b_sparsity_plot.pdf" not in lines
     assert "/B_sparsity_plot.pdf" in lines
     assert repo.ignored("B_sparsity_plot.pdf")
+    # An iterated stage's outputs are unignored item by item, not by template
+    os.makedirs("out")
+    with open("out/.gitignore", "w") as f:
+        f.write("*.txt\n")
+    ck_info["pipeline"]["stages"]["each"] = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "touch out/{name}.txt",
+        "outputs": [{"path": "out/{name}.txt", "storage": "git"}],
+        "iterate_over": [{"arg_name": "name", "values": ["a", "b"]}],
+    }
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("out/.gitignore") as f:
+        lines = f.read().splitlines()
+    assert lines == ["*.txt", "!a.txt", "!b.txt"]
+    # Including when renamed
+    ck_info["pipeline"]["stages"]["each"]["outputs"][0]["path"] = (
+        "out/{name}-x.txt"
+    )
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("out/.gitignore") as f:
+        lines = f.read().splitlines()
+    assert not [line for line in lines if "{" in line]
+    assert "!a-x.txt" in lines and "!b-x.txt" in lines
 
 
 def test_to_dvc_output_ignores(tmp_dir):
@@ -5892,7 +5916,15 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
     check_dep_exists = calkit.core.check_dep_exists
 
     def fake_check_dep_exists(name: str, *args: Any, **kwargs: Any) -> bool:
-        if name in ("pixi", "julia", "juliaup", "uv", "word", "inkscape"):
+        if name in (
+            "pixi",
+            "julia",
+            "juliaup",
+            "uv",
+            "word",
+            "inkscape",
+            "docker",
+        ):
             return name not in hidden
         return check_dep_exists(name, *args, **kwargs)
 
@@ -6064,6 +6096,58 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
         ),
     }
     assert by_requirements == {"doc": ["word"], "fig": ["inkscape"]}
+    # An app that exports runs in the stage's environment instead, if it's
+    # in one, even inside another machine's, so only what the environment
+    # is built with is needed
+    ck_info["environments"]["img"] = {"kind": "docker", "image": "inkscape"}
+    fig = ck_info["pipeline"]["stages"]["fig"]
+
+    def get_fig_cmd() -> str:
+        compiled = fig | {"outputs": [fig["output_path"]]}
+        del compiled["output_path"]
+        dvc_stages = calkit.pipeline.to_dvc(
+            ck_info={
+                "environments": ck_info["environments"],
+                "pipeline": {"stages": {"fig": compiled}},
+            },
+            write=False,
+        )
+        return str(dvc_stages["fig"]["cmd"])
+
+    for env_name in ["img", "far:img"]:
+        fig["environment"] = env_name
+        gated, errors = calkit.pipeline.get_gated_stages(
+            ck_info, stage_names=["fig"], interactive=False, system_info={}
+        )
+        assert gated == {} and errors == {}
+        assert get_fig_cmd() == (
+            "calkit export inkscape fig.svg -o fig.pdf --env img"
+        )
+    hidden.add("docker")
+    gated, errors = calkit.pipeline.get_gated_stages(
+        ck_info, stage_names=["fig"], interactive=False, system_info={}
+    )
+    assert gated == {} and errors == {
+        "fig": (
+            "environment 'img' is built with docker, which isn't "
+            f"installed; {hint}"
+        )
+    }
+    # One that depends on an item's values is each item's
+    fig["environment"] = "far:{env}"
+    fig["iterate_over"] = [{"arg_name": "env", "values": ["img", "uv-env"]}]
+    assert get_fig_cmd() == (
+        'calkit export inkscape fig.svg -o fig.pdf --env "${item.env}"'
+    )
+    del fig["iterate_over"]
+    # A machine alone has no app of its own, so it's still the system's
+    fig["environment"] = "far"
+    gated, errors = calkit.pipeline.get_gated_stages(
+        ck_info, stage_names=["fig"], interactive=False, system_info={}
+    )
+    assert "inkscape-export stages need inkscape" in errors["fig"]
+    assert get_fig_cmd() == "calkit export inkscape fig.svg -o fig.pdf"
+    del fig["environment"]
     # Once they're here, nothing's skipped for them
     hidden.clear()
     monkeypatch.setattr(calkit.conda, "find_conda_exe", lambda: sys.executable)

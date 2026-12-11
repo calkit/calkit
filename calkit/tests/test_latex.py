@@ -1039,6 +1039,82 @@ def test_find_named_tex_files(tmp_dir):
         "french.ldf",
         "siunitx.sty",
     ]
+    # A class's base class, the languages babel gets as its options, as
+    # options passed to it, or as global ones, and polyglossia's
+    with open("paper/journal.cls", "w") as f:
+        f.write(
+            "\\documentclass[ngerman,twocolumn]{article}\n"
+            "\\LoadClass[twocolumn]{extarticle}\n"
+            "\\RequirePackage[english]{babel}\n"
+            "\\PassOptionsToPackage{spanish}{babel}\n"
+            "\\setdefaultlanguage[variant=british]{english}\n"
+            "\\setotherlanguages{french, german}\n"
+        )
+    assert calkit.latex.find_named_tex_files("paper/journal.cls") == [
+        "article.cls",
+        "babel.sty",
+        "extarticle.cls",
+        "english.ldf",
+        "spanish.ldf",
+        "ngerman.ldf",
+        "twocolumn.ldf",
+        "gloss-english.ldf",
+        "gloss-french.ldf",
+        "gloss-german.ldf",
+    ]
+    # Class options aren't languages without babel
+    with open("paper/journal.cls", "w") as f:
+        f.write("\\documentclass[ngerman]{article}\n\\usepackage{babelbib}\n")
+    assert calkit.latex.find_named_tex_files("paper/journal.cls") == [
+        "article.cls",
+        "babelbib.sty",
+    ]
+    # A class that loads babel without options gets its languages from the
+    # document's class options, which every package sees
+    with open("paper/journal.cls", "w") as f:
+        f.write("\\LoadClass{article}\n\\RequirePackage{babel}\n")
+    with open("paper/main.tex", "w") as f:
+        f.write("\\documentclass[british, 10pt]{journal}\n")
+    options = calkit.latex.find_class_options("paper/main.tex")
+    assert options == ["british", "10pt"]
+    assert calkit.latex.find_named_tex_files(
+        "paper/journal.cls", class_options=options
+    ) == ["babel.sty", "article.cls", "british.ldf"]
+    # A polyglossia variant's patterns are named for the variant, with
+    # polyglossia's short names spelled out, or for it and its language
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\input{sections/intro}\n"
+            "\\setotherlanguage{french}\n"
+        )
+    with open("paper/sections/intro.tex", "w") as f:
+        f.write(
+            "\\setdefaultlanguage[variant=uk]{english}\n"
+            "\\setotherlanguage[spelling=new, variant=swiss]{german}\n"
+        )
+    assert calkit.latex.find_language_variants("paper/main.tex") == [
+        "british",
+        "britishenglish",
+        "swiss",
+        "swissgerman",
+    ]
+    # A class in another folder inputs files from the document's, as TeX
+    # resolves them
+    os.makedirs("paper/styles")
+    with open("paper/styles/journal.cls", "w") as f:
+        f.write("\\input{languages}\n")
+    with open("paper/languages.tex", "w") as f:
+        f.write(
+            "\\RequirePackage[french]{babel}\n"
+            "\\setotherlanguage[variant=uk]{english}\n"
+        )
+    assert calkit.latex.find_named_tex_files(
+        "paper/styles/journal.cls", base_dir="paper"
+    ) == ["babel.sty", "french.ldf", "gloss-english.ldf"]
+    assert calkit.latex.find_language_variants(
+        "paper/styles/journal.cls", base_dir="paper"
+    ) == ["british", "britishenglish"]
+    assert calkit.latex.find_named_tex_files("paper/styles/journal.cls") == []
 
 
 def test_get_latexmk_programs(tmp_dir):

@@ -16,6 +16,7 @@ import calkit
 import calkit.file_parts
 from calkit.models.iteration import expand_project_parameters
 from calkit.models.pipeline import (
+    AppExportStage,
     InputsFromStageOutputs,
     LatexStage,
     MatlabStage,
@@ -828,6 +829,22 @@ def _expand_matrix(input_dict: dict[str, list]) -> list[dict]:
                 vd[key] = val
         final_list.append(vd)
     return final_list
+
+
+def _expand_matrix_path(path: str, matrix: dict[str, list]) -> list[str]:
+    """Get the paths a matrix stage's path takes, one per item."""
+    if "${item." not in path:
+        return [path]
+    # A dict keeps their order while dropping duplicates
+    paths: dict[str, None] = {}
+    for item in _expand_matrix(matrix):
+        item_path = path
+        for var_name, var_val in item.items():
+            item_path = item_path.replace(
+                f"${{item.{var_name}}}", str(var_val)
+            )
+        paths[item_path] = None
+    return list(paths)
 
 
 def _paths_overlap(a: str, b: str) -> bool:
@@ -3533,6 +3550,7 @@ def to_dvc(
         get_env_input_paths,
         get_env_lock_fpath,
         get_guest_envs,
+        get_stage_app_env_name,
         get_switch_options,
         resolve_env_var,
         write_switch_env_lock,
@@ -4053,6 +4071,14 @@ def to_dvc(
                 == "matlab-docker"
                 for env_name in env_names
             )
+        # An app that exports runs in the stage's environment, if it's in
+        # one, as each item's is when it depends on their values
+        if isinstance(stage, AppExportStage):
+            item_env = (stage._item_environments or [stage.environment])[0]
+            if get_stage_app_env_name(
+                {"kind": stage.kind, "environment": item_env}, environments
+            ):
+                stage._app_env = stage.inner_environment
         if (
             isinstance(stage, MatlabStage)
             and stage.finds_matlab
@@ -4076,14 +4102,14 @@ def to_dvc(
                     stacklevel=2,
                 )
         dvc_stage = stage.to_dvc()
+        # For formatting an iterated stage's paths for DVC
+        format_dict: dict[str, str] = {}
         # Check if this stage iterates, which means we should create a matrix
         # stage
         if stage.iterate_over is not None:
             # Process a list of iterations into a DVC matrix stage
             # Initialize a DVC matrix
             dvc_matrix = {}
-            # Initialize a dict for doing string formatting on the DVC stage
-            format_dict = {}
             for n, iteration in enumerate(stage.iterate_over):
                 arg_name = iteration.arg_name
                 exp_vals = iteration.expand_values(params=project_params)
@@ -4214,44 +4240,67 @@ def to_dvc(
             sched_log = stage.scheduler_log_output
             if sched_log is not None:
                 outputs.append(sched_log)
+
             # Build the set of current DVC output paths so we can detect stale
             # .gitignore entries from the previous version of the stage,
             # including synthesized outputs like LaTeX PDFs
-            current_out_paths = set(calkit.dvc.out_paths_from_stage(dvc_stage))
+            # An iterated stage's paths are templates, so each item's is
+            # what Git sees
+            def get_out_paths(dvc_stage: dict) -> list[str]:
+                return [
+                    p
+                    for path in calkit.dvc.out_paths_from_stage(dvc_stage)
+                    for p in _expand_matrix_path(
+                        path, dvc_stage.get("matrix") or {}
+                    )
+                ]
+
+            current_out_paths = set(get_out_paths(dvc_stage))
             # If this stage already existed, un-ignore any outputs that have
             # been renamed or removed so .gitignore does not accumulate stale
             # entries (e.g., after a capitalization change in the path)
             old_stage = existing_dvc_stages.get(stage_name, {})
-            for old_path in calkit.dvc.out_paths_from_stage(old_stage):
+            for old_path in get_out_paths(old_stage):
                 if old_path not in current_out_paths:
                     calkit.git.ensure_path_is_not_ignored(
                         repo, path=_repo_rel(old_path)
                     )
             # Deal with any gitignore changes necessary
             for out in outputs:
-                if isinstance(out, PathOutput) and out.storage is None:
-                    calkit.git.ensure_path_is_ignored(
-                        repo, path=_repo_rel(out.path)
+                if not isinstance(out, PathOutput):
+                    continue
+                if stage.iterate_over is not None:
+                    out_paths = _expand_matrix_path(
+                        out.path.format(**format_dict),
+                        dvc_stage.get("matrix") or {},
                     )
-                elif isinstance(out, PathOutput) and out.storage == "git":
-                    calkit.git.ensure_path_is_not_ignored(
-                        repo, path=_repo_rel(out.path)
-                    )
-                    if out.path.endswith(".ipynb"):
-                        # A notebook stage's storage is declared here, in the
-                        # pipeline, so a clean filter installed in the clone
-                        # (nbstripout) must not overrule it by stripping the
-                        # outputs back out on the way into Git. That would
-                        # commit bytes that don't match what DVC hashed, with
-                        # nothing showing as modified locally.
-                        calkit.git.ensure_path_is_not_filtered(
-                            repo, path=_repo_rel(out.path)
+                else:
+                    out_paths = [out.path]
+                for out_path in out_paths:
+                    if out.storage is None:
+                        calkit.git.ensure_path_is_ignored(
+                            repo, path=_repo_rel(out_path)
                         )
-                elif isinstance(out, PathOutput) and out.storage == "dvc-zip":
-                    calkit.git.ensure_path_is_ignored(
-                        repo, path=_repo_rel(out.path)
-                    )
-                    calkit.dvc.zip.add(out.path, is_stage_output=True)
+                    elif out.storage == "git":
+                        calkit.git.ensure_path_is_not_ignored(
+                            repo, path=_repo_rel(out_path)
+                        )
+                        if out_path.endswith(".ipynb"):
+                            # A notebook stage's storage is declared here, in
+                            # the pipeline, so a clean filter installed in the
+                            # clone (nbstripout) must not overrule it by
+                            # stripping the outputs back out on the way into
+                            # Git. That would commit bytes that don't match
+                            # what DVC hashed, with nothing showing as
+                            # modified locally.
+                            calkit.git.ensure_path_is_not_filtered(
+                                repo, path=_repo_rel(out_path)
+                            )
+                    elif out.storage == "dvc-zip":
+                        calkit.git.ensure_path_is_ignored(
+                            repo, path=_repo_rel(out_path)
+                        )
+                        calkit.dvc.zip.add(out_path, is_stage_output=True)
         # What's left out of outputs, by DVC, and by Git for those it stores
         for out in stage.outputs or []:
             if isinstance(out, PathOutput) and out.ignore:
@@ -4295,19 +4344,9 @@ def to_dvc(
                         # in which case this output could become a list of
                         # outputs
                         if "${item." in out:
-                            extra_outs = []
-                            dvc_matrix = dvc_stages[i.from_stage_outputs][
-                                "matrix"
-                            ]
-                            replacements = _expand_matrix(dvc_matrix)
-                            for r in replacements:
-                                out_i = out
-                                for var_name, var_val in r.items():
-                                    out_i = out_i.replace(
-                                        f"${{item.{var_name}}}",
-                                        str(var_val),
-                                    )
-                                extra_outs.append(out_i)
+                            extra_outs = _expand_matrix_path(
+                                out, dvc_stages[i.from_stage_outputs]["matrix"]
+                            )
                             for out_i in extra_outs:
                                 stage_output_paths.append(out_i)
                                 if out_i not in dvc_stages[stage_name]["deps"]:

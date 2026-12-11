@@ -176,9 +176,9 @@ stages:
     deps:
     - path: .calkit/env-locks/libreoffice
       hash: md5
-      md5: 84719113dcff5438d0e504c740bd953c.dir
-      size: 1252
-      nfiles: 2
+      md5: 6636cb0a62bb6158a691656f7bc1a741.dir
+      size: 626
+      nfiles: 1
     - path: results/latex-word-round-trip/review.docx
       hash: md5
       md5: 7308cee6228e27fac6ab938c041ca253
@@ -186,7 +186,7 @@ stages:
     outs:
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 0cc5d1c2b45755aacf2478d9e887a3f6
+      md5: 9ab0da0bbb2fa0143a44d0d933f60d26
       size: 125644
   latex-word-round-trip-figure:
     cmd: uv run --locked --script scripts/plot-latex-word-round-trip.py
@@ -201,7 +201,7 @@ stages:
       size: 173667
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 0cc5d1c2b45755aacf2478d9e887a3f6
+      md5: 9ab0da0bbb2fa0143a44d0d933f60d26
       size: 125644
     - path: scripts/.python-version
       hash: md5
@@ -218,8 +218,8 @@ stages:
     outs:
     - path: docs/img/latex-word-round-trip.png
       hash: md5
-      md5: dd05e8b72e8b4684b22a4ef6cbaece10
-      size: 353783
+      md5: b71f484a959dad15528fbbe63924f42c
+      size: 257911
   budget-2027:
     cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
       --supported=60 --indirect-rate=0

@@ -1,0 +1,101 @@
+name: example-powerpoint
+title: PowerPoint example
+description: >-
+  Figures, values, and tables from a pipeline linked into PowerPoint, both
+  for a composite figure exported for a paper and for a talk exported as a
+  PDF.
+
+requirements:
+  - docker
+  - uv
+
+environments:
+  py:
+    kind: uv-venv
+    path: requirements.txt
+    python: "3.13"
+    prefix: .venv
+    description: Python for the analysis.
+  libreoffice:
+    kind: docker
+    image: ghcr.io/calkit/libreoffice:0.1.0
+    description: Exports slides with LibreOffice, the same on any machine.
+  tex:
+    kind: docker
+    image: ghcr.io/calkit/latex:0.1.8
+    description: Calkit's TeX Live image via Docker.
+
+pipeline:
+  stages:
+    analyze:
+      kind: python-script
+      script_path: scripts/analyze.py
+      environment: py
+      outputs:
+        - path: figures/cp-curve.png
+          storage: git
+        - path: figures/wake-profile.png
+          storage: git
+        - path: results/summary.json
+          storage: git
+        - path: results/runs.csv
+          storage: git
+    export-composite:
+      kind: pptx-export
+      source_path: figures/composite.pptx
+      environment: libreoffice
+      outputs:
+        - path: figures/composite.pdf
+          storage: git
+        - path: figures/composite.png
+          slide: 1
+          storage: git
+      dpi: 200
+    export-talk:
+      kind: pptx-export
+      source_path: presentations/talk.pptx
+      environment: libreoffice
+      outputs:
+        - path: presentations/talk.pdf
+          storage: git
+    build-paper:
+      kind: latex
+      target_path: paper/main.tex
+      environment: tex
+      pdf_storage: git
+
+figures:
+  - path: figures/composite.pptx
+    title: Power curve and wake profiles, laid out
+    description: >-
+      The slide the composite figure is laid out on, with its plots and
+      value linked to the analysis.
+    created_by:
+      name: Calkit
+      with_ai: Claude Opus 5.5
+  - path: figures/composite.pdf
+    title: Power curve and wake profiles
+    description: >-
+      A composite figure laid out in PowerPoint from two plots and a value.
+    stage: export-composite
+
+publications:
+  - path: paper/main.pdf
+    kind: journal-article
+    title: Performance of a model turbine
+    description: A stand-in paper using the composite figure.
+    stage: build-paper
+
+presentations:
+  - path: presentations/talk.pptx
+    kind: slides
+    title: Model turbine performance, to edit
+    description: The talk's deck, with its figures, values, and table linked.
+    created_by:
+      name: Calkit
+      with_ai: Claude Opus 5.5
+  - path: presentations/talk.pdf
+    kind: slides
+    title: Model turbine performance
+    description: A talk showing the plots, values, table, and composite figure.
+    stage: export-talk

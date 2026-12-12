@@ -1,0 +1,66 @@
+stages:
+  analyze:
+    cmd: calkit xenv -n py --no-check -- python scripts/analyze.py
+    deps:
+      - scripts/analyze.py
+      - .calkit/env-locks/py
+    outs:
+      - figures/cp-curve.png:
+          cache: false
+          persist: false
+      - figures/wake-profile.png:
+          cache: false
+          persist: false
+      - results/summary.json:
+          cache: false
+          persist: false
+      - results/runs.csv:
+          cache: false
+          persist: false
+    desc: Automatically generated from the 'analyze' stage in calkit.yaml.
+      Changes made here will be overwritten.
+  export-composite:
+    cmd: calkit export pptx figures/composite.pptx -o figures/composite.pdf -o
+      1=figures/composite.png --dpi 200 --env libreoffice
+    deps:
+      - figures/composite.pptx
+      - .calkit/env-locks/libreoffice
+      - figures/cp-curve.png
+      - figures/wake-profile.png
+      - results/summary.json
+    outs:
+      - figures/composite.pdf:
+          cache: false
+          persist: false
+      - figures/composite.png:
+          cache: false
+          persist: false
+    desc: Automatically generated from the 'export-composite' stage in
+      calkit.yaml. Changes made here will be overwritten.
+  export-talk:
+    cmd: calkit export pptx presentations/talk.pptx -o presentations/talk.pdf
+      --env libreoffice
+    deps:
+      - presentations/talk.pptx
+      - .calkit/env-locks/libreoffice
+      - figures/cp-curve.png
+      - results/summary.json
+      - results/runs.csv
+      - figures/composite.png
+    outs:
+      - presentations/talk.pdf:
+          cache: false
+          persist: false
+    desc: Automatically generated from the 'export-talk' stage in calkit.yaml.
+      Changes made here will be overwritten.
+  build-paper:
+    cmd: calkit latex build -e tex --no-check paper/main.tex
+    deps:
+      - paper/main.tex
+      - .calkit/env-locks/tex
+      - figures/composite.pdf
+    outs:
+      - paper/main.pdf:
+          cache: false
+    desc: Automatically generated from the 'build-paper' stage in calkit.yaml.
+      Changes made here will be overwritten.

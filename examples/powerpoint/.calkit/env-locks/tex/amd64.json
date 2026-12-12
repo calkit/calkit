@@ -1,0 +1,28 @@
+{
+    "RepoDigests": [
+        "sha256:711a840402dd7c5a06bb630d1d1ffd19595d42253939609b0c00dec1bf3762d3"
+    ],
+    "Architecture": "amd64",
+    "Os": "linux",
+    "RootFS": {
+        "Type": "layers",
+        "Layers": [
+            "sha256:bec87777bc2fb2edcdf9af11df1531469e7df911309c1413082b18fcb8610278",
+            "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+            "sha256:a31542ebde0f22c5e183307eb0776d148d8654e013f01954fe5319265f82774c",
+            "sha256:44af07098befc07d3f0553e0c3154e8f4e5c908080ff33a67a3f6a6a90e85cfb",
+            "sha256:ebb9ce966872356ca4e9c3bbcf190a489d6164b54d499043228b0673e5a90219",
+            "sha256:c0a1c2c43400834f525853a7327bc01c8b7815e179e4f3ae09a55a7fde77b8aa",
+            "sha256:18f9973a3d5b45f541225b787d319e15555c9e1fed02baf8781dd7af88857245",
+            "sha256:bd361e523bad9c351e95994603dcc1cfeaad4985c47b3bd49ece4ccb7591f128",
+            "sha256:1b8290f35fc61c997e967955bcd2bd76cc50d1f3bf6853d5d092f0dac63272e1",
+            "sha256:e44c5460184c71bb515caae97c3fa121010e2221f229e231f457551f30e832ee",
+            "sha256:8bdf4bd4526682711e287875fafecbf4124c7d6dff401c5ac3c1b8fe138cf13d",
+            "sha256:05469dbd00989ea38787da0708a333d922cab42d276777381eda72c28fd4a24c",
+            "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+        ]
+    },
+    "DockerfileMD5": null,
+    "DepsMD5s": {},
+    "Image": "ghcr.io/calkit/latex:0.1.8"
+}

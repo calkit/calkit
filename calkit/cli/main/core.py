@@ -2800,6 +2800,9 @@ def pull(
         typer.echo("Git pulling")
         # So Git merges dvc.lock and stage run records stage by stage
         calkit.merge.configure_driver()
+        # Only when pulling from the default remote, not one named in args
+        if not any(not arg.startswith("-") for arg in git_args):
+            calkit.git.set_upstream_for_pull(calkit.git.get_repo())
         try:
             git_cmd = ["git", "pull"]
             if not no_recursive and "--recurse-submodules" not in git_args:

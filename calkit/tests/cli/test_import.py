@@ -1038,7 +1038,6 @@ def test_import_path_records_no_transport(tmp_dir, monkeypatch):
     # earlier versions, and a hub project whose data is kept in DVC
     import base64
     import json
-    from pathlib import Path
 
     from typer.testing import CliRunner
 
@@ -1065,7 +1064,8 @@ def test_import_path_records_no_transport(tmp_dir, monkeypatch):
     def get_reachable_url(url, wdir=None):
         asked.append(url)
         if "github.com" in url and reachable:
-            return Path(src).as_uri()
+            # As a path, since DVC can't fetch from a file URL on Windows
+            return src
         return None if "github.com" in url else url
 
     monkeypatch.setattr(calkit.git, "get_reachable_url", get_reachable_url)

@@ -1718,7 +1718,8 @@ def test_repo_imports(tmp_dir, monkeypatch):
 
     def write(path, text):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with open(path, "w") as f:
+        # Sizes are checked, so no line ending is converted
+        with open(path, "w", newline="\n") as f:
             f.write(text)
 
     # A repo that keeps one file in DVC, with a remote, and one in Git

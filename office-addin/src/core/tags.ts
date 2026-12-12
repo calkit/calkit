@@ -162,3 +162,87 @@ export function setTagInDescription(
 export function getMarker(tag: string): string {
   return `{{${tag}}}`;
 }
+
+/** Whether text is a tag, e.g., in a field or a shape's hidden tags. */
+export function isTag(text: string | null | undefined): boolean {
+  return Boolean(text) && text!.trim().startsWith(TAG_PREFIX);
+}
+
+/**
+ * The hidden shape tag listing the values in a shape's sentences, which the
+ * add-in records there since it can't make the field that shows one, and
+ * which Calkit turns into fields when it next updates the deck.
+ */
+export const INLINE_VALUES_TAG = "CALKIT_VALUES";
+
+/**
+ * A value in a sentence: its tag, the text it shows, and where that starts,
+ * counting each paragraph or line break as one character, as PowerPoint
+ * does, which says which of several occurrences of the same text it is.
+ */
+export interface InlineValue {
+  tag: string;
+  text: string;
+  start: number;
+}
+
+/** The values in sentences a shape's tag records, skipping bad ones. */
+export function readInlineValues(
+  text: string | null | undefined,
+): InlineValue[] {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(text || "[]");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(entries)) {
+    return [];
+  }
+  return entries.filter(
+    (e): e is InlineValue =>
+      typeof e === "object" &&
+      e !== null &&
+      isTag(e.tag) &&
+      typeof e.text === "string" &&
+      Number.isInteger(e.start),
+  );
+}
+
+export function writeInlineValues(values: InlineValue[]): string {
+  return JSON.stringify(
+    values.map(({ tag, text, start }) => ({ tag, text, start })),
+  );
+}
+
+/**
+ * Where a value in a sentence is in its shape's text: the occurrence of its
+ * text nearest where it was, or -1 if it's gone, e.g., edited.
+ */
+export function locateInlineValue(text: string, value: InlineValue): number {
+  let best = -1;
+  if (!value.text) {
+    return best;
+  }
+  for (let i = text.indexOf(value.text); i >= 0; ) {
+    if (best < 0 || Math.abs(i - value.start) < Math.abs(best - value.start)) {
+      best = i;
+    }
+    i = text.indexOf(value.text, i + 1);
+  }
+  return best;
+}
+
+/**
+ * Values in sentences after text from `from` changed length by `delta`,
+ * e.g., one inserted or rewritten there, moved along with it.
+ */
+export function shiftInlineValues(
+  values: InlineValue[],
+  from: number,
+  delta: number,
+): InlineValue[] {
+  return values.map((v) =>
+    v.start >= from ? { ...v, start: v.start + delta } : v,
+  );
+}

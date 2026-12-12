@@ -96,3 +96,25 @@ export async function getPicture(
   const size = await getImageSize(bytes, IMAGE_TYPES[ext]);
   return { base64: encodeBase64(bytes), ...size };
 }
+
+/** A box on a slide, in points. */
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Where a picture goes to fill a box, e.g., a placeholder, keeping its
+ * shape: as big as fits, centered.
+ */
+export function fitInBox(box: Box, width: number, height: number): Box {
+  const scale = Math.min(box.width / width, box.height / height);
+  const fitted = { width: width * scale, height: height * scale };
+  return {
+    left: box.left + (box.width - fitted.width) / 2,
+    top: box.top + (box.height - fitted.height) / 2,
+    ...fitted,
+  };
+}

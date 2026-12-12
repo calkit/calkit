@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   getComponent,
+  locateInlineValue,
+  readInlineValues,
+  shiftInlineValues,
+  writeInlineValues,
   getFigureTag,
   getMarker,
   getTag,
@@ -78,5 +82,24 @@ describe("tags", () => {
     expect(setTagInDescription("calkit:old.png\nA plot", "calkit:a.png")).toBe(
       "calkit:a.png\nA plot",
     );
+  });
+
+  it("record values in sentences, found where they were", () => {
+    const tag = getValueTag("a.json", "k");
+    const value = { tag, text: "0.45", start: 9 };
+    expect(readInlineValues(writeInlineValues([value]))).toEqual([value]);
+    expect(readInlineValues('[{"tag": "x", "text": "1", "start": 0}]')).toEqual(
+      [],
+    );
+    expect(readInlineValues("not json")).toEqual([]);
+    expect(readInlineValues(null)).toEqual([]);
+    expect(locateInlineValue("0.45 and 0.45", value)).toBe(9);
+    expect(locateInlineValue("xx 0.45 and", value)).toBe(3);
+    expect(locateInlineValue("0.46", value)).toBe(-1);
+    expect(
+      shiftInlineValues([value, { ...value, start: 2 }], 5, 3).map(
+        (v) => v.start,
+      ),
+    ).toEqual([12, 2]);
   });
 });

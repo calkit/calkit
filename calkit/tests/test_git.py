@@ -961,3 +961,92 @@ def test_configure_identity(tmp_dir, monkeypatch):
     )
     repo = git.Repo.init("fourth")
     assert calkit.git.configure_identity(repo) == {}
+
+
+def test_remote_url_forms(tmp_dir, monkeypatch):
+    https = "https://github.com/owner/repo.git"
+    ssh = "git@github.com:owner/repo.git"
+    forms = {"https": https, "ssh": ssh}
+    # Either way of writing a repo's URL gives both
+    assert calkit.git.get_url_forms(https) == forms
+    assert calkit.git.get_url_forms(ssh) == forms
+    assert calkit.git.get_url_forms("ssh://git@github.com/owner/repo.git") == (
+        forms
+    )
+    # Credentials, e.g., from CI, aren't part of which repo it is
+    assert (
+        calkit.git.get_url_forms(
+            "https://x-access-token:abc@github.com/owner/repo.git"
+        )
+        == forms
+    )
+    # A URL that can only be written one way has no other form
+    for url in [
+        "/home/me/repos/repo",
+        "../repo",
+        "file:///home/me/repo",
+        "C:\\repos\\repo",
+        "http://example.com/owner/repo.git",
+        "https://example.com:8443/owner/repo.git",
+        "ssh://git@example.com:2222/owner/repo.git",
+        "me@example.com:repos/repo.git",
+        "git@example.com:/srv/git/repo.git",
+        "myalias:owner/repo.git",
+        "https://github.com",
+    ]:
+        assert calkit.git.get_url_forms(url) is None, url
+    # Recorded as HTTPS on a forge that serves both, and as written elsewhere
+    assert calkit.git.get_canonical_url(ssh) == https
+    assert calkit.git.get_canonical_url(https) == https
+    assert (
+        calkit.git.get_canonical_url("git@gitlab.com:group/sub/repo.git")
+        == "https://gitlab.com/group/sub/repo.git"
+    )
+    for url in ["git@git.example.com:owner/repo.git", "/home/me/repo"]:
+        assert calkit.git.get_canonical_url(url) == url
+    # The same repo however it's written
+    assert calkit.git.same_repo(ssh, https)
+    assert calkit.git.same_repo(ssh, "https://GitHub.com/owner/repo")
+    assert calkit.git.same_repo("/home/me/repo", "/home/me/repo")
+    assert not calkit.git.same_repo(ssh, "https://github.com/owner/other.git")
+    assert not calkit.git.same_repo(ssh, "https://gitlab.com/owner/repo.git")
+    # The form that answers on this machine is used, without asking
+    calls = []
+    reachable = {ssh}
+
+    def run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return subprocess.CompletedProcess(
+            cmd, 0 if cmd[2] in reachable else 128
+        )
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(calkit.git, "_reachable_urls", {})
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    assert calkit.git.get_reachable_url(https) == ssh
+    assert [c[0][2] for c in calls] == [https, ssh]
+    assert calls[0][0][:2] == ["git", "ls-remote"]
+    env = calls[0][1]["env"]
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert "BatchMode=yes" in env["GIT_SSH_COMMAND"]
+    # Remembered for the repo, however it's written next
+    assert calkit.git.get_reachable_url(ssh) == ssh
+    assert len(calls) == 2
+    # The form the project's own remote uses is tried first on its host
+    calls.clear()
+    monkeypatch.setattr(calkit.git, "_reachable_urls", {})
+    gitlab = "https://gitlab.com/o/r.git"
+    reachable = {https, ssh, gitlab, "git@gitlab.com:o/r.git"}
+    repo = git.Repo.init(".")
+    repo.create_remote("origin", "git@github.com:me/project.git")
+    assert calkit.git.get_reachable_url(https) == ssh
+    assert calkit.git.get_reachable_url(gitlab) == gitlab
+    assert [c[0][2] for c in calls] == [ssh, gitlab]
+    # Neither form answering is said, so the caller can let Git ask
+    monkeypatch.setattr(calkit.git, "_reachable_urls", {})
+    reachable = set()
+    assert calkit.git.get_reachable_url(https) is None
+    # One that can only be written one way isn't tried
+    calls.clear()
+    assert calkit.git.get_reachable_url("/home/me/repo") == "/home/me/repo"
+    assert not calls

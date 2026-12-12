@@ -683,3 +683,162 @@ def test_list_kits(kit_project, tmp_path):
     res = runner.invoke(app, ["list", "kits", "--json"])
     assert res.exit_code == 0, res.stdout
     assert json.loads(res.stdout)[0]["name"] == tag_name
+
+
+def test_list_imports(tmp_dir):
+    import git
+
+    ssh = "git@github.com:owner/repo.git"
+    git.Repo.init(".")
+    os.makedirs("data")
+    os.makedirs(".calkit")
+    # Imported with 'calkit dvc import', with an entry written by hand
+    with open("data/recorded.parquet.dvc", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "md5": "face7b3e3ea878e77c0200b1976a9cb4",
+                "frozen": True,
+                "deps": [
+                    {
+                        "path": "results/out.parquet",
+                        "repo": {
+                            "url": ssh,
+                            "rev": "dev",
+                            "rev_lock": "d" * 40,
+                        },
+                    }
+                ],
+                "outs": [
+                    {
+                        "md5": "0123456789abcdef0123456789abcdef",
+                        "size": 57264244,
+                        "hash": "md5",
+                        "path": "recorded.parquet",
+                    }
+                ],
+            },
+            f,
+        )
+    # Imported with 'dvc import' and never recorded, from a default branch
+    with open("data/unrecorded.csv.dvc", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "frozen": True,
+                "deps": [
+                    {
+                        "path": "data/raw.csv",
+                        "repo": {
+                            "url": "https://github.com/owner/other.git",
+                            "rev_lock": "e" * 40,
+                        },
+                    }
+                ],
+                "outs": [{"md5": "0" * 32, "path": "unrecorded.csv"}],
+            },
+            f,
+        )
+    # Imported with 'calkit import dataset', which names a remote, not a repo
+    with open("data/declared.csv.dvc", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "outs": [
+                    {
+                        "md5": "1" * 32,
+                        "path": "declared.csv",
+                        "remote": "calkit:someone/project",
+                    }
+                ]
+            },
+            f,
+        )
+    # Tracked by DVC without having been imported
+    with open("data/own.csv.dvc", "w") as f:
+        calkit.ryaml.dump({"outs": [{"md5": "2" * 32, "path": "own.csv"}]}, f)
+    recorded = {
+        "path": "data/recorded.parquet",
+        "imported_from": {
+            "git_repo_url": ssh,
+            "path": "results/out.parquet",
+            "git_ref": "dev",
+        },
+    }
+    declared = {
+        "path": "data/declared.csv",
+        "title": "Declared",
+        "imported_from": {
+            "project": "someone/project",
+            "path": "data/declared.csv",
+            "git_rev": "a" * 40,
+        },
+    }
+    in_git = {
+        "path": "scripts/setup.sh",
+        "imported_from": {"git_repo_url": ssh, "path": "setup.sh"},
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {"datasets": [recorded, declared], "misc": [in_git]}, f
+        )
+    # A lock as an earlier version wrote it, with the commit as 'rev'
+    with open(".calkit/imports.json", "w") as f:
+        json.dump(
+            {"scripts/setup.sh": {"rev": "b" * 40, "hash": "sha256:c"}}, f
+        )
+    runner = CliRunner()
+    res = runner.invoke(calkit_app, ["list", "imports", "--json"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output) == [
+        recorded
+        | {
+            "kind": "datasets",
+            "locked": {
+                "source": {
+                    "kind": "git",
+                    "repo_url": ssh,
+                    "path": "results/out.parquet",
+                    "ref": "dev",
+                },
+                "git_rev": "d" * 40,
+                "hash": "md5:0123456789abcdef0123456789abcdef",
+            },
+            "storage": "dvc",
+        },
+        declared
+        | {
+            "kind": "datasets",
+            "locked": {"hash": "md5:" + "1" * 32},
+            "storage": "dvc",
+        },
+        in_git
+        | {
+            "kind": "misc",
+            "locked": {"git_rev": "b" * 40, "hash": "sha256:c"},
+        },
+        {
+            "path": "data/unrecorded.csv",
+            "imported_from": {
+                "git_repo_url": "https://github.com/owner/other.git",
+                "path": "data/raw.csv",
+            },
+            "locked": {
+                "source": {
+                    "kind": "git",
+                    "repo_url": "https://github.com/owner/other.git",
+                    "path": "data/raw.csv",
+                },
+                "git_rev": "e" * 40,
+                "hash": "md5:" + "0" * 32,
+            },
+            "storage": "dvc",
+        },
+    ]
+    res = runner.invoke(calkit_app, ["list", "imports"])
+    assert res.exit_code == 0, res.output
+    assert "- path: data/unrecorded.csv" in res.output
+    assert "  storage: dvc" in res.output
+    assert f"      git_rev: {'e' * 40}" in res.output
+    assert (
+        "  source: https://github.com/owner/other.git/data/raw.csv"
+        in res.output
+    )
+    assert "own.csv" not in res.output

@@ -1563,3 +1563,133 @@ def test_get_origin_suggestions(tmp_path):
     ) == [{"kind": "exported", "source": "drawings/c.pptx"}]
     # Nothing for what nothing writes or has the name of
     assert get_origin_suggestions("x.png", paths, wdir=str(tmp_path)) == []
+
+
+def test_imports_kept_in_dvc(tmp_dir, monkeypatch):
+    # Covers what a .dvc file says of an import that nothing else records,
+    # what Git tracks one by, and matching a lock to an entry that writes
+    # the same repo another way
+    import os
+
+    import git
+
+    import calkit.dvc
+    from calkit.provenance import (
+        get_dvc_lock,
+        get_finished_lock,
+        get_git_paths,
+        get_unrecorded_imports,
+        local_edit,
+        lock_matches_source,
+    )
+
+    ssh = "git@github.com:owner/repo.git"
+    https = "https://github.com/owner/repo.git"
+    git.Repo.init(".")
+    os.makedirs("data")
+    # As 'dvc import' writes it, following a branch
+    with open("data/imported.parquet.dvc", "w") as f:
+        f.write(
+            "md5: face7b3e3ea878e77c0200b1976a9cb4\n"
+            "frozen: true\n"
+            "deps:\n"
+            "- path: results/out.parquet\n"
+            "  repo:\n"
+            f"    url: {ssh}\n"
+            "    rev: dev\n"
+            f"    rev_lock: {'d' * 40}\n"
+            "outs:\n"
+            "- md5: 0123456789abcdef0123456789abcdef\n"
+            "  size: 57264244\n"
+            "  hash: md5\n"
+            "  path: imported.parquet\n"
+        )
+    # As 'calkit import dataset' writes it, naming a remote and no repo
+    with open("data/declared.csv.dvc", "w") as f:
+        f.write(
+            "outs:\n"
+            "- md5: 0e2de270c26bb287ccfcebba288b0a2c\n"
+            "  path: declared.csv\n"
+            "  remote: calkit:someone/project\n"
+        )
+    assert get_dvc_lock("data/imported.parquet") == {
+        "source": {
+            "kind": "git",
+            "repo_url": ssh,
+            "path": "results/out.parquet",
+            "ref": "dev",
+        },
+        "git_rev": "d" * 40,
+        "hash": "md5:0123456789abcdef0123456789abcdef",
+    }
+    assert get_dvc_lock("data/declared.csv") == {
+        "hash": "md5:0e2de270c26bb287ccfcebba288b0a2c"
+    }
+    assert get_dvc_lock("data/in-git.csv") is None
+    # Only the one imported from a repo is an import DVC can speak for,
+    # and only while calkit.yaml doesn't
+    unrecorded = {
+        "path": "data/imported.parquet",
+        "imported_from": {
+            "git_repo_url": ssh,
+            "path": "results/out.parquet",
+            "git_ref": "dev",
+        },
+    }
+    assert get_unrecorded_imports({}) == [unrecorded]
+    assert get_unrecorded_imports({"datasets": [unrecorded]}) == []
+    # Git has the .dvc file and the .gitignore hiding the data, unless
+    # that had changes of its own
+    assert get_git_paths("data/in-git.csv") == ["data/in-git.csv"]
+    assert get_git_paths("data/imported.parquet") == [
+        "data/imported.parquet.dvc"
+    ]
+    with open("data/.gitignore", "w") as f:
+        f.write("/imported.parquet\n")
+    assert get_git_paths("data/imported.parquet") == [
+        "data/imported.parquet.dvc",
+        os.path.join("data", ".gitignore"),
+    ]
+    assert get_git_paths(
+        "data/imported.parquet", dirty_gitignores={"data/.gitignore": ""}
+    ) == ["data/imported.parquet.dvc"]
+    # A lock keeps the hash DVC recorded, which DVC is asked to compare
+    lock = get_finished_lock(
+        {"git_rev": "d" * 40, "hash": "md5:0123456789abcdef0123456789abcdef"},
+        "data/imported.parquet",
+    )
+    assert lock["hash"] == "md5:0123456789abcdef0123456789abcdef"
+    with open("data/imported.parquet", "w") as f:
+        f.write("data")
+    asked = []
+
+    def out_modified(path, wdir=None):
+        asked.append(path)
+        return True
+
+    monkeypatch.setattr(calkit.dvc, "out_modified", out_modified)
+    assert local_edit("data/imported.parquet", lock)
+    assert asked == ["data/imported.parquet"]
+    # An entry written over SSH matches a lock that says HTTPS, and the
+    # other way around, but not one for another repo, path, or ref
+    entry = {
+        "git_repo_url": ssh,
+        "path": "results/out.parquet",
+        "git_ref": "dev",
+    }
+    source = {
+        "kind": "git",
+        "repo_url": https,
+        "path": "results/out.parquet",
+        "ref": "dev",
+    }
+    assert lock_matches_source({"source": source}, entry)
+    assert lock_matches_source(
+        {"source": source | {"repo_url": ssh}}, entry | {"git_repo_url": https}
+    )
+    for changed in [
+        {"repo_url": "https://github.com/owner/other.git"},
+        {"path": "results/other.parquet"},
+        {"ref": "main"},
+    ]:
+        assert not lock_matches_source({"source": source | changed}, entry)

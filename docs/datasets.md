@@ -40,6 +40,22 @@ a new DVC remote will be created to pull it into your project.
 For datasets on the Calkit hub,
 this means the data will not be duplicated there.
 
+<!-- TODO: needs human review -->
+
+That only works for a dataset the other project declares.
+To import any other path,
+e.g., an output of its pipeline it never listed as a dataset,
+use [`calkit import path`](provenance.md#data-the-source-keeps-in-dvc)
+with `--kind dataset`:
+
+```sh
+calkit import path {owner_name}/{project_name}/{path} {local_path} \
+  --kind dataset
+```
+
+Data the other project keeps in DVC is imported with DVC this way too,
+and pulled from that project's remote rather than stored again in yours.
+
 ## Declaring an imported dataset
 
 If you imported a dataset yourself from a web URL, DOI, or a Git repo,

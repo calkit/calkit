@@ -1,4 +1,5 @@
-import type { DvcStage, StaleStageDetail } from "../types";
+import * as path from "node:path";
+import type { DvcStage, ListedOrigin, StaleStageDetail } from "../types";
 
 // Pure helpers (no vscode imports) for resolving pipeline stage outputs, so they
 // can be unit-tested under plain `node --test` (where the `vscode` module is
@@ -360,4 +361,43 @@ export function outputEntryPath(
   output: string | { path: string; [key: string]: unknown },
 ): string {
   return typeof output === "string" ? output : output.path;
+}
+
+// Where each artifact `calkit list <kind> --json` returned comes from,
+// keyed by path, for those it gives stages or files with no origin. `dir`
+// is the subproject it was listed from, "." for the root, which paths and
+// stage names are made relative to the root from. Kept vscode-free so it
+// can be tested.
+export function getListedOrigins(
+  entries: unknown,
+  dir: string,
+): Record<string, ListedOrigin> {
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter((v): v is string => typeof v === "string")
+      : [];
+  const rebase = (p: string): string =>
+    dir === "." ? p : path.posix.join(dir, p);
+  // A stage in a subproject of the one listed is already named with it,
+  // e.g., `sub:stage`
+  const qualify = (name: string): string => {
+    const split = name.lastIndexOf(":");
+    return dir === "."
+      ? name
+      : split < 0
+      ? `${dir}:${name}`
+      : `${rebase(name.slice(0, split))}:${name.slice(split + 1)}`;
+  };
+  const origins: Record<string, ListedOrigin> = {};
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (typeof entry?.path !== "string") {
+      continue;
+    }
+    const stages = strings(entry.stages).map(qualify);
+    const filesWithoutOrigin = strings(entry.files_without_origin).map(rebase);
+    if (stages.length > 0 || filesWithoutOrigin.length > 0) {
+      origins[rebase(entry.path)] = { stages, filesWithoutOrigin };
+    }
+  }
+  return origins;
 }

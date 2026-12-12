@@ -1174,3 +1174,132 @@ def get_web_file_url(
     if "gitlab" in host.lower():
         return f"{scheme}://{host}/{repo_path}/-/blob/{commit_sha}/{file_path}"
     return None
+
+
+# Hosts that serve every repo over both HTTPS and SSH at the same path, so
+# a URL for one can be recorded in either form without changing what it
+# names
+FORGE_HOSTS = ("github.com", "gitlab.com", "bitbucket.org", "codeberg.org")
+
+
+def get_url_forms(url: str) -> dict[str, str] | None:
+    """The HTTPS and SSH forms of a remote's URL, by ``https`` and ``ssh``,
+    or None if it can only be written one way, e.g., a folder on this
+    machine, or an SSH URL with a user other than ``git`` or a port.
+
+    Any host is taken to serve both at the same path, as forges do, e.g.,
+    ``git@host:owner/repo.git`` and ``https://host/owner/repo.git``.
+    Credentials in an HTTPS URL are dropped.
+    """
+    from urllib.parse import urlsplit
+
+    url = url.strip()
+    m = _SCP_REMOTE_RE.match(url)
+    if m is not None and "/" not in m.group("host") and "://" not in url:
+        if not url.startswith("git@") or m.group("path").startswith("/"):
+            return None
+        host, path = m.group("host"), m.group("path")
+    else:
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            return None
+        if parts.scheme not in ("https", "ssh") or port is not None:
+            return None
+        if parts.scheme == "ssh" and parts.username != "git":
+            return None
+        host, path = parts.hostname or "", parts.path.lstrip("/")
+    # A host with no dot is an SSH alias or a machine on this network
+    if "." not in host or not path.strip("/"):
+        return None
+    return {"https": f"https://{host}/{path}", "ssh": f"git@{host}:{path}"}
+
+
+def get_canonical_url(url: str) -> str:
+    """A remote's URL as it's recorded, which is its HTTPS form for a forge
+    that serves every repo both ways, so the record doesn't say how whoever
+    made it signs in; anything else unchanged.
+    """
+    forms = get_url_forms(url)
+    if forms is None:
+        return url
+    host = forms["https"].removeprefix("https://").split("/", 1)[0]
+    return forms["https"] if host.lower() in FORGE_HOSTS else url.strip()
+
+
+def same_repo(url: str, other_url: str) -> bool:
+    """Whether two remote URLs name the same repo, however each is written,
+    e.g., over SSH and over HTTPS.
+    """
+
+    def get_key(url: str) -> str:
+        forms = get_url_forms(url)
+        if forms is None:
+            return url.strip()
+        host, _, path = forms["https"].removeprefix("https://").partition("/")
+        return f"{host.lower()}/{path.rstrip('/').removesuffix('.git')}"
+
+    return get_key(url) == get_key(other_url)
+
+
+# Which form of each repo's URL worked on this machine, by its HTTPS form
+_reachable_urls: dict[str, str] = {}
+
+
+def get_reachable_url(url: str, wdir: str | None = None) -> str | None:
+    """The form of a remote's URL that Git can read on this machine without
+    asking for anything, e.g., its SSH form where only an SSH key is set
+    up, or None if neither form can be read that way. A URL that can only
+    be written one way is returned as it is, without being tried.
+
+    A record of where something came from is shared, but how each person
+    signs in isn't, so the form is chosen for whoever runs the command.
+    The one the project's own ``origin`` uses is tried first if it's on the
+    same host, then the one given. ``wdir`` is the project's directory,
+    whose Git config is used, e.g., for a credential helper.
+    """
+    import subprocess
+
+    url = url.strip()
+    forms = get_url_forms(url)
+    if forms is None:
+        return url
+    if forms["https"] in _reachable_urls:
+        return _reachable_urls[forms["https"]]
+    given = "https" if url.startswith("https://") else "ssh"
+    candidates = [url, forms["ssh" if given == "https" else "https"]]
+    try:
+        origin = get_repo(wdir).remote().url.strip()
+    except Exception:
+        origin = ""
+    origin_forms = get_url_forms(origin)
+    if origin_forms is not None:
+        origin_given = "https" if origin.startswith("https://") else "ssh"
+        same_host = (
+            origin_forms["https"].split("/")[2].lower()
+            == forms["https"].split("/")[2].lower()
+        )
+        if same_host and origin_given != given:
+            candidates.reverse()
+    env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    # Nothing is asked for a key's passphrase or to trust a host, either
+    env.setdefault(
+        "GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10"
+    )
+    for candidate in candidates:
+        try:
+            p = subprocess.run(
+                ["git", "ls-remote", candidate, "HEAD"],
+                cwd=wdir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if p.returncode == 0:
+            _reachable_urls[forms["https"]] = candidate
+            return candidate
+    return None

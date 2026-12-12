@@ -2878,6 +2878,8 @@ Walks every artifact kind, so an import shows up here whichever list it was reco
 
 What each import resolved to -- the commit, the checksum, when it was fetched -- is read from '.calkit/imports.json' and shown under 'locked', so both halves of the record are in one listing.
 
+Data imported with DVC is marked with 'storage: dvc'. That includes what 'dvc import' brought in without 'calkit.yaml' recording it, which has no kind, and whose source and locked commit are read from its '.dvc' file.
+
 Usage:
 
 ```text
@@ -3230,7 +3232,7 @@ Import objects.
 | Command                                                 | Description                                                                                               |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | [`dataset`](#subcommand-import-dataset)                 | Import a dataset.                                                                                         |
-| [`path`](#subcommand-import-path)                       | Import a file from elsewhere, recording where it came from.                                               |
+| [`path`](#subcommand-import-path)                       | Import a file or folder from elsewhere, recording where it came from.                                     |
 | [`figure`](#subcommand-import-figure)                   | Import a figure from elsewhere, e.g., another Calkit project.                                             |
 | [`environment`](#subcommand-import-environment)         | Import an environment from another project.                                                               |
 | [`zenodo`](#subcommand-import-zenodo)                   | Import files from a Zenodo record.                                                                        |
@@ -3245,7 +3247,7 @@ Import objects.
 
 Import a dataset.
 
-Currently only supports datasets kept in DVC, not Git.
+Currently only supports datasets kept in DVC, not Git, and only ones the source project declares; 'calkit import path' imports any path.
 
 Usage:
 
@@ -3274,9 +3276,13 @@ Options:
 
 #### `calkit import path`
 
-Import a file from elsewhere, recording where it came from.
+Import a file or folder from elsewhere, recording where it came from.
 
-For a script or config maintained outside this project, e.g., a site setup script shared between projects. The copy is committed here, so the project stays self-contained and the pipeline can depend on it; the entry records the source so it can be refreshed with 'calkit sync import' and so the file isn't one whose origin nobody knows.
+For anything maintained outside this project, e.g., a site setup script shared between projects, or data another project produces, whether or not that project declares it as a dataset. A copy is committed here, so the project stays self-contained and the pipeline can depend on it; the entry records the source so it can be refreshed with 'calkit sync import' and so the file isn't one whose origin nobody knows.
+
+What the source keeps in DVC, e.g., an output of its pipeline, is imported with DVC instead: its '.dvc' file is committed, and the data is pulled from the source's DVC remote rather than stored again in this project's.
+
+The address of a Git repo on GitHub, GitLab, Bitbucket, or Codeberg is recorded in its HTTPS form however it was written, and whichever of HTTPS and SSH works on a machine is used to read it.
 
 Usage:
 
@@ -3296,7 +3302,7 @@ Options:
 | Option              | Type    | Required | Default | Description                                                                                                                                                                                                                                                                                        |
 | ------------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--kind`            | str     | no       | misc    | What kind of artifact this is: 'dataset', 'figure', 'publication', or 'misc' (default), which is where a path that isn't one of the typed artifacts belongs.                                                                                                                                       |
-| `--git-repo`        | str     | no       |         | Clone URL of a Git repo to take the file from, for a repo that isn't a Calkit project.                                                                                                                                                                                                             |
+| `--git-repo`        | str     | no       |         | Clone URL of a Git repo to take the file from, for a repo that isn't a Calkit project, over HTTPS or SSH.                                                                                                                                                                                          |
 | `--git-ref`         | str     | no       |         | Branch, tag, or commit to follow, recorded so 'calkit sync import' knows where to look next time, and overriding one read out of the URL. Needed for a URL whose branch name contains a slash. Defaults to the default branch. Either way, the commit fetched is recorded in .calkit/imports.json. |
 | `--title`           | str     | no       |         | Title for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                                |
 | `--description`     | str     | no       |         | Description for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                          |
@@ -3328,7 +3334,7 @@ Options:
 
 | Option              | Type    | Required | Default | Description                                                                                                                                                                                                                                                                                        |
 | ------------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--git-repo`        | str     | no       |         | Clone URL of a Git repo to take the file from, for a repo that isn't a Calkit project.                                                                                                                                                                                                             |
+| `--git-repo`        | str     | no       |         | Clone URL of a Git repo to take the file from, for a repo that isn't a Calkit project, over HTTPS or SSH.                                                                                                                                                                                          |
 | `--git-ref`         | str     | no       |         | Branch, tag, or commit to follow, recorded so 'calkit sync import' knows where to look next time, and overriding one read out of the URL. Needed for a URL whose branch name contains a slash. Defaults to the default branch. Either way, the commit fetched is recorded in .calkit/imports.json. |
 | `--title`           | str     | no       |         | Title for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                                |
 | `--description`     | str     | no       |         | Description for the entry. Defaults to the source project's, for a Calkit project source.                                                                                                                                                                                                          |
@@ -6147,7 +6153,9 @@ This is a one-way copy from the source, not a merge. An import records that a fi
 
 What the fetch resolves to -- the commit, the checksum, the time -- is written to '.calkit/imports.json' rather than to 'calkit.yaml', which keeps only what a person declared. To pin an import, write the commit hash as its 'ref'. An entry written before that split carries its 'git_rev' in 'calkit.yaml'; refreshing it moves that across, so nothing has to be migrated by hand.
 
-With '--all', every imported object is refreshed instead, whichever list it was recorded in, and they are committed together. One that can't be refreshed in place -- a dataset tracked by DVC, or a record named only by a DOI -- is reported and skipped rather than stopping the rest, and so is one whose source can't be reached, since a repo being down shouldn't leave every other import stale. Naming a single object that can't be refreshed is still an error, since that is what was asked for. With '--all' the command exits non-zero if anything was skipped.
+What the source keeps in DVC was imported with DVC, and is refreshed with it: its '.dvc' file is updated and committed, and the data comes from the source's DVC remote. So is anything imported with 'dvc import', by its path, whether or not 'calkit.yaml' records it.
+
+With '--all', every imported object 'calkit.yaml' records is refreshed instead, whichever list it's in, and they are committed together. One that can't be refreshed in place -- a dataset brought in with 'calkit import dataset', or a record named only by a DOI -- is reported and skipped rather than stopping the rest, and so is one whose source can't be reached, since a repo being down shouldn't leave every other import stale. Naming a single object that can't be refreshed is still an error, since that is what was asked for. With '--all' the command exits non-zero if anything was skipped.
 
 Only imported paths for now, since that is the only kind of object an import records. An imported environment has no path of its own, so when 'calkit import environment' is finished this is where refreshing it belongs.
 
@@ -6167,7 +6175,7 @@ Options:
 
 | Option          | Type    | Required | Default | Description                                                                                                                                      |
 | --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--all`         | boolean | no       | False   | Refresh every imported object in the project, across all artifact kinds. Ones that can't be refreshed in place are reported and skipped.         |
+| `--all`         | boolean | no       | False   | Refresh every imported object calkit.yaml records, across all artifact kinds. Ones that can't be refreshed in place are reported and skipped.    |
 | `--git-ref`     | str     | no       |         | Branch, tag, or commit to follow from now on, for a file imported from a Git repo or Calkit project. Recorded, so later refreshes keep using it. |
 | `--force`, `-f` | boolean | no       | False   | Overwrite even if the file has been edited since it was imported.                                                                                |
 | `--no-commit`   | boolean | no       | False   | Do not commit changes to repo.                                                                                                                   |

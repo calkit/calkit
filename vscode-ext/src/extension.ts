@@ -41,12 +41,14 @@ import type {
   CalkitInfo,
   DvcYaml,
   EnvDescription,
+  ListedOrigin,
   PipelineStage,
   StaleStageDetail,
 } from "./types";
 import {
   dvcStageOutputPaths,
   expandIteratedPath,
+  getListedOrigins,
   getStageIterationItems,
 } from "./pipeline/core";
 import {
@@ -287,6 +289,9 @@ let currentDetectedFigures: string[] = [];
 let currentDetectedDatasets: string[] = [];
 let currentDetectedResults: string[] = [];
 let currentDetectedPresentations: string[] = [];
+// Where `calkit list` says each artifact comes from, by path, for those
+// whose own path no stage declares, e.g., a folder of stage outputs
+let currentListedOrigins: Record<string, ListedOrigin> = {};
 let sidebarProvider: CalkitSidebarProvider | undefined;
 let sidebarTreeView:
   | vscode.TreeView<import("./sidebar").SidebarItem>
@@ -3270,11 +3275,14 @@ async function getSubmodulePaths(workspaceRoot: string): Promise<string[]> {
 // already come from calkit.yaml.
 // Each subproject is listed from its own directory, so what it declares
 // keeps its files from being detected, and the root's listing skips them.
+// The listing also says which stages produce each artifact, declared or
+// detected, which is kept for those calkit.yaml names no stage for by path,
+// e.g., a folder whose files are each a stage's output.
 async function listDetectedArtifacts(
   workspaceRoot: string,
   kind: "figures" | "datasets" | "results" | "presentations",
   subprojectDirs: string[],
-): Promise<string[]> {
+): Promise<{ detected: string[]; origins: Record<string, ListedOrigin> }> {
   const listed = await Promise.all(
     [".", ...subprojectDirs].map(async (dir) => {
       try {
@@ -3283,21 +3291,30 @@ async function listDetectedArtifacts(
           ["list", kind, "--json"],
           { cwd: path.join(workspaceRoot, dir), timeout: 30_000 },
         );
-        const entries = JSON.parse(stdout) as {
-          path?: string;
-          detected?: boolean;
-        }[];
-        return entries
-          .filter((e) => e.detected === true && typeof e.path === "string")
-          .map((e) => path.posix.join(dir, e.path as string))
-          .filter((p) => splitSubprojectPath(p, subprojectDirs).dir === dir);
+        const entries = (
+          JSON.parse(stdout) as { path?: string; detected?: boolean }[]
+        ).filter(
+          (e) =>
+            typeof e.path === "string" &&
+            splitSubprojectPath(path.posix.join(dir, e.path), subprojectDirs)
+              .dir === dir,
+        );
+        return {
+          detected: entries
+            .filter((e) => e.detected === true)
+            .map((e) => path.posix.join(dir, e.path as string)),
+          origins: getListedOrigins(entries, dir),
+        };
       } catch (error) {
         log(`Failed to list detected ${kind} in ${dir}: ${String(error)}`);
-        return [];
+        return { detected: [], origins: {} };
       }
     }),
   );
-  return listed.flat().sort();
+  return {
+    detected: listed.flatMap((l) => l.detected).sort(),
+    origins: Object.assign({}, ...listed.map((l) => l.origins)),
+  };
 }
 
 async function scanDetectedFiles(
@@ -3314,6 +3331,7 @@ async function scanDetectedFiles(
     currentDetectedDatasets = [];
     currentDetectedResults = [];
     currentDetectedPresentations = [];
+    currentListedOrigins = {};
     return;
   }
   const [
@@ -3357,10 +3375,16 @@ async function scanDetectedFiles(
           undefined,
     )
     .sort();
-  currentDetectedFigures = detectedFigures;
-  currentDetectedDatasets = detectedDatasets;
-  currentDetectedResults = detectedResults;
-  currentDetectedPresentations = detectedPresentations;
+  currentDetectedFigures = detectedFigures.detected;
+  currentDetectedDatasets = detectedDatasets.detected;
+  currentDetectedResults = detectedResults.detected;
+  currentDetectedPresentations = detectedPresentations.detected;
+  currentListedOrigins = {
+    ...detectedFigures.origins,
+    ...detectedDatasets.origins,
+    ...detectedResults.origins,
+    ...detectedPresentations.origins,
+  };
 }
 
 function scheduleRefreshPipelineOutputContext(
@@ -3572,6 +3596,7 @@ function renderSidebarFromState(): void {
     currentDetectedPresentations,
     getHiddenSections(),
     staleStageDetails,
+    currentListedOrigins,
   );
   updateSidebarBadge();
 }

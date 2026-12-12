@@ -6,6 +6,7 @@ import type {
   CalkitInfo,
   DvcYaml,
   EnvDescription,
+  ListedOrigin,
   NotebookEntry,
   PipelineStage,
   QuestionCheck,
@@ -112,11 +113,21 @@ function getCreators(entry: ArtifactEntry): string {
     .join(", ");
 }
 
-// Where an artifact comes from, as a tooltip says it, or undefined when
-// nothing says: a stage makes it, it was imported, or someone created it
-function getOrigin(entry: ArtifactEntry): string | undefined {
+// The stages that produce an artifact: the one found for its own path, or
+// those that write all that's in it, for a folder no stage declares
+function getStages(entry: ArtifactEntry): string[] {
   if (typeof entry.stage === "string") {
-    return `stage: ${entry.stage}`;
+    return [entry.stage];
+  }
+  return Array.isArray(entry.stages) ? entry.stages : [];
+}
+
+// Where an artifact comes from, as a tooltip says it, or undefined when
+// nothing says: stages make it, it was imported, or someone created it
+function getOrigin(entry: ArtifactEntry): string | undefined {
+  const stages = getStages(entry);
+  if (stages.length > 0) {
+    return `${stages.length > 1 ? "stages" : "stage"}: ${stages.join(", ")}`;
   }
   if (entry.imported_from) {
     return "imported";
@@ -161,6 +172,7 @@ export class CalkitSidebarProvider
   private detectedFigures: string[] = [];
   private detectedDatasets: string[] = [];
   private detectedResults: string[] = [];
+  private listedOrigins: Record<string, ListedOrigin> = {};
   private detectedPresentations: string[] = [];
   private hiddenSections = new Set<string>();
   // Lowercased filter text; when non-empty, only items matching it (and the
@@ -227,6 +239,7 @@ export class CalkitSidebarProvider
     detectedPresentations?: string[],
     hiddenSections?: Set<string>,
     staleStageDetails?: Record<string, StaleStageDetail>,
+    listedOrigins?: Record<string, ListedOrigin>,
   ): void {
     const nextFingerprint = JSON.stringify([
       calkitConfig,
@@ -241,6 +254,7 @@ export class CalkitSidebarProvider
       detectedPresentations,
       [...(hiddenSections ?? [])].sort(),
       staleStageDetails,
+      listedOrigins,
     ]);
     if (nextFingerprint === this.lastFingerprint) {
       return;
@@ -258,6 +272,7 @@ export class CalkitSidebarProvider
     this.detectedDatasets = detectedDatasets ?? [];
     this.detectedResults = detectedResults ?? [];
     this.detectedPresentations = detectedPresentations ?? [];
+    this.listedOrigins = listedOrigins ?? {};
     this.hiddenSections = hiddenSections ?? new Set();
     this.stageItemCache.clear();
     this.envItemCache.clear();
@@ -1201,6 +1216,19 @@ export class CalkitSidebarProvider
     if (stageName) {
       return { ...(fromList ?? { path: artifactPath }), stage: stageName };
     }
+    // No stage declares the path itself, but `calkit list` found the stages
+    // that produce it, e.g., a folder whose files are each a stage's output,
+    // or the files in it that nothing accounts for
+    const listed = this.listedOrigins[artifactPath];
+    if (listed && listed.stages.length > 0) {
+      return { ...(fromList ?? { path: artifactPath }), stages: listed.stages };
+    }
+    if (listed && listed.filesWithoutOrigin.length > 0) {
+      return {
+        ...(fromList ?? { path: artifactPath }),
+        files_without_origin: listed.filesWithoutOrigin,
+      };
+    }
     return fromList ?? { path: artifactPath };
   }
 
@@ -1280,8 +1308,10 @@ export class CalkitSidebarProvider
     const label = path.basename(entry.path);
     const origin = getOrigin(entry);
     const hasProvenance = Boolean(origin);
-    const isStale =
-      typeof entry.stage === "string" && this.staleStageNames.has(entry.stage);
+    const staleStages = getStages(entry).filter((name) =>
+      this.staleStageNames.has(name),
+    );
+    const isStale = staleStages.length > 0;
     const collapsible = hasProvenance
       ? vscode.TreeItemCollapsibleState.Collapsed
       : vscode.TreeItemCollapsibleState.None;
@@ -1292,14 +1322,24 @@ export class CalkitSidebarProvider
         "warning",
         new vscode.ThemeColor("list.warningForeground"),
       );
-      item.tooltip = `${entry.path} — no source defined`;
+      // A folder stages write only part of says which files are the rest
+      const withoutOrigin = (entry.files_without_origin ?? []).map((file) =>
+        path.posix.relative(entry.path, file),
+      );
+      item.tooltip =
+        withoutOrigin.length > 0
+          ? `${entry.path} — no source defined for ${withoutOrigin.join(", ")}`
+          : `${entry.path} — no source defined`;
       item.contextValue = `${nodeKind}-no-provenance`;
     } else if (isStale) {
       item.iconPath = new vscode.ThemeIcon(
         "warning",
         new vscode.ThemeColor("list.warningForeground"),
       );
-      item.tooltip = `${entry.path} — stage '${entry.stage}' is stale`;
+      item.tooltip =
+        staleStages.length > 1
+          ? `${entry.path} — stages '${staleStages.join("', '")}' are stale`
+          : `${entry.path} — stage '${staleStages[0]}' is stale`;
       item.contextValue = `${nodeKind}-stale`;
     } else {
       const isImported = !!entry.imported_from;
@@ -1345,8 +1385,8 @@ export class CalkitSidebarProvider
       this.buildOutputToStageMap(),
     );
     const items: SidebarItem[] = [];
-    if (typeof entry.stage === "string") {
-      const stageName = entry.stage;
+    const stageNames = getStages(entry);
+    for (const stageName of stageNames) {
       const stageItem = new SidebarItem(
         "Stage",
         vscode.TreeItemCollapsibleState.None,
@@ -1362,6 +1402,9 @@ export class CalkitSidebarProvider
         arguments: [stageItem],
       };
       items.push(stageItem);
+    }
+    if (stageNames.length > 0) {
+      // Says where it's from already
     } else if (entry.imported_from) {
       const src =
         typeof entry.imported_from === "object" &&

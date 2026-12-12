@@ -57,8 +57,21 @@ export interface ArtifactEntry {
   path: string;
   title?: string;
   stage?: string;
+  // Not in calkit.yaml: the stages that produce it, as `calkit list` says,
+  // for one whose own path no stage declares, e.g., a folder whose files
+  // are each an output, and the files in it nothing accounts for
+  stages?: string[];
+  files_without_origin?: string[];
   imported_from?: unknown;
   [key: string]: unknown;
+}
+
+// Where `calkit list` says an artifact comes from: the stages that produce
+// it, or, for a folder stages write only part of, the files in it nothing
+// accounts for
+export interface ListedOrigin {
+  stages: string[];
+  filesWithoutOrigin: string[];
 }
 
 // A question can be a plain string or, in the richer schema, an object with a

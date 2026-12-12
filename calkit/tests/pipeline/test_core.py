@@ -7253,3 +7253,111 @@ def test_get_unmet_run_requirements():
     )
     assert status.is_stale
     assert status.stale_stage_names == ["export"]
+
+
+def test_annotate_artifacts_in_folders(tmp_dir):
+    # A folder no stage declares, whose files stages write, and a file in a
+    # folder a stage does declare, come from those stages
+    def stage(*outputs):
+        return {
+            "kind": "shell-command",
+            "command": "echo",
+            "environment": "_system",
+            "outputs": [{"path": p, "storage": "git"} for p in outputs],
+        }
+
+    def write(*paths):
+        for path in paths:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("a\n1\n")
+
+    ck_info = {
+        "datasets": [
+            {
+                "path": "data/both/raw.csv",
+                "imported_from": {"url": "https://example.com/raw.csv"},
+            }
+        ],
+        "pipeline": {
+            "stages": {
+                "make-data": stage("data/x/a.csv", "data/x/b.csv"),
+                "make-more": stage("data/x/sub/c.csv", "data/mixed/a.csv"),
+                "make-both": stage("data/both/a.csv", "data/both/b.csv"),
+                "make-folder": stage("data/whole"),
+                "make-each": stage("data/each/{name}.csv")
+                | {"iterate_over": [{"arg_name": "name", "values": ["a"]}]},
+                "use-data": stage("results/total.json")
+                | {"inputs": ["data/x"]},
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["git", "init", "-q"])
+    write(
+        "data/x/a.csv",
+        "data/x/b.csv",
+        "data/x/sub/c.csv",
+        # Not data, so it needs no origin
+        "data/x/README.md",
+        "data/mixed/a.csv",
+        "data/mixed/b.csv",
+        "data/mixed/c.csv",
+        "data/both/a.csv",
+        "data/both/b.csv",
+        "data/both/raw.csv",
+        "data/whole/only.csv",
+        "data/whole/sub/deep.csv",
+        "data/each/a.csv",
+        "data/each/b.csv",
+        "data/raw/a.csv",
+        "data/raw/b.csv",
+    )
+    # Ignored, so not the project's, and nothing needs to account for it
+    write("data/x/scratch.csv")
+    with open(".gitignore", "w") as f:
+        f.write("scratch.csv\n")
+    listed = {
+        d["path"]: {k: v for k, v in d.items() if k != "path"}
+        for d in calkit.pipeline.list_artifacts("datasets", ck_info=ck_info)
+        if d["detected"]
+    }
+    found = {"detected": True, "exists": True}
+    assert listed == {
+        # Every file in it is a stage's, as a second stage reads it whole
+        "data/x": found | {"stages": ["make-data", "make-more"]},
+        # Stages write some of it, so it says which files they don't
+        "data/mixed": found
+        | {"files_without_origin": ["data/mixed/b.csv", "data/mixed/c.csv"]},
+        # The one file no stage writes is recorded as imported
+        "data/both": found | {"stages": ["make-both"]},
+        "data/whole/only.csv": found | {"stages": ["make-folder"]},
+        "data/whole/sub/deep.csv": found | {"stages": ["make-folder"]},
+        # Each matches what an iterated stage writes
+        "data/each": found | {"stages": ["make-each"]},
+        # Nothing writes into it, so there's nothing to say of its files
+        "data/raw": found,
+    }
+    # An output not written yet still counts as its stage's
+    os.remove("data/x/b.csv")
+    annotated = calkit.pipeline.annotate_artifacts(
+        [{"path": "data/x"}, {"path": "data/whole"}, {"path": "data/none"}],
+        ck_info=ck_info,
+    )
+    assert annotated == [
+        {
+            "path": "data/x",
+            "exists": True,
+            "stages": ["make-data", "make-more"],
+        },
+        {"path": "data/whole", "exists": True, "stages": ["make-folder"]},
+        {"path": "data/none", "exists": False},
+    ]
+    stages, without_origin = calkit.pipeline.find_folder_stages(
+        "data/x",
+        files=["data/x/a.csv", "data/x/b.csv", "data/xy.csv", "data/x"],
+        find_stages=lambda path: ["s"] if path.endswith("a.csv") else [],
+    )
+    assert stages == ["s"]
+    assert without_origin == ["data/x/b.csv"]

@@ -7,7 +7,7 @@ import functools
 import os
 import posixpath
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Container
 
 # The artifact kinds whose provenance is *checked*. Each entry must say
 # where it came from: a pipeline stage, an import, or the person who
@@ -212,12 +212,19 @@ def lock_matches_source(lock: dict | None, imported_from: dict) -> bool:
         return True
     kind = lock.get("kind")
     if kind == "git":
+        import calkit.git
+
         git = git_source(imported_from)
-        return git is not None and (
-            git.get("git_repo_url"),
-            git.get("path"),
-            git.get("git_ref"),
-        ) == (lock.get("repo_url"), lock.get("path"), lock.get("ref"))
+        # The same repo however it's written, e.g., over SSH in calkit.yaml
+        # by an earlier version, which recorded what was typed
+        return (
+            git is not None
+            and calkit.git.same_repo(
+                str(git.get("git_repo_url")), str(lock.get("repo_url"))
+            )
+            and (git.get("path"), git.get("git_ref"))
+            == (lock.get("path"), lock.get("ref"))
+        )
     if kind == "calkit":
         return (
             imported_from.get("project"),
@@ -337,9 +344,109 @@ def local_edit(path: str, lock: dict | None) -> bool:
     # The algorithm is named in the value, so a file hashed by a version
     # that used a different one is not mistaken for an edited file
     algorithm = recorded.split(":", 1)[0]
+    # What DVC imported is compared by DVC, against its own record
+    if algorithm == "md5":
+        import calkit.dvc
+
+        return calkit.dvc.out_modified(path)
     if algorithm != HASH_ALGORITHM:
         return False
     return hash_path(path) != recorded
+
+
+def get_dvc_lock(path: str) -> dict | None:
+    """What a path's ``.dvc`` file records of where it came from, in the
+    shape of a lock entry, for an import ``.calkit/imports.json`` has
+    nothing for, e.g., one made with ``dvc import``. None if the path has
+    no ``.dvc`` file.
+    """
+    import calkit
+
+    if not os.path.isfile(path + ".dvc"):
+        return None
+    # Imported here, since DVC is slow to import and often not needed
+    import calkit.dvc
+
+    imported = calkit.dvc.read_repo_import(path)
+    if imported is not None:
+        lock = {
+            "source": {
+                "kind": "git",
+                "repo_url": imported["url"],
+                "path": imported["path"],
+                "ref": imported["rev"],
+            },
+            "git_rev": imported["rev_lock"],
+            "hash": f"md5:{imported['md5']}" if imported["md5"] else None,
+        }
+        lock["source"] = {
+            k: v for k, v in lock["source"].items() if v is not None
+        }
+        return {k: v for k, v in lock.items() if v is not None}
+    # One 'calkit import dataset' wrote, which names no repo
+    try:
+        with open(path + ".dvc", encoding="utf-8") as f:
+            md5 = calkit.ryaml.load(f)["outs"][0]["md5"]
+    except Exception:
+        return {}
+    return {"hash": f"md5:{md5}"}
+
+
+def get_unrecorded_imports(ck_info: dict) -> list[dict]:
+    """Entries, as ``calkit.yaml`` would hold them, for what was imported
+    with ``dvc import`` and isn't recorded there, read from the ``.dvc``
+    files, which say where each came from.
+    """
+    import calkit.dvc
+
+    recorded = {
+        entry.get("path")
+        for kind in get_artifact_types_with_imports()
+        for entry in ck_info.get(kind) or []
+        if isinstance(entry, dict)
+    }
+    entries = []
+    for path in calkit.dvc.get_repo_import_paths():
+        imported = calkit.dvc.read_repo_import(path)
+        if path in recorded or imported is None:
+            continue
+        source = {
+            "git_repo_url": imported["url"],
+            "path": imported["path"],
+            "git_ref": imported["rev"],
+        }
+        entries.append(
+            {
+                "path": path,
+                "imported_from": {
+                    k: v for k, v in source.items() if v is not None
+                },
+            }
+        )
+    return entries
+
+
+def get_git_paths(
+    path: str, dirty_gitignores: Container[str] = ()
+) -> list[str]:
+    """The paths Git tracks an import by: the path itself, or, for one kept
+    in DVC, its ``.dvc`` file and the ``.gitignore`` beside it.
+
+    ``dirty_gitignores`` are those that had changes of their own before the
+    import, as ``calkit.git.get_dirty_gitignores`` gives them, which are
+    left out so those changes aren't committed with it.
+    """
+    if not os.path.isfile(path + ".dvc"):
+        return [path]
+    paths = [path + ".dvc"]
+    gitignore = os.path.join(os.path.dirname(path), ".gitignore")
+    if (
+        os.path.isfile(gitignore)
+        and os.path.normpath(gitignore).replace(os.sep, "/")
+        not in dirty_gitignores
+    ):
+        paths.append(gitignore)
+    return paths
 
 
 def check_project_path(path: str) -> str:
@@ -678,7 +785,9 @@ def how_to_define_origin(path: str) -> str:
     )
 
 
-def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
+def get_import_statuses(
+    ck_info: dict, check_git: bool = True, unrecorded: bool = True
+) -> list[dict]:
     """Say, for each imported file, whether it's as imported and whether its
     source has moved on.
 
@@ -702,7 +811,8 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
       nothing to compare, or when offline.
 
     ``check_git=False`` leaves Git repos as ``unknown`` rather than asking
-    them, for a check that should be quick.
+    them, for a check that should be quick. ``unrecorded=False`` leaves out
+    what was imported with ``dvc import`` without an entry in ``ck_info``.
     """
     import base64
     import hashlib
@@ -717,8 +827,14 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
     locks = read_import_locks()
     statuses: list[dict] = []
     offline = False
-    for kind in get_artifact_types_with_imports():
-        entries = ck_info.get(kind)
+    # What 'dvc import' brought in goes last, as a list of its own
+    kinds: list[str | None] = [*get_artifact_types_with_imports()]
+    if unrecorded:
+        kinds.append(None)
+    for kind in kinds:
+        entries = (
+            ck_info.get(kind) if kind else get_unrecorded_imports(ck_info)
+        )
         for entry in entries if isinstance(entries, list) else []:
             source = (
                 entry.get("imported_from") if isinstance(entry, dict) else None
@@ -726,7 +842,7 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
             if not isinstance(source, dict) or not entry.get("path"):
                 continue
             path = str(entry["path"])
-            lock = locks.get(path) or {}
+            lock = locks.get(path) or get_dvc_lock(path) or {}
             git_rev = get_locked_rev(lock)
             status = {
                 "path": path,
@@ -761,6 +877,7 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
             if offline:
                 status["detail"] = unreachable
                 continue
+            contents: dict | None = None
             if source.get("project") and source.get("path"):
                 try:
                     contents = calkit.hub.get(
@@ -778,7 +895,20 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
                     continue
                 except Exception as e:
                     status["detail"] = f"the source couldn't be read: {e}"
+                    contents = None
+                # What DVC imported from the project's repo may be something
+                # the hub can't read, so the repo is asked if it has moved
+                repo_url = (lock.get("source") or {}).get("git_repo_url")
+                if (
+                    contents is None
+                    and repo_url
+                    and str(lock.get("hash")).startswith("md5:")
+                ):
+                    status["detail"] = None
+                    git = {"git_repo_url": repo_url}
+                elif contents is None:
                     continue
+            if contents is not None:
                 latest = contents.get("commit_sha")
                 # The same commit can't hold a different file
                 if git_rev and latest == git_rev:
@@ -786,6 +916,16 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
                     continue
                 content = contents.get("content")
                 recorded = lock.get("hash")
+                # What's kept in DVC is the same file if its hash is
+                if isinstance(recorded, str) and recorded.startswith("md5:"):
+                    if contents.get("md5"):
+                        same = f"md5:{contents['md5']}" == recorded
+                        status["status"] = (
+                            "up-to-date" if same else "update-available"
+                        )
+                        if not same and latest:
+                            status["detail"] = f"at {latest[:9]}"
+                        continue
                 if content is None or not isinstance(recorded, str):
                     status["detail"] = (
                         "nothing recorded to compare against"
@@ -815,7 +955,10 @@ def get_import_statuses(ck_info: dict, check_git: bool = True) -> list[dict]:
                         [
                             "git",
                             "ls-remote",
-                            str(git["git_repo_url"]),
+                            calkit.git.get_reachable_url(
+                                str(git["git_repo_url"])
+                            )
+                            or str(git["git_repo_url"]),
                             wanted,
                             wanted + "^{}",
                         ],
@@ -908,7 +1051,9 @@ def get_imports_with_updates(ck_info: dict) -> list[str]:
     }
     return [
         s["path"]
-        for s in get_import_statuses(projects_only, check_git=False)
+        for s in get_import_statuses(
+            projects_only, check_git=False, unrecorded=False
+        )
         if s["status"] == "update-available"
     ]
 
@@ -1399,7 +1544,8 @@ def get_finished_lock(lock: dict, dest_path: str) -> dict:
         lock["source"] = {
             k: v for k, v in lock["source"].items() if v is not None
         }
-    checksum = hash_path(dest_path)
+    # One imported with DVC is identified by the hash DVC recorded for it
+    checksum = lock.get("hash") or hash_path(dest_path)
     if checksum is not None:
         lock["hash"] = checksum
     lock["fetched"] = (
@@ -1439,24 +1585,57 @@ def fetch(
     import subprocess
     import tempfile
 
-    imported_from = dict(imported_from)
-    lock: dict = {}
-    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
-    if (git := git_source(imported_from)) is not None:
-        repo_url = git.get("git_repo_url")
-        if not repo_url:
-            raise ValueError("Git source has no 'repo_url' to fetch from")
-        src_path = git.get("path")
-        if not src_path:
-            raise ValueError(
-                "Git source has no 'path'; importing a whole repo is what a "
-                "Git submodule is for"
+    def kept_in_git() -> bool:
+        """Whether what's at ``dest_path`` is committed to this project's
+        Git repo, e.g., since it was imported by an earlier version.
+        """
+        import calkit.git
+
+        try:
+            repo = calkit.git.get_repo()
+            return bool(repo.git.ls_files("--", dest_path))
+        except Exception:
+            return False
+
+    def has_dvc_repo() -> bool:
+        # Imported here, since DVC is slow to import and often not needed
+        import calkit.dvc
+
+        return calkit.dvc.has_repo()
+
+    def fetch_from_repo(
+        repo_url: str, src_path: str, target: str | None
+    ) -> tuple[str | None, str, str | None, str | None]:
+        """Fetch a path from a Git repo, returning the commit it was read
+        at, the path and ref as corrected, and its MD5 if it was imported
+        with DVC, which is how something the repo keeps in DVC arrives.
+        """
+        import calkit.dvc
+        import calkit.git
+
+        def import_with_dvc() -> tuple[str | None, str | None]:
+            # Tracked by DVC here too, as an import, so it's pulled from
+            # the source's remote rather than committed to Git or stored
+            # again in this project's
+            if kept_in_git():
+                calkit.git.get_repo().git.rm(
+                    "-r", "--cached", "--quiet", "--", dest_path
+                )
+            imported = calkit.dvc.import_from_repo(
+                calkit.git.get_canonical_url(repo_url),
+                src_path,
+                dest_path,
+                rev=target,
             )
-        # What to check out. Not 'git_rev': that records what a previous fetch
-        # returned, so using it here would make every refresh return the
-        # same thing it did last time. Nothing named means the repo's
-        # default branch.
-        target = git.get("git_ref")
+            return imported["rev_lock"], imported["md5"]
+
+        # Already imported with DVC, which gets the source itself
+        if calkit.dvc.read_repo_import(dest_path) is not None:
+            rev, md5 = import_with_dvc()
+            return rev, src_path, target, md5
+        # What's recorded doesn't say how to sign in, so that's chosen here
+        clone_url = calkit.git.get_reachable_url(repo_url) or repo_url
+        in_dvc = False
         with tempfile.TemporaryDirectory() as tmp_dir:
             # Blobless and checkout-less, so a big repo costs about as
             # little as fetching one file from it can
@@ -1466,7 +1645,7 @@ def fetch(
                 "--filter=blob:none",
                 "--no-checkout",
                 "--quiet",
-                repo_url,
+                clone_url,
                 tmp_dir,
             ]
             try:
@@ -1484,7 +1663,6 @@ def fetch(
                 widened = _widen_ref(tmp_dir, target, src_path)
                 if widened is not None:
                     target, src_path = widened
-                    git["git_ref"], git["path"] = target, src_path
             try:
                 subprocess.check_call(
                     [
@@ -1499,6 +1677,20 @@ def fetch(
                 rev = subprocess.check_output(
                     ["git", "-C", tmp_dir, "rev-parse", "HEAD"], text=True
                 ).strip()
+                # A repo that uses DVC has its config in Git
+                uses_dvc = bool(
+                    subprocess.check_output(
+                        [
+                            "git",
+                            "-C",
+                            tmp_dir,
+                            "ls-files",
+                            "--",
+                            ":(glob)**/.dvc/config",
+                        ],
+                        text=True,
+                    ).strip()
+                )
             except subprocess.CalledProcessError as e:
                 raise ValueError(
                     f"Failed to fetch {src_path} from {repo_url}: {e}"
@@ -1509,12 +1701,25 @@ def fetch(
             full_src = os.path.realpath(os.path.join(clone_root, src_path))
             if os.path.commonpath([clone_root, full_src]) != clone_root:
                 raise ValueError(f"'{src_path}' points outside of {repo_url}")
-            if not os.path.exists(full_src):
+            # A file Git has is all there, but a folder can hold both, and
+            # what DVC keeps isn't in the checkout at all
+            if uses_dvc and not os.path.isfile(full_src):
+                in_dvc = calkit.dvc.tracks_path(src_path, repo_dir=tmp_dir)
+            # A folder's files in Git are still copied, as they were before
+            # DVC was looked at, for one already committed here, or where
+            # there's no DVC repo to track it with
+            if os.path.exists(full_src) and (
+                kept_in_git() or not has_dvc_repo()
+            ):
+                in_dvc = False
+            if in_dvc:
+                pass
+            elif not os.path.exists(full_src):
                 raise ValueError(
                     f"'{src_path}' does not exist in {repo_url} at "
                     f"{target or rev}"
                 )
-            if os.path.isdir(full_src):
+            elif os.path.isdir(full_src):
                 shutil.rmtree(dest_path, ignore_errors=True)
                 # Symlinks are copied as symlinks rather than followed: the
                 # containment check above covers the path asked for, but a
@@ -1524,6 +1729,36 @@ def fetch(
                 shutil.copytree(full_src, dest_path, symlinks=True)
             else:
                 shutil.copyfile(full_src, dest_path)
+        if not in_dvc:
+            return rev, src_path, target, None
+        dvc_rev, md5 = import_with_dvc()
+        return dvc_rev or rev, src_path, target, md5
+
+    imported_from = dict(imported_from)
+    lock: dict = {}
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    if (git := git_source(imported_from)) is not None:
+        import calkit.git
+
+        repo_url = git.get("git_repo_url")
+        if not repo_url:
+            raise ValueError("Git source has no 'repo_url' to fetch from")
+        src_path = git.get("path")
+        if not src_path:
+            raise ValueError(
+                "Git source has no 'path'; importing a whole repo is what a "
+                "Git submodule is for"
+            )
+        # What to check out is 'git_ref', not 'git_rev': that records what a
+        # previous fetch returned, so using it here would make every refresh
+        # return the same thing it did last time. Nothing named means the
+        # repo's default branch.
+        rev, src_path, target, md5 = fetch_from_repo(
+            repo_url, src_path, git.get("git_ref")
+        )
+        git["path"] = src_path
+        if target is not None:
+            git["git_ref"] = target
         # What was actually fetched, so the import is reproducible even
         # when it follows a moving branch. Kept out of the entry: the entry
         # says what to follow, this says where that led.
@@ -1532,11 +1767,13 @@ def fetch(
         lock = {
             "source": {
                 "kind": "git",
-                "repo_url": repo_url,
+                # Not how whoever fetched it signs in
+                "repo_url": calkit.git.get_canonical_url(repo_url),
                 "path": src_path,
                 "ref": target,
             },
             "git_rev": rev,
+            "hash": f"md5:{md5}" if md5 else None,
         }
         return imported_from, get_finished_lock(lock, dest_path)
     if (url := imported_from.get("url")) is not None:
@@ -1588,29 +1825,68 @@ def fetch(
             )
         except Exception:
             git_repo_url = None
-        try:
-            contents: dict = calkit.hub.get(
-                f"/projects/{project}/contents/{src_path}",
-                params={"ref": project_ref} if project_ref else None,
-            )
-        except Exception as e:
-            raise ValueError(f"Failed to fetch {src_path} from {project}: {e}")
-        lock = {
-            "source": {
-                "kind": "calkit",
-                "hub": calkit.hub.get_hub_url(),
-                "project": project,
-                "path": src_path,
-                "git_repo_url": git_repo_url,
-                "git_ref": project_ref,
-            },
-            # Older hubs don't say what commit they read
-            "git_rev": contents.get("commit_sha"),
+        source = {
+            "kind": "calkit",
+            "hub": calkit.hub.get_hub_url(),
+            "project": project,
+            "path": src_path,
+            "git_repo_url": git_repo_url,
+            "git_ref": project_ref,
         }
+        contents: dict = {}
+        hub_error = None
+        # Something DVC imported is read from the project's repo, like
+        # anything else the hub can't serve
+        if not os.path.isfile(dest_path + ".dvc"):
+            try:
+                contents = calkit.hub.get(
+                    f"/projects/{project}/contents/{src_path}",
+                    params={"ref": project_ref} if project_ref else None,
+                )
+            except Exception as e:
+                hub_error = e
         if source_entry is not None and isinstance(
             contents.get("calkit_object"), dict
         ):
             source_entry.update(contents["calkit_object"])
+        # What the project keeps in DVC is imported with DVC from its repo,
+        # and so is what the hub can't find, e.g., an output of a pipeline
+        # in a folder of the repo, which it may not read. A copy is still
+        # committed, as it was before DVC was looked at, for one already
+        # committed here, or where there's no DVC repo to track it with.
+        in_dvc = (
+            contents.get("storage") == "dvc"
+            and has_dvc_repo()
+            and not kept_in_git()
+        )
+        if not contents or in_dvc:
+            # Not if the hub can't find it and Git would have to ask how to
+            # sign in to look, since the path is as likely to be wrong
+            if not git_repo_url or (
+                not contents
+                and calkit.git.get_reachable_url(git_repo_url) is None
+            ):
+                raise ValueError(
+                    f"Failed to fetch {src_path} from {project}"
+                    + (f": {hub_error}" if hub_error else "")
+                )
+            try:
+                rev, _, _, md5 = fetch_from_repo(
+                    git_repo_url, src_path, project_ref
+                )
+            except ValueError as e:
+                raise ValueError(
+                    f"Failed to fetch {src_path} from {project}: {e}"
+                    + (f" (from the hub: {hub_error})" if hub_error else "")
+                )
+            lock = {
+                "source": source,
+                "git_rev": rev,
+                "hash": f"md5:{md5}" if md5 else None,
+            }
+            return imported_from, get_finished_lock(lock, dest_path)
+        # Older hubs don't say what commit they read
+        lock = {"source": source, "git_rev": contents.get("commit_sha")}
         content = contents.get("content")
         if content is not None:
             with open(dest_path, "wb") as f:

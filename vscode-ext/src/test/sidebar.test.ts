@@ -366,3 +366,80 @@ test("an artifact someone created has an origin, wherever it's recorded", () => 
     );
   assert.equal(other.tooltip, "data/other.csv — no source defined");
 });
+
+test("a folder whose files stages write comes from those stages", () => {
+  const provider = new CalkitSidebarProvider();
+  const refresh = (stale: string[]) =>
+    provider.refresh(
+      "/workspace",
+      {
+        pipeline: {
+          stages: {
+            "make-data": {
+              kind: "shell-command",
+              outputs: ["data/x/a.csv", "data/x/b.csv", "data/mixed/a.csv"],
+            },
+            "make-more": { kind: "shell-command", outputs: ["data/x/c.csv"] },
+            "use-data": { kind: "shell-command", inputs: ["data/x"] },
+          },
+        },
+      },
+      undefined,
+      new Set(stale),
+      undefined,
+      [],
+      [],
+      // Detected as datasets, which no stage declares as outputs themselves
+      ["data/x", "data/mixed", "data/raw"],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      // What `calkit list datasets --json` said of them
+      {
+        "data/x": {
+          stages: ["make-data", "make-more"],
+          filesWithoutOrigin: [],
+        },
+        "data/mixed": { stages: [], filesWithoutOrigin: ["data/mixed/b.csv"] },
+      },
+    );
+  type Item = {
+    description?: string;
+    label?: string;
+    tooltip?: string;
+    contextValue?: string;
+    iconPath?: { id: string };
+  };
+  const p = provider as any;
+  const find = (artifactPath: string): Item =>
+    p
+      .getArtifactItems("datasets")
+      .find((i: Item) => i.description === artifactPath);
+  refresh([]);
+  // Only the folders some of whose files nothing produces need attention
+  assert.equal(provider.getAttentionCount(), 2);
+  const derived = find("data/x");
+  assert.equal(derived.tooltip, "data/x — stages: make-data, make-more");
+  assert.equal(derived.contextValue, "dataset");
+  assert.notEqual(derived.iconPath?.id, "warning");
+  assert.deepEqual(
+    p
+      .getArtifactProps("data/x", "dataset")
+      .filter((i: Item) => i.label === "Stage")
+      .map((i: Item) => i.description),
+    ["make-data", "make-more"],
+  );
+  // One that stages write only part of says which files are the rest
+  const mixed = find("data/mixed");
+  assert.equal(mixed.tooltip, "data/mixed — no source defined for b.csv");
+  assert.equal(mixed.contextValue, "dataset-no-provenance");
+  assert.equal(mixed.iconPath?.id, "warning");
+  assert.equal(find("data/raw").tooltip, "data/raw — no source defined");
+  // And it's out of date when any of its stages is
+  refresh(["make-more"]);
+  const stale = find("data/x");
+  assert.equal(stale.tooltip, "data/x — stage 'make-more' is stale");
+  assert.equal(stale.contextValue, "dataset-stale");
+});

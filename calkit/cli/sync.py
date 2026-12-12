@@ -102,6 +102,7 @@ def _refresh_import(
         check_project_path,
         describe_source,
         find_artifact,
+        get_dvc_lock,
         git_source,
         local_edit,
         read_import_locks,
@@ -112,22 +113,33 @@ def _refresh_import(
     if problem:
         return problem
     found = find_artifact(ck_info, target)
-    if found is None:
+    dvc_import = calkit.dvc.read_repo_import(target)
+    entry: dict | None = None
+    if found is not None:
+        kind, entry = found
+        imported_from = entry.get("imported_from")
+        if imported_from is None:
+            return (
+                f"'{target}' is recorded in '{kind}' but doesn't say it was "
+                "imported, so there is nowhere to refresh it from"
+            )
+    elif dvc_import is not None:
+        # Imported with 'dvc import', whose .dvc file is its whole record
+        imported_from = {
+            "git_repo_url": dvc_import["url"],
+            "path": dvc_import["path"],
+        }
+        if dvc_import["rev"]:
+            imported_from["git_ref"] = dvc_import["rev"]
+    else:
         return (
             f"nothing recorded at '{target}'; 'calkit import path' is what "
             "records where a file came from"
         )
-    kind, entry = found
-    imported_from = entry.get("imported_from")
-    if imported_from is None:
-        return (
-            f"'{target}' is recorded in '{kind}' but doesn't say it was "
-            "imported, so there is nowhere to refresh it from"
-        )
-    # A dataset brought in with 'calkit import dataset' is tracked by DVC,
-    # and writing over the file would leave its .dvc file describing the
-    # old one
-    if os.path.isfile(target + ".dvc"):
+    # A dataset brought in with 'calkit import dataset' is tracked by DVC
+    # without saying which repo it came from, and writing over the file
+    # would leave its .dvc file describing the old one
+    if os.path.isfile(target + ".dvc") and dvc_import is None:
         return (
             f"'{target}' is tracked by DVC; re-import it with 'calkit "
             "import dataset' to refresh it"
@@ -145,7 +157,8 @@ def _refresh_import(
     # lose that work silently. Reported rather than merged: an import is
     # inbound-only, so there is no other side to merge with.
     locks = read_import_locks()
-    if not force and local_edit(target, locks.get(target)):
+    lock = locks.get(target) or get_dvc_lock(target)
+    if not force and local_edit(target, lock):
         return (
             f"'{target}' has been edited since it was imported, and "
             "refreshing it would discard that; pass --force to overwrite, "
@@ -153,11 +166,14 @@ def _refresh_import(
         )
     typer.echo(f"Fetching {describe_source(imported_from)}")
     try:
-        entry["imported_from"], lock = calkit.provenance.fetch(
+        imported_from, lock = calkit.provenance.fetch(
             imported_from, dest_path=target
         )
     except ValueError as e:
         return str(e)
+    if entry is None:
+        return ""
+    entry["imported_from"] = imported_from
     # An entry written before the split carries its commit in calkit.yaml.
     # Moving it across here is what upgrades the project, so nobody has to
     # run anything to migrate.
@@ -167,7 +183,11 @@ def _refresh_import(
 
 
 def _commit_refreshed(
-    paths: list[str], message: str, nothing_changed: str, no_commit: bool
+    paths: list[str],
+    message: str,
+    nothing_changed: str,
+    no_commit: bool,
+    dirty_gitignores: dict[str, str],
 ) -> bool:
     """Stage and commit refreshed imports, reporting whether any changed.
 
@@ -175,10 +195,30 @@ def _commit_refreshed(
     anything changed and to commit. Reading the whole index would call an
     unchanged file updated whenever something else happened to be staged,
     and committing it would sweep that unrelated work into a commit
-    claiming to be about these files.
+    claiming to be about these files. ``dirty_gitignores`` are the
+    ``.gitignore`` files that had changes before the refresh, which are
+    left out for the same reason.
     """
     repo = calkit.git.get_repo()
-    repo.git.add(paths)
+    for warning in calkit.git.stage_gitignores(repo, dirty_gitignores):
+        warn(warning)
+    # What DVC keeps is tracked by its .dvc file, and a path with no entry
+    # in calkit.yaml may have left the lock file unwritten
+    tracked = [
+        p
+        for path in paths
+        for p in calkit.provenance.get_git_paths(path, dirty_gitignores)
+        if os.path.exists(p)
+    ]
+    repo.git.add(tracked)
+    # One Git tracked until its source moved it into DVC is staged as
+    # removed, which is committed with the .dvc file that replaces it
+    paths = tracked + [
+        path
+        for path in paths
+        if path not in tracked
+        and repo.git.diff("--cached", "--name-only", "--", path)
+    ]
     if not repo.git.diff("--cached", "--name-only", "--", *paths):
         typer.echo(nothing_changed)
         return False
@@ -201,9 +241,9 @@ def sync_import(
         typer.Option(
             "--all",
             help=(
-                "Refresh every imported object in the project, across all "
-                "artifact kinds. Ones that can't be refreshed in place are "
-                "reported and skipped."
+                "Refresh every imported object calkit.yaml records, across "
+                "all artifact kinds. Ones that can't be refreshed in place "
+                "are reported and skipped."
             ),
         ),
     ] = False,
@@ -259,15 +299,20 @@ def sync_import(
     'git_rev' in 'calkit.yaml'; refreshing it moves that across, so nothing has
     to be migrated by hand.
 
-    With '--all', every imported object is refreshed instead, whichever
-    list it was recorded in, and they are committed together. One that
-    can't be refreshed in place -- a dataset tracked by DVC, or a record
-    named only by a DOI -- is reported and skipped rather than stopping
-    the rest, and so is one whose source can't be reached, since a repo
-    being down shouldn't leave every other import stale. Naming a single
-    object that can't be refreshed is still an error, since that is what
-    was asked for. With '--all' the command exits non-zero if anything was
-    skipped.
+    What the source keeps in DVC was imported with DVC, and is refreshed
+    with it: its '.dvc' file is updated and committed, and the data comes
+    from the source's DVC remote. So is anything imported with 'dvc
+    import', by its path, whether or not 'calkit.yaml' records it.
+
+    With '--all', every imported object 'calkit.yaml' records is refreshed
+    instead, whichever list it's in, and they are committed together. One
+    that can't be refreshed in place -- a dataset brought in with 'calkit
+    import dataset', or a record named only by a DOI -- is reported and
+    skipped rather than stopping the rest, and so is one whose source can't
+    be reached, since a repo being down shouldn't leave every other import
+    stale. Naming a single object that can't be refreshed is still an
+    error, since that is what was asked for. With '--all' the command exits
+    non-zero if anything was skipped.
 
     Only imported paths for now, since that is the only kind of object an
     import records. An imported environment has no path of its own, so
@@ -290,6 +335,10 @@ def sync_import(
             "with --all; refresh that object on its own"
         )
     ck_info = calkit.load_calkit_info()
+    try:
+        gitignores = calkit.git.get_dirty_gitignores(calkit.git.get_repo())
+    except Exception:
+        gitignores = {}
     if not update_all:
         problem = _refresh_import(
             ck_info, str(path), git_ref=git_ref, force=force
@@ -302,6 +351,7 @@ def sync_import(
             message=f"Update {path} from its source",
             nothing_changed=f"{path} is already up-to-date",
             no_commit=no_commit,
+            dirty_gitignores=gitignores,
         ):
             typer.echo(f"Updated {path}")
         return
@@ -336,6 +386,7 @@ def sync_import(
             message=f"Update {n} imported objects from their sources",
             nothing_changed=f"{n} imported objects are already up-to-date",
             no_commit=no_commit,
+            dirty_gitignores=gitignores,
         )
     else:
         changed = False

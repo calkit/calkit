@@ -73,7 +73,8 @@ def import_dataset(
 ):
     """Import a dataset.
 
-    Currently only supports datasets kept in DVC, not Git.
+    Currently only supports datasets kept in DVC, not Git, and only ones
+    the source project declares; 'calkit import path' imports any path.
     """
     import requests
     from tqdm import tqdm
@@ -110,7 +111,14 @@ def import_dataset(
             params=params,
         )
     except Exception as e:
-        raise_error(f"Failed to fetch dataset info from the hub: {e}")
+        hint = ""
+        # The hub only knows the datasets a project declares
+        if "404" in str(e):
+            hint = (
+                "; 'calkit import path' imports a path the project doesn't "
+                "declare as a dataset, with --kind dataset to record it as one"
+            )
+        raise_error(f"Failed to fetch dataset info from the hub: {e}{hint}")
     dvc_import, git_import = resp["dvc_import"], resp["git_import"]
     if dest_path is not None:
         typer.echo(f"Importing to destination path: {dest_path}")
@@ -261,7 +269,7 @@ _GitRepoOpt = Annotated[
         "--git-repo",
         help=(
             "Clone URL of a Git repo to take the file from, for a repo that "
-            "isn't a Calkit project."
+            "isn't a Calkit project, over HTTPS or SSH."
         ),
     ),
 ]
@@ -333,13 +341,23 @@ def import_path(
     overwrite: _OverwriteOpt = False,
     no_commit: _NoCommitOpt = False,
 ) -> None:
-    """Import a file from elsewhere, recording where it came from.
+    """Import a file or folder from elsewhere, recording where it came from.
 
-    For a script or config maintained outside this project, e.g., a site
-    setup script shared between projects. The copy is committed here, so
+    For anything maintained outside this project, e.g., a site setup script
+    shared between projects, or data another project produces, whether or
+    not that project declares it as a dataset. A copy is committed here, so
     the project stays self-contained and the pipeline can depend on it;
     the entry records the source so it can be refreshed with 'calkit
     sync import' and so the file isn't one whose origin nobody knows.
+
+    What the source keeps in DVC, e.g., an output of its pipeline, is
+    imported with DVC instead: its '.dvc' file is committed, and the data
+    is pulled from the source's DVC remote rather than stored again in this
+    project's.
+
+    The address of a Git repo on GitHub, GitLab, Bitbucket, or Codeberg is
+    recorded in its HTTPS form however it was written, and whichever of
+    HTTPS and SSH works on a machine is used to read it.
     """
     from pydantic import TypeAdapter
 
@@ -388,12 +406,23 @@ def import_path(
             "--overwrite to replace it, or use 'calkit sync import' to "
             "refresh it from where it came from"
         )
-    if os.path.exists(dest_path) and not overwrite:
+    # Its .dvc file too, since something DVC tracks may not be pulled
+    dvc_tracked = os.path.isfile(dest_path + ".dvc")
+    if (os.path.exists(dest_path) or dvc_tracked) and not overwrite:
         raise_error(
             f"'{dest_path}' already exists; pass --overwrite to replace it"
         )
+    if dvc_tracked and calkit.dvc.read_repo_import(dest_path) is None:
+        raise_error(
+            f"'{dest_path}' is tracked by DVC but wasn't imported with it; "
+            f"remove it with 'calkit dvc remove {dest_path}.dvc' first"
+        )
     typer.echo(f"Fetching {calkit.provenance.describe_source(imported_from)}")
     source_entry: dict = {}
+    repo = calkit.git.get_repo()
+    # What the .gitignore files already had, so a rule DVC adds for this
+    # path can be staged without committing unrelated changes
+    gitignores = calkit.git.get_dirty_gitignores(repo)
     try:
         imported_from, lock = calkit.provenance.fetch(
             imported_from, dest_path=dest_path, source_entry=source_entry
@@ -402,6 +431,12 @@ def import_path(
         raise_error(str(e))
     title = title or source_entry.get("title")
     description = description or source_entry.get("description")
+    # Read over whichever of SSH and HTTPS was given, but recorded without
+    # saying which, since the next person may sign in the other way
+    if imported_from.get("git_repo_url"):
+        imported_from["git_repo_url"] = calkit.git.get_canonical_url(
+            str(imported_from["git_repo_url"])
+        )
     # Validated the same way it would be reading calkit.yaml back, so a
     # rev that isn't a commit hash, or a DOI that isn't one, is caught
     # here rather than on the next load
@@ -424,10 +459,16 @@ def import_path(
     # entry, and is committed with it: the entry says what to follow, the
     # lock says where following it led
     lock_fpath = calkit.provenance.write_import_lock(dest_path, lock)
-    repo = calkit.git.get_repo()
-    paths = [dest_path, "calkit.yaml", lock_fpath]
+    for message in calkit.git.stage_gitignores(repo, gitignores):
+        warn(message)
+    # Only its .dvc file if it's kept in DVC, which Git ignores the data for
+    paths = calkit.provenance.get_git_paths(dest_path, gitignores)
+    paths += ["calkit.yaml", lock_fpath]
     repo.git.add(paths)
-    typer.echo(f"Imported to {dest_path}")
+    if os.path.isfile(dest_path + ".dvc"):
+        typer.echo(f"Imported to {dest_path} with DVC")
+    else:
+        typer.echo(f"Imported to {dest_path}")
     if not no_commit:
         typer.echo("Committing changes")
         # Scoped, so unrelated staged work isn't swept into a commit

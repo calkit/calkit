@@ -109,6 +109,12 @@ enforces.
 `calkit check reqs` is also available as `calkit check requirements`,
 and, under the key's old name, as `calkit check deps` and
 `calkit check dependencies`.
+To check some alone, e.g., while debugging them, name them:
+`calkit check reqs inkscape docker`.
+To look for apps in an environment instead, whether or not anything
+requires them, name it too:
+`calkit check reqs soffice python --env libreoffice` checks the
+environment, then asks for each one's version in it.
 A per-variable `default` may be declared so that pressing Enter accepts
 the default:
 
@@ -518,6 +524,9 @@ An `inkscape-export` or `gimp-export` stage in an environment,
 e.g., a Docker one, runs its app there instead,
 so it needs what the environment is built with rather than the app,
 unless the environment only names a machine.
+`calkit check reqs` checks that environment, then asks for the app's
+version in it,
+e.g., `inkscape: 1.4.2 in environment 'inkscape'`.
 
 If one of these is declared where the stage runs, i.e., in the
 project's requirements, or, unless the stage runs on another machine,

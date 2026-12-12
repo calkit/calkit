@@ -54,6 +54,7 @@ import {
   fillTooltip,
 } from "./citations";
 import { RAIL_TAB_ID } from "./sidebar";
+import { refreshShown } from "./visual";
 
 type SynctexBox = Omit<PdfBox, "message" | "options" | "textLeft" | "text">;
 
@@ -332,6 +333,8 @@ export function watchPdf(): void {
     }
     pdfBuild = next;
     synctexCache.clear();
+    // Built from what Overleaf has now, which a sync may have changed
+    void refreshShown();
     void drawPdfBoxes();
     void sendOverleafPdf();
   };

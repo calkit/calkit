@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import git
 import pytest
@@ -655,7 +655,7 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result.output
     )
     assert "stage 'fig" not in result.output.split("doesn't meet")[1]
-    assert env_checks == ["img", "img"]
+    assert env_checks == ["img"]
     versions["gimp", "img"] = "3.0.4"
     result = CliRunner().invoke(calkit_app, ["check", "reqs"])
     assert result.exit_code == 0, result.output
@@ -684,6 +684,52 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code != 0
     assert "No requirement named 'nope'" in result.output
     assert "Checking requirements" not in result.output
+    # Several can be named, and each nothing has is said
+    result = CliRunner().invoke(
+        calkit_app,
+        ["check", "req", "-n", "git", "-n", "Inkscape", "-n", "a", "-n", "b"],
+    )
+    assert result.exit_code != 0
+    assert "Checking requirements of the project\n  git: " in result.output
+    assert "inkscape: 1.4.2 in environment 'img'" in result.output
+    assert "No requirement named 'a', 'b'" in result.output
+    # With an environment, each is an app looked for in it, whether or not
+    # anything requires it, by its name as cased
+    env_checks.clear()
+    asked: list[tuple[str, str | None]] = []
+    versions_said = {"Rscript": "Rscript (R) version 4.5.1"}
+    with patch.object(
+        calkit.core,
+        "get_dep_version",
+        lambda name, env_name=None: (
+            asked.append((name, env_name)) or versions_said.get(name)
+        ),
+    ):
+        result = CliRunner().invoke(
+            calkit_app,
+            ["check", "req", "-n", "Rscript", "-n", "sh", "-e", "img"],
+        )
+        assert result.exit_code != 0
+        assert (
+            "Checking apps in environment 'img'\n"
+            "  Rscript: 4.5.1 in environment 'img'\n"
+            "  app 'sh' not found in environment 'img', or it doesn't say "
+            "its version\n"
+        ) in result.output
+        assert "Checking requirements" not in result.output
+        assert asked == [("Rscript", "img"), ("sh", "img")]
+        assert env_checks == ["img"]
+        result = CliRunner().invoke(
+            calkit_app, ["check", "req", "-n", "Rscript", "-e", "img"]
+        )
+        assert result.exit_code == 0, result.output
+    for args, error in [
+        (["-e", "img"], "--env needs --name"),
+        (["-n", "sh", "-e", "nope"], "Environment 'nope' not found"),
+    ]:
+        result = CliRunner().invoke(calkit_app, ["check", "req", *args])
+        assert result.exit_code != 0
+        assert error in result.output
     # An environment that fails its check is what's wrong, and one that
     # can't be built here, e.g., without Docker, isn't asked
     monkeypatch.setattr(

@@ -110,7 +110,12 @@ enforces.
 and, under the key's old name, as `calkit check deps` and
 `calkit check dependencies`.
 To check one alone, e.g., while debugging it, name it:
-`calkit check reqs --name docker`, or `calkit check req -n docker`.
+`calkit check reqs --name docker`, or `calkit check req -n docker`,
+with `-n` again for each other one.
+To look for apps in an environment instead, whether or not anything
+requires them, name it too:
+`calkit check req -n soffice -n python -e libreoffice` checks the
+environment, then asks for each one's version in it.
 A per-variable `default` may be declared so that pressing Enter accepts
 the default:
 

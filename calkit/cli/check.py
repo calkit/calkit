@@ -9,7 +9,7 @@ import platform as _platform
 import re
 import shutil
 import subprocess
-from typing import Annotated, Any, Callable
+from typing import Annotated, Callable
 
 import dotenv
 import typer
@@ -2013,14 +2013,25 @@ def check_matlab_docker_env(
 )
 @check_app.command(name="reqs|requirements")
 def check_project_requirements(
-    name: Annotated[
-        str | None,
+    names: Annotated[
+        list[str] | None,
         typer.Option(
             "--name",
             "-n",
             help=(
                 "Only check requirements with this name, e.g., an app's, "
-                "wherever they're declared."
+                "wherever they're declared. Can be given more than once."
+            ),
+        ),
+    ] = None,
+    app_env_name: Annotated[
+        str | None,
+        typer.Option(
+            "--env",
+            "-e",
+            help=(
+                "Look for the apps named in this environment (rather "
+                "than checking the project's requirements)."
             ),
         ),
     ] = None,
@@ -2079,13 +2090,14 @@ def check_project_requirements(
     on another machine are checked there, by 'calkit run'.
 
     With '--name', only requirements with that name are checked, e.g., to
-    debug one.
+    debug one. With '--env' too, each is an app looked for in that
+    environment, by asking its version there, whether or not anything
+    requires it, e.g., 'calkit check req -n soffice -e libreoffice'.
     """
     import contextlib
     import io
 
     import calkit.environments as envs_mod
-    import calkit.export
     import calkit.markdown
     import calkit.pipeline
     import calkit.progress
@@ -2094,15 +2106,17 @@ def check_project_requirements(
     def select(requirements: list) -> list:
         """Get those with the name asked for, if one is, and any that
         can't be read, which checking them says."""
-        if name is None:
+        if names is None:
             return requirements
         selected = []
         for req in requirements:
             try:
-                req_name = str(_normalize_requirement(req)["name"])
+                req_name = str(_normalize_requirement(req)["name"]).lower()
             except ValueError:
-                req_name = name
-            if req_name.lower() == name.lower():
+                selected.append(req)
+                continue
+            if req_name in names:
+                names_found.add(req_name)
                 selected.append(req)
         return selected
 
@@ -2117,7 +2131,7 @@ def check_project_requirements(
         only those with it are checked, and nothing is said without any."""
         if requirements is not None:
             requirements = select(requirements)
-        elif name is not None:
+        elif names is not None:
             # Git is required of a project whether or not it's declared
             try:
                 requirements = select(
@@ -2129,7 +2143,6 @@ def check_project_requirements(
                 pass
         if requirements is not None and not requirements:
             return True
-        named_places.append(where)
         typer.echo(f"Checking requirements of {where}")
         try:
             calkit.check_requirements(
@@ -2145,14 +2158,16 @@ def check_project_requirements(
             return False
         return True
 
-    def check_env_app(where: str, exporter: Any, env_name: str) -> None:
-        """Check the app a stage's kind runs in its environment, e.g.,
-        Inkscape in a Docker one, by asking its version there, which
-        checks the environment first, so it may be built or pulled."""
+    def check_env_app(where: str | None, app_name: str, env_name: str) -> None:
+        """Check an app in an environment, e.g., the one a stage's kind
+        runs there, like Inkscape in a Docker one, by asking its version
+        there, which checks the environment first, so it may be built or
+        pulled."""
         # By project too, since each names its own environments
-        key = f"{os.getcwd()}:{env_name}:{exporter.name}"
-        if key not in env_apps_checked:
-            problem = None
+        env_key = f"{os.getcwd()}:{env_name}"
+        key = f"{env_key}:{app_name}"
+        if env_key not in envs_checked:
+            envs_checked[env_key] = None
             try:
                 with calkit.progress.spinner(
                     f"Checking environment '{env_name}'", label=env_name
@@ -2160,26 +2175,41 @@ def check_project_requirements(
                     check_environment(env_name=env_name)
             except typer.Exit:
                 # Its reason is already printed
-                problem = f"environment '{env_name}' failed its check"
-            except Exception as e:
-                problem = f"environment '{env_name}' failed its check: {e}"
-            version = None if problem else exporter.version(env_name)
-            if problem is None and version is None:
-                problem = (
-                    f"app '{exporter.name}' not found in environment "
-                    f"'{env_name}'"
+                envs_checked[env_key] = (
+                    f"environment '{env_name}' failed its check"
                 )
+            except Exception as e:
+                envs_checked[env_key] = (
+                    f"environment '{env_name}' failed its check: {e}"
+                )
+        if key not in env_apps_checked:
+            problem = envs_checked[env_key]
+            raw_version = None
+            if problem is None:
+                raw_version = calkit.core.get_dep_version(
+                    app_name, env_name=env_name
+                )
+            if problem is None and raw_version is None:
+                problem = (
+                    f"app '{app_name}' not found in environment '{env_name}'"
+                )
+                # One named by hand may not say its version, which is how
+                # it's asked for
+                if where is None:
+                    problem += ", or it doesn't say its version"
             env_apps_checked[key] = problem
             if problem is None:
+                version = calkit.core.extract_version(raw_version or "")
                 typer.echo(
-                    f"  {exporter.name}: {version} in environment '{env_name}'"
+                    f"  {app_name}: {version or 'found'} in environment "
+                    f"'{env_name}'"
                 )
         elif env_apps_checked[key] is None:
-            typer.echo(f"  {exporter.name}: checked above")
+            typer.echo(f"  {app_name}: checked above")
         problem = env_apps_checked[key]
         if problem is not None:
             typer.echo(f"  {problem}")
-            problems.append(f"{where}: {problem}")
+            problems.append(f"{where}: {problem}" if where else problem)
 
     def add_env(
         env_name: str, envs: dict, env_names: list[str], where: str
@@ -2208,11 +2238,38 @@ def check_project_requirements(
         calkit.requirements.cache_clear()
     # Each requirement is checked once, however many declare it
     checked: dict[str, str | None] = {}
-    # As is each app asked for in an environment, with what's wrong, if so
+    # As is each environment an app is asked for in, and each app, with
+    # what's wrong, if so
+    envs_checked: dict[str, str | None] = {}
     env_apps_checked: dict[str, str | None] = {}
-    # Where a requirement has the name asked for, if one is
-    named_places: list[str] = []
     problems: list[str] = []
+    # Apps looked for in an environment, whatever requires them
+    if app_env_name is not None:
+        if not names:
+            raise_error("--env needs --name, i.e., an app to look for in it")
+        if (
+            envs_mod.get_env(
+                app_env_name,
+                calkit.load_calkit_info().get("environments") or {},
+            )
+            is None
+        ):
+            raise_error(
+                f"Environment '{app_env_name}' not found in calkit.yaml"
+            )
+        typer.echo(f"Checking apps in environment '{app_env_name}'")
+        for app_name in names:
+            check_env_app(None, app_name, app_env_name)
+        if problems:
+            raise_error(
+                "This machine doesn't meet these requirements:\n"
+                + "\n".join(f"  {p}" for p in problems)
+            )
+        calkit.echo("✅ All set!")
+        return
+    # The names asked for, however they're cased, and those something has
+    names = [n.lower() for n in names] if names else None
+    names_found: set[str] = set()
     projects = list(calkit.iter_projects())
     # The projects' own first, since what's out of date can't be known
     # until, e.g., the apps its environments are checked with are here
@@ -2270,7 +2327,7 @@ def check_project_requirements(
             # The app each stage's kind runs from the system, e.g., Word,
             # or in its environment, e.g., Inkscape in a Docker one
             stage_apps: dict[str, str] = {}
-            stage_env_apps: dict[str, tuple[Any, str]] = {}
+            stage_env_apps: dict[str, tuple[str, str]] = {}
             # Environments whose own requirements aren't met, e.g., Docker
             unmet_env_names: set[str] = set()
             try:
@@ -2290,7 +2347,6 @@ def check_project_requirements(
                         )
                     )
                     if select(stage.get("requirements") or []):
-                        named_places.append(qualified)
                         calkit.echo(
                             f"Not checking stage '{qualified}', since it's "
                             "frozen"
@@ -2332,15 +2388,13 @@ def check_project_requirements(
                 )
                 if stage_app is not None:
                     stage_apps[stage_name] = stage_app
-                app_env_name = envs_mod.get_stage_app_env_name(stage, envs)
-                if app_env_name is not None:
+                stage_app_env_name = envs_mod.get_stage_app_env_name(
+                    stage, envs
+                )
+                if stage_app_env_name is not None:
                     stage_env_apps[stage_name] = (
-                        next(
-                            e
-                            for e in calkit.export.exporters()
-                            if e.kind == stage.get("kind")
-                        ),
-                        app_env_name,
+                        envs_mod.STAGE_KIND_APPS[str(stage.get("kind"))],
+                        stage_app_env_name,
                     )
             # Without --stale, those no stage uses too, except a switch's
             # options it doesn't pick here, which nothing needs
@@ -2390,7 +2444,6 @@ def check_project_requirements(
                     f"'{calkit.qualify_with_project(wdir, env_name)}'"
                 )
                 if envs_mod.runs_elsewhere(env):
-                    named_places.append(where)
                     calkit.echo(
                         f"Not checking {where} here, since it's another "
                         "machine; 'calkit run' checks it there"
@@ -2413,16 +2466,17 @@ def check_project_requirements(
                 env_app = stage_env_apps.get(stage_name)
                 if env_app is not None and (
                     env_app[1] in unmet_env_names
-                    or (name or env_app[0].name).lower() != env_app[0].name
+                    or (names is not None and env_app[0] not in names)
                 ):
                     env_app = None
+                if env_app is not None:
+                    names_found.add(env_app[0])
                 if not stage_reqs and env_app is None:
                     continue
                 where = (
                     f"stage '{calkit.qualify_with_project(wdir, stage_name)}'"
                 )
                 if elsewhere is not None:
-                    named_places.append(where)
                     calkit.echo(
                         f"Not checking {where} here, since it runs on "
                         f"environment '{elsewhere}', which is another "
@@ -2432,7 +2486,6 @@ def check_project_requirements(
                 if stage_reqs:
                     check(where, requirements=stage_reqs)
                 else:
-                    named_places.append(where)
                     typer.echo(f"Checking requirements of {where}")
                 if env_app is not None:
                     check_env_app(where, *env_app)
@@ -2441,8 +2494,11 @@ def check_project_requirements(
             "This machine doesn't meet these requirements:\n"
             + "\n".join(f"  {p}" for p in problems)
         )
-    if name is not None and not named_places:
-        raise_error(f"No requirement named '{name}'")
+    missing = [n for n in names or [] if n not in names_found]
+    if missing:
+        raise_error(
+            "No requirement named " + ", ".join(f"'{n}'" for n in missing)
+        )
     message = "✅ All set!"
     calkit.echo(message)
 

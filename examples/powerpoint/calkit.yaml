@@ -1,4 +1,6 @@
+owner: calkit
 name: example-powerpoint
+hub: https://calkit.io
 title: PowerPoint example
 description: >-
   Figures, values, and tables from a pipeline linked into PowerPoint, both

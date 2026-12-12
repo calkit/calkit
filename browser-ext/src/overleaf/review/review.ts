@@ -21,7 +21,7 @@ import {
   type TextRange,
 } from "../../../../vscode-ext/src/latex/pdf";
 import { getLocalPdf, getLocalSynctex } from "../../core/local";
-import { type PdfBox, placePdfBoxes } from "../../core/pdf-boxes";
+import { type PdfBox, findPdfBoxAt, placePdfBoxes } from "../../core/pdf-boxes";
 import type {
   FromReview,
   PdfRect,
@@ -1158,16 +1158,12 @@ container.addEventListener("mousemove", (e) => {
   pointerTimer ??= setTimeout(() => {
     pointerTimer = undefined;
     const event = lastPointer;
-    const point = event && pointAt(event.clientX, event.clientY);
     post({
       type: "pointer",
-      point: point && {
-        page: point.page,
-        x: point.at.x,
-        y: point.at.y,
-        clientX: event.clientX,
-        clientY: event.clientY,
-      },
+      point:
+        event && pointAt(event.clientX, event.clientY)
+          ? { clientX: event.clientX, clientY: event.clientY }
+          : null,
     });
   }, 100);
 });
@@ -1356,6 +1352,12 @@ window.addEventListener("message", (e) => {
   } else if (msg.type === "boxes") {
     boxes = msg.boxes;
     drawBoxes();
+  } else if (msg.type === "findBox") {
+    post({
+      type: "foundBox",
+      reqId: msg.reqId,
+      item: findPdfBoxAt(msg.boxes, msg.clientX, msg.clientY)?.item ?? null,
+    });
   } else if (msg.type === "reveal") {
     reveal(msg.rect);
   } else if (msg.type === "located") {

@@ -19,9 +19,9 @@ import {
   roundedLike,
   typedNumberCitation,
   typedNumberMatches,
-  getTypedNumberLink,
+  getTypedNumberProblem,
   typedTableMatches,
-  getTypedTableLink,
+  getTypedTableProblem,
 } from "../core/latex";
 import { isExtensionAlive, send } from "../core/messages";
 import { type OverleafLinkPublic, type Provenance } from "../core/types";
@@ -129,20 +129,18 @@ export async function checkCitations(): Promise<void> {
       const i = next++;
       const item = snapshot.items[i];
       try {
-        // What's typed is only marked where the project has something it
-        // could be linked to
+        // What's typed is a gap, or could be linked to what the project has
         if (item.typed) {
-          const linkable = getTypedNumberLink(
-            item.typed,
-            await projectValues(link),
-          );
-          found[i] = linkable ? [linkable] : [];
+          found[i] = [
+            getTypedNumberProblem(item.typed, await projectValues(link)),
+          ];
         } else if (item.table) {
-          const linkable = getTypedTableLink(
-            { numbers: item.table.numbers },
-            await projectTables(link),
-          );
-          found[i] = linkable ? [linkable] : [];
+          found[i] = [
+            getTypedTableProblem(
+              { numbers: item.table.numbers },
+              await projectTables(link),
+            ),
+          ];
         } else {
           found[i] = citationProblems(
             item.citation,
@@ -332,14 +330,12 @@ function ignoreRow(
   message: HTMLElement,
   what: string,
 ): HTMLElement {
-  return el("div", { class: "row", style: { marginTop: "6px" } }, [
-    el("div", {
-      class: "grow dim small",
-      text: `Not ${what}, e.g., quoted from somewhere else?`,
-    }),
+  // Quiet, since defining where it comes from is what's wanted
+  return el("div", { class: "small", style: { marginTop: "8px" } }, [
     el("button", {
-      class: "action secondary",
-      text: "Ignore",
+      class: "link dim",
+      text: `Not ${what}`,
+      title: `Quoted from somewhere else, e.g., a datasheet; adds ${IGNORE_COMMENT}`,
       onClick: async () => {
         const error = await replaceInEditor(
           link,
@@ -461,10 +457,9 @@ function renderTyped(
       canWrite ? el("div", { class: "row" }, [choice, useIt]) : null,
     ]);
   };
-  const linkable = getTypedNumberLink(number, values);
   container.append(
     el("div", { class: "name", text: number.text }),
-    ...(linkable ? [problemLine(linkable)] : []),
+    problemLine(getTypedNumberProblem(number, values)),
   );
   if (exact.length) {
     container.append(
@@ -524,7 +519,6 @@ function renderTypedTable(
   at: { version: number; index: number },
 ): void {
   const matches = typedTableMatches({ numbers }, tables);
-  const linkedTable = getTypedTableLink({ numbers }, tables);
   const canWrite = link.current_user_access !== "read";
   const message = el("div", { class: "small", style: { marginTop: "6px" } });
   container.append(
@@ -532,7 +526,7 @@ function renderTypedTable(
       class: "name",
       text: `Table, ${numbers.length} number${numbers.length === 1 ? "" : "s"}`,
     }),
-    ...(linkedTable ? [problemLine(linkedTable)] : []),
+    problemLine(getTypedTableProblem({ numbers }, tables)),
   );
   if (matches.length) {
     container.append(
@@ -577,8 +571,8 @@ function renderTypedTable(
       el("div", {
         class: "dim small",
         text:
-          "Have the script that computes it write the table as TeX, " +
-          "e.g., with pandas' to_latex, so the paper can show it from there.",
+          "Have the script or notebook that computes it save the table, " +
+          "e.g., with pandas' to_csv, so the paper can show it from there.",
       }),
     );
   }

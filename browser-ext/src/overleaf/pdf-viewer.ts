@@ -24,7 +24,7 @@ import {
   getThreadEdit,
 } from "../core/review";
 import { getZipTexts } from "../core/zip";
-import { type PdfBox, placePdfBoxes } from "../core/pdf-boxes";
+import { type PdfBox, findPdfBoxAt, placePdfBoxes } from "../core/pdf-boxes";
 import {
   findInSource,
   lineMap,
@@ -53,6 +53,7 @@ import {
   toEditor,
   fillTooltip,
 } from "./citations";
+import { type EditorItem } from "./editor";
 import { RAIL_TAB_ID } from "./sidebar";
 
 type SynctexBox = Omit<PdfBox, "message" | "options" | "textLeft" | "text">;
@@ -97,6 +98,38 @@ function setBuildParams(params: URLSearchParams, build: PdfBuild): void {
   if (build.clsiServerId) {
     params.set("clsiserverid", build.clsiServerId);
   }
+}
+
+/**
+ * A typed table's box on each page it's on: its rows' boxes together,
+ * since the line it ends on lands on the whole float's line instead.
+ */
+async function getTableBoxes(
+  boxesAt: (
+    line: number,
+    column: number,
+  ) => SynctexBox[] | Promise<SynctexBox[]>,
+  start: number,
+  end: number,
+): Promise<SynctexBox[]> {
+  const byPage = new Map<number, SynctexBox>();
+  for (let line = start; line < end; line++) {
+    for (const box of await boxesAt(line, 0)) {
+      const had = byPage.get(box.page) ?? box;
+      const left = Math.min(had.h, box.h);
+      const right = Math.max(had.h + had.width, box.h + box.width);
+      const top = Math.min(had.v - had.height, box.v - box.height);
+      const bottom = Math.max(had.v, box.v);
+      byPage.set(box.page, {
+        ...had,
+        h: left,
+        width: right - left,
+        v: bottom,
+        height: bottom - top,
+      });
+    }
+  }
+  return [...byPage.values()];
 }
 
 /** Where in the PDF a line of the open document landed, as Overleaf says. */
@@ -196,6 +229,67 @@ async function getLocalBoxes(
 }
 
 /**
+ * Where an item of the open document lands in the PDF, with what its box
+ * is drawn from: a figure's options, which size it, and a value's text,
+ * which is all of its line that's boxed. The pointer is over an item where
+ * it's boxed, so hovering and highlighting agree.
+ */
+async function getItemBoxes(
+  item: EditorItem,
+  index: number,
+  boxesAt: (
+    line: number,
+    column: number,
+  ) => SynctexBox[] | Promise<SynctexBox[]>,
+): Promise<PdfBox[]> {
+  const found = item.table
+    ? await getTableBoxes(boxesAt, item.line, item.table.endLine)
+    : await boxesAt(item.line, item.column);
+  // Overleaf repeats boxes, and puts the line's box around a figure's,
+  // so only the innermost of each is kept
+  const inside = (a: SynctexBox, b: SynctexBox) =>
+    a.page === b.page &&
+    a.h >= b.h &&
+    a.h + a.width <= b.h + b.width &&
+    a.v - a.height >= b.v - b.height &&
+    a.v <= b.v;
+  const kept: SynctexBox[] = [];
+  for (const box of found) {
+    if (
+      !kept.some((k) => inside(k, box)) &&
+      !found.some(
+        (other) => other !== box && inside(other, box) && !inside(box, other),
+      )
+    ) {
+      kept.push(box);
+    }
+  }
+  const { citation } = item;
+  // The value as shown, which is somewhere in its line's box
+  const provenance =
+    citation?.kind === "value" && currentLink
+      ? await citationProvenance(currentLink, citation).catch(() => null)
+      : null;
+  const text = item.typed
+    ? item.typed.text
+    : citation &&
+      provenance &&
+      !provenance.value_error &&
+      provenance.value !== undefined
+    ? getShownValue(provenance.value, citation.options)
+    : undefined;
+  return kept.map((box) => ({
+    ...box,
+    message: "",
+    item: index,
+    typed: !citation,
+    options: citation?.kind === "figure" ? citation.options : undefined,
+    textLeft: Math.min(...found.map((b) => b.h)),
+    text,
+  }));
+}
+
+/**
  * Find where each error in the open document lands in the PDF, and each
  * component, when they're highlighted.
  */
@@ -216,66 +310,45 @@ export async function drawPdfBoxes(): Promise<void> {
   }
   const boxes: PdfBox[] = [];
   for (const [index, item] of snapshot.items.entries()) {
-    const error = problems.found[index]?.find((p) => p.severity === "error");
-    // Only what the project shows, not what's typed, has errors to box
-    if (!item.citation || (!error && !highlightOn)) {
+    const itemProblems = problems.found[index] ?? [];
+    // What's wrong, out of date, or typed with no origin is always boxed,
+    // and the rest only with components
+    const problem =
+      itemProblems.find((p) => p.severity === "error") ??
+      itemProblems.find((p) => p.severity === "warning");
+    if (!highlightOn && item.citation && !problem) {
       continue;
     }
-    const message = error?.message ?? "";
-    const found = await synctex(projectId, build, file, item.line, item.column);
-    // Overleaf repeats boxes, and puts the line's box around a figure's,
-    // so only the innermost of each is kept
-    const inside = (a: SynctexBox, b: SynctexBox) =>
-      a.page === b.page &&
-      a.h >= b.h &&
-      a.h + a.width <= b.h + b.width &&
-      a.v - a.height >= b.v - b.height &&
-      a.v <= b.v;
-    const kept: SynctexBox[] = [];
-    for (const box of found) {
-      if (
-        !kept.some((k) => inside(k, box)) &&
-        !found.some(
-          (other) => other !== box && inside(other, box) && !inside(box, other),
-        )
-      ) {
-        kept.push(box);
-      }
-    }
-    const { citation } = item;
-    // The value as shown, which is somewhere in its line's box
-    const provenance =
-      citation.kind === "value" && currentLink
-        ? await citationProvenance(currentLink, citation).catch(() => null)
-        : null;
-    const text =
-      provenance && !provenance.value_error && provenance.value !== undefined
-        ? getShownValue(provenance.value, citation.options)
-        : undefined;
-    for (const box of kept) {
+    // Typed, it's dashed, with its card on hover rather than a tag
+    const tagged = Boolean(problem) && Boolean(item.citation);
+    const message = tagged ? problem?.message ?? "" : "";
+    const warning = problem?.severity === "warning";
+    for (const box of await getItemBoxes(item, index, (line, column) =>
+      synctex(projectId, build, file, line, column),
+    )) {
       const same = boxes.find(
         (b) =>
           b.page === box.page &&
           b.h === box.h &&
           b.v === box.v &&
-          b.text === text,
+          b.text === box.text,
       );
       if (same) {
-        if (error && same.component) {
+        if (tagged && same.component) {
           same.message = message;
           same.component = false;
-        } else if (error && !same.message.includes(message)) {
+          same.warning = warning;
+        } else if (tagged && !same.message.includes(message)) {
           same.message += `; ${message}`;
+          same.warning = same.warning && warning;
         }
         continue;
       }
       boxes.push({
         ...box,
         message,
-        component: !error,
-        options: citation.kind === "figure" ? citation.options : undefined,
-        textLeft: Math.min(...found.map((b) => b.h)),
-        text,
+        component: !tagged,
+        warning: tagged && warning,
       });
     }
   }
@@ -301,15 +374,21 @@ function showPdfBoxes(): void {
 
 // What's under the pointer on the viewer with comments, shown as on
 // Overleaf's, or null once it's off the PDF
-let pdfPointer: (
-  point: {
-    page: number;
-    h: number;
-    v: number;
-    clientX: number;
-    clientY: number;
-  } | null,
-) => void = () => undefined;
+let pdfPointer: (point: PdfPoint | null) => void = () => undefined;
+
+/**
+ * A point on the page over a PDF, and which of the boxes it's in there, as
+ * the viewer it's in, which has the PDF's text, finds.
+ */
+interface PdfPoint {
+  clientX: number;
+  clientY: number;
+  find: (boxes: PdfBox[]) => PdfBox | null | Promise<PdfBox | null>;
+}
+
+// What the viewer with comments was asked to find the box at, by request
+const boxRequests = new Map<number, (item: number | null) => void>();
+let boxRequestCount = 0;
 
 /** Follow Overleaf's builds and its PDF viewer, to keep the boxes on it. */
 export function watchPdf(): void {
@@ -394,7 +473,7 @@ export function watchPdf(): void {
     build: PdfBuild | NonNullable<typeof localPdf>;
     snapshot: NonNullable<typeof editorCitations>;
     file: string;
-    boxes: Promise<{ index: number; box: SynctexBox }[]>;
+    boxes: Promise<PdfBox[]>;
   } | null = null;
   const hide = () => {
     clearTimeout(hiding);
@@ -402,7 +481,7 @@ export function watchPdf(): void {
     shown?.host.remove();
     shown = null;
   };
-  const citationAt = async (page: number, h: number, v: number) => {
+  const citationAt = async (point: PdfPoint) => {
     // Over the PDF from this machine, it's what that was built with
     const local = review?.local ? localPdf : null;
     const build = local ?? pdfBuild;
@@ -421,40 +500,23 @@ export function watchPdf(): void {
       // One at a time, and cached by line, so an edit only asks again
       // about what moved
       const boxes = (async () => {
-        const found: { index: number; box: SynctexBox }[] = [];
+        const found: PdfBox[] = [];
         const boxesAt = local
           ? await getLocalBoxes(local, file)
           : (line: number, column: number) =>
               synctex(projectId, build as PdfBuild, file, line, column);
         for (const [index, item] of snapshot.items.entries()) {
-          if (!item.citation) {
-            continue;
-          }
-          for (const box of await boxesAt(item.line, item.column)) {
-            found.push({ index, box });
-          }
+          found.push(...(await getItemBoxes(item, index, boxesAt)));
         }
         return found;
       })();
       landed = { build, snapshot, file, boxes };
     }
-    // The smallest box under the pointer, e.g., a figure's rather than the
-    // line's around it; a box's v is its bottom
-    let best: { index: number; area: number } | null = null;
-    for (const { index, box } of await landed.boxes) {
-      const area = box.width * box.height;
-      if (
-        box.page === page &&
-        h >= box.h &&
-        h <= box.h + box.width &&
-        v >= box.v - box.height &&
-        v <= box.v &&
-        (!best || area < best.area)
-      ) {
-        best = { index, area };
-      }
-    }
-    return best ? { index: best.index, version: snapshot.version } : null;
+    // Where it's boxed, e.g., a value's text rather than its whole line
+    const best = await point.find(await landed.boxes);
+    return best?.item !== undefined
+      ? { index: best.item, version: snapshot.version }
+      : null;
   };
   const show = (
     found: { index: number; version: number },
@@ -483,19 +545,13 @@ export function watchPdf(): void {
   };
   // Over the PDF, what's under the pointer once it rests decides, whether
   // it's Overleaf's viewer or the one with comments
-  const pointAt = (point: {
-    page: number;
-    h: number;
-    v: number;
-    clientX: number;
-    clientY: number;
-  }) => {
+  const pointAt = (point: PdfPoint) => {
     clearTimeout(showing);
     clearTimeout(hiding);
     hiding = undefined;
     showing = setTimeout(async () => {
       const lookup = ++lookups;
-      const found = await citationAt(point.page, point.h, point.v);
+      const found = await citationAt(point);
       if (lookup !== lookups) {
         return;
       }
@@ -531,22 +587,17 @@ export function watchPdf(): void {
       const page = (event.target as Element | null)?.closest?.<HTMLElement>(
         ".pdfViewer .page[data-page-number]",
       );
-      const scale = page
-        ? parseFloat(getComputedStyle(page).getPropertyValue("--scale-factor"))
-        : NaN;
-      if (!page || !Number.isFinite(scale)) {
+      if (!page) {
         if (shown && hiding === undefined) {
           hiding = setTimeout(hide, 300);
         }
         return;
       }
-      const bounds = page.getBoundingClientRect();
+      const { clientX, clientY } = event;
       pointAt({
-        page: Number(page.dataset.pageNumber),
-        h: (event.clientX - bounds.left - page.clientLeft) / scale,
-        v: (event.clientY - bounds.top - page.clientTop) / scale,
-        clientX: event.clientX,
-        clientY: event.clientY,
+        clientX,
+        clientY,
+        find: (boxes) => findPdfBoxAt(boxes, clientX, clientY),
       });
     },
     { passive: true, signal: watching.signal },
@@ -1599,22 +1650,40 @@ async function onReviewMessage(message: FromReview): Promise<void> {
         toEditor({ type: "goto", line: message.line, column: message.column });
         return;
       case "pointer": {
-        // Its place on this page, over the viewer
+        // Its place on this page, over the viewer, which finds the box
+        // it's in, since it has the PDF's text
         const frame = r.frame.getBoundingClientRect();
         const point = message.point;
         pdfPointer(
           point
             ? {
-                page: point.page,
-                h: point.x,
-                v: point.y,
                 clientX: frame.left + point.clientX,
                 clientY: frame.top + point.clientY,
+                find: (boxes) =>
+                  new Promise((resolve) => {
+                    const reqId = ++boxRequestCount;
+                    const done = (item: number | null) => {
+                      boxRequests.delete(reqId);
+                      resolve(boxes.find((b) => b.item === item) ?? null);
+                    };
+                    boxRequests.set(reqId, done);
+                    setTimeout(() => done(null), 1000);
+                    postToReview({
+                      type: "findBox",
+                      reqId,
+                      boxes,
+                      clientX: point.clientX,
+                      clientY: point.clientY,
+                    });
+                  }),
               }
             : null,
         );
         return;
       }
+      case "foundBox":
+        boxRequests.get(message.reqId)?.(message.item);
+        return;
       case "postToOverleaf":
         await postToOverleaf(message.file, ref(message), author.name);
         break;
@@ -1756,9 +1825,10 @@ function mountCommentsToggle(): void {
 
 /**
  * A button in Overleaf's PDF toolbar that boxes every figure, table, and
- * value the open document shows from the project, so what's typed in
- * stands out, remembered per Overleaf project. Mounted again whenever
- * Overleaf redraws the toolbar.
+ * value the open document shows from the project, beside the numbers and
+ * tables typed in, which are always boxed, remembered per Overleaf
+ * project. Mounted again whenever Overleaf redraws the
+ * toolbar.
  */
 function mountHighlightToggle(): void {
   // Cut off, the button with its ID may be the next copy's

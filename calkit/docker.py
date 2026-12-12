@@ -12,6 +12,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from calkit.core import is_wsl
+
 # Docker images whose commands should be passed directly to the image
 # entrypoint when normalizing `xr` commands
 XR_DOCKER_ENTRYPOINT_IMAGES = {
@@ -417,13 +419,33 @@ CONTAINERD_STORE_DOCS_URL = (
 )
 
 
-def inspect_image(ref: str) -> dict | None:
-    """Return ``docker inspect`` output for an image, or None if absent."""
-    try:
-        out = subprocess.check_output(
-            ["docker", "inspect", ref], stderr=subprocess.DEVNULL
-        ).decode()
-    except (subprocess.CalledProcessError, FileNotFoundError):
+def inspect_image(ref: str, platform: str | None = None) -> dict | None:
+    """Return ``docker inspect`` output for an image, or None if absent.
+
+    With a platform, it's that platform's image, since the containerd image
+    store keeps one per platform under a name, and otherwise describes this
+    machine's. An image that's here, but not for that platform, is absent.
+    """
+    cmds = [["docker", "inspect", ref]]
+    if platform is not None:
+        cmds.insert(
+            0, ["docker", "image", "inspect", "--platform", platform, ref]
+        )
+    out = None
+    for cmd in cmds:
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True)
+        except FileNotFoundError:
+            return None
+        if result.returncode == 0:
+            out = result.stdout
+            break
+        # Docker before 28 can't inspect by platform, and its image store
+        # keeps one image per name anyway, so that one is described, but
+        # not when Docker says this platform's isn't here
+        if "specified platform" in result.stderr:
+            return None
+    if out is None:
         return None
     try:
         resp: list = json.loads(out)
@@ -435,9 +457,11 @@ def inspect_image(ref: str) -> dict | None:
     return first if isinstance(first, dict) else None
 
 
-def inspect_image_for_lock(ref: str) -> dict | None:
+def inspect_image_for_lock(
+    ref: str, platform: str | None = None
+) -> dict | None:
     """Return the identity-defining subset of an image's inspect output."""
-    resp = inspect_image(ref)
+    resp = inspect_image(ref, platform=platform)
     if resp is None:
         return None
     return {key: resp.get(key) for key in LOCK_INSPECT_KEYS}
@@ -693,6 +717,10 @@ def ensure_ready(interactive: bool = False) -> None:
             )
             if os.path.isfile(exe):
                 return [exe]
+        elif is_wsl():
+            exe = "/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe"
+            if os.path.isfile(exe):
+                return [exe, "desktop", "start", "--detach"]
         return None
 
     def get_daemon_error() -> str | None:

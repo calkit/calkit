@@ -49,6 +49,7 @@ _PERIOD_UNITS = {
     "hour": ["h", "hr", "hrs", "hour", "hours", "hourly"],
     "day": ["d", "day", "days", "daily"],
     "week": ["w", "wk", "wks", "week", "weeks", "weekly"],
+    "half-month": ["half-month", "half-months", "semimonthly"],
     "month": ["mo", "mon", "mos", "month", "months", "monthly"],
     "quarter": ["q", "qtr", "qtrs", "quarter", "quarters", "quarterly"],
     "year": ["y", "yr", "yrs", "year", "years", "yearly", "annually"],
@@ -62,7 +63,7 @@ def parse_period(value: str) -> tuple[int, str]:
     """
     import re
 
-    m = re.fullmatch(r"\s*(\d+)?\s*([A-Za-z]+)\s*", value)
+    m = re.fullmatch(r"\s*(\d+)?\s*([A-Za-z]+(?:-[A-Za-z]+)?)\s*", value)
     if m is not None:
         count = int(m.group(1) or 1)
         word = m.group(2).lower()
@@ -77,6 +78,9 @@ def parse_period(value: str) -> tuple[int, str]:
 
 # How many months each period counted in months spans
 _MONTHS_PER_UNIT = {"month": 1, "quarter": 3, "year": 12}
+
+# The day of the month a month's second half starts on, as in pandas
+_HALF_MONTH_DAY = 15
 
 
 def get_now(timezone: str) -> Any:
@@ -106,6 +110,15 @@ def floor_period(when: Any, count: int, unit: str) -> Any:
     import datetime
 
     wall = when.replace(tzinfo=None)
+    if unit == "half-month":
+        halves = (wall.year - 1970) * 24 + (wall.month - 1) * 2
+        halves += wall.day >= _HALF_MONTH_DAY
+        halves -= halves % count
+        return datetime.datetime(
+            1970 + halves // 24,
+            halves % 24 // 2 + 1,
+            _HALF_MONTH_DAY if halves % 2 else 1,
+        )
     if unit in _MONTHS_PER_UNIT:
         months = (wall.year - 1970) * 12 + wall.month - 1
         months -= months % (count * _MONTHS_PER_UNIT[unit])
@@ -120,6 +133,15 @@ def next_period(start: Any, count: int, unit: str) -> Any:
     """The start of the period after the one starting at ``start``."""
     import datetime
 
+    if unit == "half-month":
+        halves = start.year * 24 + (start.month - 1) * 2
+        halves += start.day >= _HALF_MONTH_DAY
+        halves += count
+        return datetime.datetime(
+            halves // 24,
+            halves % 24 // 2 + 1,
+            _HALF_MONTH_DAY if halves % 2 else 1,
+        )
     if unit in _MONTHS_PER_UNIT:
         months = start.year * 12 + start.month - 1
         months += count * _MONTHS_PER_UNIT[unit]
@@ -155,6 +177,7 @@ def format_period(start: Any, unit: str) -> str:
         "minute": "%Y-%m-%dT%H:%M",
         "hour": "%Y-%m-%dT%H:%M",
         "day": "%Y-%m-%d",
+        "half-month": "%Y-%m-%d",
         "week": "%G-W%V",
     }
     return str(start.strftime(formats[unit]))
@@ -180,8 +203,9 @@ class ScheduleInput(Model):
     period: str = Field(
         description="How often the stage runs, i.e., once per this period, "
         "e.g., '1 day', '1d', '6 hours', '2w', or 'monthly'. Units are "
-        "minutes, hours, days, weeks (starting on Monday), months, quarters, "
-        "and years; 'm' is a minute and 'mo' a month."
+        "minutes, hours, days, weeks (starting on Monday), half-months "
+        "(starting on the 1st and 15th), months, quarters, and years; 'm' "
+        "is a minute and 'mo' a month."
     )
     timezone: str = Field(
         default="UTC",

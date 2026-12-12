@@ -2520,6 +2520,99 @@ def test_save(tmp_dir):
         os.rename(".git-moved", ".git")
 
 
+def test_save_missing_path(tmp_dir):
+    # A path that isn't in the workspace shouldn't abort the save: the files
+    # that are there still get committed, and the missing one gets reported
+    subprocess.check_call(["calkit", "init"])
+    with open("present.txt", "w") as f:
+        f.write("sup")
+    out = subprocess.check_output(
+        [
+            "calkit",
+            "save",
+            "present.txt",
+            "not-there.txt",
+            "-m",
+            "Add present",
+            "--no-push",
+        ],
+        text=True,
+    )
+    assert "No changes staged for not-there.txt; skipping" in out
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Add present"
+    assert "present.txt" in repo.git.show("--name-only", "--format=", "HEAD")
+    # Bookkeeping staged for one requested path can't double as staging for
+    # another one, or a missing path next to a DVC-ish save goes unreported
+    with open(".gitignore", "a") as f:
+        f.write("# unrelated\n")
+    subprocess.check_call(["git", "add", ".gitignore"])
+    with open("second.txt", "w") as f:
+        f.write("more")
+    out = subprocess.check_output(
+        [
+            "calkit",
+            "save",
+            "second.txt",
+            "also-missing.txt",
+            "-m",
+            "Add second",
+            "--no-push",
+        ],
+        text=True,
+    )
+    assert "No changes staged for also-missing.txt; skipping" in out
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Add second"
+    assert "second.txt" in repo.git.show("--name-only", "--format=", "HEAD")
+    # When no requested path staged anything, every one of them is named
+    # rather than only the generic no-changes message
+    out = subprocess.check_output(
+        [
+            "calkit",
+            "save",
+            "gone-a.txt",
+            "gone-b.txt",
+            "-m",
+            "Nothing to save",
+            "--no-push",
+        ],
+        text=True,
+    )
+    assert "No changes staged for gone-a.txt; skipping" in out
+    assert "No changes staged for gone-b.txt; skipping" in out
+    assert git.Repo().head.commit.message.strip() == "Add second"
+    # A pipeline output's change is its record in dvc.lock
+    with open("dvc.yaml", "w") as f:
+        f.write(
+            "stages:\n"
+            "  make:\n"
+            "    cmd: python -c \"open('out.txt', 'w').write('hi')\"\n"
+            "    outs:\n"
+            "      - out.txt\n"
+        )
+    subprocess.check_call(["git", "add", "dvc.yaml"])
+    subprocess.check_call(["git", "commit", "-qm", "Add pipeline"])
+    subprocess.check_call(["dvc", "repro", "-q"])
+    out = subprocess.check_output(
+        [
+            "calkit",
+            "save",
+            "out.txt",
+            "gone-c.txt",
+            "-m",
+            "Run pipeline",
+            "--no-push",
+        ],
+        text=True,
+    )
+    assert "No changes staged for out.txt" not in out
+    assert "No changes staged for gone-c.txt; skipping" in out
+    repo = git.Repo()
+    assert repo.head.commit.message.strip() == "Run pipeline"
+    assert "dvc.lock" in repo.git.show("--name-only", "--format=", "HEAD")
+
+
 def test_save_ignores_nested_auto_ignored_files(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     os.makedirs("notebooks/.ipynb_checkpoints")
@@ -3921,6 +4014,328 @@ def test_run_concurrent_scheduler_stage_with_mock(tmp_dir):
         ["calkit", "scheduler", "queue"], env=env, text=True
     )
     assert "sweep@3" in queue
+
+
+def _fake_ssh(tmp_path_factory, refused: str = "*") -> tuple[dict, Path]:
+    """An environment whose ssh, with what it's asked logged, refuses
+    connections whose arguments match a shell pattern, as a host asking
+    for a second factor would, and lets the rest in, and whose HOME is
+    somewhere else."""
+    fake = tmp_path_factory.mktemp("fake")
+    ssh_log = fake / "ssh.log"
+    ssh_path = fake / "bin" / "ssh"
+    ssh_path.parent.mkdir()
+    ssh_path.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{ssh_log}"\n'
+        'case " $* " in *" -G "*) printf "user me\\n"; exit 0;; esac\n'
+        f'case " $* " in {refused})\n'
+        '  echo "Permission denied (keyboard-interactive)." >&2\n'
+        "  exit 255;;\n"
+        "esac\n"
+    )
+    ssh_path.chmod(0o755)
+    (fake / "home").mkdir()
+    env = {
+        k: v for k, v in os.environ.items() if k != "CALKIT_MOCK_SCHEDULER"
+    } | {
+        "PATH": f"{ssh_path.parent}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(fake / "home"),
+        # Git's identity is in the real HOME
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+    return env, ssh_log
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
+def test_run_checks_cluster_host(tmp_dir, tmp_path_factory):
+    env, ssh_log = _fake_ssh(tmp_path_factory)
+    subprocess.check_call(["calkit", "init"], env=env)
+    ck_info = {
+        "environments": {"cluster": {"kind": "slurm", "host": "c1"}},
+        "pipeline": {
+            "stages": {
+                "here": {
+                    "kind": "shell-command",
+                    "command": "echo hi > here.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "here.txt", "storage": "git"}],
+                },
+                "there": {
+                    "kind": "shell-command",
+                    "command": "echo hi > there.txt",
+                    "environment": "cluster",
+                    "outputs": [{"path": "there.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # A stage that would submit to a host that can't be reached fails the
+    # run before anything runs, saying what to do
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    out = res.stdout + res.stderr
+    assert "Can't reach host 'c1' to submit stage 'there'" in out
+    assert "ControlMaster auto" in out and "ssh c1" in out
+    assert not os.path.exists("here.txt")
+    checks = ssh_log.read_text().splitlines()
+    assert [c for c in checks if "BatchMode=yes" in c] == [
+        "-o BatchMode=yes -o ConnectTimeout=10 c1 true"
+    ]
+    # Once it's up to date, nothing connects to the host
+    os.makedirs(".calkit/scheduler/logs", exist_ok=True)
+    for path in ["there.txt", ".calkit/scheduler/logs/there.out"]:
+        with open(path, "w") as f:
+            f.write("hi\n")
+    subprocess.check_call(["dvc", "commit", "-f", "there"], env=env)
+    ssh_log.unlink()
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert os.path.exists("here.txt")
+    assert not ssh_log.exists()
+    # Nor does a mocked scheduler check it
+    ck_info["pipeline"]["stages"]["there"]["command"] = "echo bye > there.txt"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"],
+        env=env | {"CALKIT_MOCK_SCHEDULER": "1"},
+        capture_output=True,
+        text=True,
+    )
+    assert "Can't reach host" not in res.stdout + res.stderr
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
+def test_run_checks_cluster_host_with_requirements(tmp_dir, tmp_path_factory):
+    # A stage whose requirements are checked on a cluster that can't be
+    # reached is skipped for it, which fails the run before anything runs,
+    # as for one with nothing to check
+    env, ssh_log = _fake_ssh(tmp_path_factory)
+    subprocess.check_call(["calkit", "init"], env=env)
+    ck_info = {
+        "environments": {"cluster": {"kind": "slurm", "host": "c1"}},
+        "pipeline": {
+            "stages": {
+                "here": {
+                    "kind": "shell-command",
+                    "command": "echo hi > here.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "here.txt", "storage": "git"}],
+                },
+                "there": {
+                    "kind": "shell-command",
+                    "command": "echo hi > there.txt",
+                    "environment": "cluster",
+                    "requirements": ["git"],
+                    "outputs": [{"path": "there.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    out = res.stdout + res.stderr
+    assert "Can't reach host 'c1' to submit stage 'there'" in out
+    assert not os.path.exists("here.txt")
+    # Nor is it checked once it's skipped as asked
+    res = subprocess.run(
+        ["calkit", "run", "--skip", "there"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert os.path.exists("here.txt")
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
+def test_run_checks_only_clusters_in_run(tmp_dir, tmp_path_factory):
+    # Only the clusters of the stages a run reaches are checked, however
+    # it's narrowed
+    env, ssh_log = _fake_ssh(tmp_path_factory)
+    subprocess.check_call(["calkit", "init"], env=env)
+    ck_info = {
+        "environments": {
+            "cluster": {"kind": "slurm", "host": "c1"},
+            "other-cluster": {"kind": "slurm", "host": "c2"},
+        },
+        "pipeline": {
+            "stages": {
+                "here": {
+                    "kind": "shell-command",
+                    "command": "echo hi > here.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "here.txt", "storage": "git"}],
+                },
+                "there": {
+                    "kind": "shell-command",
+                    "command": "echo hi > there.txt",
+                    "environment": "cluster",
+                    "outputs": [{"path": "there.txt", "storage": "git"}],
+                },
+                "after": {
+                    "kind": "shell-command",
+                    "command": "cat here.txt > after.txt",
+                    "environment": "other-cluster",
+                    "inputs": ["here.txt"],
+                    "outputs": [{"path": "after.txt", "storage": "git"}],
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run", "--output", "here.txt"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert os.path.exists("here.txt")
+    assert not ssh_log.exists()
+    # What's downstream of a stage is reached from it, and only that
+    res = subprocess.run(
+        ["calkit", "run", "--downstream", "here"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "Can't reach host 'c2' to submit stage 'after'" in (
+        res.stdout + res.stderr
+    )
+    checks = ssh_log.read_text().splitlines()
+    assert [c for c in checks if "BatchMode=yes" in c] == [
+        "-o BatchMode=yes -o ConnectTimeout=10 c2 true"
+    ]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
+def test_run_checks_subproject_cluster_host(tmp_dir, tmp_path_factory):
+    # A subproject whose stages run with this project's is checked before
+    # this project's stages run too
+    env, ssh_log = _fake_ssh(tmp_path_factory)
+    subprocess.check_call(["calkit", "init"], env=env)
+    os.makedirs("sub")
+    with open("sub/calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {"cluster": {"kind": "slurm", "host": "c1"}},
+                "pipeline": {
+                    "stages": {
+                        "there": {
+                            "kind": "shell-command",
+                            "command": "echo hi > there.txt",
+                            "environment": "cluster",
+                            "outputs": [
+                                {"path": "there.txt", "storage": "git"}
+                            ],
+                        }
+                    }
+                },
+            },
+            f,
+        )
+    with open("calkit.yaml") as f:
+        ck_info = calkit.ryaml.load(f) or {}
+    ck_info["subprojects"] = [{"path": "sub"}]
+    ck_info["pipeline"] = {
+        "stages": {
+            "here": {
+                "kind": "shell-command",
+                "command": "echo hi > here.txt",
+                "environment": "_system",
+                "outputs": [{"path": "here.txt", "storage": "git"}],
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    assert "Can't reach host 'c1' to submit stage 'sub:there'" in (
+        res.stdout + res.stderr
+    )
+    assert not os.path.exists("here.txt")
+    # Nor is it checked by a run that doesn't reach it
+    ssh_log.unlink()
+    res = subprocess.run(
+        ["calkit", "run", "here"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert os.path.exists("here.txt")
+    assert not ssh_log.exists()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Fakes ssh with a shell script"
+)
+def test_run_checks_each_cluster_login(tmp_dir, tmp_path_factory):
+    # A host that lets one account or key in needn't let in another, so
+    # each is checked, and this one refuses connections with a key
+    env, ssh_log = _fake_ssh(tmp_path_factory, refused='*" -i "*')
+    subprocess.check_call(["calkit", "init"], env=env)
+    environments = {
+        "as-me": {"kind": "slurm", "host": "c1"},
+        "as-other": {"kind": "slurm", "host": "c1", "user": "other"},
+        "with-key": {"kind": "slurm", "host": "c1", "ssh_key": "~/k"},
+    }
+    stages = {
+        name: {
+            "kind": "shell-command",
+            "command": f"echo hi > {name}.txt",
+            "environment": env_name,
+            "outputs": [{"path": f"{name}.txt", "storage": "git"}],
+        }
+        for name, env_name in [
+            ("a", "as-me"),
+            ("b", "as-other"),
+            ("c", "with-key"),
+        ]
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {"environments": environments, "pipeline": {"stages": stages}}, f
+        )
+    res = subprocess.run(
+        ["calkit", "run"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode != 0
+    assert "Can't reach host 'c1' to submit stage 'c'" in (
+        res.stdout + res.stderr
+    )
+    key = os.path.join(env["HOME"], "k")
+    checks = ssh_log.read_text().splitlines()
+    assert [c for c in checks if "BatchMode=yes" in c] == [
+        "-o BatchMode=yes -o ConnectTimeout=10 c1 true",
+        "-o BatchMode=yes -o ConnectTimeout=10 other@c1 true",
+        f"-o BatchMode=yes -o ConnectTimeout=10 -i {key} c1 true",
+    ]
 
 
 @skipif_windows_mock_scheduler
@@ -6867,6 +7282,39 @@ def test_run_records_app_version(tmp_dir):
         record = json.load(f)["export-setup"]
     assert record["requirements"] == {"apps": {"inkscape": "1.3.2"}}
     assert record["system"]["os"] == platform.system()
+    # In an environment, including one that depends on an item's values,
+    # the app runs there, and its version is asked there
+    with open("requirements.txt", "w") as f:
+        f.write("")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {
+                    "py": {"kind": "uv-venv", "path": "requirements.txt"}
+                },
+                "pipeline": {
+                    "stages": {
+                        "export-setup": {
+                            "kind": "inkscape-export",
+                            "source_path": "setup.svg",
+                            "environment": "{env}",
+                            "iterate_over": [
+                                {"arg_name": "env", "values": ["py"]}
+                            ],
+                            "outputs": ["setup-{env}.png"],
+                        }
+                    }
+                },
+            },
+            f,
+        )
+    subprocess.check_call(["calkit", "run"], env=env)
+    with open("dvc.yaml") as f:
+        assert "--env" in f.read()
+    assert os.path.isfile("setup-py.png")
+    with open(STAGE_RUNS_FPATH) as f:
+        record = json.load(f)["export-setup@py"]
+    assert record["requirements"]["apps"]["inkscape"] == "1.3.2"
 
 
 def test_clone_data_not_available(tmp_dir, monkeypatch):

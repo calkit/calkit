@@ -1068,6 +1068,43 @@ def _existing_key() -> str | None:
 SSH_CONFIG_PATH = "~/.ssh/config"
 
 
+# Kept open after the first connection, so later ones reuse it rather than
+# asking for a second factor, e.g., Duo, each time. %C is a hash of the
+# connection, which keeps the socket's path short enough for Unix.
+SHARED_CONNECTION_OPTIONS = {
+    "ControlMaster": "auto",
+    "ControlPath": "~/.ssh/cm-%C",
+    "ControlPersist": "8h",
+}
+
+
+def get_ssh_config(host: str) -> dict[str, str]:
+    """What SSH resolves for ``host`` from its own configuration.
+
+    Parameters
+    ----------
+    host : str
+        The host as it would be passed to ``ssh``.
+
+    Returns
+    -------
+    dict[str, str]
+        Each option's first value, keyed by its lowercase name, as
+        ``ssh -G`` prints it, or nothing if SSH can't be asked.
+    """
+    try:
+        out = subprocess.check_output(
+            ["ssh", "-G", host], stderr=subprocess.DEVNULL
+        ).decode()
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return {}
+    config: dict[str, str] = {}
+    for line in out.splitlines():
+        key, _, value = line.partition(" ")
+        config.setdefault(key.lower(), value.strip())
+    return config
+
+
 def ssh_login_user(host: str) -> str | None:
     """Who SSH would log in to ``host`` as, given its own configuration.
 
@@ -1075,16 +1112,26 @@ def ssh_login_user(host: str) -> str | None:
     entry is honored, and that the default we offer is the one the user
     would get by typing ``ssh <host>`` themselves.
     """
-    try:
-        out = subprocess.check_output(
-            ["ssh", "-G", host], stderr=subprocess.DEVNULL
-        ).decode()
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
-        return None
-    for line in out.splitlines():
-        if line.startswith("user "):
-            return line.split(None, 1)[1].strip() or None
-    return None
+    return get_ssh_config(host).get("user") or None
+
+
+def shares_connections(host: str) -> bool:
+    """Whether SSH keeps a connection to ``host`` open for others to reuse.
+
+    Parameters
+    ----------
+    host : str
+        The host as it would be passed to ``ssh``.
+
+    Returns
+    -------
+    bool
+        True if ``ControlMaster`` is set for it.
+    """
+    return get_ssh_config(host).get("controlmaster", "false") not in (
+        "false",
+        "no",
+    )
 
 
 def ssh_config_has_host(host: str) -> bool:
@@ -1114,13 +1161,37 @@ def remember_ssh_user(host: str, user: str) -> str:
     person. Appended rather than merged, and only when there is no block
     for this host already, so an existing configuration is never rewritten.
     """
+    return add_ssh_config_host(host, {"User": user})
+
+
+def add_ssh_config_host(host: str, options: dict[str, str]) -> str:
+    """Append a Host block to ``~/.ssh/config``, creating it if needed.
+
+    Never rewrites what's there, so callers only add a block for a host
+    that has none. A new file is made readable only by its owner, as SSH
+    requires.
+
+    Parameters
+    ----------
+    host : str
+        The name the block is for, e.g., an alias like ``cluster``.
+    options : dict[str, str]
+        The block's options, e.g., ``{"User": "me"}``.
+
+    Returns
+    -------
+    str
+        The path of the file written.
+    """
     path = os.path.expanduser(SSH_CONFIG_PATH)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     exists = os.path.isfile(path)
     with open(path, "a") as f:
         if exists and os.path.getsize(path):
             f.write("\n")
-        f.write(f"# Added by Calkit\nHost {host}\n    User {user}\n")
+        f.write(f"# Added by Calkit\nHost {host}\n")
+        for key, value in options.items():
+            f.write(f"    {key} {value}\n")
     if not exists:
         os.chmod(path, 0o600)
     return path
@@ -1238,6 +1309,127 @@ def ensure_reachable(
     # Confirm it actually took, rather than trusting the copy
     check_connection(workspace)
     return workspace
+
+
+def _shared_connection_hint(workspace: Workspace) -> str:
+    """How to stop a host asking for a second factor every time."""
+    host = workspace.host
+    if shares_connections(host):
+        return (
+            f"If '{host}' asks for a second factor, e.g., Duo, open a "
+            "connection for later ones to share with:"
+            f"\n\n    ssh {workspace.target}"
+        )
+    options = dict(SHARED_CONNECTION_OPTIONS)
+    if ssh_config_has_host(host):
+        where = f"add these to its entry in {SSH_CONFIG_PATH}"
+    else:
+        where = f"add an entry for it to {SSH_CONFIG_PATH}"
+        options = {"HostName": "<address>", "User": "<username>"} | options
+    lines = "\n".join(f"        {k} {v}" for k, v in options.items())
+    return (
+        f"If '{host}' asks for a second factor, e.g., Duo, {where}, so "
+        f"connections share one that's open:\n\n    Host {host}\n{lines}"
+        f"\n\nthen open one with 'ssh {workspace.target}'."
+    )
+
+
+def ensure_ssh_host(
+    workspace: Workspace, interactive: bool, verbose: bool = False
+) -> Workspace:
+    """Get a cluster's login host to answer without a prompt.
+
+    Clusters often ask for a second factor, e.g., Duo, at every login,
+    which no key gets past, so submitting jobs unattended means sharing a
+    connection someone opened, which SSH does with ``ControlMaster``. On a
+    terminal, a host with no ``~/.ssh/config`` entry is offered one, which
+    may share connections, and a shared connection is offered to be
+    opened, before what :func:`ensure_reachable` offers for a key. Nothing
+    is written without asking, and an existing entry is never changed.
+
+    Without a terminal this is only a check, which fails with what to
+    write and run.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        Where the cluster's jobs are submitted from.
+    interactive : bool
+        Whether someone is there to answer prompts.
+    verbose : bool
+        Whether to print the commands run.
+
+    Returns
+    -------
+    Workspace
+        The workspace to use, as for :func:`ensure_reachable`.
+
+    Raises
+    ------
+    ConnectionProblem
+        If the host still can't be reached without a prompt.
+    """
+
+    def ask(question: str, default: str | None) -> str | None:
+        prompt = f"{question} [{default}]" if default else question
+        try:
+            return input(f"{prompt}: ").strip() or default
+        except EOFError:
+            return default
+
+    host = workspace.host
+    try:
+        check_connection(workspace)
+        return workspace
+    except HostKeyChanged:
+        raise
+    except ConnectionProblem as e:
+        if not interactive:
+            if isinstance(e, HostKeyUnknown):
+                raise
+            raise ConnectionProblem(
+                f"{e}\n\n{_shared_connection_hint(workspace)}"
+            ) from e
+    if not ssh_config_has_host(host):
+        print(f"No entry for '{host}' in {SSH_CONFIG_PATH}")
+        if _confirm("Add one?"):
+            options: dict[str, str] = {}
+            hostname = ask(f"Address of '{host}'", host)
+            if hostname:
+                options["HostName"] = hostname
+            user = ask(
+                f"Log in to '{host}' as",
+                workspace.user or ssh_login_user(host),
+            )
+            if user:
+                options["User"] = user
+            if _confirm(
+                "Share one connection, so a second factor, e.g., Duo, "
+                "is asked for once?"
+            ):
+                options |= SHARED_CONNECTION_OPTIONS
+            written = add_ssh_config_host(host, options)
+            print(f"Added Host entry for '{host}' to {written}")
+    if shares_connections(host):
+        print(
+            f"Open a connection to '{host}' for later ones to share with:"
+            f"\n\n    ssh {workspace.target}\n"
+        )
+        if _confirm("Open one now?"):
+            # Without BatchMode, so SSH can ask for a password, a second
+            # factor, or to check the host's fingerprint
+            argv = ["ssh"] + workspace.ssh_options + [workspace.target, "true"]
+            if verbose:
+                print(f"Running: {argv}")
+            subprocess.run(argv)
+            try:
+                check_connection(workspace)
+                return workspace
+            except HostKeyChanged:
+                raise
+            except ConnectionProblem:
+                pass
+    return ensure_reachable(workspace, interactive=True, verbose=verbose)
 
 
 CALKIT_INSTALL_CMD = "curl -LsSf install.calkit.org | sh"

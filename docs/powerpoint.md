@@ -37,7 +37,10 @@ Anything on the lines after it is kept as the shape's description.
   e.g., `calkit:results/gain.json#pct:+.2f`,
   as with `\ckvalue` in [LaTeX](latex.md).
   Keys reach into nested values with dots, e.g., `farm.pct`,
-  and formats are Python format specs, e.g., `.2f` or `,.0f`.
+  and formats are Python format specs, e.g., `.2f` or `,.0f`,
+  `.2r` for [two significant figures in full](latex.md#formatting-values),
+  or `.2m` for [scientific notation](latex.md#formatting-values),
+  e.g., 1.23 × 10⁻⁴.
   Its whole text becomes the value, in the style of its first character.
 - **A value in a sentence** is typed in braces anywhere in a slide's text,
   e.g., `The gain was {{calkit:results/gain.json#pct:+.2f}}% of energy.`

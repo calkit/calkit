@@ -1733,6 +1733,28 @@ function mountCommentsToggle(): void {
   }
 }
 
+// How long Overleaf's editor gets to take in what a sync pushed before it
+// compiles
+const RECOMPILE_DELAY_MS = 1000;
+
+/**
+ * Compile on Overleaf, as its Recompile button does, e.g., once a sync
+ * changed what the paper shows, unless it's compiling already.
+ */
+export function recompileOverleaf(): void {
+  setTimeout(() => {
+    const toolbar = document.querySelector<HTMLElement>(".toolbar-pdf-left");
+    const button =
+      toolbar?.querySelector<HTMLButtonElement>("button.compile-button") ??
+      [...(toolbar?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+        (b) => /recompile/i.test(b.textContent ?? ""),
+      );
+    if (button && !button.disabled) {
+      button.click();
+    }
+  }, RECOMPILE_DELAY_MS);
+}
+
 /** The pane Overleaf shows its PDF in, around pdf.js's pages. */
 function getPdfPane(): HTMLElement | null {
   const viewer = document.querySelector<HTMLElement>(".pdfViewer");

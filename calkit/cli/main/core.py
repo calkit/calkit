@@ -2224,9 +2224,6 @@ def commit(
             repo.git.add("-u", "--", project_pathspec)
     staged_status = calkit.git.get_staged_files_with_status(repo=repo)
     staged_paths = [f["path"] for f in staged_status]
-    if not staged_paths:
-        typer.echo("No changes to commit; exiting")
-        raise typer.Exit(0)
     # Git runs from the repo root, so interpret any requested paths, which
     # were typed relative to the working directory, relative to that
     repo_root = Path(str(repo.working_dir)).resolve()
@@ -2261,8 +2258,18 @@ def commit(
     restrict = bool(requested_paths) and not merging
     if restrict:
         zip_path_map = calkit.dvc.zip.get_zip_path_map()
+        # A pipeline output is recorded in dvc.lock, so that's its own change
+        lock_path = posixpath.normpath(
+            posixpath.join(project_path, "dvc.lock")
+        )
+        lock_out_paths: list[str] = []
+        if lock_path in staged_paths:
+            lock_out_paths = [
+                posixpath.normpath(posixpath.join(project_path, p))
+                for p in calkit.dvc.get_lock_out_paths(wdir=project_dir)
+            ]
 
-        def staged_for(path: str) -> list[str]:
+        def staged_for(path: str) -> tuple[list[str], list[str]]:
             # A requested path is often not what ends up staged for it, e.g.,
             # a DVC-tracked file stays out of Git entirely and is represented
             # by a .dvc pointer and an ignore rule, so committing the path
@@ -2271,26 +2278,46 @@ def commit(
             candidates.add(path + ".dvc")
             if path in zip_path_map:
                 candidates.add(zip_path_map[path] + ".dvc")
-            # These are shared bookkeeping files Calkit writes on behalf of
-            # whatever is being added, so they ride along if they're staged
-            candidates.update(
-                posixpath.normpath(posixpath.join(project_path, p))
-                for p in ["dvc.lock", calkit.dvc.zip.PATH_MAP_PATH]
-            )
+            if any(
+                path == out
+                or path.startswith(out + "/")
+                or out.startswith(path + "/")
+                for out in lock_out_paths
+            ):
+                candidates.add(lock_path)
+            # Bookkeeping Calkit writes for whatever is being added rides
+            # along, but alone doesn't count as a change to this path
+            shared = {
+                lock_path,
+                posixpath.normpath(
+                    posixpath.join(project_path, calkit.dvc.zip.PATH_MAP_PATH)
+                ),
+            }
             # What .dvcignore excludes decides the hashes in dvc.lock
             for parent in [Path(path)] + list(Path(path).parents):
-                candidates.add((parent / ".gitignore").as_posix())
-                candidates.add((parent / ".dvcignore").as_posix())
-            return [p for p in staged_paths if p in candidates]
+                shared.add((parent / ".gitignore").as_posix())
+                shared.add((parent / ".dvcignore").as_posix())
+            return (
+                [p for p in staged_paths if p in candidates],
+                [p for p in staged_paths if p in shared],
+            )
 
         commit_paths = []
         for requested_path in requested_paths:
-            for staged_path in staged_for(requested_path):
+            owned, shared = staged_for(requested_path)
+            if not owned:
+                # Commit the rest, but don't drop this one silently
+                warn(f"No changes staged for {requested_path}; skipping")
+                continue
+            for staged_path in owned + shared:
                 if staged_path not in commit_paths:
                     commit_paths.append(staged_path)
         if not commit_paths:
             typer.echo(f"No changes staged for {requested_paths}; exiting")
             raise typer.Exit(0)
+    elif not staged_paths:
+        typer.echo("No changes to commit; exiting")
+        raise typer.Exit(0)
     else:
         commit_paths = staged_paths
     if auto_commit_message and message is None:
@@ -3135,7 +3162,9 @@ def push(
         asked_for_docker = "docker" in (targets or [])
         pushable = {}
         for env_name, info in images.items():
-            identity = calkit.docker.inspect_image_for_lock(info["image"])
+            identity = calkit.docker.inspect_image_for_lock(
+                info["image"], platform=info["env"].get("platform")
+            )
             if identity is None:
                 # Not an error: an environment whose image was never built
                 # here is one this machine has nothing to publish for
@@ -4588,6 +4617,8 @@ def run(
                     requirements_by_stage=unmet_requirements,
                     blocked_by=blocked_by,
                     checked=gate_checked,
+                    machines_by_stage=remote_machines,
+                    unreachable=unreachable_stages,
                 )
             # A machine that couldn't be reached may only need asking about,
             # e.g., for its host
@@ -4822,6 +4853,10 @@ def run(
     # What each requirement the gate checks came to, so it's checked and
     # said once, however many times the gate runs
     gate_checked: dict[str, str | None] = {}
+    # The machine each stage runs on, where that's another one
+    remote_machines: dict[str, tuple[str, dict]] = {}
+    # Those of them skipped because it couldn't be reached
+    unreachable_stages: set[str] = set()
     # Those skipped for requirements, with them, which are offered for each
     # one that would run, and those skipped for another's missing output
     unmet_requirements: dict[str, list] = {}
@@ -5384,6 +5419,121 @@ def run(
         and not translated_targets_have_dvc_yaml
     ):
         args.append("--all-pipelines")
+    # Each cluster a stage this run would run submits jobs to has to answer
+    # without a prompt, which is checked once per login, before anything
+    # runs, rather than failing partway through with an SSH error
+    from calkit.cli.scheduler import SCHEDULER_KINDS, _mock_enabled
+
+    # One skipped because its cluster couldn't be reached, e.g., to check its
+    # requirements, would fail the run, so that's said now too
+    unreachable_clusters = unreachable_stages & set(gate_errors)
+    on_clusters = {
+        stage_name: machine
+        for stage_name, machine in remote_machines.items()
+        if (
+            stage_name not in gated_stages
+            or stage_name in unreachable_clusters
+        )
+        and machine[1].get("kind") in SCHEDULER_KINDS
+    }
+    # As are those of subprojects that run with this project, rather than
+    # from a DVC repo of their own, named as DVC names them here, and shown
+    # as Calkit does
+    shown_as: dict[str, str] = {}
+    for sp_wdir, sp_info in calkit.iter_projects(ck_info=ck_info):
+        sp = Path(sp_wdir).as_posix()
+        parts = sp.split("/")
+        if sp == "." or any(
+            os.path.isdir(os.path.join(*parts[:i], ".dvc"))
+            for i in range(1, len(parts) + 1)
+        ):
+            continue
+        try:
+            with calkit.in_project(sp_wdir):
+                sp_machines = calkit.pipeline.get_stage_machines(
+                    calkit.markdown.expand_ck_info(sp_info).ck_info
+                )
+        except Exception:
+            # Its stages are left to fail as they're submitted, if they do
+            continue
+        for sp_stage, sp_machine in sp_machines.items():
+            if sp_machine[1].get("kind") in SCHEDULER_KINDS:
+                on_clusters[f"{sp}/dvc.yaml:{sp_stage}"] = sp_machine
+                shown_as[f"{sp}/dvc.yaml:{sp_stage}"] = (
+                    calkit.qualify_with_project(sp, sp_stage)
+                )
+    if on_clusters and not dry and not _mock_enabled():
+        # Only those the run reaches, as its targets and selectors, e.g.,
+        # --downstream, decide
+        parent_targets = [a for a in args if not a.startswith("--")]
+        try:
+            # Targets only in isolated subprojects are run from their own DVC
+            # repos, and nothing here is
+            in_run = (
+                set()
+                if isolated_sp_targets and not parent_targets
+                else calkit.pipeline.get_stages_in_repro(
+                    parent_targets
+                    + ([pipeline] if pipeline is not None else [])
+                    + (downstream or []),
+                    recursive=recursive,
+                    pipeline=pipeline is not None,
+                    all_pipelines="--all-pipelines" in args,
+                    downstream=downstream is not None,
+                    single_item=single_item,
+                    glob=glob,
+                )
+            )
+            on_clusters = {n: m for n, m in on_clusters.items() if n in in_run}
+        except Exception:
+            # Without knowing, assume it reaches them all
+            pass
+        try:
+            would_run = calkit.pipeline.get_stages_that_would_run(
+                list(on_clusters), force=force, single_item=single_item
+            )
+        except Exception:
+            # Without knowing, assume they would
+            would_run = set(on_clusters)
+        # A host is checked once per account and key it's logged in to with,
+        # since one may be let in where another isn't
+        hosts: dict[tuple[str, ...], tuple[str, dict, list[str]]] = {}
+        for cluster_stage in sorted(would_run):
+            machine_name, machine = on_clusters[cluster_stage]
+            connection = tuple(
+                os.path.expandvars(str(machine.get(field) or ""))
+                for field in ("host", "user", "ssh_key")
+            )
+            if connection not in hosts:
+                hosts[connection] = (machine_name, machine, [])
+            hosts[connection][2].append(cluster_stage)
+        for connection, (machine_name, machine, names) in hosts.items():
+            ssh_host, ssh_user, _ = connection
+            cluster_host = f"{ssh_user}@{ssh_host}" if ssh_user else ssh_host
+            if not quiet:
+                calkit.echo(f"🔌 Checking connection to {cluster_host}")
+            try:
+                # Only connecting is checked, so where the workspace goes
+                # doesn't matter yet
+                ws = calkit.workspace.Workspace.from_env(
+                    env=machine | {"wdir": machine.get("wdir") or "~"},
+                    env_name=machine_name,
+                )
+                # Whoever's there was already asked about one that couldn't
+                # be reached
+                calkit.workspace.ensure_ssh_host(
+                    ws,
+                    interactive=can_ask
+                    and not unreachable_clusters & set(names),
+                )
+            except (ValueError, subprocess.CalledProcessError) as e:
+                os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                raise_error(
+                    f"Can't reach host '{cluster_host}' to submit "
+                    f"{'stages' if len(names) > 1 else 'stage'} "
+                    f"{', '.join(repr(shown_as.get(n, n)) for n in names)}: "
+                    f"{e}"
+                )
     failed = False
     # Run isolated subproject stage targets directly inside their directories.
     if isolated_sp_targets:
@@ -5901,26 +6051,38 @@ def run(
                 from calkit.install import NAME_ALIASES
                 from calkit.models.pipeline import Pipeline
 
+                item = ck_stage
                 try:
+                    items = calkit.pipeline.get_stage_items(
+                        base_name, ck_stage, params=ck_info.get("parameters")
+                    )
+                    item = items.get(lock_name) or items.get(
+                        base_name, ck_stage
+                    )
+                    reqs = calkit.pipeline.get_stage_requirements(
+                        item, run_envs, picks
+                    )
+                except Exception as e:
+                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
+                    reqs = []
+                try:
+                    # In the item's environment, if it depends on its values
                     model = Pipeline.model_validate(
-                        {"stages": {base_name: ck_stage}}
+                        {
+                            "stages": {
+                                base_name: ck_stage
+                                | {
+                                    k: v
+                                    for k, v in item.items()
+                                    if k == "environment"
+                                }
+                            }
+                        }
                     ).stages[base_name]
                     undeclared = model.get_app_versions()
                 except Exception as e:
                     warn(f"Couldn't read what {stage_name} records: {e}")
                     undeclared = {}
-                try:
-                    items = calkit.pipeline.get_stage_items(
-                        base_name, ck_stage, params=ck_info.get("parameters")
-                    )
-                    reqs = calkit.pipeline.get_stage_requirements(
-                        items.get(lock_name) or items.get(base_name, ck_stage),
-                        run_envs,
-                        picks,
-                    )
-                except Exception as e:
-                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
-                    reqs = []
                 for req in reqs:
                     binary = NAME_ALIASES.get(req["name"], req["name"])
                     version_key = f"{binary.lower()}_version"

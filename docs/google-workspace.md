@@ -210,15 +210,15 @@ like `\ckvalue` and `\cktable` in LaTeX.
 
 - For a value, add a text box, then set its alt text title
   (right-click, **Alt text**, **Advanced options**, **Title**)
-  to `calkit:`, the results file, `#`, and the key,
-  optionally followed by `:` and a format, e.g.,
-  `calkit:results/wake.json#mean_deficit:.2f`.
+  to `calkit:`, the results file, and its settings, as in
+  [PowerPoint](powerpoint.md#linking-shapes-to-the-project), e.g.,
+  `calkit:results/wake.json?key=mean_deficit&format=.2f`.
   Results files can be JSON, YAML, or TOML,
   and keys reach into nested values with dots, e.g., `case.score`.
   Formats are Python format specs, e.g., `.2f` for two decimal places,
   `.2r` for [two significant figures in full](latex.md#formatting-values),
-  or `.2m` for [scientific notation](latex.md#formatting-values),
-  e.g., 1.23 × 10⁻⁴.
+  `.2m` for [scientific notation](latex.md#formatting-values),
+  e.g., 1.23 × 10⁻⁴, or a template, e.g., `{value:.1f} m/s`.
 - For a table, add a table, then set its alt text title to `calkit:` and a
   CSV or TSV file, e.g., `calkit:results/cases.csv`.
   Its cells are filled with the file's, header first,

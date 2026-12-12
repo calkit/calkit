@@ -91,3 +91,4 @@ misc:
     created_by:
       name: Calkit
       with_ai: Claude Opus 5.5
+git_repo_url: https://github.com/calkit/calkit

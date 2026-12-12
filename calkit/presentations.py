@@ -2,81 +2,131 @@
 e.g., PowerPoint or Google Slides.
 
 A shape shows a project's figure, value, or table when its alt text title
-is a Calkit tag: ``calkit:`` followed by the file's path, relative to the
-project, e.g., ``calkit:figures/rates.png`` for a figure,
-``calkit:results/wake.json#mean_deficit:.2f`` for a value, with the same
-path, key, and format as ``\\ckvalue`` in LaTeX, or
-``calkit:results/cases.csv`` for a table.
+is a Calkit link, a URI whose path is the file's, relative to the project,
+with the kind of component implied by the shape: e.g.,
+``calkit:figures/rates.png`` on a picture,
+``calkit:results/cases.csv`` on a table, or
+``calkit:results/wake.json?key=mean_deficit&format=.2f`` on a text box,
+with the same settings as the ``ckvalue`` shortcode takes by name.
+A declared result is named instead of a path, e.g.,
+``calkit:?name=wake&key=mean_deficit``.
+
+Links are written and read by tools, not typed, so they're encoded as any
+URI is, and settings a version doesn't know are kept.
+``calkit://`` is kept for links to other projects.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import posixpath
+from collections.abc import Mapping
 from typing import Literal
 
 TAG_PREFIX = "calkit:"
 TABLE_EXTENSIONS = (".csv", ".tsv")
+# The settings a link names its value with, in the order they're written
+SETTINGS = ("name", "key", "format")
 
 ComponentKind = Literal["figure", "value", "table"]
 
 
 @dataclasses.dataclass(frozen=True)
 class Component:
-    """A figure, value, or table a Calkit tag names."""
+    """A figure, value, or table a Calkit link names.
+
+    ``path`` is the file's, which for a declared result is the one its name
+    stands for, and ``options`` are settings this version doesn't know.
+    """
 
     kind: ComponentKind
     path: str
     key: str | None = None
     format: str | None = None
+    name: str | None = None
+    options: tuple[tuple[str, str], ...] = ()
 
     @property
     def tag(self) -> str:
-        if self.key is None:
-            return get_figure_tag(self.path)
-        return get_value_tag(self.path, self.key, self.format)
+        return get_tag(self)
+
+
+def get_tag(component: Component) -> str:
+    """A component's link, with its settings in a fixed order so the same
+    component is always written the same way.
+    """
+    from urllib.parse import quote, urlencode
+
+    settings = [
+        (name, value)
+        for name, value in (
+            ("name", component.name),
+            ("key", component.key),
+            ("format", component.format),
+        )
+        if value
+    ] + list(component.options)
+    path = "" if component.name else quote(component.path, safe="/")
+    query = "?" + urlencode(settings) if settings else ""
+    return TAG_PREFIX + path + query
 
 
 def get_figure_tag(path: str) -> str:
-    return TAG_PREFIX + posixpath.normpath(path.replace("\\", "/"))
+    norm = posixpath.normpath(path.replace("\\", "/"))
+    kind = (
+        "table"
+        if posixpath.splitext(norm)[1].lower() in TABLE_EXTENSIONS
+        else "figure"
+    )
+    return get_tag(Component(kind, norm))
 
 
 def get_value_tag(path: str, key: str, fmt: str | None = None) -> str:
-    """The alt text title of a text box showing a value from a results
-    file, e.g., 'calkit:results/wake.json#mean_deficit:.2f', with the same
-    path, key, and format as ``\\ckvalue`` in LaTeX.
+    """The link of a text box showing a value from a results file, e.g.,
+    'calkit:results/wake.json?key=mean_deficit&format=.2f'.
     """
-    tag = f"{get_figure_tag(path)}#{key}"
-    return f"{tag}:{fmt}" if fmt else tag
-
-
-def get_tag_parts(title: str | None) -> tuple[str, str | None, str | None]:
-    """The path, key, and format a Calkit alt text title names, e.g.,
-    ``('results/wake.json', 'mean_deficit', '.2f')``, with no key or format
-    for a figure or a table.
-
-    Raises ``ValueError`` for a title that isn't Calkit's.
-    """
-    if not title or not title.startswith(TAG_PREFIX):
-        raise ValueError(f"{title!r} isn't a Calkit tag")
-    rest = title[len(TAG_PREFIX) :].strip()
-    path, sep, key = rest.partition("#")
-    if not sep:
-        return path, None, None
-    key, sep, fmt = key.rpartition(":") if ":" in key else (key, "", "")
-    return path, key, fmt or None
-
-
-def get_component(tag: str | None) -> Component:
-    """The component a Calkit tag names: a value if it has a key, a table
-    if it's a CSV or TSV, and otherwise a figure.
-
-    Raises ``ValueError`` for a tag that isn't Calkit's, or whose path
-    leaves the project.
-    """
-    path, key, fmt = get_tag_parts(tag)
     norm = posixpath.normpath(path.replace("\\", "/"))
-    # Anyone who can edit a presentation can tag a shape with any path, so
+    return get_tag(Component("value", norm, key, fmt or None))
+
+
+def parse_tag(tag: str | None) -> Component:
+    """The component a Calkit link names, without looking up a declared
+    result's name, so its path is empty.
+
+    Raises ``ValueError`` for a link that isn't Calkit's, one to another
+    project, or one whose path leaves the project.
+    """
+    from urllib.parse import parse_qsl, unquote
+
+    if not tag or not tag.strip().startswith(TAG_PREFIX):
+        raise ValueError(f"{tag!r} isn't a Calkit link")
+    rest = tag.strip()[len(TAG_PREFIX) :]
+    if rest.startswith("//"):
+        raise ValueError(
+            f"{tag!r} links to another project, which isn't supported yet"
+        )
+    raw_path, _, query = rest.partition("?")
+    if "#" in raw_path or "#" in query:
+        raise ValueError(f"{tag!r} has a '#'; a key is named with '?key='")
+    known: dict[str, str] = {}
+    options = []
+    for setting, value in parse_qsl(query, keep_blank_values=True):
+        if setting in SETTINGS and setting not in known:
+            known[setting] = value
+        else:
+            options.append((setting, value))
+    name = known.get("name") or None
+    key = known.get("key") or None
+    fmt = known.get("format") or None
+    path = unquote(raw_path)
+    if name is not None:
+        if path:
+            raise ValueError(f"{tag!r} names both a path and a result")
+        if key is None:
+            raise ValueError(f"{tag!r} names a result without a key")
+        return Component("value", "", key, fmt, name, tuple(options))
+    norm = posixpath.normpath(path.replace("\\", "/"))
+    # Anyone who can edit a presentation can link a shape to any path, so
     # only the project's files are shown
     if (
         not path
@@ -86,27 +136,82 @@ def get_component(tag: str | None) -> Component:
     ):
         raise ValueError(f"{tag!r} doesn't name a file in the project")
     if key is not None:
-        return Component("value", norm, key, fmt)
+        return Component("value", norm, key, fmt, None, tuple(options))
     if posixpath.splitext(norm)[1].lower() in TABLE_EXTENSIONS:
-        return Component("table", norm)
-    return Component("figure", norm)
+        return Component("table", norm, options=tuple(options))
+    return Component("figure", norm, options=tuple(options))
+
+
+def get_component(
+    tag: str | None, results: Mapping[str, str] | None = None
+) -> Component:
+    """The component a Calkit link names: a value if it has a key, a table
+    if it's a CSV or TSV, and otherwise a figure, with a declared result's
+    name looked up in ``results``, which maps names to paths.
+
+    Raises ``ValueError`` as ``parse_tag`` does, or for a name that isn't
+    declared.
+    """
+    component = parse_tag(tag)
+    if component.name is None:
+        return component
+    path = (results or {}).get(component.name)
+    if path is None:
+        raise ValueError(f"no result is named {component.name!r}")
+    return dataclasses.replace(
+        component, path=posixpath.normpath(path.replace("\\", "/"))
+    )
+
+
+def get_project_uri(project_dir: str = ".") -> str | None:
+    """What a document records as the project its links are relative to,
+    e.g., 'calkit://calkit/example-powerpoint', or None for a project
+    without an owner and name.
+    """
+    import calkit
+
+    try:
+        ck_info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
+    except Exception:
+        return None
+    owner, name = ck_info.get("owner"), ck_info.get("name")
+    if not owner or not name:
+        return None
+    return f"calkit://{owner}/{name}"
+
+
+def get_results_by_name(project_dir: str = ".") -> dict[str, str]:
+    """A project's declared results' paths by name, or none if its
+    calkit.yaml can't be read.
+    """
+    import calkit
+    from calkit.markdown import results_by_name
+
+    try:
+        return results_by_name(
+            calkit.load_calkit_info(wdir=project_dir, read_only=True)
+        )
+    except Exception:
+        return {}
 
 
 def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
-    """A value from a results file as text, formatted with a Python format
-    spec, e.g., '.2f', '.2r' for significant figures without exponents, or
-    '.2m' for scientific notation written as math, in Unicode, if it's a
-    number.
+    """A value from a results file as text, formatted as the ``ckvalue``
+    shortcode formats one: with a Python format spec, e.g., '.2f', '.2r'
+    for significant figures without exponents, or '.2m' for scientific
+    notation written as math, in Unicode, or a template, e.g.,
+    '{value:.1f} m/s'.
     """
+    from calkit.markdown import _ck_format, format_value
     from calkit.questions import parse_evidence_text, resolve_key
-    from calkit.results import format_with_spec
 
     with open(path, encoding="utf-8") as f:
         data = parse_evidence_text(f.read(), path)
     value = resolve_key(data, key)
-    if fmt and isinstance(value, (int, float)) and not isinstance(value, bool):
-        return format_with_spec(value, fmt, math_style="unicode")
-    return str(value)
+    # A spec is for numbers, so text shows as it is unless templated
+    if isinstance(value, str) and "{" not in (fmt or ""):
+        return value
+    return format_value(value, _ck_format(fmt), math_style="unicode")
 
 
 def get_table_rows(path: str) -> list[list[str]]:

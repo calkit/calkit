@@ -18,13 +18,33 @@ It covers the two ways a deck is used in a project:
   The `export-talk` stage exports the whole deck as
   `presentations/talk.pdf`.
 
-Each linked shape has a `calkit:` link as the first line of its alt text,
+## How the links got in
+
+<!-- TODO: needs human review -->
+
+These decks were drafted by an AI agent from the project's outputs,
+then they're edited by hand like any other deck.
+Nobody types a link.
+To add figures, values, and tables to a deck:
+
+- **With the Calkit add-in for PowerPoint**,
+  open its task pane, pick a figure, value, or table from the project,
+  and select **Insert**.
+  For a value in a sentence, put the cursor in the text and select
+  **In text**.
+- **With an agent**, e.g., Claude Code with the Calkit plugin,
+  ask for slides of the results, or run `/calkit:build-pptx`.
+  It lays out a deck whose shapes are linked to what they show,
+  and adds a stage to export it.
+
+Either way, each linked shape is marked in its alt text title,
 e.g., `calkit:figures/cp-curve.png` for a picture,
-`calkit:results/summary.json#cp_max:.2f` for a value, or
-`calkit:results/runs.csv` for a table.
-A value in a sentence is typed in braces,
-e.g., `{{calkit:results/summary.json#tsr_opt:.1f}}`.
+`calkit:results/summary.json?key=cp_max&format=.2f` for a value, or
+`calkit:results/runs.csv` for a table,
+and a value in a sentence is a field PowerPoint shows as the value.
 See [the docs](https://docs.calkit.org/powerpoint/) for more.
+
+## Running it
 
 Run the pipeline:
 

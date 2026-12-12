@@ -183,7 +183,7 @@ its position, width, and style.
 - **One vocabulary for every app.**
   A link is a Calkit tag, `calkit:` and a project path,
   with a key and format for a value, as in `\ckvalue`,
-  e.g., `calkit:results/wake.json#mean_deficit:.2f`.
+  e.g., `calkit:results/wake.json?key=mean_deficit&format=.2f`.
   The kind follows from the tag: a value has a key,
   a table is a CSV or TSV, and anything else is a figure.
   Parsing it, checking the path stays in the project,

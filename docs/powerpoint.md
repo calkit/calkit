@@ -19,42 +19,49 @@ and the pipeline exports it to PDF with everything current.
 
 ## Linking shapes to the project
 
-A shape is linked by its alt text,
-starting with `calkit:` and the file's path from the project's root.
-In PowerPoint, right-click the shape and select **View Alt Text**,
-then type the link as the first line.
-Anything on the lines after it is kept as the shape's description.
+<!-- TODO: needs human review -->
 
-- **A figure** is a picture whose alt text names a PNG, JPEG, GIF, or PDF,
+A shape is linked by a Calkit link in its alt text title,
+which PowerPoint doesn't show,
+so its alt text description stays for people.
+Links are written by tools, e.g., an AI agent or the Calkit add-in for
+PowerPoint, not typed.
+Each is a URI starting with `calkit:` and the file's path from the
+project's root, and what it shows follows from the shape:
+
+- **A figure** is a picture linked to a PNG, JPEG, GIF, or PDF,
   e.g., `calkit:figures/monthly-gain.png`.
-  Insert any picture as a placeholder, put it where it belongs,
-  and set its width;
+  It keeps the picture's place and width;
   its height follows the figure's shape.
   A PDF's first page is shown, at 300 DPI.
 - **A value** is a text box, or a shape with text,
-  whose alt text names a JSON, YAML, or TOML results file and a key after
-  `#`, optionally followed by `:` and a format,
-  e.g., `calkit:results/gain.json#pct:+.2f`,
-  as with `\ckvalue` in [LaTeX](latex.md).
+  linked to a JSON, YAML, or TOML results file with a key and, optionally,
+  a format,
+  e.g., `calkit:results/gain.json?key=pct&format=.1f`,
+  with the same settings as the `ckvalue` shortcode in
+  [Quarto](quarto.md#values-from-the-pipeline).
   Keys reach into nested values with dots, e.g., `farm.pct`,
   and formats are Python format specs, e.g., `.2f` or `,.0f`,
   `.2r` for [two significant figures in full](latex.md#formatting-values),
-  or `.2m` for [scientific notation](latex.md#formatting-values),
-  e.g., 1.23 × 10⁻⁴.
+  `.2m` for [scientific notation](latex.md#formatting-values),
+  e.g., 1.23 × 10⁻⁴,
+  or a template, e.g., `{value:.1f} m/s`.
+  A declared result is named instead of its path, e.g.,
+  `calkit:?name=gain&key=pct`.
   Its whole text becomes the value, in the style of its first character.
-- **A value in a sentence** is typed in braces anywhere in a slide's text,
-  e.g., `The gain was {{calkit:results/gain.json#pct:+.2f}}% of energy.`
-  The next update turns it into a field PowerPoint shows as the value,
-  in the style of where it was typed, so it can be edited around like any
-  other text.
-- **A table** is a table whose alt text names a CSV or TSV file,
+- **A value in a sentence** is a field PowerPoint shows as the value,
+  with the link as its type,
+  so it can be edited around like any other text.
+- **A table** is a table linked to a CSV or TSV file,
   e.g., `calkit:results/monthly.csv`.
   Its cells are filled with the file's, header first,
   and rows and columns are added or removed to fit,
   each new one styled like the last.
 
-The same links work in [Google Slides](google-workspace.md),
-where they go in an alt text title.
+Settings are encoded as in any URI, e.g., a format of `+.2f` is
+`format=%2B.2f`, and ones Calkit doesn't know are kept.
+`calkit://` is reserved for links to other projects.
+The same links work in [Google Slides](google-workspace.md).
 
 ## Updating a deck
 
@@ -146,9 +153,9 @@ Shows:
 
 PowerPoint keeps links, including values in sentences,
 when it saves a deck.
-LibreOffice keeps links in alt text descriptions,
-but drops values in sentences when it saves,
-so edit decks with those in PowerPoint.
+LibreOffice keeps a text box's link,
+but drops pictures', tables', and values in sentences' when it saves,
+so edit linked decks in PowerPoint.
 
 ## Asking an agent to build a deck
 
@@ -167,12 +174,13 @@ ask for it with `/calkit:build-pptx`, or in your own words, e.g.:
 Without the plugin, tell it what it needs to know:
 
 > Make the deck with python-pptx.
-> Link each picture, text box, and table to the file it shows by making the
-> first line of its alt text description `calkit:` and the file's path from
-> the project root, e.g., `calkit:figures/gain.png`,
-> `calkit:results/gain.json#pct:+.2f` for a value, or
+> Link each picture, text box, and table to the file it shows by making
+> its alt text title `calkit:` and the file's path from the project root,
+> e.g., `calkit:figures/gain.png`,
+> `calkit:results/gain.json?key=pct&format=.1f` for a value, or
 > `calkit:results/monthly.csv` for a table,
+> with settings URL-encoded,
 > and type values inside sentences as
-> `{{calkit:results/gain.json#pct:+.2f}}`.
+> `{{calkit:results/gain.json?key=pct&format=.1f}}`.
 > Then run `calkit office update-pptx` on it,
 > and add a `pptx-export` stage for its PDF.

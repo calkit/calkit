@@ -43,8 +43,8 @@ stages:
       nfiles: 2
     - path: figures/composite.pptx
       hash: md5
-      md5: 4b046882317fa333dbfe22c459010bae
-      size: 87531
+      md5: 496c245adbc6a3fc2e5f51f98b10a0f0
+      size: 87693
     - path: figures/cp-curve.png
       hash: md5
       md5: 9dc2b54aeb43afc3ecb69d4531e893cc
@@ -85,8 +85,8 @@ stages:
       size: 23723
     - path: presentations/talk.pptx
       hash: md5
-      md5: f677a9da73daf79915dbdfaed600e1b8
-      size: 54993
+      md5: 5c4efd5b717a404f466b56fbd73d0c66
+      size: 216878
     - path: results/runs.csv
       hash: md5
       md5: 79c2bfa02378e0cc199f6f687e6fdc45

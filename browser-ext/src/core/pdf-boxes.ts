@@ -29,6 +29,8 @@ export interface PdfBox {
   typed?: boolean;
   /** Out of date, rather than wrong, so in amber. */
   warning?: boolean;
+  /** Which of the document's items it's for, to say what's under a point. */
+  item?: number;
 }
 
 /**
@@ -123,6 +125,76 @@ function findValueRect(
 }
 
 /**
+ * Where a box goes on its page, in points: a figure at the size its
+ * options give it, and a value around its text, with a little room.
+ */
+function getPlacedRect(
+  page: HTMLElement,
+  box: PdfBox,
+  scale: number,
+): { h: number; v: number; width: number; height: number; pad: number } {
+  let placed = { h: box.h, v: box.v, width: box.width, height: box.height };
+  if (box.options !== undefined) {
+    const width = getFigureWidth(box, page.clientWidth / scale);
+    placed = { ...placed, width, height: (box.height * width) / box.width };
+  } else if (box.text) {
+    placed = findValueRect(page, box, scale) ?? placed;
+  }
+  return { ...placed, pad: box.text ? 2 : 0 };
+}
+
+/**
+ * The box a point in the window is in, as it's drawn, whether or not it
+ * is, and the smallest if it's in several, e.g., a value's rather than its
+ * table's.
+ */
+export function findPdfBoxAt(
+  boxes: PdfBox[],
+  clientX: number,
+  clientY: number,
+): PdfBox | null {
+  for (const page of document.querySelectorAll<HTMLElement>(
+    ".pdfViewer .page[data-page-number]",
+  )) {
+    const bounds = page.getBoundingClientRect();
+    const scale = parseFloat(
+      getComputedStyle(page).getPropertyValue("--scale-factor"),
+    );
+    if (
+      clientX < bounds.left ||
+      clientX > bounds.right ||
+      clientY < bounds.top ||
+      clientY > bounds.bottom ||
+      !Number.isFinite(scale)
+    ) {
+      continue;
+    }
+    const number = Number(page.dataset.pageNumber);
+    const h = (clientX - bounds.left - page.clientLeft) / scale;
+    const v = (clientY - bounds.top - page.clientTop) / scale;
+    let best: { box: PdfBox; area: number } | null = null;
+    for (const box of boxes) {
+      if (box.page !== number) {
+        continue;
+      }
+      const { pad, ...placed } = getPlacedRect(page, box, scale);
+      const area = (placed.width + 2 * pad) * (placed.height + 2 * pad);
+      if (
+        h >= placed.h - pad &&
+        h <= placed.h + placed.width + pad &&
+        v >= placed.v - placed.height - pad &&
+        v <= placed.v + pad &&
+        (!best || area < best.area)
+      ) {
+        best = { box, area };
+      }
+    }
+    return best?.box ?? null;
+  }
+  return null;
+}
+
+/**
  * Put a red box around each error on the PDF's pages, with a dot beside
  * it in the margin that says what's wrong on hover and goes to it in the
  * editor on a click, and a plain one around each component without one.
@@ -198,18 +270,10 @@ export function placePdfBoxes(
       .querySelectorAll(":scope > .calkit-pdf-tag")
       .forEach((node) => node.remove());
     page.dataset.calkitBoxes = signature;
-    const pageWidth = page.clientWidth / scale;
     // Dots already in the margin, by height, so ones on a line go in a row
     const dots = new Map<number, number>();
     for (const box of wanted) {
-      let placed = { h: box.h, v: box.v, width: box.width, height: box.height };
-      if (box.options !== undefined) {
-        const width = getFigureWidth(box, pageWidth);
-        placed = { ...placed, width, height: (box.height * width) / box.width };
-      } else if (box.text) {
-        placed = findValueRect(page, box, scale) ?? placed;
-      }
-      const pad = box.text ? 2 : 0;
+      const { pad, ...placed } = getPlacedRect(page, box, scale);
       const outline = el("div", {
         class: box.component
           ? `calkit-pdf-box calkit-pdf-component${

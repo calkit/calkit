@@ -660,6 +660,30 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = CliRunner().invoke(calkit_app, ["check", "reqs"])
     assert result.exit_code == 0, result.output
     assert "gimp: 3.0.4 in environment 'img'" in result.output
+    # One is checked alone by its name, however it's cased, wherever it's
+    # declared or implied, e.g., Git, which every project needs
+    for args in (["reqs", "--name", "Inkscape"], ["req", "-n", "inkscape"]):
+        result = CliRunner().invoke(calkit_app, ["check", *args])
+        assert result.exit_code == 0, result.output
+        assert "inkscape: 1.4.2 in environment 'img'" in result.output
+        assert "Checking requirements of stage 'sys'" in result.output
+        for other in ("gimp", "docker", "git", "stage 'photo'", "the project"):
+            assert other not in result.output
+    result = CliRunner().invoke(calkit_app, ["check", "req", "-n", "git"])
+    assert result.exit_code == 0, result.output
+    assert "Checking requirements of the project\n  git: " in result.output
+    assert "stage" not in result.output
+    versions.pop(("gimp", "img"))
+    result = CliRunner().invoke(calkit_app, ["check", "req", "-n", "gimp"])
+    assert result.exit_code != 0
+    assert "stage 'photo': app 'gimp' not found in environment 'img'" in (
+        result.output
+    )
+    assert "inkscape" not in result.output
+    result = CliRunner().invoke(calkit_app, ["check", "req", "-n", "nope"])
+    assert result.exit_code != 0
+    assert "No requirement named 'nope'" in result.output
+    assert "Checking requirements" not in result.output
     # An environment that fails its check is what's wrong, and one that
     # can't be built here, e.g., without Docker, isn't asked
     monkeypatch.setattr(

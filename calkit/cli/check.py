@@ -2006,8 +2006,24 @@ def check_matlab_docker_env(
         "(alias for 'reqs')."
     ),
 )
+@check_app.command(
+    name="req|requirement",
+    hidden=True,
+    help="Check requirements with a name (alias for 'reqs --name').",
+)
 @check_app.command(name="reqs|requirements")
 def check_project_requirements(
+    name: Annotated[
+        str | None,
+        typer.Option(
+            "--name",
+            "-n",
+            help=(
+                "Only check requirements with this name, e.g., an app's, "
+                "wherever they're declared."
+            ),
+        ),
+    ] = None,
     verbose: Annotated[
         bool,
         typer.Option(
@@ -2061,6 +2077,9 @@ def check_project_requirements(
     what's missing is offered, as by 'calkit run', and with '--install' it's
     installed or set up without asking. Those of an environment
     on another machine are checked there, by 'calkit run'.
+
+    With '--name', only requirements with that name are checked, e.g., to
+    debug one.
     """
     import contextlib
     import io
@@ -2070,18 +2089,55 @@ def check_project_requirements(
     import calkit.markdown
     import calkit.pipeline
     import calkit.progress
+    from calkit.core import _normalize_requirement
 
-    def check(where: str, **kwargs: Any) -> bool:
-        """Check some requirements, listing how each is met, and what isn't
-        rather than stopping, so everything is reported at once, and
-        return whether they're all met."""
+    def select(requirements: list) -> list:
+        """Get those with the name asked for, if one is, and any that
+        can't be read, which checking them says."""
+        if name is None:
+            return requirements
+        selected = []
+        for req in requirements:
+            try:
+                req_name = str(_normalize_requirement(req)["name"])
+            except ValueError:
+                req_name = name
+            if req_name.lower() == name.lower():
+                selected.append(req)
+        return selected
+
+    def check(
+        where: str,
+        requirements: list | None = None,
+        ck_info: dict | None = None,
+    ) -> bool:
+        """Check some requirements, or a project's own, listing how each is
+        met, and what isn't rather than stopping, so everything is reported
+        at once, and return whether they're all met. With a name asked for,
+        only those with it are checked, and nothing is said without any."""
+        if requirements is not None:
+            requirements = select(requirements)
+        elif name is not None:
+            # Git is required of a project whether or not it's declared
+            try:
+                requirements = select(
+                    calkit.get_requirements(ck_info or {})
+                ) or select(["git"])
+                ck_info = None
+            except ValueError:
+                # Said by the check
+                pass
+        if requirements is not None and not requirements:
+            return True
+        named_places.append(where)
         typer.echo(f"Checking requirements of {where}")
         try:
             calkit.check_requirements(
+                ck_info=ck_info,
+                requirements=requirements,
                 use_cache=not no_cache,
                 checked=checked,
                 report=lambda line: typer.echo(f"  {line}"),
-                **kwargs,
             )
         except Exception as e:
             typer.echo(f"  {e}")
@@ -2154,6 +2210,8 @@ def check_project_requirements(
     checked: dict[str, str | None] = {}
     # As is each app asked for in an environment, with what's wrong, if so
     env_apps_checked: dict[str, str | None] = {}
+    # Where a requirement has the name asked for, if one is
+    named_places: list[str] = []
     problems: list[str] = []
     projects = list(calkit.iter_projects())
     # The projects' own first, since what's out of date can't be known
@@ -2223,15 +2281,16 @@ def check_project_requirements(
             # A frozen stage never runs, unless named with 'calkit run
             # --force', so nor do environments only frozen stages use
             frozen_env_names: set[str] = set()
-            for name, stage in stages.items():
-                qualified = calkit.qualify_with_project(wdir, name)
+            for stage_name, stage in stages.items():
+                qualified = calkit.qualify_with_project(wdir, stage_name)
                 if isinstance(stage, dict) and stage.get("frozen"):
                     frozen_env_names.update(
                         str(stage.get("environment") or "").split(
                             envs_mod.COMPOSITE_ENV_SEP
                         )
                     )
-                    if stage.get("requirements"):
+                    if select(stage.get("requirements") or []):
+                        named_places.append(qualified)
                         calkit.echo(
                             f"Not checking stage '{qualified}', since it's "
                             "frozen"
@@ -2255,7 +2314,7 @@ def check_project_requirements(
                 ]
                 # A kind that runs an app here does so whatever machine it
                 # names
-                remote_env_by_stage[name] = (
+                remote_env_by_stage[stage_name] = (
                     remote_env_names[0]
                     if remote_env_names
                     and stage.get("kind") not in envs_mod.STAGE_KIND_APPS
@@ -2272,10 +2331,10 @@ def check_project_requirements(
                     stage, used_envs, project_requirements
                 )
                 if stage_app is not None:
-                    stage_apps[name] = stage_app
+                    stage_apps[stage_name] = stage_app
                 app_env_name = envs_mod.get_stage_app_env_name(stage, envs)
                 if app_env_name is not None:
-                    stage_env_apps[name] = (
+                    stage_env_apps[stage_name] = (
                         next(
                             e
                             for e in calkit.export.exporters()
@@ -2323,6 +2382,7 @@ def check_project_requirements(
                     requirements += envs_mod.get_implied_requirements(
                         {}, [(env_name, env)], project_requirements
                     ).values()
+                requirements = select(requirements)
                 if not requirements:
                     continue
                 where = (
@@ -2330,6 +2390,7 @@ def check_project_requirements(
                     f"'{calkit.qualify_with_project(wdir, env_name)}'"
                 )
                 if envs_mod.runs_elsewhere(env):
+                    named_places.append(where)
                     calkit.echo(
                         f"Not checking {where} here, since it's another "
                         "machine; 'calkit run' checks it there"
@@ -2337,24 +2398,31 @@ def check_project_requirements(
                     continue
                 if not check(where, requirements=requirements):
                     unmet_env_names.add(env_name)
-            for name, elsewhere in remote_env_by_stage.items():
-                stage_reqs = list(stages[name].get("requirements") or [])
-                if name in stage_apps:
-                    stage_reqs.append(stage_apps[name])
+            for stage_name, elsewhere in remote_env_by_stage.items():
+                stage_reqs = list(stages[stage_name].get("requirements") or [])
+                if stage_name in stage_apps:
+                    stage_reqs.append(stage_apps[stage_name])
                 if elsewhere is None:
                     stage_reqs += (
                         calkit.pipeline.get_implied_font_requirements(
-                            stages[name], project_requirements
+                            stages[stage_name], project_requirements
                         )
                     )
+                stage_reqs = select(stage_reqs)
                 # An environment that can't be built here has said why
-                env_app = stage_env_apps.get(name)
-                if env_app is not None and env_app[1] in unmet_env_names:
+                env_app = stage_env_apps.get(stage_name)
+                if env_app is not None and (
+                    env_app[1] in unmet_env_names
+                    or (name or env_app[0].name).lower() != env_app[0].name
+                ):
                     env_app = None
                 if not stage_reqs and env_app is None:
                     continue
-                where = f"stage '{calkit.qualify_with_project(wdir, name)}'"
+                where = (
+                    f"stage '{calkit.qualify_with_project(wdir, stage_name)}'"
+                )
                 if elsewhere is not None:
+                    named_places.append(where)
                     calkit.echo(
                         f"Not checking {where} here, since it runs on "
                         f"environment '{elsewhere}', which is another "
@@ -2364,6 +2432,7 @@ def check_project_requirements(
                 if stage_reqs:
                     check(where, requirements=stage_reqs)
                 else:
+                    named_places.append(where)
                     typer.echo(f"Checking requirements of {where}")
                 if env_app is not None:
                     check_env_app(where, *env_app)
@@ -2372,6 +2441,8 @@ def check_project_requirements(
             "This machine doesn't meet these requirements:\n"
             + "\n".join(f"  {p}" for p in problems)
         )
+    if name is not None and not named_places:
+        raise_error(f"No requirement named '{name}'")
     message = "✅ All set!"
     calkit.echo(message)
 

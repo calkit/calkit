@@ -109,6 +109,8 @@ enforces.
 `calkit check reqs` is also available as `calkit check requirements`,
 and, under the key's old name, as `calkit check deps` and
 `calkit check dependencies`.
+To check one alone, e.g., while debugging it, name it:
+`calkit check reqs --name docker`, or `calkit check req -n docker`.
 A per-variable `default` may be declared so that pressing Enter accepts
 the default:
 

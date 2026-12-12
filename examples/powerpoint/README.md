@@ -37,9 +37,9 @@ To add figures, values, and tables to a deck:
   It lays out a deck whose shapes are linked to what they show,
   and adds a stage to export it.
 
-Either way, each linked shape is marked in its alt text,
+Either way, each linked shape is marked in its alt text title,
 e.g., `calkit:figures/cp-curve.png` for a picture,
-`calkit:results/summary.json#cp_max:.2f` for a value, or
+`calkit:results/summary.json?key=cp_max&format=.2f` for a value, or
 `calkit:results/runs.csv` for a table,
 and a value in a sentence is a field PowerPoint shows as the value.
 See [the docs](https://docs.calkit.org/powerpoint/) for more.

@@ -616,6 +616,7 @@ def _request(
     if base_url is None:
         base_url = get_base_url()
     refresh_attempted = False
+    oidc_login_attempted = False
     device_login_attempted = False
     # We may prompt the user via the device login flow only when stdin and
     # stdout are TTYs (i.e. not in CI, daemons, or piped subprocesses) and
@@ -676,6 +677,7 @@ def _request(
         # one if the API's ``detail`` identifies it as such — otherwise
         # we'd hijack legitimate "you can't do that" errors and pop a
         # browser-based login flow at the user.
+        detail = None
         looks_like_auth_failure = auth and resp.status_code == 401
         if auth and resp.status_code == 403:
             try:
@@ -700,6 +702,32 @@ def _request(
             refresh_attempted = True
             new_token = _try_refresh()
             if new_token is not None:
+                continue
+        # A personal access token's expiry is only known to the hub, e.g., an
+        # old CI secret's, so GitHub can vouch for the run instead, as for an
+        # expired JWT in ``get_token``
+        if (
+            looks_like_auth_failure
+            and detail == "Token has expired"
+            and not oidc_login_attempted
+            and not uses_link(get_base_url())
+        ):
+            oidc_login_attempted = True
+            # Once for all threads, e.g., DVC's transfers
+            with _refresh_lock:
+                current = _tokens.get(get_base_url())
+                sent = req_headers.get("Authorization")
+                replaced = current is not None and sent != f"Bearer {current}"
+                if not replaced:
+                    replaced = (
+                        _token_from_github_oidc(get_base_url()) is not None
+                    )
+                    if replaced:
+                        logger.warning(
+                            "Hub token has expired; logged in through GitHub "
+                            "OIDC instead"
+                        )
+            if replaced:
                 continue
         # If refresh didn't help, fall back to the interactive device login
         # flow once. This covers both HTTP remotes (where /user/tokens

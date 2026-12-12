@@ -198,6 +198,64 @@ def list_presentations(
     _list_artifacts("presentations", json_output, declared_only)
 
 
+@list_app.command(name="components")
+def list_components(
+    path: Annotated[
+        str, typer.Argument(help="Deck or document, e.g., a .pptx or .tex.")
+    ],
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+):
+    """List the figures, values, and tables a composite shows."""
+    import dataclasses
+
+    import calkit.composites
+
+    try:
+        components = calkit.composites.get_components(path)
+    except (FileNotFoundError, ValueError) as e:
+        raise_error(str(e))
+    if json_output:
+        echo_json([dataclasses.asdict(c) for c in components])
+        return
+    for c in components:
+        typer.echo(_describe_component(c))
+
+
+def _describe_component(c) -> str:
+    """A component on one line, e.g., value results/stats.json › gain (.2f),
+    as the PowerPoint add-in shows one.
+    """
+    text = f"{c.kind} {c.path}"
+    if c.key is not None:
+        text += f" › {c.key}"
+    if c.format:
+        text += f" ({c.format})"
+    return text
+
+
+@list_app.command(name="composites")
+def list_composites(
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+):
+    """List files that show figures, values, or tables from the project."""
+    import calkit.composites
+
+    composites = [c.to_dict() for c in calkit.composites.list_composites()]
+    if json_output:
+        echo_json(composites)
+        return
+    for c in composites:
+        if not c["outputs"]:
+            del c["outputs"]
+        if c["stage"] is None:
+            del c["stage"]
+        _echo_object(c)
+
+
 @list_app.command(name="tables|tbls")
 def list_tables(
     columns: Annotated[

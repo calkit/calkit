@@ -30,8 +30,9 @@ DEFAULT_PORT = 43117
 # The add-in's dev server, as office-addin/scripts/manifest.mjs serves it
 DEV_ORIGIN = "https://localhost:3000"
 ORIGINS_ENV_VAR = "CALKIT_OFFICE_ORIGINS"
-MAX_REQUEST_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 50 * 1024 * 1024
+# Enough for a deck sent base64-encoded, to find what it shows
+MAX_REQUEST_BYTES = MAX_FILE_BYTES * 4 // 3 + 1024 * 1024
 # The requests here, before falling back to the browser link's, and those
 # answered alongside others, as in ``calkit.browser_link``
 REQUEST_TYPES = (
@@ -39,8 +40,13 @@ REQUEST_TYPES = (
     "office.readFile",
     "office.addExportStage",
     "office.addPresentation",
+    "office.findLinks",
 )
-CONCURRENT_REQUEST_TYPES = ("office.deck", "office.readFile")
+CONCURRENT_REQUEST_TYPES = (
+    "office.deck",
+    "office.readFile",
+    "office.findLinks",
+)
 # How long a connection may sit idle, or take to start TLS
 CONNECTION_TIMEOUT_SECONDS = 30
 CA_NAME = "Calkit local link CA"
@@ -351,6 +357,35 @@ def add_presentation(wdir: str, path: Any, title: Any = None) -> dict:
     return entry
 
 
+def find_deck_links(wdir: str, content: Any) -> dict:
+    """What a deck, sent base64-encoded as it's open, e.g., with unsaved
+    changes, shows from a checkout's files without being linked to them,
+    as ``calkit.pptx_links.find_links`` finds it.
+    """
+    import base64
+    import binascii
+    import tempfile
+
+    from calkit.pptx_links import find_links
+
+    if not isinstance(content, str) or not content:
+        raise ValueError("The deck's content is required")
+    try:
+        data = base64.b64decode(content, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("The deck's content isn't base64") from None
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError(
+            f"The deck is over {MAX_FILE_BYTES // 1024 // 1024} MB"
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "deck.pptx")
+        with open(path, "wb") as f:
+            f.write(data)
+        found = find_links(path, project_dir=wdir)
+    return {"suggestions": [s.to_dict() for s in found]}
+
+
 def get_reply(msg: dict) -> dict:
     """Answer a request from the add-in, shaped as the browser link's
     replies are, with its requests answered by it:
@@ -363,6 +398,8 @@ def get_reply(msg: dict) -> dict:
       to a PDF beside it.
     - ``office.addPresentation``: list the deck at ``path`` in the
       project's presentations, with a ``title`` if given.
+    - ``office.findLinks``: what the deck sent as ``content``,
+      base64-encoded, shows from a ``project``'s files, as ``suggestions``.
     """
     from calkit.browser_link import get_reply as get_browser_link_reply
 
@@ -376,6 +413,10 @@ def get_reply(msg: dict) -> dict:
         elif kind == "office.readFile":
             result = read_file(
                 get_checkout_path(msg.get("project")), msg.get("path")
+            )
+        elif kind == "office.findLinks":
+            result = find_deck_links(
+                get_checkout_path(msg.get("project")), msg.get("content")
             )
         elif kind == "office.addExportStage":
             result = add_deck_export_stage(

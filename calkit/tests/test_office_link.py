@@ -247,7 +247,9 @@ def test_server(tmp_path, monkeypatch):
         conn = http.client.HTTPSConnection("localhost", port, context=context)
         conn.putrequest("POST", "/")
         conn.putheader("Origin", "https://localhost:3000")
-        conn.putheader("Content-Length", str(1024 * 1024 + 1))
+        conn.putheader(
+            "Content-Length", str(calkit.office_link.MAX_REQUEST_BYTES + 1)
+        )
         conn.endheaders()
         resp = conn.getresponse()
         assert resp.status == 413 and not json.loads(resp.read())["ok"]
@@ -413,6 +415,39 @@ def test_read_file(tmp_path, monkeypatch):
     monkeypatch.setattr(calkit.office_link, "MAX_FILE_BYTES", 2)
     with pytest.raises(ValueError, match="is over"):
         read_file(str(project), "figures/plot.png")
+
+
+def test_find_deck_links(tmp_path, monkeypatch):
+    from calkit.tests.test_pptx_links import make_linkable_project, strip_links
+
+    deck = make_linkable_project(tmp_path / "proj")
+    strip_links(deck)
+    monkeypatch.setattr(
+        "calkit.browser_link.get_checkout_paths",
+        lambda owner, name: [str(tmp_path / "proj")],
+    )
+    monkeypatch.setattr(
+        "calkit.office_link.get_checkout_path",
+        lambda project: str(tmp_path / "proj"),
+    )
+    content = base64.b64encode(deck.read_bytes()).decode()
+    reply = get_reply(
+        {"type": "office.findLinks", "project": "me/proj", "content": content}
+    )
+    assert reply["ok"], reply
+    found = reply["result"]["suggestions"]
+    assert [(s["slide"], s["shape"], s["kind"]) for s in found] == [
+        (1, "Picture 1", "figure"),
+        (1, "TextBox 2", "value"),
+        (1, "TextBox 4", "value"),
+        (2, "Table 1", "table"),
+    ]
+    assert found[2]["text"] == "+1.33" and found[2]["start"] == 6
+    for bad, error in [(None, "is required"), ("%%%", "isn't base64")]:
+        reply = get_reply(
+            {"type": "office.findLinks", "project": "me/proj", "content": bad}
+        )
+        assert not reply["ok"] and error in reply["error"]
 
 
 def test_add_deck_export_stage_and_presentation(tmp_path, monkeypatch):

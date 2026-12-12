@@ -76,6 +76,7 @@ import {
   watchReview,
   watchPdfSwitch,
   mountPdfSwitch,
+  recompileOverleaf,
 } from "./pdf-viewer";
 import {
   RAIL_TAB_ID,
@@ -496,9 +497,12 @@ function afterSync(): void {
   checkingAfterSync = true;
   drawStatusParts();
   drawRail();
-  // What was just built and synced, rather than what was
+  // What was just built and synced, rather than what was, here or on
+  // Overleaf, whose PDF otherwise stays on its last build
   if (localPdf) {
     showLocalPdf(localPdf.link, localPdf.path);
+  } else {
+    recompileOverleaf();
   }
   // A run or sync changes which stages are out of date
   if (currentLink?.local_path) {

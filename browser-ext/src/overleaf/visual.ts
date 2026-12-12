@@ -17,8 +17,14 @@ import {
   getValueName,
 } from "../core/shown";
 import { el } from "../core/ui";
-import { toEditor } from "./citations";
-import { currentProjectId, getOverleafDoc, getOverleafTree } from "./index";
+import { editorCitations, fillTooltip, toEditor } from "./citations";
+import {
+  currentLink,
+  currentProjectId,
+  getOverleafDoc,
+  getOverleafTree,
+  watching,
+} from "./index";
 
 // Formats a browser shows in an image, unlike, e.g., a PDF
 const IMAGE_RE = /\.(png|jpe?g|gif|webp)$/i;
@@ -187,4 +193,80 @@ export async function refreshShown(): Promise<void> {
   ) {
     toEditor({ type: "redraw" });
   }
+}
+
+// The card open beside an edit button, and how to close it
+let closeCard: (() => void) | null = null;
+let cards = 0;
+
+/**
+ * Open a figure's or table's card beside its edit button in the visual
+ * editor: what it's made from, and ways to edit that in the project, as
+ * hovering over it shows, but staying until something else is clicked.
+ */
+export function showCard(id: string, citation: Citation): void {
+  const again = closeCard !== null && document.getElementById(id)?.dataset.open;
+  closeCard?.();
+  const anchor = document.getElementById(id);
+  const index =
+    editorCitations?.items.findIndex(
+      (item) =>
+        item.citation &&
+        JSON.stringify(item.citation) === JSON.stringify(citation),
+    ) ?? -1;
+  // Clicked again, it closes
+  if (!anchor || !editorCitations || index < 0 || !currentLink || again) {
+    return;
+  }
+  const at = anchor.getBoundingClientRect();
+  const below = at.top < window.innerHeight / 2;
+  const host = el("div");
+  host.id = `calkit-edit-card-${++cards}`;
+  Object.assign(host.style, {
+    position: "fixed",
+    left: `${Math.max(4, Math.min(at.right - 382, window.innerWidth - 386))}px`,
+    ...(below
+      ? { top: `${at.bottom + 6}px` }
+      : { bottom: `${window.innerHeight - at.top + 6}px` }),
+    zIndex: "2147483646",
+    border: "1px solid rgba(0, 0, 0, 0.15)",
+    borderRadius: "4px",
+    boxShadow: "0 2px 8px rgba(0, 0, 0, 0.2)",
+    overflow: "hidden",
+  });
+  document.body.append(host);
+  anchor.dataset.open = "true";
+  const open = new AbortController();
+  const close = () => {
+    open.abort();
+    host.remove();
+    delete anchor.dataset.open;
+    closeCard = null;
+  };
+  closeCard = close;
+  const { signal } = open;
+  // Fixed, so it would stay put while the document scrolls away under it
+  for (const type of ["mousedown", "scroll"]) {
+    document.addEventListener(
+      type,
+      (event) => {
+        const target = event.target as Node | null;
+        if (target !== host && !anchor.contains(target)) {
+          close();
+        }
+      },
+      { capture: true, passive: true, signal },
+    );
+  }
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape") {
+        close();
+      }
+    },
+    { capture: true, signal },
+  );
+  watching.signal.addEventListener("abort", close, { signal: open.signal });
+  void fillTooltip(host.id, editorCitations.version, index);
 }

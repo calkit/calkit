@@ -10,8 +10,10 @@
  *
  * In Overleaf's visual editor, it also shows what the calkit.sty commands
  * show, in place of them, as Overleaf does for its own, e.g., a figure
- * rather than its \\ckfigure, which the other side fills in too.
+ * rather than its \\ckfigure, which the other side fills in too, and puts
+ * a button on each figure and table to edit it in the project.
  */
+import calkitLogo from "../../public/icons/calkit.svg?raw";
 import {
   type Citation,
   type TypedNumber,
@@ -52,6 +54,8 @@ export type FromEditor =
   | { calkit: "editor"; type: "replacedItem"; id: string; error?: string }
   // An element put in place of a command, to fill with what it shows
   | { calkit: "editor"; type: "show"; id: string; citation: Citation }
+  // A figure's or table's edit button clicked, to open its card beside it
+  | { calkit: "editor"; type: "card"; id: string; citation: Citation }
   | {
       calkit: "editor";
       type: "tooltip";
@@ -375,6 +379,36 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
   if (!WidgetType) {
     return;
   }
+  // A button on a figure or table that opens its card, with what it's made
+  // from and ways to edit that in the project, styled as Overleaf's own
+  // edit button, whose form only changes how the figure's placed
+  const getEditButton = (getCitation: () => Citation | null): HTMLElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = `calkit-edit-${++shownCount}`;
+    button.className =
+      "btn btn-secondary icon-button d-inline-grid calkit-edit";
+    button.title = "Edit in Calkit project";
+    button.setAttribute("aria-label", button.title);
+    button.append(
+      new DOMParser().parseFromString(calkitLogo, "image/svg+xml")
+        .documentElement,
+    );
+    // Kept from the editor, which would move the cursor into the command
+    button.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const citation = getCitation();
+      if (citation) {
+        post({ type: "card", id: button.id, citation });
+      }
+    });
+    return button;
+  };
   // What a command shows, in its place: the command itself until the
   // extension's world, which can read the project, fills it in, and if it
   // can't
@@ -416,7 +450,17 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
       dom.textContent = this.source;
       // The editor lays out again once it's filled, and a figure loads
       const measure = () => view.requestMeasure();
-      new MutationObserver(measure).observe(dom, { childList: true });
+      new MutationObserver(() => {
+        // A figure or table with its line to itself has room for a button
+        if (
+          this.alone &&
+          dom.classList.contains("calkit-shown-filled") &&
+          !dom.querySelector(".calkit-edit")
+        ) {
+          dom.append(getEditButton(() => this.citation));
+        }
+        measure();
+      }).observe(dom, { childList: true });
       dom.addEventListener("load", measure, true);
       post({ type: "show", id: dom.id, citation: this.citation });
       return dom;
@@ -527,9 +571,26 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
         verticalAlign: "middle",
       },
     ".calkit-shown-filled.calkit-shown-alone": {
+      position: "relative",
       width: "100%",
       textAlign: "center",
     },
+    // Where and as big as Overleaf's own on a figure it shows, and under
+    // that one where there's both
+    ".calkit-edit": {
+      position: "absolute",
+      top: "0",
+      right: "6px",
+      width: "38px",
+      height: "38px",
+      padding: "8px",
+      borderRadius: "9999px",
+    },
+    ".ol-cm-graphics-edit-button ~ .calkit-edit": {
+      top: "62px",
+      right: "18px",
+    },
+    ".calkit-edit svg": { width: "20px", height: "20px" },
     ".calkit-shown-figure img": {
       display: "block",
       margin: "0 auto",
@@ -555,7 +616,57 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
     ".calkit-shown-figure.calkit-problem-warning img, .calkit-shown-table.calkit-problem-warning table":
       { outline: "2px solid #d69e2e", outlineOffset: "2px" },
   });
-  extensions.push(shown, shownTheme);
+  // The same button on the figures Overleaf shows itself, i.e., those
+  // included plainly, in a document linked to a project
+  const editButtons = ViewPlugin.define((view: View) => {
+    let frame = 0;
+    const getIncluded = (root: Element): Citation | null => {
+      let pos: number;
+      try {
+        pos = view.posAtDOM(root);
+      } catch {
+        return null;
+      }
+      const line = view.state.doc.lineAt(pos);
+      return (
+        citations.find(
+          ({ citation, from }) =>
+            citation?.included &&
+            citation.kind === "figure" &&
+            from >= line.from &&
+            from <= line.to,
+        )?.citation ?? null
+      );
+    };
+    const place = () => {
+      frame = 0;
+      if (!checked) {
+        return;
+      }
+      for (const theirs of view.contentDOM.querySelectorAll(
+        ".ol-cm-graphics-edit-button",
+      )) {
+        const root = theirs.parentElement;
+        if (root && !root.querySelector(".calkit-edit") && getIncluded(root)) {
+          // Found again when it's clicked, since Overleaf keeps its
+          // figure's element as the command changes
+          root.append(getEditButton(() => getIncluded(root)));
+        }
+      }
+    };
+    // Once Overleaf has drawn its own
+    const schedule = () => {
+      frame ||= requestAnimationFrame(place);
+    };
+    schedule();
+    return {
+      update: schedule,
+      destroy() {
+        cancelAnimationFrame(frame);
+      },
+    };
+  });
+  extensions.push(shown, shownTheme, editButtons);
 });
 
 /**

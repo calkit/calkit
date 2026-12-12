@@ -5182,6 +5182,39 @@ def list_artifacts(
     )
 
 
+def is_in_folder(path: str, folder: str, or_is: bool = False) -> bool:
+    """Whether a path is inside a folder, or with ``or_is``, is the folder
+    itself, with both written with forward slashes.
+    """
+    if or_is and path == folder:
+        return True
+    return path.startswith(folder.rstrip("/") + "/")
+
+
+def find_folder_stages(
+    path: str,
+    files: Iterable[str],
+    find_stages: Callable[[str], list[str]],
+    has_origin: Callable[[str], bool] = lambda path: False,
+) -> tuple[list[str], list[str]]:
+    """The stages that write the files in a folder, for one no stage
+    declares as an output itself, and the files in it nothing accounts for.
+
+    ``files`` are the project's files that need an origin, of which only
+    the folder's are looked at, ``find_stages`` names the stages that write
+    a path, and ``has_origin`` says whether a path is accounted for some
+    other way, e.g., as an import.
+    """
+    stages: list[str] = []
+    files_without_origin = []
+    for file in sorted(f for f in files if is_in_folder(f, path)):
+        writers = find_stages(file)
+        stages += [name for name in writers if name not in stages]
+        if not writers and not has_origin(file):
+            files_without_origin.append(file)
+    return stages, files_without_origin
+
+
 # A pipeline artifact's status, worst first, so one written by more than
 # one stage reports the one worth acting on
 ARTIFACT_STATUSES = ["not built", "stale", "up to date"]
@@ -5198,6 +5231,12 @@ def annotate_artifacts(
     Mutates and returns ``artifacts``, which are entries carrying a
     ``path``. Asking for ``status`` queries DVC, which costs the same prep
     ``calkit status`` does, so it's left to the caller to ask for.
+
+    What's in a folder a stage declares as an output is produced by that
+    stage. A folder no stage declares is produced by the stages that
+    write the files in it, when they write all of them that need an origin.
+    When they write only some, it isn't given stages, and the rest are
+    listed as its ``files_without_origin``.
     """
     root = wdir or os.getcwd()
     by_output = stages_by_output(ck_info=ck_info, wdir=wdir)
@@ -5221,13 +5260,88 @@ def annotate_artifacts(
         stale = get_downstream_stage_names(
             {n.split("@")[0] for n in state.stale_stage_names}, wdir=wdir
         )
-    for artifact in artifacts:
-        path = artifact.get("path") or ""
-        artifact["exists"] = os.path.exists(os.path.join(root, path))
+    files_needing_origins: list[str] | None = None
+
+    def find_stages(path: str) -> list[str]:
         stages = list(by_output.get(path, []))
         for pattern, names in templates:
             if pattern.match(path):
                 stages += [n for n in names if n not in stages]
+        if stages:
+            return stages
+        # Or the innermost folder a stage declares that it's in, except
+        # the project root, which would claim every path
+        folders = [
+            out
+            for out in by_output
+            if out != "." and "{" not in out and is_in_folder(path, out)
+        ]
+        return list(by_output[max(folders, key=len)]) if folders else []
+
+    def get_files_needing_origins() -> list[str]:
+        # Listed once, and only if asked for, since it needs Git and DVC
+        import calkit.detect
+        import calkit.provenance
+
+        nonlocal files_needing_origins
+        if files_needing_origins is None:
+            listed = calkit.detect.list_repo_files(wdir=wdir)
+            listed += calkit.detect.list_dvc_tracked_files(wdir=wdir)
+            # And what stages will write, even if they haven't yet
+            listed += [out for out in by_output if "{" not in out]
+            files_needing_origins = [
+                file
+                for file in dict.fromkeys(listed)
+                if calkit.provenance.is_data_path(
+                    file,
+                    is_file=lambda p: os.path.isfile(os.path.join(root, p)),
+                    is_dir=lambda p: os.path.isdir(os.path.join(root, p)),
+                    listdir=lambda p: os.listdir(os.path.join(root, p)),
+                )
+            ]
+        return files_needing_origins
+
+    def has_recorded_origin(path: str) -> bool:
+        nonlocal ck_info
+        if ck_info is None:
+            ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+        return any(
+            entry.get(key) is not None
+            for entries in ck_info.values()
+            if isinstance(entries, list)
+            for entry in entries
+            if isinstance(entry, dict)
+            and isinstance(entry.get("path"), str)
+            and is_in_folder(path, posixpath.normpath(entry["path"]), True)
+            for key in ("imported_from", "created_by", "stage")
+        )
+
+    for artifact in artifacts:
+        path = artifact.get("path") or ""
+        artifact["exists"] = os.path.exists(os.path.join(root, path))
+        stages = find_stages(path)
+        # A folder no stage declares, e.g., data files listed as one
+        # dataset, comes from the stages that write what's in it, if any
+        # could, going by where their outputs are before any wildcard
+        if (
+            not stages
+            and os.path.isdir(os.path.join(root, path))
+            and any(
+                is_in_folder(out.split("{")[0], path)
+                or ("{" in out and path.startswith(out.split("{")[0]))
+                for out in by_output
+            )
+        ):
+            stages, files_without_origin = find_folder_stages(
+                path,
+                files=get_files_needing_origins(),
+                find_stages=find_stages,
+                has_origin=has_recorded_origin,
+            )
+            # Not from the pipeline as a whole unless all of it is
+            if stages and files_without_origin:
+                artifact["files_without_origin"] = files_without_origin
+                stages = []
         if stages:
             artifact["stages"] = stages
         if not status:

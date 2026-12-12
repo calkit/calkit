@@ -6,6 +6,7 @@ import {
   dvcStageOutputPaths,
   expandDvcMatrix,
   expandIteratedPath,
+  getListedOrigins,
   getStageIterationItems,
   outputEntryPath,
   toDvcStr,
@@ -314,4 +315,31 @@ test("outputEntryPath normalizes string and object-form deps/outs", () => {
     outputEntryPath({ path: "results/out.json", cache: false }),
     "results/out.json",
   );
+});
+
+test("getListedOrigins keeps what `calkit list` says produces each artifact", () => {
+  const listing = [
+    { path: "data/x", detected: true, stages: ["make-data", "sub:more"] },
+    { path: "data/mixed", files_without_origin: ["data/mixed/c.csv"] },
+    // Nothing said of where it's from, so nothing to keep
+    { path: "data/raw", detected: true, stages: [] },
+    { detected: true, stages: ["no-path"] },
+  ];
+  assert.deepEqual(getListedOrigins(listing, "."), {
+    "data/x": { stages: ["make-data", "sub:more"], filesWithoutOrigin: [] },
+    "data/mixed": { stages: [], filesWithoutOrigin: ["data/mixed/c.csv"] },
+  });
+  // Listed from a subproject, paths and stage names are the root's
+  assert.deepEqual(getListedOrigins(listing, "studies/a"), {
+    "studies/a/data/x": {
+      stages: ["studies/a:make-data", "studies/a/sub:more"],
+      filesWithoutOrigin: [],
+    },
+    "studies/a/data/mixed": {
+      stages: [],
+      filesWithoutOrigin: ["studies/a/data/mixed/c.csv"],
+    },
+  });
+  // A listing that isn't one, e.g., from a CLI that failed
+  assert.deepEqual(getListedOrigins({ error: "no" }, "."), {});
 });

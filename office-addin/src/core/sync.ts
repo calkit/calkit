@@ -5,7 +5,7 @@
 import { getPicture, type Picture } from "./figures";
 import type { LinkedShape, PresentationHost } from "./host";
 import { getTableRows, padRows } from "./tables";
-import { getMarker, getTag, type Component } from "./tags";
+import { getTag, type Component } from "./tags";
 import { getValueText, MissingKeyError } from "./values";
 
 /** Reads a project's files once each, however many shapes show them. */
@@ -126,10 +126,17 @@ export async function insertComponent(
   }
 }
 
-/** Type a value into the selected text, to be filled in by Calkit. */
-export async function insertMarker(
+/**
+ * Put a value at the cursor in selected text, returning whether it shows
+ * now, rather than when Calkit next fills the deck.
+ */
+export async function insertInlineValue(
   host: PresentationHost,
+  files: ProjectFiles,
   component: Component,
-): Promise<void> {
-  await host.insertMarker(getMarker(getTag(component)));
+): Promise<boolean> {
+  return host.insertInlineValue(
+    getTag(component),
+    await files.getValueText(component),
+  );
 }

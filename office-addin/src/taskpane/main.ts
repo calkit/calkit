@@ -24,17 +24,23 @@ import {
   type DeckInfo,
   type Job,
   type JobKind,
+  type LinkSuggestion,
   type Pipeline,
 } from "../core/local";
 import { HubSource, LocalSource, type ProjectSource } from "../core/source";
 import {
   insertComponent,
-  insertMarker,
+  insertInlineValue,
   ProjectFiles,
   updateAll,
 } from "../core/sync";
 import { isContentPath } from "../core/paths";
-import { getExtension, TABLE_EXTENSIONS, type Component } from "../core/tags";
+import {
+  getExtension,
+  getTag,
+  TABLE_EXTENSIONS,
+  type Component,
+} from "../core/tags";
 import { formatValue, parseResults } from "../core/values";
 import { PowerPointHost } from "../powerpoint/host";
 import { button, debounce, el, errorMessage, isDarkColor } from "./ui";
@@ -622,14 +628,14 @@ function renderValues(
               button(
                 "In text",
                 () =>
-                  act("Inserting", async () => {
-                    await insertMarker(state.host, component);
-                    return "Filled when Calkit updates or exports the deck";
-                  }),
+                  act("Inserting", async () =>
+                    (await insertInlineValue(state.host, files, component))
+                      ? "Inserted"
+                      : "Filled when Calkit updates or exports the deck",
+                  ),
                 {
                   class: "small",
-                  title:
-                    "Insert at the cursor in selected text, filled by 'calkit office update-pptx' or the pipeline",
+                  title: "Insert at the cursor in selected text",
                   ...(bad ? { disabled: "" } : {}),
                 },
               ),
@@ -899,6 +905,7 @@ function renderProject(panel: HTMLElement, project: ProjectRef): void {
     section("Pipeline", [pipeline]),
     section("Changes", [changes]),
     section("This deck", [renderDeck(project)]),
+    section("Links", [renderLinks(project)]),
   );
   panel.replaceChildren(...children);
   void link.getPipeline(project).then(
@@ -1032,6 +1039,119 @@ function renderDeck(project: ProjectRef): HTMLElement {
           ),
     ]),
   ]);
+}
+
+/** What a component is, as the selection shows it. */
+function describeComponent(component: Component): string {
+  return component.key
+    ? `${component.path} › ${component.key}`
+    : component.path;
+}
+
+/**
+ * Finding what the deck already shows from the project, e.g., a plot
+ * pasted in, so it can be linked rather than put in again.
+ */
+function renderLinks(project: ProjectRef): HTMLElement {
+  const found = el("div");
+  const find = button(
+    "Find links",
+    () =>
+      act("Finding", async () => {
+        const content = await state.host.getContent();
+        const suggestions = await state.link.findLinks(project, content);
+        renderSuggestions(suggestions, found);
+        return suggestions.length
+          ? `Found ${suggestions.length}`
+          : "Nothing unlinked matches the project";
+      }),
+    {
+      class: "small",
+      title: "Find pictures, tables, and numbers matching the project's files",
+    },
+  );
+  return el("div", {}, [el("div", { class: "row" }, [find]), found]);
+}
+
+/** Matches to pick from, each that matches only one file picked already. */
+function renderSuggestions(
+  suggestions: LinkSuggestion[],
+  node: HTMLElement,
+): void {
+  if (!suggestions.length) {
+    node.replaceChildren();
+    return;
+  }
+  const rows = suggestions.map((s) => {
+    const check = el("input", { type: "checkbox" });
+    check.checked = s.candidates.length === 1;
+    const where = `slide ${s.slide}, ${s.shape}`;
+    const text = [
+      el("span", {
+        class: "title",
+        text: s.text === null ? where : `'${s.text}' on ${where}`,
+      }),
+    ];
+    let pick: HTMLSelectElement | null = null;
+    if (s.candidates.length === 1) {
+      text.push(
+        el("span", {
+          class: "path mono",
+          text: describeComponent(s.candidates[0]),
+        }),
+      );
+    } else {
+      const select = el("select", {}, [
+        el("option", { value: "", text: "Pick one" }),
+        ...s.candidates.map((c, i) =>
+          el("option", { value: String(i), text: describeComponent(c) }),
+        ),
+      ]);
+      select.addEventListener("change", () => {
+        check.checked = select.value !== "";
+      });
+      text.push(select);
+      pick = select;
+    }
+    const row = el("label", { class: "list-item" }, [
+      check,
+      el("span", { class: "text" }, text),
+    ]);
+    return { s, check, pick, row };
+  });
+  const link = button(
+    "Link",
+    () =>
+      act("Linking", async () => {
+        let n = 0;
+        for (const { s, check, pick } of rows) {
+          if (!check.checked || pick?.value === "") {
+            continue;
+          }
+          const component = s.candidates[pick ? Number(pick.value) : 0];
+          await state.host.linkShape(
+            { slideNumber: s.slide, name: s.shape, index: s.index },
+            getTag(component),
+            s.start === null
+              ? undefined
+              : { text: s.text ?? "", start: s.start },
+          );
+          n += 1;
+        }
+        node.replaceChildren();
+        await refreshSelection();
+        return `Linked ${n}`;
+      }),
+    { class: "small primary", title: "Link the ones checked" },
+  );
+  node.replaceChildren(
+    el(
+      "div",
+      { class: "list" },
+      rows.map((r) => r.row),
+    ),
+    el("div", { class: "row" }, [link]),
+  );
 }
 
 const provenanceCache = new Map<string, Promise<Record<string, unknown>>>();

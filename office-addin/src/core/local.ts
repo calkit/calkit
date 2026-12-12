@@ -4,6 +4,7 @@
  * its files as they are here, its status, and running, opening, and saving.
  */
 import { decodeBase64, type ProjectRef } from "./hub";
+import type { Component, ComponentKind } from "./tags";
 
 export const LOCAL_LINK_URL = "https://localhost:43117/";
 
@@ -42,6 +43,22 @@ export interface Pipeline {
   stage_statuses: Record<string, StageStatus>;
   error?: string | null;
   [key: string]: unknown;
+}
+
+/**
+ * A shape, or a value in its text, showing what one or more of the
+ * project's files have, as `calkit office link-pptx` finds them.
+ */
+export interface LinkSuggestion {
+  slide: number;
+  shape: string;
+  index: number;
+  kind: ComponentKind;
+  candidates: Component[];
+  /** e.g., "exact", "similar", "cells", or "formatted". */
+  match: string;
+  text: string | null;
+  start: number | null;
 }
 
 export type JobKind = "run" | "save";
@@ -195,6 +212,19 @@ export class LocalLink {
       project: getProjectName(project),
       path,
     });
+  }
+
+  /** What a deck, as it's open, shows from the project without links. */
+  async findLinks(
+    project: ProjectRef,
+    content: string,
+  ): Promise<LinkSuggestion[]> {
+    const result = await this.request<{ suggestions: LinkSuggestion[] }>(
+      "office.findLinks",
+      { project: getProjectName(project), content },
+      300_000,
+    );
+    return result.suggestions;
   }
 
   /** Add a stage exporting a deck to a PDF beside it, committed. */

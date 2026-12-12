@@ -33,6 +33,8 @@ ORIGINS_ENV_VAR = "CALKIT_OFFICE_ORIGINS"
 MAX_FILE_BYTES = 50 * 1024 * 1024
 # Enough for a deck sent base64-encoded, to find what it shows
 MAX_REQUEST_BYTES = MAX_FILE_BYTES * 4 // 3 + 1024 * 1024
+# The most of a refused request's body read before refusing it
+DISCARD_BYTES = 64 * 1024
 # The requests here, before falling back to the browser link's, and those
 # answered alongside others, as in ``calkit.browser_link``
 REQUEST_TYPES = (
@@ -515,10 +517,21 @@ def make_server(
                 },
             )
 
+        def discard_body(self) -> None:
+            # A body left unread can reset the connection before the reply
+            # is read, so a small one is read first
+            try:
+                n_bytes = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                return
+            if 0 < n_bytes <= DISCARD_BYTES:
+                self.rfile.read(n_bytes)
+
         def do_POST(self) -> None:
             origin = self.get_allowed_origin()
             if origin is None:
                 self.close_connection = True
+                self.discard_body()
                 self.reply(403)
                 return
             try:
@@ -528,6 +541,7 @@ def make_server(
             if not 0 <= n_bytes <= MAX_REQUEST_BYTES or self.path != "/":
                 # What's left of the body isn't read, so it can't be reused
                 self.close_connection = True
+                self.discard_body()
                 error = (
                     "Not found"
                     if self.path != "/"

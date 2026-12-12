@@ -69,3 +69,25 @@ def test_tags(tmp_path, monkeypatch):
     (tmp_path / "blank.csv").write_text("\n\n")
     with pytest.raises(ValueError, match="is empty"):
         pr.get_table_rows("blank.csv")
+
+
+def test_alt_text_and_inline_values():
+    a, b, c = (pr.get_figure_tag(f"{n}.png") for n in "abc")
+    # The description's first line wins over a title, which can be stale
+    assert pr.read_tag(a, f"{b}\nA plot") == b
+    assert pr.read_tag(a, "A plot") == a
+    assert pr.read_tag(None, "A plot") is None
+    assert pr.set_tag_in_description(f"{a}\nA plot", c) == f"{c}\nA plot"
+    assert pr.set_tag_in_description(None, c) == c
+    tag = pr.get_value_tag("a.json", "k")
+    assert pr.get_marker(tag) == "{{" + tag + "}}"
+    # Values in sentences are found where they were, nearest first
+    value = pr.InlineValue(tag, "0.45", 9)
+    assert pr.read_inline_values(pr.write_inline_values([value])) == [value]
+    assert (
+        pr.read_inline_values('[{"tag": "x", "text": "1", "start": 0}]') == []
+    )
+    assert pr.read_inline_values("not json") == []
+    assert pr.locate_inline_value("0.45 and 0.45", value) == 9
+    assert pr.locate_inline_value("xx 0.45 and", value) == 3
+    assert pr.locate_inline_value("0.46", value) is None

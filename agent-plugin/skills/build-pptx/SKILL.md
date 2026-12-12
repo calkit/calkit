@@ -39,6 +39,14 @@ the latest of each in place, keeping each shape's position, width, and style,
 and a `pptx-export` stage does the same before exporting, with the linked
 files as its inputs.
 
+<!-- TODO: needs human review -->
+
+If the person already has a deck with figures pasted in and numbers typed,
+link it rather than rebuilding it: close it in PowerPoint, run
+`calkit office link-pptx <deck>`, and check what it lists. It links pictures,
+tables, and numbers matching the project's files with `--yes`, and lists, but
+never links, any matching more than one file; ask the person which is meant.
+
 ## 1. Find what to show
 
 Read `calkit.yaml`: its `figures`, `results`, `questions` and their answers,

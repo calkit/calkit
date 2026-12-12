@@ -70,6 +70,58 @@ Linked files that don't exist yet,
 e.g., because the stage making them hasn't run,
 are reported by name and slide.
 
+## Linking what a deck already shows
+
+<!-- TODO: needs human review -->
+
+A deck made the usual way,
+with plots pasted in, tables typed out, and numbers copied into sentences,
+can be linked without putting anything in again:
+
+```sh
+calkit office link-pptx slides/deck.pptx
+```
+
+It finds:
+
+- Pictures with the same image as one of the project's figures,
+  including ones PowerPoint compressed.
+- Tables with the same cells as a CSV or TSV file.
+- Numbers matching a value in a results file as it's formatted,
+  e.g., 0.4537 shown as 0.45, which is linked with the format `.2f`.
+  A text box showing only the number is linked whole,
+  and one in a sentence becomes a field.
+
+It lists what it found and links it once you confirm,
+or right away with `--yes`.
+Anything matching more than one file,
+e.g., two figures with the same image, is listed but not linked.
+`--json` prints what matched without linking anything.
+The project's figures, tables, and results files are those it declares,
+those detected in it, and those its stages write.
+
+## Putting results in from PowerPoint
+
+<!-- TODO: needs human review -->
+
+In the Calkit add-in's task pane:
+
+- **Insert** puts a figure, value, or table on the current slide,
+  or in place of an empty placeholder that's selected,
+  with a figure as big as fits inside it.
+- **In text** puts a value at the cursor in a sentence, showing it right
+  away.
+  Since an add-in can't make the field that shows a value in a sentence,
+  it's recorded in the text box's hidden tags, by its text and where it is.
+  **Sync** updates it from there,
+  and the next `calkit office update-pptx` or export turns it into a field.
+  If its text is edited, Sync says so rather than write over the edit;
+  insert it again to link it.
+- **Find links**, with a project on this machine, finds what the deck
+  shows from the project as `calkit office link-pptx` does,
+  for the deck as it's open, unsaved changes included,
+  with each match to check before linking it.
+
 ## Exporting a deck in the pipeline
 
 A [`pptx-export` stage](pipeline/index.md#pptx-export) exports a deck to

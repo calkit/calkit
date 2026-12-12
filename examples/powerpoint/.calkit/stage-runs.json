@@ -1,0 +1,88 @@
+{
+  "analyze": {
+    "start_time": "2026-12-12T03:16:08.575000",
+    "end_time": "2026-12-12T03:16:11.649000",
+    "environment": "py",
+    "git_rev": "ad891eb7eb7558b5cfac6f584632ee58bef699f6",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:8e7abfd65e1278bd3f9975001d450633d56e0d350b9686c93513553ea44f6569",
+    "calkit_version": "0.55.3.dev48+gad891eb7e",
+    "calkit_git_rev": "ad891eb7eb7558b5cfac6f584632ee58bef699f6",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "build-paper": {
+    "start_time": "2026-12-12T03:14:00.729000",
+    "end_time": "2026-12-12T03:14:04.265000",
+    "environment": "tex",
+    "git_rev": "ad891eb7eb7558b5cfac6f584632ee58bef699f6",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:93aaf3403afb3cfcdbbb4612dae996ca925b7aed23fffe220a34d3c8f432e50d",
+    "calkit_version": "0.55.3.dev48+gad891eb7e",
+    "calkit_git_rev": "ad891eb7eb7558b5cfac6f584632ee58bef699f6",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
+  "export-composite": {
+    "start_time": "2026-12-12T03:13:07.495000",
+    "end_time": "2026-12-12T03:13:11.523000",
+    "environment": "libreoffice",
+    "git_rev": "ad891eb7eb7558b5cfac6f584632ee58bef699f6",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:b292e8bac5b58ed36ac0e5309a3fa88a1a764e13fb616c74ed267c1c641e69d1",
+    "calkit_version": "0.55.3.dev48+gad891eb7e",
+    "calkit_git_rev": "ad891eb7eb7558b5cfac6f584632ee58bef699f6",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    },
+    "requirements": {
+      "apps": {
+        "libreoffice": "26.8.1.1"
+      }
+    }
+  },
+  "export-talk": {
+    "start_time": "2026-12-12T03:14:19.805000",
+    "end_time": "2026-12-12T03:14:23.364000",
+    "environment": "libreoffice",
+    "git_rev": "ad891eb7eb7558b5cfac6f584632ee58bef699f6",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:dddfacb50758f7e8f962f1ebff027951d5e294ea76ecfc0dc61d54bb823b0039",
+    "calkit_version": "0.55.3.dev48+gad891eb7e",
+    "calkit_git_rev": "ad891eb7eb7558b5cfac6f584632ee58bef699f6",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    },
+    "requirements": {
+      "apps": {
+        "libreoffice": "26.8.1.1"
+      }
+    }
+  }
+}

@@ -69,6 +69,29 @@ calkit new project my-package \
     --from https://github.com/calkit/calkit/examples/markdown-python
 ```
 
+## PowerPoint
+
+[GitHub repo](https://github.com/calkit/calkit/tree/main/examples/powerpoint)
+
+<!-- TODO: needs human review -->
+
+Features:
+
+- A composite figure laid out on a slide, from plots and a value the
+  pipeline makes, exported as a PDF for a LaTeX paper
+- A talk whose figures, values, and table are linked to the pipeline,
+  exported as a PDF
+- Slides exported by LibreOffice in Docker, the same on any machine
+
+Create a copy with:
+
+```sh
+calkit new project my-slides \
+    --from https://github.com/calkit/calkit/examples/powerpoint
+```
+
+See [PowerPoint](powerpoint.md) for how it works.
+
 ## MATLAB
 
 [Project page](https://calkit.io/calkit/example-matlab) |

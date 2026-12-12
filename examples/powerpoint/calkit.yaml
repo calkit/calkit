@@ -63,14 +63,6 @@ pipeline:
       pdf_storage: git
 
 figures:
-  - path: figures/composite.pptx
-    title: Power curve and wake profiles, laid out
-    description: >-
-      The slide the composite figure is laid out on, with its plots and
-      value linked to the analysis.
-    created_by:
-      name: Calkit
-      with_ai: Claude Opus 5.5
   - path: figures/composite.pdf
     title: Power curve and wake profiles
     description: >-
@@ -85,15 +77,15 @@ publications:
     stage: build-paper
 
 presentations:
-  - path: presentations/talk.pptx
-    kind: slides
-    title: Model turbine performance, to edit
-    description: The talk's deck, with its figures, values, and table linked.
-    created_by:
-      name: Calkit
-      with_ai: Claude Opus 5.5
   - path: presentations/talk.pdf
     kind: slides
     title: Model turbine performance
     description: A talk showing the plots, values, table, and composite figure.
     stage: export-talk
+
+misc:
+  - path: figures/composite.pptx
+    title: Slide the composite figure is laid out on
+    created_by:
+      name: Calkit
+      with_ai: Claude Opus 5.5

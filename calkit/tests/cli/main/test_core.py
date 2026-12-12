@@ -5924,6 +5924,27 @@ def test_push_carries_annotated_tags(tmp_dir):
     assert "scratch" not in tags
 
 
+def test_pull_sets_upstream_when_branch_has_none(tmp_dir):
+    remote = os.path.join(tmp_dir, "remote.git")
+    subprocess.check_call(["git", "init", "--bare", "-q", remote])
+    work = os.path.join(tmp_dir, "work")
+    os.makedirs(work)
+    os.chdir(work)
+    subprocess.check_call(["git", "init", "-q", "-b", "main"])
+    subprocess.check_call(["git", "remote", "add", "origin", remote])
+    subprocess.check_call(["calkit", "init"])
+    # Pushed without -u, so the branch has no upstream to pull from
+    subprocess.check_call(["git", "push", "-q", "origin", "HEAD"])
+    res = subprocess.run(
+        ["calkit", "pull", "git"], capture_output=True, text=True
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    upstream = subprocess.check_output(
+        ["git", "rev-parse", "--abbrev-ref", "@{u}"], text=True
+    ).strip()
+    assert upstream == "origin/main", upstream
+
+
 def test_push_and_pull_data_in_folder_with_ignored_contents(
     tmp_dir: Path, tmp_path: Path
 ) -> None:

@@ -181,6 +181,29 @@ def get_set_upstream_args(
     return ["--set-upstream", remote, branch.name]
 
 
+def set_upstream_for_pull(repo: git.Repo, remote: str = "origin") -> bool:
+    """Track the same-named branch on a remote when the current branch has
+    no upstream, so a plain ``git pull`` works. Returns whether it did.
+    """
+    try:
+        branch = repo.active_branch
+    except TypeError:
+        # Detached HEAD
+        return False
+    if branch.tracking_branch() is not None:
+        return False
+    if remote not in [r.name for r in repo.remotes]:
+        return False
+    # Fetching first creates the remote-tracking branch to track
+    try:
+        repo.git.fetch(remote, branch.name)
+        repo.git.branch("--set-upstream-to", f"{remote}/{branch.name}")
+    except git.GitCommandError:
+        # No such branch on the remote, so Git's own pull error stands
+        return False
+    return True
+
+
 def get_n_unpushed_commits(repo: git.Repo | None = None) -> int:
     """How many commits the current branch has that its upstream doesn't,
     as of the last fetch, or zero with no upstream.

@@ -3229,7 +3229,7 @@
     },
     "GoogleSlidesExportStage": {
       "additionalProperties": false,
-      "description": "A Google Slides presentation exported to the project, e.g., as a PDF\nor PowerPoint file, or one slide of it as a figure, a PDF or PNG cropped\nto what's drawn on it.\n\nIts images among its inputs, i.e., PNG, JPEG, or GIF figures, are put\nin first: each replaces the images whose alt text title is 'calkit:'\nand its path, e.g., 'calkit:figures/rates.png', keeping their place and\nsize, or, if there are none, is added to the first slide with that\ntitle.\n\nIts text boxes and tables can show values and tables from its inputs\ntoo, tagged with what they show: a text box whose alt text title is,\ne.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that value,\nwith the same path, key, and format as '\\ckvalue' in LaTeX, and a\ntable whose alt text title is, e.g., 'calkit:results/cases.csv' shows\nthat CSV's cells.",
+      "description": "A Google Slides presentation exported to the project, e.g., as a PDF\nor PowerPoint file, or one slide of it as a figure, a PDF or PNG cropped\nto what's drawn on it.\n\nIts images among its inputs, i.e., PNG, JPEG, or GIF figures, are put\nin first: each replaces the images whose alt text title is 'calkit:'\nand its path, e.g., 'calkit:figures/rates.png', keeping their place and\nsize, or, if there are none, is added to the first slide with that\ntitle.\n\nIts text boxes and tables can show values and tables from its inputs\ntoo, tagged with what they show: a text box whose alt text title is,\ne.g., 'calkit:results/wake.json?key=mean_deficit&format=.2f' shows\nthat value, with the settings of the 'ckvalue' shortcode, and a\ntable whose alt text title is, e.g., 'calkit:results/cases.csv' shows\nthat CSV's cells.",
       "properties": {
         "always_run": {
           "default": false,
@@ -9590,7 +9590,7 @@
     },
     "PptxExportStage": {
       "additionalProperties": false,
-      "description": "Figures exported from slides in a PowerPoint file, e.g., PDFs or\nPNGs, each cropped to what's drawn on it.\n\nIts environment says which app exports them: LibreOffice in a Docker\nenvironment, e.g., one with the ``ghcr.io/calkit/libreoffice`` image,\nor the app a system environment requires, PowerPoint or LibreOffice.\n``_system`` takes whichever is installed, so it can export differently\nfrom machine to machine.",
+      "description": "Figures exported from slides in a PowerPoint file, e.g., PDFs or\nPNGs, each cropped to what's drawn on it.\n\nIts environment says which app exports them: LibreOffice in a Docker\nenvironment, e.g., one with the ``ghcr.io/calkit/libreoffice`` image,\nor the app a system environment requires, PowerPoint or LibreOffice.\n``_system`` takes whichever is installed, so it can export differently\nfrom machine to machine.\n\nThe figures, values, and tables the file's shapes are linked to, e.g.,\nwith 'calkit:figures/rates.png' as a picture's alt text title, are put in\nfirst, so they're inputs too.",
       "properties": {
         "always_run": {
           "default": false,
@@ -9832,7 +9832,7 @@
             }
           ],
           "default": null,
-          "description": "Crop each slide to what's drawn on it, which it does unless a PDF shows several.",
+          "description": "Crop each slide to what's drawn on it, which it does unless a PDF shows several or the whole deck.",
           "title": "Trim"
         },
         "wdir": {

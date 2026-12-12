@@ -3503,11 +3503,12 @@ Options:
 
 Work with Microsoft Office.
 
-| Command                                                           | Description                                            |
-| ----------------------------------------------------------------- | ------------------------------------------------------ |
-| [`excel-chart-to-image`](#subcommand-office-excel-chart-to-image) | Extract a chart from Excel and save to image.          |
-| [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                        |
-| [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file. |
+| Command                                                           | Description                                                                                                                                              |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`excel-chart-to-image`](#subcommand-office-excel-chart-to-image) | Extract a chart from Excel and save to image.                                                                                                            |
+| [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                                                                                                                          |
+| [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file.                                                                                                   |
+| [`update-pptx`](#subcommand-office-update-pptx)                   | Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png'. |
 
 <a id="subcommand-office-excel-chart-to-image"></a>
 
@@ -3584,6 +3585,32 @@ Options:
 | `--figure`, `-f` | list[str] | yes      |         | Slide, picture name in the selection pane, and figure, e.g., '3:Plot=figures/plot.png', or '3=figures/plot.png' for the slide's only picture. |
 | `--output`, `-o` | str       | no       |         | File to write (default: update in place).                                                                                                     |
 | `--dpi`          | int       | no       | 300     | Resolution of a PDF figure.                                                                                                                   |
+
+<a id="subcommand-office-update-pptx"></a>
+
+#### `calkit office update-pptx`
+
+Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png'.
+
+Usage:
+
+```text
+calkit office update-pptx [OPTIONS] SOURCE
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                |
+| -------- | ---- | -------- | ------- | -------------------------- |
+| `source` | str  | yes      |         | PowerPoint file to update. |
+
+Options:
+
+| Option           | Type | Required | Default | Description                                              |
+| ---------------- | ---- | -------- | ------- | -------------------------------------------------------- |
+| `--output`, `-o` | str  | no       |         | File to write (default: update in place).                |
+| `--project-dir`  | str  | no       | .       | Project the linked files are in, by their paths from it. |
+| `--dpi`          | int  | no       | 300     | Resolution of a PDF figure.                              |
 
 <a id="command-group-open"></a>
 
@@ -3723,16 +3750,16 @@ Options:
 
 Export data and artifacts from various applications.
 
-| Command                                                 | Description                                                                                                                  |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| [`mermaid`](#subcommand-export-mermaid)                 | Draw a Mermaid diagram, e.g., as a PDF, in an npm or Bun environment with the Mermaid CLI.                                   |
-| [`inkscape`](#subcommand-export-inkscape)               | Export a figure from an SVG.                                                                                                 |
-| [`gimp`](#subcommand-export-gimp)                       | Export a flattened figure from an XCF file.                                                                                  |
-| [`pptx`](#subcommand-export-pptx)                       | Export slides from a PowerPoint file to PDF or PNG.                                                                          |
-| [`google-slides`](#subcommand-export-google-slides)     | Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides. |
-| [`google-drawings`](#subcommand-export-google-drawings) | Export a Google Drawings drawing.                                                                                            |
-| [`google-docs`](#subcommand-export-google-docs)         | Export a Google Docs document.                                                                                               |
-| [`google-sheets`](#subcommand-export-google-sheets)     | Export a Google Sheets spreadsheet.                                                                                          |
+| Command                                                 | Description                                                                                                                     |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [`mermaid`](#subcommand-export-mermaid)                 | Draw a Mermaid diagram, e.g., as a PDF, in an npm or Bun environment with the Mermaid CLI.                                      |
+| [`inkscape`](#subcommand-export-inkscape)               | Export a figure from an SVG.                                                                                                    |
+| [`gimp`](#subcommand-export-gimp)                       | Export a flattened figure from an XCF file.                                                                                     |
+| [`pptx`](#subcommand-export-pptx)                       | Export slides from a PowerPoint file to PDF or PNG, with the figures, values, and tables its shapes are linked to put in first. |
+| [`google-slides`](#subcommand-export-google-slides)     | Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides.    |
+| [`google-drawings`](#subcommand-export-google-drawings) | Export a Google Drawings drawing.                                                                                               |
+| [`google-docs`](#subcommand-export-google-docs)         | Export a Google Docs document.                                                                                                  |
+| [`google-sheets`](#subcommand-export-google-sheets)     | Export a Google Sheets spreadsheet.                                                                                             |
 
 <a id="subcommand-export-mermaid"></a>
 
@@ -3815,7 +3842,7 @@ Options:
 
 #### `calkit export pptx`
 
-Export slides from a PowerPoint file to PDF or PNG.
+Export slides from a PowerPoint file to PDF or PNG, with the figures, values, and tables its shapes are linked to put in first.
 
 Usage:
 
@@ -3835,8 +3862,9 @@ Options:
 | --------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `--output`, `-o`      | list[str] | yes      |         | File to export to, after the slides it shows, e.g., '3=figures/setup.png' or '2,4-6=talk.pdf'; a PDF without them shows every slide. |
 | `--dpi`               | int       | no       |         | Resolution of a PNG (default 300).                                                                                                   |
-| `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several).                                                             |
+| `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several or the whole deck).                                           |
 | `--env`, `-e`         | str       | no       |         | Environment whose app exports them (default the system).                                                                             |
+| `--project-dir`       | str       | no       | .       | Project the figures, values, and tables shown come from.                                                                             |
 
 <a id="subcommand-export-google-slides"></a>
 

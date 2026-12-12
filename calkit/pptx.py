@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import hashlib
 import io
 import os
 import posixpath
+import re
 import tempfile
+import uuid
 import zipfile
+from collections.abc import Mapping
 from xml.etree import ElementTree as ET
+
+from calkit.presentations import (
+    Component,
+    get_component,
+    get_table_rows,
+    get_value_text,
+)
 
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -17,13 +28,30 @@ R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 IMAGE_REL = R + "/image"
+# Where a deck says which project its links are relative to
+CUSTOM_PROPS_PART = "docProps/custom.xml"
+CUSTOM_NS = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
+)
+VT_NS = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
+CUSTOM_PROPS_REL = R + "/custom-properties"
+CUSTOM_PROPS_TYPE = (
+    "application/vnd.openxmlformats-officedocument.custom-properties+xml"
+)
+CUSTOM_PROPS_FMTID = "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"
+PROJECT_PROPERTY = "calkit-project"
 # Where PowerPoint keeps an SVG, beside the PNG older versions show
 SVG_BLIP_URI = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}"
 IMAGE_TYPES = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
 }
+# Typed in a slide's text to show a value there, which becomes a field
+MARKER_RE = re.compile(r"\{\{\s*(calkit:[^{}]*?)\s*\}\}")
+# What each deck's shapes are linked to, read again when it changes
+LINKS_CACHE_FPATH = os.path.join(".calkit", "local", "pptx-links.json")
 # Placeholders a template puts on every slide, rather than what it shows
 TEMPLATE_PLACEHOLDERS = {"dt", "ftr", "sldNum"}
 
@@ -42,6 +70,27 @@ def _target_part(part: str, target: str) -> str:
     if target.startswith("/"):
         return target.lstrip("/")
     return posixpath.normpath(posixpath.join(posixpath.dirname(part), target))
+
+
+@dataclasses.dataclass
+class LinkedShape:
+    """A shape whose alt text links it to a project's figure, value, or
+    table.
+    """
+
+    slide: int
+    name: str
+    component: Component
+    # The shape, or for a value in its text, the field showing it
+    element: ET.Element = dataclasses.field(repr=False, compare=False)
+
+    @property
+    def inline(self) -> bool:
+        return self.element.tag == _tag(A, "fld")
+
+    @property
+    def where(self) -> str:
+        return f"slide {self.slide}'s '{self.name}'"
 
 
 @dataclasses.dataclass
@@ -65,6 +114,8 @@ class Presentation:
         with zipfile.ZipFile(path) as z:
             self.parts = {n: z.read(n) for n in z.namelist()}
         self._xml: dict[str, ET.Element] = {}
+        # Images a figure replaced, dropped on save if nothing else shows them
+        self._unlinked: set[str] = set()
         main = next(
             _target_part("", r.get("Target", ""))
             for r in ET.fromstring(self.parts["_rels/.rels"])
@@ -120,119 +171,195 @@ class Presentation:
                 continue
             tree.remove(shape)
 
-    def save(self, path: str | None = None) -> None:
-        """Write it, beside the output first and then moved into place, so
-        a failure leaves what was there.
+    def get_linked_shapes(
+        self, results: Mapping[str, str] | None = None
+    ) -> list[LinkedShape]:
+        """The shapes whose alt text title is a Calkit link, e.g.,
+        'calkit:figures/rates.png', and the values in their text, in slide
+        order, with declared results' names looked up in ``results``.
+
+        The title is where Google Slides keeps one too, and PowerPoint
+        doesn't show it, so the description stays for alt text people read.
+
+        A value in a shape's text is a field whose type is its link, which
+        PowerPoint keeps and shows the text of. One typed in braces, e.g.,
+        '{{calkit:results/wake.json?key=mean_deficit&format=.2f}}', becomes
+        a field here, in the style of where it was typed.
+
+        Raises ``ValueError`` for a link that names no file in the project,
+        or a shape that can't show what it names, e.g., a figure in a text
+        box.
         """
-        from calkit.docx import _dump
+        from calkit.presentations import TAG_PREFIX
 
-        for part, root in self._xml.items():
-            self.parts[part] = _dump(root, self.parts[part])
-        self._xml = {}
-        output = path or self.path
-        folder = os.path.dirname(os.path.abspath(output))
-        os.makedirs(folder, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=folder, suffix=".pptx")
-        os.close(fd)
-        try:
-            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-                for name, data in self.parts.items():
-                    # Undated, so the same content makes the same file
-                    info = zipfile.ZipInfo(name)
-                    info.create_system = 3
-                    info.external_attr = 0o600 << 16
-                    z.writestr(info, data, zipfile.ZIP_DEFLATED)
-            os.replace(tmp, output)
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
+        found = []
+        kinds = {
+            _tag(P, "pic"): "figure",
+            _tag(P, "sp"): "value",
+            _tag(P, "graphicFrame"): "table",
+        }
+        for number, part in enumerate(self.slides, start=1):
+            root = self.xml(part)
+            for para in list(root.iter(_tag(A, "p"))):
+                _convert_markers(para)
+            parents = {c: p for p in root.iter() for c in p}
+            for el in root.iter():
+                if el.tag == _tag(A, "fld") and el.get("type", "").startswith(
+                    TAG_PREFIX
+                ):
+                    shape = el
+                    while shape in parents and shape.tag not in kinds:
+                        shape = parents[shape]
+                    props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
+                    name = "" if props is None else props.get("name", "")
+                    where = f"slide {number}'s '{name}'"
+                    try:
+                        component = get_component(el.get("type"), results)
+                    except ValueError as e:
+                        raise ValueError(
+                            f"{where} has a field linked to {e}"
+                        ) from None
+                    if component.kind != "value":
+                        raise ValueError(
+                            f"{where} has a field showing {component.path}, "
+                            "but a field can only show a value, e.g., "
+                            f"'{component.tag}?key=...'"
+                        )
+                    found.append(LinkedShape(number, name, component, el))
+                    continue
+                if el.tag not in kinds:
+                    continue
+                props = el.find(f"./*/{_tag(P, 'cNvPr')}")
+                if props is None:
+                    continue
+                name = props.get("name", "")
+                tag = (props.get("title") or "").strip()
+                if not tag.startswith(TAG_PREFIX):
+                    continue
+                where = f"slide {number}'s '{name}'"
+                try:
+                    component = get_component(tag, results)
+                except ValueError as e:
+                    raise ValueError(f"{where} is linked to {e}") from None
+                is_table = el.find(f".//{_tag(A, 'tbl')}") is not None
+                fits = {
+                    "figure": el.tag == _tag(P, "pic"),
+                    "value": el.find(_tag(P, "txBody")) is not None,
+                    "table": is_table,
+                }[component.kind]
+                if not fits:
+                    shape_kind = {
+                        "figure": "a picture",
+                        "value": "a text box or shape with text",
+                        "table": "a table",
+                    }[component.kind]
+                    raise ValueError(
+                        f"{where} shows {component.path}, so it should be "
+                        f"{shape_kind}"
+                    )
+                found.append(LinkedShape(number, name, component, el))
+        return found
 
+    def fill(
+        self, project_dir: str = ".", dpi: int = 300
+    ) -> list[tuple[LinkedShape, bool]]:
+        """Put the figures, values, and tables linked shapes show in them,
+        from the project in ``project_dir``, keeping each shape's style,
+        position, and width.
 
-def update_figures(
-    source: str,
-    placements: list[Placement],
-    output: str | None = None,
-    dpi: int = 300,
-) -> None:
-    """Put each figure in place of its picture, keeping the picture's
-    position and width, so its height follows the figure's shape.
+        Returns each linked shape and whether it changed. Raises
+        ``ValueError`` if one can't be filled, e.g., because its file
+        doesn't exist yet.
+        """
+        from calkit.presentations import get_results_by_name
 
-    Writes ``output``, or ``source`` itself if there's none, raising
-    ``ValueError`` before writing anything if a figure has nowhere to go.
-    A PDF figure becomes a PNG at ``dpi``.
-    """
-    from PIL import Image
-
-    def figure_image(path: str) -> tuple[bytes, str, tuple[int, int]]:
-        """The figure's bytes as a picture, their extension, and its size."""
-        ext = os.path.splitext(path)[1].lower()
-        if not os.path.isfile(path):
-            raise ValueError(f"'{path}' doesn't exist")
-        if ext == ".pdf":
-            import pypdfium2 as pdfium
-
-            pdf = pdfium.PdfDocument(path)
+        done = []
+        for linked in self.get_linked_shapes(get_results_by_name(project_dir)):
+            c = linked.component
+            path = os.path.join(project_dir, c.path)
             try:
-                image = pdf[0].render(scale=dpi / 72).to_pil()
-            finally:
-                pdf.close()
-            buf = io.BytesIO()
-            image.save(buf, format="PNG")
-            return buf.getvalue(), ".png", image.size
-        if ext not in IMAGE_TYPES:
-            raise ValueError(
-                f"A figure in a slide can be a PNG, JPEG, or PDF, not '{path}'"
-            )
-        with open(path, "rb") as f:
-            data = f.read()
-        with Image.open(io.BytesIO(data)) as image:
-            return data, ext, image.size
+                if c.kind == "figure":
+                    changed = self._put_figure(
+                        self.slides[linked.slide - 1],
+                        linked.element,
+                        path,
+                        dpi=dpi,
+                    )
+                elif linked.inline:
+                    assert c.key is not None
+                    text = get_value_text(path, c.key, c.format)
+                    t = linked.element.find(_tag(A, "t"))
+                    if t is None:
+                        t = ET.SubElement(linked.element, _tag(A, "t"))
+                    changed = t.text != text
+                    t.text = text
+                elif c.kind == "value":
+                    assert c.key is not None
+                    tx_body = linked.element.find(_tag(P, "txBody"))
+                    assert tx_body is not None
+                    changed = _set_text(
+                        tx_body, get_value_text(path, c.key, c.format)
+                    )
+                else:
+                    changed = _fill_table(linked.element, get_table_rows(path))
+            except FileNotFoundError:
+                raise ValueError(
+                    f"{c.path} doesn't exist, which {linked.where} shows"
+                ) from None
+            except KeyError:
+                raise ValueError(
+                    f"{c.path} has no {c.key}, which {linked.where} shows"
+                ) from None
+            except (OSError, ValueError) as e:
+                raise ValueError(
+                    f"Failed to put {c.path} in {linked.where}: {e}"
+                ) from None
+            done.append((linked, changed))
+        return done
 
-    pres = Presentation(source)
-    content_types = pres.xml("[Content_Types].xml")
-    unlinked: set[str] = set()
-    for placement in placements:
-        slide = pres.slide(placement.slide)
-        root, rels_root = pres.xml(slide), pres.xml(_rels_part(slide))
-        # Which picture it replaces
-        pictures = list(root.iter(_tag(P, "pic")))
-        names = [
-            pic.find(f"{_tag(P, 'nvPicPr')}/{_tag(P, 'cNvPr')}")
-            for pic in pictures
-        ]
-        matches = [
-            pic
-            for pic, name in zip(pictures, names)
-            if placement.picture is None
-            or (name is not None and name.get("name") == placement.picture)
-        ]
-        if placement.picture is None and len(pictures) != 1:
-            raise ValueError(
-                f"Slide {placement.slide} has {len(pictures)} pictures, "
-                "so say which by its name"
-            )
-        if len(matches) != 1:
-            raise ValueError(
-                f"Slide {placement.slide} has {len(matches) or 'no'} "
-                f"picture{'s' * (len(matches) > 1)} named "
-                f"'{placement.picture}'"
-            )
-        pic = matches[0]
+    def _put_figure(
+        self, slide: str, pic: ET.Element, path: str, dpi: int = 300
+    ) -> bool:
+        """Put a figure in place of a picture, keeping its position and
+        width, so its height follows the figure's shape, and say whether
+        it changed.
+        """
+        root, rels_root = self.xml(slide), self.xml(_rels_part(slide))
+        content_types = self.xml("[Content_Types].xml")
         blip_fill = pic.find(_tag(P, "blipFill"))
         blip = None if blip_fill is None else blip_fill.find(_tag(A, "blip"))
         if blip_fill is None or blip is None:
-            raise ValueError(
-                f"Picture '{placement.picture}' on slide {placement.slide} "
-                "has no image to replace"
-            )
+            raise ValueError("it has no image to replace")
         # The figure, named for its content so the same one is stored once
-        data, ext, (width, height) = figure_image(placement.path)
+        data, ext, (width, height) = _read_figure(path, dpi)
         media = posixpath.join(
             posixpath.dirname(posixpath.dirname(slide)),
             "media",
             f"calkit-{hashlib.sha256(data).hexdigest()[:16]}{ext}",
         )
-        pres.parts[media] = data
+        shown = {
+            r.get("Id"): _target_part(slide, r.get("Target", ""))
+            for r in rels_root
+        }.get(blip.get(_tag(R, "embed")))
+        # Its height from its width, so a resized picture is refitted even
+        # if its figure is the same
+        size = pic.find(
+            f"{_tag(P, 'spPr')}/{_tag(A, 'xfrm')}/{_tag(A, 'ext')}"
+        )
+        fitted = (
+            None
+            if size is None
+            else _get_fitted_height(root, pic, size, width, height)
+        )
+        if (
+            shown == media
+            and blip_fill.find(_tag(A, "srcRect")) is None
+            and (
+                size is None or fitted is None or size.get("cy") == str(fitted)
+            )
+        ):
+            return False
+        self.parts[media] = data
         if not any(
             d.get("Extension", "").lower() == ext[1:]
             for d in content_types.iter(_tag(CT, "Default"))
@@ -281,42 +408,8 @@ def update_figures(
         src_rect = blip_fill.find(_tag(A, "srcRect"))
         if src_rect is not None:
             blip_fill.remove(src_rect)
-        # Its height from its width, through any groups stretching it
-        size = pic.find(
-            f"{_tag(P, 'spPr')}/{_tag(A, 'xfrm')}/{_tag(A, 'ext')}"
-        )
-        if size is not None:
-            parents = {c: p for p in root.iter() for c in p}
-            scale_x = scale_y = 1.0
-            el = pic
-            while el in parents:
-                el = parents[el]
-                if el.tag != _tag(P, "grpSp"):
-                    continue
-                xfrm = el.find(f"{_tag(P, 'grpSpPr')}/{_tag(A, 'xfrm')}")
-                ext_el = None if xfrm is None else xfrm.find(_tag(A, "ext"))
-                ch_ext = None if xfrm is None else xfrm.find(_tag(A, "chExt"))
-                if ext_el is None or ch_ext is None:
-                    continue
-                ch_cx, ch_cy = (
-                    int(ch_ext.get("cx", 0)),
-                    int(ch_ext.get("cy", 0)),
-                )
-                if ch_cx and ch_cy:
-                    scale_x *= int(ext_el.get("cx", 0)) / ch_cx
-                    scale_y *= int(ext_el.get("cy", 0)) / ch_cy
-            if scale_y:
-                size.set(
-                    "cy",
-                    str(
-                        round(
-                            int(size.get("cx", 0))
-                            * scale_x
-                            * height
-                            / (width * scale_y)
-                        )
-                    ),
-                )
+        if size is not None and fitted is not None:
+            size.set("cy", str(fitted))
         # Images the slide no longer shows
         used = {
             v
@@ -326,21 +419,538 @@ def update_figures(
         }
         for r in list(rels_root):
             if r.get("Type") == IMAGE_REL and r.get("Id") not in used:
-                unlinked.add(_target_part(slide, r.get("Target", "")))
+                self._unlinked.add(_target_part(slide, r.get("Target", "")))
                 rels_root.remove(r)
-    # Drop the images nothing shows anymore
-    linked = set()
-    for name in pres.parts:
-        if not name.endswith(".rels"):
-            continue
-        folder, base = posixpath.split(name)
-        source_part = posixpath.join(
-            posixpath.dirname(folder), base[: -len(".rels")]
+        return True
+
+    def _drop_unlinked_media(self) -> None:
+        """Drop the images a figure replaced that nothing shows anymore."""
+        if not self._unlinked:
+            return
+        linked = set()
+        for name in self.parts:
+            if not name.endswith(".rels"):
+                continue
+            folder, base = posixpath.split(name)
+            source_part = posixpath.join(
+                posixpath.dirname(folder), base[: -len(".rels")]
+            )
+            rels = self._xml.get(name)
+            for r in (
+                rels if rels is not None else ET.fromstring(self.parts[name])
+            ):
+                if r.get("TargetMode") != "External":
+                    linked.add(_target_part(source_part, r.get("Target", "")))
+        for part in self._unlinked - linked:
+            self.parts.pop(part, None)
+        self._unlinked = set()
+
+    def get_project(self) -> str | None:
+        """The project the deck's links are relative to, e.g.,
+        'calkit://calkit/example-powerpoint', if it says.
+        """
+        if CUSTOM_PROPS_PART not in self.parts:
+            return None
+        for prop in self.xml(CUSTOM_PROPS_PART):
+            if prop.get("name") == PROJECT_PROPERTY:
+                return "".join(prop.itertext()).strip() or None
+        return None
+
+    def set_project(self, uri: str) -> bool:
+        """Record the project the deck's links are relative to, as a custom
+        document property, and say whether it changed.
+        """
+        if self.get_project() == uri:
+            return False
+        if CUSTOM_PROPS_PART not in self.parts:
+            self.parts[CUSTOM_PROPS_PART] = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                f'<Properties xmlns="{CUSTOM_NS}" xmlns:vt="{VT_NS}"/>'
+            ).encode()
+            rels = self.xml("_rels/.rels")
+            ids = {r.get("Id") for r in rels}
+            rel_id = next(
+                f"rId{n}"
+                for n in range(1, len(ids) + 2)
+                if f"rId{n}" not in ids
+            )
+            ET.SubElement(
+                rels,
+                _tag(PKG_REL, "Relationship"),
+                {
+                    "Id": rel_id,
+                    "Type": CUSTOM_PROPS_REL,
+                    "Target": CUSTOM_PROPS_PART,
+                },
+            )
+            ET.SubElement(
+                self.xml("[Content_Types].xml"),
+                _tag(CT, "Override"),
+                {
+                    "PartName": "/" + CUSTOM_PROPS_PART,
+                    "ContentType": CUSTOM_PROPS_TYPE,
+                },
+            )
+        props = self.xml(CUSTOM_PROPS_PART)
+        for prop in list(props):
+            if prop.get("name") == PROJECT_PROPERTY:
+                props.remove(prop)
+        # Property IDs start at 2 and are unique in the part
+        pid = max([int(p.get("pid", 1)) for p in props] + [1]) + 1
+        prop = ET.SubElement(
+            props,
+            _tag(CUSTOM_NS, "property"),
+            {
+                "fmtid": CUSTOM_PROPS_FMTID,
+                "pid": str(pid),
+                "name": PROJECT_PROPERTY,
+            },
         )
-        rels = pres._xml.get(name)
-        for r in rels if rels is not None else ET.fromstring(pres.parts[name]):
-            if r.get("TargetMode") != "External":
-                linked.add(_target_part(source_part, r.get("Target", "")))
-    for part in unlinked - linked:
-        pres.parts.pop(part, None)
+        ET.SubElement(prop, _tag(VT_NS, "lpwstr")).text = uri
+        return True
+
+    def save(self, path: str | None = None) -> None:
+        """Write it, beside the output first and then moved into place, so
+        a failure leaves what was there.
+        """
+        from calkit.docx import _dump
+
+        self._drop_unlinked_media()
+        for part, root in self._xml.items():
+            self.parts[part] = _dump(root, self.parts[part])
+        self._xml = {}
+        output = path or self.path
+        folder = os.path.dirname(os.path.abspath(output))
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, suffix=".pptx")
+        os.close(fd)
+        try:
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, data in self.parts.items():
+                    # Undated, so the same content makes the same file
+                    info = zipfile.ZipInfo(name)
+                    info.create_system = 3
+                    info.external_attr = 0o600 << 16
+                    z.writestr(info, data, zipfile.ZIP_DEFLATED)
+            os.replace(tmp, output)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+
+def _read_figure(path: str, dpi: int) -> tuple[bytes, str, tuple[int, int]]:
+    """A figure's bytes as a picture, their extension, and its size, with a
+    PDF's first page as a PNG at ``dpi``.
+    """
+    from PIL import Image
+
+    ext = os.path.splitext(path)[1].lower()
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    if ext == ".pdf":
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(path)
+        try:
+            image = pdf[0].render(scale=dpi / 72).to_pil()
+        finally:
+            pdf.close()
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        return buf.getvalue(), ".png", image.size
+    if ext not in IMAGE_TYPES:
+        raise ValueError(
+            f"A figure in a slide can be a PNG, JPEG, GIF, or PDF, not '{path}'"
+        )
+    with open(path, "rb") as f:
+        data = f.read()
+    with Image.open(io.BytesIO(data)) as image:
+        return data, ext, image.size
+
+
+def _convert_markers(para: ET.Element) -> bool:
+    """Turn the values typed in braces in a paragraph, e.g.,
+    '{{calkit:results/wake.json#mean_deficit:.2f}}', into fields, each in
+    the style of the run it starts in, and say whether there were any.
+
+    PowerPoint can split what's typed into runs, e.g., where it checks
+    spelling, so a value can span several.
+    """
+    changed = False
+    i = 0
+    while i < len(para):
+        if para[i].tag != _tag(A, "r"):
+            i += 1
+            continue
+        j = i
+        while j < len(para) and para[j].tag == _tag(A, "r"):
+            j += 1
+        runs = list(para)[i:j]
+        texts = [r.findtext(_tag(A, "t")) or "" for r in runs]
+        joined = "".join(texts)
+        if MARKER_RE.search(joined) is None:
+            i = j
+            continue
+        # Which run each character came from, so the rest keep their style
+        owner = [k for k, t in enumerate(texts) for _ in t]
+        new: list[ET.Element] = []
+
+        def add_text(start: int, end: int) -> None:
+            while start < end:
+                k = owner[start]
+                stop = start
+                while stop < end and owner[stop] == k:
+                    stop += 1
+                run = copy.deepcopy(runs[k])
+                t = run.find(_tag(A, "t"))
+                assert t is not None
+                t.text = joined[start:stop]
+                new.append(run)
+                start = stop
+
+        pos = 0
+        for m in MARKER_RE.finditer(joined):
+            add_text(pos, m.start())
+            field = ET.Element(
+                _tag(A, "fld"),
+                {"id": "{" + str(uuid.uuid4()).upper() + "}", "type": m[1]},
+            )
+            props = runs[owner[m.start()]].find(_tag(A, "rPr"))
+            if props is not None:
+                field.append(copy.deepcopy(props))
+            ET.SubElement(field, _tag(A, "t")).text = m[0]
+            new.append(field)
+            pos = m.end()
+        add_text(pos, len(joined))
+        for r in runs:
+            para.remove(r)
+        for k, el in enumerate(new):
+            para.insert(i + k, el)
+        i += len(new)
+        changed = True
+    return changed
+
+
+def _get_fitted_height(
+    root: ET.Element,
+    pic: ET.Element,
+    size: ET.Element,
+    width: int,
+    height: int,
+) -> int | None:
+    """A picture's height for a figure's shape at its width, through any
+    groups stretching it.
+    """
+    parents = {c: p for p in root.iter() for c in p}
+    scale_x = scale_y = 1.0
+    el = pic
+    while el in parents:
+        el = parents[el]
+        if el.tag != _tag(P, "grpSp"):
+            continue
+        xfrm = el.find(f"{_tag(P, 'grpSpPr')}/{_tag(A, 'xfrm')}")
+        ext_el = None if xfrm is None else xfrm.find(_tag(A, "ext"))
+        ch_ext = None if xfrm is None else xfrm.find(_tag(A, "chExt"))
+        if ext_el is None or ch_ext is None:
+            continue
+        ch_cx, ch_cy = int(ch_ext.get("cx", 0)), int(ch_ext.get("cy", 0))
+        if ch_cx and ch_cy:
+            scale_x *= int(ext_el.get("cx", 0)) / ch_cx
+            scale_y *= int(ext_el.get("cy", 0)) / ch_cy
+    if not scale_y:
+        return None
+    return round(int(size.get("cx", 0)) * scale_x * height / (width * scale_y))
+
+
+def _get_text(tx_body: ET.Element) -> str:
+    """A shape's or cell's text as it shows, with a line per paragraph or
+    line break.
+    """
+    return "\n".join(
+        "".join(
+            "\n"
+            if el.tag == _tag(A, "br")
+            else el.findtext(_tag(A, "t")) or ""
+            for el in p
+            if el.tag in (_tag(A, "r"), _tag(A, "fld"), _tag(A, "br"))
+        )
+        for p in tx_body.findall(_tag(A, "p"))
+    )
+
+
+def _set_text(tx_body: ET.Element, text: str) -> bool:
+    """Replace a shape's or cell's text, a paragraph per line, in the style
+    of its first run and paragraph, and say whether it changed.
+    """
+    if _get_text(tx_body) == text:
+        return False
+    paragraphs = tx_body.findall(_tag(A, "p"))
+    first = paragraphs[0] if paragraphs else ET.Element(_tag(A, "p"))
+    # The style of its first run, which may inherit its style, or the one
+    # it would have if it had any
+    lead = next(
+        (el for el in first if el.tag in (_tag(A, "r"), _tag(A, "fld"))),
+        None,
+    )
+    end_props = first.find(_tag(A, "endParaRPr"))
+    run_props = end_props if lead is None else lead.find(_tag(A, "rPr"))
+    para_props = first.find(_tag(A, "pPr"))
+    for p in paragraphs:
+        tx_body.remove(p)
+    for line in text.split("\n"):
+        p = ET.SubElement(tx_body, _tag(A, "p"))
+        if para_props is not None:
+            p.append(copy.deepcopy(para_props))
+        if line:
+            r = ET.SubElement(p, _tag(A, "r"))
+            if run_props is not None:
+                props = copy.deepcopy(run_props)
+                props.tag = _tag(A, "rPr")
+                r.append(props)
+            ET.SubElement(r, _tag(A, "t")).text = line
+        end_style = run_props if run_props is not None else end_props
+        if end_style is not None:
+            end = copy.deepcopy(end_style)
+            end.tag = _tag(A, "endParaRPr")
+            p.append(end)
+    return True
+
+
+def _fill_table(frame: ET.Element, rows: list[list[str]]) -> bool:
+    """Fill a table's cells, header first, adding or removing rows and
+    columns to fit, each new one styled like the last, and say whether it
+    changed.
+
+    Its width stays the same, shared equally if the number of columns
+    changes, and merged cells are split.
+    """
+    tbl = frame.find(f".//{_tag(A, 'tbl')}")
+    assert tbl is not None
+    n_cols = max(len(r) for r in rows)
+    rows = [r + [""] * (n_cols - len(r)) for r in rows]
+    trs = tbl.findall(_tag(A, "tr"))
+    merges = ("gridSpan", "rowSpan", "hMerge", "vMerge")
+
+    def get_cell_text(tc: ET.Element) -> str:
+        body = tc.find(_tag(A, "txBody"))
+        return "" if body is None else _get_text(body)
+
+    current = [
+        [get_cell_text(tc) for tc in tr.findall(_tag(A, "tc"))] for tr in trs
+    ]
+    merged = any(
+        tc.get(m)
+        for tr in trs
+        for tc in tr.findall(_tag(A, "tc"))
+        for m in merges
+    )
+    if current == rows and not merged:
+        return False
+
+    def drop_ids(el: ET.Element) -> ET.Element:
+        # A copied row or column can't keep the ID PowerPoint gave the first
+        for ext_list in el.findall(_tag(A, "extLst")):
+            el.remove(ext_list)
+        return el
+
+    # Columns, sharing the table's width if their number changes
+    grid = tbl.find(_tag(A, "tblGrid"))
+    assert grid is not None
+    cols = grid.findall(_tag(A, "gridCol"))
+    if len(cols) != n_cols:
+        total = sum(int(c.get("w", 0)) for c in cols)
+        for c in cols[n_cols:]:
+            grid.remove(c)
+        for _ in range(n_cols - len(cols)):
+            grid.append(drop_ids(copy.deepcopy(cols[-1])))
+        for c in grid.findall(_tag(A, "gridCol")):
+            c.set("w", str(total // n_cols))
+    # Rows, each new one like the last
+    for tr in trs[len(rows) :]:
+        tbl.remove(tr)
+    for _ in range(len(rows) - len(trs)):
+        tbl.append(drop_ids(copy.deepcopy(trs[-1])))
+    for tr, row in zip(tbl.findall(_tag(A, "tr")), rows):
+        tcs = tr.findall(_tag(A, "tc"))
+        for tc in tcs[n_cols:]:
+            tr.remove(tc)
+        for _ in range(n_cols - len(tcs)):
+            # Cells come before the row's extensions
+            tr.insert(len(tr.findall(_tag(A, "tc"))), copy.deepcopy(tcs[-1]))
+        for tc, text in zip(tr.findall(_tag(A, "tc")), row):
+            for m in merges:
+                tc.attrib.pop(m, None)
+            body = tc.find(_tag(A, "txBody"))
+            if body is None:
+                body = ET.Element(_tag(A, "txBody"))
+                ET.SubElement(body, _tag(A, "bodyPr"))
+                ET.SubElement(body, _tag(A, "lstStyle"))
+                tc.insert(0, body)
+            _set_text(body, text)
+    # Its frame's height, which PowerPoint grows to fit text when it opens
+    size = frame.find(f"{_tag(P, 'xfrm')}/{_tag(A, 'ext')}")
+    if size is not None:
+        size.set(
+            "cy",
+            str(sum(int(tr.get("h", 0)) for tr in tbl.findall(_tag(A, "tr")))),
+        )
+    return True
+
+
+def update_figures(
+    source: str,
+    placements: list[Placement],
+    output: str | None = None,
+    dpi: int = 300,
+) -> None:
+    """Put each figure in place of its picture, keeping the picture's
+    position and width, so its height follows the figure's shape.
+
+    Writes ``output``, or ``source`` itself if there's none, raising
+    ``ValueError`` before writing anything if a figure has nowhere to go.
+    A PDF figure becomes a PNG at ``dpi``.
+    """
+    pres = Presentation(source)
+    for placement in placements:
+        slide = pres.slide(placement.slide)
+        root = pres.xml(slide)
+        # Which picture it replaces
+        pictures = list(root.iter(_tag(P, "pic")))
+        names = [
+            pic.find(f"{_tag(P, 'nvPicPr')}/{_tag(P, 'cNvPr')}")
+            for pic in pictures
+        ]
+        matches = [
+            pic
+            for pic, name in zip(pictures, names)
+            if placement.picture is None
+            or (name is not None and name.get("name") == placement.picture)
+        ]
+        if placement.picture is None and len(pictures) != 1:
+            raise ValueError(
+                f"Slide {placement.slide} has {len(pictures)} pictures, "
+                "so say which by its name"
+            )
+        if len(matches) != 1:
+            raise ValueError(
+                f"Slide {placement.slide} has {len(matches) or 'no'} "
+                f"picture{'s' * (len(matches) > 1)} named "
+                f"'{placement.picture}'"
+            )
+        try:
+            pres._put_figure(slide, matches[0], placement.path, dpi=dpi)
+        except FileNotFoundError:
+            raise ValueError(f"'{placement.path}' doesn't exist") from None
+        except ValueError as e:
+            if str(e) == "it has no image to replace":
+                raise ValueError(
+                    f"Picture '{placement.picture}' on slide "
+                    f"{placement.slide} has no image to replace"
+                ) from None
+            raise
     pres.save(output)
+
+
+def update_components(
+    source: str,
+    output: str | None = None,
+    project_dir: str = ".",
+    dpi: int = 300,
+) -> list[tuple[LinkedShape, bool]]:
+    """Put the figures, values, and tables a deck's shapes are linked to in
+    them, from the project in ``project_dir``.
+
+    Writes ``output``, or ``source`` itself if anything changed, recording
+    the project the links are relative to if it has an owner and name, and
+    returns each linked shape and whether it changed. Raises
+    ``ValueError`` before writing anything if one can't be filled.
+    """
+    from calkit.presentations import get_project_uri
+
+    pres = Presentation(source)
+    done = pres.fill(project_dir=project_dir, dpi=dpi)
+    uri = get_project_uri(project_dir)
+    recorded = uri is not None and pres.set_project(uri)
+    if output is not None or recorded or any(c for _, c in done):
+        pres.save(output)
+    return done
+
+
+def get_linked_components(
+    path: str, project_dir: str | None = None
+) -> list[Component]:
+    """The figures, values, and tables a deck's shapes are linked to, in
+    the order they're shown, each once, or none if it can't be read.
+
+    Read again only when the deck's size or time changes, since the
+    pipeline asks before every run and status check.
+    """
+    import json
+
+    import calkit.core
+    from calkit.presentations import get_results_by_name
+
+    cache_fpath = os.path.join(project_dir or ".", LINKS_CACHE_FPATH)
+    full_path = os.path.join(project_dir or ".", path)
+    try:
+        stat = os.stat(full_path)
+    except OSError:
+        return []
+    results = get_results_by_name(project_dir or ".")
+    # A declared result's path can change without the deck changing
+    signature = [
+        stat.st_size,
+        stat.st_mtime_ns,
+        [list(item) for item in sorted(results.items())],
+    ]
+    try:
+        with open(cache_fpath, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    if not isinstance(cache, dict):
+        cache = {}
+    entry = cache.get(path)
+    if (
+        isinstance(entry, dict)
+        and entry.get("signature") == signature
+        and isinstance(entry.get("components"), list)
+    ):
+        try:
+            return [
+                Component(
+                    **(
+                        c
+                        | {"options": tuple(map(tuple, c.get("options", [])))}
+                    )
+                )
+                for c in entry["components"]
+            ]
+        except TypeError:
+            pass
+    try:
+        shapes = Presentation(full_path).get_linked_shapes(results)
+    except Exception:
+        # Exporting says what's wrong
+        shapes = []
+    components = list(dict.fromkeys(s.component for s in shapes))
+    cache[path] = {
+        "signature": signature,
+        "components": [dataclasses.asdict(c) for c in components],
+    }
+    try:
+        calkit.core.ensure_local_dir(project_dir)
+        with open(cache_fpath, "w", encoding="utf-8") as f:
+            json.dump(cache, f, sort_keys=True)
+    except OSError:
+        pass
+    return components
+
+
+def get_linked_paths(path: str, project_dir: str | None = None) -> list[str]:
+    """The project files a deck's shapes are linked to, relative to the
+    project, in the order they're shown, or none if it can't be read.
+    """
+    return list(
+        dict.fromkeys(c.path for c in get_linked_components(path, project_dir))
+    )

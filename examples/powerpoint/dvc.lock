@@ -1,0 +1,134 @@
+schema: '2.0'
+stages:
+  analyze:
+    cmd: calkit xenv -n py --no-check -- python scripts/analyze.py
+    deps:
+    - path: .python-version
+      hash: md5
+      md5: 789ee353b44223a8ed8031aa190631dd
+      size: 5
+    - path: scripts/analyze.py
+      hash: md5
+      md5: a81fff76d1ec40be38353e66f9297292
+      size: 1980
+    - path: uv.lock
+      hash: md5
+      md5: fd31999466e687c7675ea82513e35d11
+      size: 112565
+    outs:
+    - path: figures/cp-curve.png
+      hash: md5
+      md5: 9dc2b54aeb43afc3ecb69d4531e893cc
+      size: 23723
+    - path: figures/wake-profile.png
+      hash: md5
+      md5: e7f98162cc6a8292ea1e165d9d5f3f79
+      size: 37115
+    - path: results/runs.csv
+      hash: md5
+      md5: 79c2bfa02378e0cc199f6f687e6fdc45
+      size: 101
+    - path: results/summary.json
+      hash: md5
+      md5: 5ea6026a3b7ca39263776d8689e13074
+      size: 57
+  export-composite:
+    cmd: calkit export pptx figures/composite.pptx -o figures/composite.pdf -o 
+      1=figures/composite.png --dpi 200 --env libreoffice
+    deps:
+    - path: .calkit/env-locks/libreoffice
+      hash: md5
+      md5: fc02e1fca86d92ce184d12efc3c30534.dir
+      size: 1190
+      nfiles: 2
+    - path: figures/composite.pptx
+      hash: md5
+      md5: 5154097888b27dad4f7daa0251e288cc
+      size: 88073
+    - path: figures/cp-curve.png
+      hash: md5
+      md5: 9dc2b54aeb43afc3ecb69d4531e893cc
+      size: 23723
+    - path: figures/wake-profile.png
+      hash: md5
+      md5: e7f98162cc6a8292ea1e165d9d5f3f79
+      size: 37115
+    - path: results/summary.json
+      hash: md5
+      md5: 5ea6026a3b7ca39263776d8689e13074
+      size: 57
+    outs:
+    - path: figures/composite.pdf
+      hash: md5
+      md5: f6849b1ff47739f86d757eb9e4f6e70c
+      size: 61450
+    - path: figures/composite.png
+      hash: md5
+      md5: a5dd63eafbbcf759a8175edba8690e8f
+      size: 163751
+  export-talk:
+    cmd: calkit export pptx presentations/talk.pptx -o presentations/talk.pdf 
+      --env libreoffice
+    deps:
+    - path: .calkit/env-locks/libreoffice
+      hash: md5
+      md5: fc02e1fca86d92ce184d12efc3c30534.dir
+      size: 1190
+      nfiles: 2
+    - path: figures/composite.png
+      hash: md5
+      md5: a5dd63eafbbcf759a8175edba8690e8f
+      size: 163751
+    - path: figures/cp-curve.png
+      hash: md5
+      md5: 9dc2b54aeb43afc3ecb69d4531e893cc
+      size: 23723
+    - path: presentations/talk.pptx
+      hash: md5
+      md5: ce04c62a1f0700647ccadca3644a44ee
+      size: 217265
+    - path: results/runs.csv
+      hash: md5
+      md5: 79c2bfa02378e0cc199f6f687e6fdc45
+      size: 101
+    - path: results/summary.json
+      hash: md5
+      md5: 5ea6026a3b7ca39263776d8689e13074
+      size: 57
+    outs:
+    - path: presentations/talk.pdf
+      hash: md5
+      md5: ce0a4326794f569000610d2f9250b25c
+      size: 105711
+  build-paper:
+    cmd: calkit latex build -e tex --no-check paper/main.tex
+    deps:
+    - path: .calkit/env-locks/tex.json
+      hash: md5
+      md5: b2881616f97caebf759f0ffa8f355d1e
+      size: 28942
+    - path: figures/composite.pdf
+      hash: md5
+      md5: f6849b1ff47739f86d757eb9e4f6e70c
+      size: 61450
+    - path: paper/_calkit/values.tex
+      hash: md5
+      md5: 4833331d556136e6a2fee10d3552d5a3
+      size: 221
+    - path: paper/calkit.sty
+      hash: md5
+      md5: 0afb5ab4ec230571c7b8596e570a019a
+      size: 18965
+    - path: paper/main.tex
+      hash: md5
+      md5: 3bb4925374ba9f56f03dab874155ed02
+      size: 703
+    - path: results/summary.json
+      hash: md5
+      md5: 5ea6026a3b7ca39263776d8689e13074
+      size: 57
+    outs:
+    - path: paper/main.pdf
+      hash: md5
+      md5: 3ee8c0985f1593d0f898661a8a0f0c4a
+      size: 107414

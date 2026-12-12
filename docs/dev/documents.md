@@ -168,3 +168,107 @@ a named range over an inline image stays on it through edits,
 `replaceImage` keeps an image's size and place in Docs as in Slides,
 and the Docs API can't set alt text,
 since if it can, alt text works as it does in Slides.
+
+## Presentations: PowerPoint, and later Google Slides
+
+<!-- TODO: needs human review -->
+
+A presentation is edited by people in its own app,
+so Calkit doesn't build it the way it builds a LaTeX document.
+Its shapes are linked to the project's files instead,
+and the latest of each is put in place,
+keeping what the person made of the slide:
+its position, width, and style.
+
+- **One vocabulary for every app.**
+  A link is a Calkit tag, `calkit:` and a project path,
+  with a key and format for a value, as in `\ckvalue`,
+  e.g., `calkit:results/wake.json?key=mean_deficit&format=.2f`.
+  The kind follows from the tag: a value has a key,
+  a table is a CSV or TSV, and anything else is a figure.
+  Parsing it, checking the path stays in the project,
+  and reading values and tables live in `calkit/presentations.py`,
+  shared by PowerPoint and Google Slides.
+- **Where a PowerPoint link is kept.**
+  Google Slides keeps one in an image's alt text title,
+  and PowerPoint keeps titles too,
+  but LibreOffice drops them when it saves,
+  and PowerPoint's Alt Text pane only shows the description.
+  So PowerPoint links are written as the first line of the description,
+  with the person's own description after it,
+  and either is read, so a deck exported from Google Slides keeps its
+  links.
+- **Values inside sentences.**
+  A value in a sentence is a field, `a:fld` with the tag as its type,
+  which PowerPoint keeps, shows the text of, and lets people edit around,
+  like a slide number.
+  Someone typing one writes the tag in double braces,
+  which the next update turns into a field in the style it was typed in.
+  LibreOffice drops fields of types it doesn't know,
+  so decks with them are edited in PowerPoint.
+- **Updating doesn't happen behind the person's back.**
+  The deck is a source, often open in PowerPoint while the pipeline runs,
+  and saving it there would undo an update made underneath.
+  So `calkit run` never writes to it:
+  a `pptx-export` stage fills a copy before exporting,
+  so its PDF is always current,
+  and depends on the linked files, read from the deck and cached by its
+  size and time, as a LaTeX stage reads its document.
+  Updating the deck itself is asked for:
+  `calkit office update-pptx`, with the deck closed,
+  or the add-in's update, with it open.
+- **In the project graph.**
+  `calkit.connections` shows what a deck is linked to the way it shows
+  what a LaTeX document shows: each link is an input with its kind and
+  key, wired to what makes it, or missing if it has no origin,
+  e.g., a file that doesn't exist.
+  People present straight from a deck no stage exports,
+  so one listed in `presentations`,
+  or kept in Git or DVC with at least one link,
+  is a component of its own, `deck:<path>`, with no stage,
+  read through the same cache as the pipeline.
+  It has no staleness, since nothing records when it was last filled;
+  telling would mean filling a copy, as `update-pptx` does,
+  which is too slow for the graph.
+
+### Inserting and updating while editing
+
+<!-- TODO: needs human review -->
+
+The PowerPoint add-in lets someone insert a project's figures, values,
+and tables while editing, and update them in place.
+It runs in PowerPoint's web view,
+which can't reach this machine the way the browser extension does through
+native messaging,
+so it reads the project from the hub, as pushed,
+signing in with the hub's device flow.
+The hub serves it, so it's on the hub's origin and needs no new CORS
+rules, and a self-hosted hub serves its own manifest.
+
+What doesn't depend on PowerPoint,
+i.e., tags, value formats, key lookups, tables, and the hub client,
+is kept apart from a small interface the app implements:
+find linked shapes, insert each kind, and update one.
+Office.js can't create fields,
+so the add-in inserts a value in a sentence as the typed tag,
+filled on the next update or export.
+
+### Expanding to Google Slides
+
+<!-- TODO: needs human review -->
+
+A `google-slides-export` stage already fills a presentation's tagged
+images, text boxes, and tables through the hub before exporting it.
+What's missing is inserting and updating while editing,
+which would be another implementation of the add-in's interface,
+with the hub as the proxy to the Slides API,
+from a Google Workspace add-on or the browser extension,
+reusing the add-in's core and the same tags.
+Slides has no fields,
+so a value in a sentence needs another way to carry its tag,
+which is still open.
+
+Not yet built:
+telling which shapes in a deck are out of date without updating it,
+which needs the version each shows recorded on the shape,
+and SVG figures, which need a PNG beside them for PowerPoint.

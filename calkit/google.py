@@ -22,6 +22,12 @@ if TYPE_CHECKING:
 import typer
 
 import calkit
+from calkit.presentations import (
+    get_component,
+    get_figure_tag,
+    get_table_rows,
+    get_value_text,
+)
 
 DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
 SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
@@ -124,9 +130,6 @@ FIGURE_MIME_TYPES = {
 }
 # What a slide can be exported to as a figure
 SLIDE_EXPORT_FORMATS = {".pdf": "pdf", ".png": "png"}
-# Put in an image's alt text title to say which project figure it shows,
-# or in a slide's speaker notes to say which figure it's exported to
-FIGURE_TAG_PREFIX = "calkit:"
 EMU_PER_POINT = 12700
 CONNECT_ADVICE = (
     "Connect Google Drive in your Calkit account settings, under "
@@ -376,69 +379,6 @@ def add_slides_presentation(
         figures=figures,
         presentation_kind=kind,
     )
-
-
-def get_figure_tag(path: str) -> str:
-    return FIGURE_TAG_PREFIX + posixpath.normpath(path.replace("\\", "/"))
-
-
-def get_value_tag(path: str, key: str, fmt: str | None = None) -> str:
-    """The alt text title of a text box showing a value from a results
-    file, e.g., 'calkit:results/wake.json#mean_deficit:.2f', with the same
-    path, key, and format as ``\\ckvalue`` in LaTeX.
-    """
-    tag = f"{get_figure_tag(path)}#{key}"
-    return f"{tag}:{fmt}" if fmt else tag
-
-
-def get_tag_parts(title: str | None) -> tuple[str, str | None, str | None]:
-    """The path, key, and format a Calkit alt text title names, e.g.,
-    ``('results/wake.json', 'mean_deficit', '.2f')``, with no key or format
-    for a figure or a table.
-
-    Raises ``ValueError`` for a title that isn't Calkit's.
-    """
-    if not title or not title.startswith(FIGURE_TAG_PREFIX):
-        raise ValueError(f"{title!r} isn't a Calkit tag")
-    rest = title[len(FIGURE_TAG_PREFIX) :].strip()
-    path, sep, key = rest.partition("#")
-    if not sep:
-        return path, None, None
-    key, sep, fmt = key.rpartition(":") if ":" in key else (key, "", "")
-    return path, key, fmt or None
-
-
-def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
-    """A value from a results file as text, formatted with a Python format
-    spec, e.g., '.2f', '.2r' for significant figures without exponents, or
-    '.2m' for scientific notation written as math, in Unicode, if it's a
-    number.
-    """
-    from calkit.questions import parse_evidence_text, resolve_key
-    from calkit.results import format_with_spec
-
-    with open(path, encoding="utf-8") as f:
-        data = parse_evidence_text(f.read(), path)
-    value = resolve_key(data, key)
-    if fmt and isinstance(value, (int, float)) and not isinstance(value, bool):
-        return format_with_spec(value, fmt, math_style="unicode")
-    return str(value)
-
-
-def get_table_rows(path: str) -> list[list[str]]:
-    """The cells of a table file, a CSV or TSV, header first."""
-    import csv
-
-    ext = posixpath.splitext(path)[1].lower()
-    if ext not in (".csv", ".tsv"):
-        raise ValueError(
-            f"A table in a presentation comes from a CSV or TSV, not {path}"
-        )
-    with open(path, newline="", encoding="utf-8") as f:
-        rows = list(csv.reader(f, delimiter="\t" if ext == ".tsv" else ","))
-    if not rows:
-        raise ValueError(f"{path} is empty")
-    return rows
 
 
 def get_figure_mime_type(path: str) -> str:
@@ -1141,8 +1081,7 @@ class Client:
             )
         detail = f": {message}" if message else ""
         raise GoogleError(
-            f"Failed to {action} (Google said HTTP {resp.status_code}"
-            f"{detail})",
+            f"Failed to {action} (Google said HTTP {resp.status_code}{detail})",
             resp.status_code,
         )
 
@@ -1448,6 +1387,9 @@ class Client:
         each with its kind, path, key, format, slide, and what's needed to
         update it.
         """
+        from calkit.presentations import get_results_by_name
+
+        results = get_results_by_name()
 
         def get_text(text: dict | None) -> str:
             # A text box always ends with a newline
@@ -1465,9 +1407,10 @@ class Client:
                     for c in get_found(child, slide_id)
                 ]
             try:
-                path, key, fmt = get_tag_parts(element.get("title"))
+                component = get_component(element.get("title"), results)
             except ValueError:
                 return []
+            path, key, fmt = component.path, component.key, component.format
             found = {
                 "path": path,
                 "key": key,

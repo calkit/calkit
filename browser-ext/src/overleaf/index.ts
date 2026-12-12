@@ -91,6 +91,7 @@ import {
   refreshRailPipeline,
   drawRail,
 } from "./sidebar";
+import { refreshShown } from "./visual";
 
 const PANEL_ID = "calkit-overleaf-panel";
 const LAUNCHER_ID = "calkit-overleaf-launcher";
@@ -497,6 +498,9 @@ function afterSync(): void {
   checkingAfterSync = true;
   drawStatusParts();
   drawRail();
+  // Overleaf's editor may hear of what was synced a little after
+  void refreshShown();
+  setTimeout(() => void refreshShown(), 5000);
   // What was just built and synced, rather than what was, here or on
   // Overleaf, whose PDF otherwise stays on its last build
   if (localPdf) {

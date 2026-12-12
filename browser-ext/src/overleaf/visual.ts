@@ -163,7 +163,8 @@ export async function fillShown(id: string, citation: Citation): Promise<void> {
       ]);
     }
   }
-  if (content === null) {
+  // Nothing to show would leave nothing to click on to edit the command
+  if (!content) {
     return;
   }
   host.replaceChildren(content);

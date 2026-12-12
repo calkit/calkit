@@ -149,6 +149,16 @@ let active: {
 
 /** Whether Overleaf's visual editor, rather than its code editor, is on. */
 function isVisual(): boolean {
+  try {
+    const visual = (window as any).overleaf?.unstable?.store?.get(
+      "editor.showVisual",
+    );
+    if (typeof visual === "boolean") {
+      return visual;
+    }
+  } catch {
+    // Not there, e.g., in another Overleaf, so its switch says
+  }
   return (
     document.querySelector<HTMLInputElement>(
       'input[name="editor"][value="rich-text"]',
@@ -264,7 +274,12 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
             ]
           : [];
       });
-      view.dispatch({ effects: setProblems.of(Decoration.set(ranges, true)) });
+      view.dispatch({
+        effects: [
+          setProblems.of(Decoration.set(ranges, true)),
+          redrawn.of(null),
+        ],
+      });
     };
     const redraw = () => view.dispatch({ effects: redrawn.of(null) });
     active = { view, mark, redraw };
@@ -369,82 +384,141 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
       readonly source: string,
       readonly severity: string,
       readonly generation: number,
+      // Whether it's all its line has, so it's given the line's width
+      readonly alone: boolean,
     ) {
       super();
     }
+    get className(): string {
+      return `calkit-shown calkit-shown-${this.citation.kind}${
+        this.alone ? " calkit-shown-alone" : ""
+      }${this.severity ? ` calkit-problem-${this.severity}` : ""}`;
+    }
+    // What tells it from another that would be filled differently
+    get showsKey(): string {
+      return JSON.stringify([
+        this.source,
+        this.generation,
+        this.citation,
+        this.alone,
+      ]);
+    }
     eq(other: ShownWidget): boolean {
       return (
-        other.source === this.source &&
-        other.severity === this.severity &&
-        other.generation === this.generation
+        other.showsKey === this.showsKey && other.severity === this.severity
       );
     }
-    toDOM(): HTMLElement {
+    toDOM(view: View): HTMLElement {
       const dom = document.createElement("span");
       dom.id = `calkit-shown-${++shownCount}`;
-      dom.className = `calkit-shown calkit-shown-${this.citation.kind}${
-        this.severity ? ` calkit-problem-${this.severity}` : ""
-      }`;
+      dom.className = this.className;
+      dom.dataset.shows = this.showsKey;
       dom.textContent = this.source;
+      // The editor lays out again once it's filled, and a figure loads
+      const measure = () => view.requestMeasure();
+      new MutationObserver(measure).observe(dom, { childList: true });
+      dom.addEventListener("load", measure, true);
       post({ type: "show", id: dom.id, citation: this.citation });
       return dom;
+    }
+    // Kept as it's filled when only how it's marked changes
+    updateDOM(dom: HTMLElement): boolean {
+      if (dom.dataset.shows !== this.showsKey) {
+        return false;
+      }
+      const filled = dom.classList.contains("calkit-shown-filled");
+      dom.className = `${this.className}${
+        filled ? " calkit-shown-filled" : ""
+      }`;
+      return true;
     }
     ignoreEvent(): boolean {
       return false;
     }
   }
-  const shown = ViewPlugin.define(
-    (view: View) => {
-      const getDecorations = (state: any) => {
-        if (!isVisual()) {
-          return Decoration.none;
-        }
-        const ranges = [];
-        for (const [index, item] of citations.entries()) {
-          const { citation } = item;
-          // Overleaf shows what's included plainly, e.g., a figure, itself
-          if (!citation || citation.included || citation.kind === "file") {
-            continue;
-          }
-          // The command itself where the cursor is, to edit it, as Overleaf
-          // shows its own
-          if (
-            item.to > state.doc.length ||
-            state.selection.ranges.some(
-              (range: any) => range.from <= item.to && range.to >= item.from,
-            )
-          ) {
-            continue;
-          }
-          ranges.push(
-            Decoration.replace({
-              widget: new ShownWidget(
-                citation,
-                state.sliceDoc(item.from, item.to),
-                severities.get(index) ?? "",
-                shownGeneration,
-              ),
-            }).range(item.from, item.to),
-          );
-        }
-        return Decoration.set(ranges, true);
-      };
-      // Worked out again with every change to the editor, which turning
-      // the visual editor on is, since an unchanged one is kept as it is
-      const plugin = {
-        decorations: getDecorations(view.state),
-        update(update: any) {
-          plugin.decorations = getDecorations(update.state);
-        },
-      };
-      return plugin;
+  type ShownItem = {
+    from: number;
+    to: number;
+    citation: Citation;
+    severity: string;
+  };
+  // The commands the last scan found, other than what's included plainly,
+  // e.g., a figure, which Overleaf shows itself
+  const getShownItems = (): ShownItem[] =>
+    citations.flatMap(({ from, to, citation }, index) =>
+      citation && !citation.included && citation.kind !== "file"
+        ? [{ from, to, citation, severity: severities.get(index) ?? "" }]
+        : [],
+    );
+  const getShown = (state: any, items: ShownItem[]) => {
+    const ranges = [];
+    for (const item of isVisual() ? items : []) {
+      // Not one, e.g., in a document just opened, before it's scanned
+      if (
+        item.to > state.doc.length ||
+        !state.sliceDoc(item.from, item.from + 3).startsWith("\\ck")
+      ) {
+        continue;
+      }
+      // A figure or table that's all its lines have takes their place,
+      // indent included, as one Overleaf shows itself does
+      const first = state.doc.lineAt(item.from);
+      const last = state.doc.lineAt(item.to);
+      const alone =
+        item.citation.kind !== "value" &&
+        !state.sliceDoc(first.from, item.from).trim() &&
+        !state.sliceDoc(item.to, last.to).trim();
+      const from = alone ? first.from : item.from;
+      const to = alone ? last.to : item.to;
+      // The command itself where the cursor is, to edit it, as Overleaf
+      // shows its own
+      if (
+        state.selection.ranges.some(
+          (range: any) => range.from <= to && range.to >= from,
+        )
+      ) {
+        continue;
+      }
+      ranges.push(
+        Decoration.replace({
+          widget: new ShownWidget(
+            item.citation,
+            state.sliceDoc(item.from, item.to),
+            item.severity,
+            shownGeneration,
+            alone,
+          ),
+        }).range(from, to),
+      );
+    }
+    return { items, decorations: Decoration.set(ranges, true) };
+  };
+  // A field, since what a plugin puts in place of text can't span lines,
+  // with its own note of where the commands are, kept with the document
+  // through edits until the next scan
+  const shown = StateField.define({
+    create: (state: any) => getShown(state, getShownItems()),
+    update(value: any, tr: any) {
+      let items: ShownItem[] = value.items;
+      if (tr.docChanged) {
+        items = items.map((item) => ({
+          ...item,
+          from: tr.changes.mapPos(item.from),
+          to: tr.changes.mapPos(item.to, 1),
+        }));
+      }
+      if (tr.effects.some((effect: any) => effect.is(redrawn))) {
+        items = getShownItems();
+      }
+      return getShown(tr.state, items);
     },
-    { decorations: (plugin: any) => plugin.decorations },
-  );
+    provide: (field: any) =>
+      EditorView.decorations.from(field, (value: any) => value.decorations),
+  });
   const shownTheme = EditorView.baseTheme({
-    // From the project, as the dotted line under one in the PDF's card says
+    // From the project, not typed, which a dotted line says could be
     ".calkit-shown-filled.calkit-shown-value": {
-      borderBottom: "1px dotted #009688",
+      borderBottom: "1px solid rgba(0, 150, 136, 0.6)",
     },
     ".calkit-shown-filled.calkit-shown-figure, .calkit-shown-filled.calkit-shown-table":
       {
@@ -452,8 +526,18 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
         maxWidth: "100%",
         verticalAlign: "middle",
       },
-    ".calkit-shown-figure img": { maxWidth: "100%", height: "auto" },
+    ".calkit-shown-filled.calkit-shown-alone": {
+      width: "100%",
+      textAlign: "center",
+    },
+    ".calkit-shown-figure img": {
+      display: "block",
+      margin: "0 auto",
+      maxWidth: "100%",
+      height: "auto",
+    },
     ".calkit-shown-table table": {
+      display: "inline-table",
       borderCollapse: "collapse",
       borderTop: "2px solid currentColor",
       borderBottom: "2px solid currentColor",

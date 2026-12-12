@@ -559,7 +559,8 @@ def test_sideload(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     path = sideload(str(source))
     assert path == get_sideload_path(manifest_id)
-    assert path.startswith(
+    # Normalized since the folder is written with slashes, as on macOS
+    assert os.path.normpath(path).startswith(
         str(home / "Library" / "Containers" / "com.microsoft.Powerpoint")
     )
     assert open(path).read() == MANIFEST

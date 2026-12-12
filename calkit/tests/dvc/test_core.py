@@ -1796,7 +1796,8 @@ def test_repo_imports(tmp_dir, monkeypatch):
 
     def get_reachable_url(url, wdir=None):
         asked.append(url)
-        return Path(src).as_uri()
+        # As a path, since DVC can't fetch from a file URL on Windows
+        return src
 
     monkeypatch.setattr(calkit.git, "get_reachable_url", get_reachable_url)
     url = "https://github.com/calkit-test/repo-imports.git"

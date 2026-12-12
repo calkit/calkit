@@ -458,6 +458,9 @@ def check_image(
             if not ck_docker.pull_image_with_login(tag, platform=platform):
                 raise_error(f"Failed to pull image: {tag}")
     identity = ck_docker.inspect_image_for_lock(tag, platform=platform)
+    if identity is None and platform is not None:
+        # Here for another platform, which is said below
+        identity = ck_docker.inspect_image_for_lock(tag)
     if identity is None:
         raise_error(f"Failed to inspect image with tag {tag}")
     assert identity is not None

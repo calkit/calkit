@@ -424,24 +424,27 @@ def inspect_image(ref: str, platform: str | None = None) -> dict | None:
 
     With a platform, it's that platform's image, since the containerd image
     store keeps one per platform under a name, and otherwise describes this
-    machine's.
+    machine's. An image that's here, but not for that platform, is absent.
     """
     cmds = [["docker", "inspect", ref]]
     if platform is not None:
-        # Docker before 28 can't inspect by platform, and its image store
-        # keeps one image per name anyway
         cmds.insert(
             0, ["docker", "image", "inspect", "--platform", platform, ref]
         )
     out = None
     for cmd in cmds:
         try:
-            out = subprocess.check_output(
-                cmd, stderr=subprocess.DEVNULL
-            ).decode()
+            result = subprocess.run(cmd, capture_output=True, text=True)
+        except FileNotFoundError:
+            return None
+        if result.returncode == 0:
+            out = result.stdout
             break
-        except (subprocess.CalledProcessError, FileNotFoundError):
-            continue
+        # Docker before 28 can't inspect by platform, and its image store
+        # keeps one image per name anyway, so that one is described, but
+        # not when Docker says this platform's isn't here
+        if "specified platform" in result.stderr:
+            return None
     if out is None:
         return None
     try:

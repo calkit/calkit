@@ -224,32 +224,45 @@ def test_inspect_image(monkeypatch):
 
     calls = []
 
-    def check_output(cmd, stderr=None):
+    def run(cmd, capture_output=False, text=False):
         calls.append(cmd)
-        if "--platform" in cmd and not supports_platform:
-            raise subprocess.CalledProcessError(125, cmd)
+        result = subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if "--platform" in cmd and platform_error:
+            result.returncode = 1
+            result.stderr = platform_error
+            return result
         arch = cmd[cmd.index("--platform") + 1] if "--platform" in cmd else ""
-        return f'[{{"Architecture": "{arch or "arm64"}"}}]'.encode()
+        result.stdout = f'[{{"Architecture": "{arch or "arm64"}"}}]'
+        return result
 
-    monkeypatch.setattr(subprocess, "check_output", check_output)
+    monkeypatch.setattr(subprocess, "run", run)
     # A platform's image, which the containerd store keeps beside this
     # machine's under one name
-    supports_platform = True
+    platform_error = ""
     assert calkit.docker.inspect_image("img:1", platform="linux/amd64") == {
         "Architecture": "linux/amd64"
     }
     assert calls == [
         ["docker", "image", "inspect", "--platform", "linux/amd64", "img:1"]
     ]
+    # Only this machine's is here, which isn't the one asked for
+    calls.clear()
+    platform_error = (
+        "Error response from daemon: image with reference img:1 was found "
+        "but does not provide the specified platform (linux/amd64)"
+    )
+    assert calkit.docker.inspect_image("img:1", platform="linux/amd64") is None
+    assert len(calls) == 1
     # Docker before 28 can't inspect by platform, so the name's one image
     calls.clear()
-    supports_platform = False
+    platform_error = "unknown flag: --platform"
     assert calkit.docker.inspect_image("img:1", platform="linux/amd64") == {
         "Architecture": "arm64"
     }
     assert calls[-1] == ["docker", "inspect", "img:1"]
     # Without one, as before
     calls.clear()
+    platform_error = "unused"
     assert calkit.docker.inspect_image("img:1") == {"Architecture": "arm64"}
     assert calls == [["docker", "inspect", "img:1"]]
 

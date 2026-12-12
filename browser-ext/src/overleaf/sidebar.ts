@@ -4,7 +4,7 @@
  */
 import calkitLogo from "../../public/icons/calkit.svg?raw";
 import { projectUrl } from "../core/hub-url";
-import { type Citation, citationText } from "../core/latex";
+import { type Citation, citationText, isOutdated } from "../core/latex";
 import { send } from "../core/messages";
 import {
   type OverleafLinkPublic,
@@ -711,6 +711,7 @@ export function drawRail(): void {
       ? `Typed number ${item.typed.text}`
       : "Typed table";
     const failing = problems?.some((p) => p.severity === "error");
+    const outdated = problems?.some(isOutdated);
     body.append(
       el(
         "button",
@@ -752,7 +753,11 @@ export function drawRail(): void {
           el("span", {
             class: "grow small",
             text: label,
-            style: failing ? { color: "var(--ck-danger)" } : {},
+            style: failing
+              ? { color: "var(--ck-danger)" }
+              : outdated
+              ? { color: "var(--ck-warning)" }
+              : {},
           }),
           el("span", { class: "dim small", text: `${item.line}` }),
         ],
@@ -798,7 +803,11 @@ export function drawRail(): void {
                   status === "up-to-date" ? "" : due ? "warning" : "unknown"
                 }${railStage === name ? " open" : ""}`,
               }),
-          el("span", { class: "grow small", text: name }),
+          el("span", {
+            class: "grow small",
+            text: name,
+            style: due ? { color: "var(--ck-warning)" } : {},
+          }),
           status !== "up-to-date"
             ? el("span", {
                 class: "dim small",

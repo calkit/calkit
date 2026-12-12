@@ -266,9 +266,19 @@ export function projectTables(link: OverleafLinkPublic): Promise<TableFile[]> {
   }
   const tables = (async () => {
     const listed = await send({ type: "project.tables", owner, project });
-    const paths = [...new Set(listed.map((table) => table.path))].filter(
-      (path) => /\.tex$/i.test(path),
-    );
+    // A CSV or TSV only if a stage makes it, since raw data has so many
+    // numbers that some would match any table
+    const paths = [
+      ...new Set(
+        listed
+          .filter(
+            (table) =>
+              /\.tex$/i.test(table.path) ||
+              (/\.(csv|tsv)$/i.test(table.path) && table.stage),
+          )
+          .map((table) => table.path),
+      ),
+    ];
     const files = await Promise.all(
       paths.map(async (path) => {
         try {
@@ -3145,6 +3155,7 @@ function shutdown(): void {
   for (const id of [
     "calkit-pdf-switch",
     "calkit-comments-toggle",
+    "calkit-highlight-toggle",
     "calkit-integration",
     "calkit-insert-divider",
     RAIL_TAB_ID,

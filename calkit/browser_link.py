@@ -136,7 +136,17 @@ DRAFT_LANGUAGES = {
 DRAFT_RUN_TIMEOUT_SECONDS = 600
 MAX_DRAFT_LOG_CHARS = 20_000
 # What's read from a project a part at a time to be shown, e.g., a figure
-SHOWN_FILE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf"}
+SHOWN_FILE_EXTS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".webp",
+    ".pdf",
+    ".csv",
+    ".tsv",
+}
 OVERLEAF_AUTH_MISSING = (
     "Calkit on this machine has no Overleaf credentials that work; connect "
     "Overleaf to Calkit, which saves them for every machine you use"

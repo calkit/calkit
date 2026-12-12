@@ -211,6 +211,11 @@ export interface CitationProblem {
   path: string;
 }
 
+/** Whether a problem is only that something's out of date. */
+export function isOutdated(problem: CitationProblem): boolean {
+  return problem.kind === "stale" || problem.kind === "update";
+}
+
 /**
  * What's wrong with what a command shows, worst first.
  *
@@ -788,18 +793,26 @@ export function roundedLike(number: TypedNumber, value: number): string {
     : fixed;
 }
 
+// A typed number or table nothing in the project shows yet, which is a gap
+// until something makes it, or it's marked as not a result
+const NOT_LINKED: CitationProblem = {
+  severity: "warning",
+  kind: "typed",
+  message: "Typed; not linked to what makes it",
+  path: "",
+};
+
 /**
  * The result a typed number could be linked to, so it stays current, or
- * null if none matches, which isn't marked, since plenty of numbers in a
- * paper aren't the project's results.
+ * that it's not linked to anything.
  */
-export function getTypedNumberLink(
+export function getTypedNumberProblem(
   number: TypedNumber,
   values: ResultValue[],
-): CitationProblem | null {
+): CitationProblem {
   const [first] = typedNumberMatches(number, values).exact;
   if (!first) {
-    return null;
+    return NOT_LINKED;
   }
   return {
     severity: "link",
@@ -818,9 +831,25 @@ export interface TableFile {
 
 /**
  * The numbers in a table file, or null if `\\cktable` can't replace a
- * typed table with it, i.e., it has no table, or wraps it in a float.
+ * typed table with it, i.e., it has no table, or wraps it in a float, or
+ * it's a CSV or TSV without numbers.
  */
 export function tableFile(path: string, text: string): TableFile | null {
+  // \\cktable lays out a CSV or TSV itself, cell by cell
+  const delimiter = /\.csv$/i.test(path)
+    ? ","
+    : /\.tsv$/i.test(path)
+    ? "\t"
+    : null;
+  if (delimiter) {
+    const numbers = text
+      .split(/\r?\n/)
+      .flatMap((row) => row.split(delimiter))
+      .flatMap((cell) =>
+        typedNumbersIn(cell.trim().replace(/^"|"$/g, "")).map((m) => m.number),
+      );
+    return numbers.length ? { path, numbers } : null;
+  }
   if (!TABLE_RE.test(text) || /\\begin\s*\{table\*?\}/.test(text)) {
     return null;
   }
@@ -857,16 +886,16 @@ export function typedTableMatches(
 }
 
 /**
- * The table file a typed table could be linked to, or null if none
- * matches, as for a typed number.
+ * The table file a typed table could be linked to, or that it's not linked
+ * to anything, as for a typed number.
  */
-export function getTypedTableLink(
+export function getTypedTableProblem(
   table: Pick<TypedTable, "numbers">,
   files: TableFile[],
-): CitationProblem | null {
+): CitationProblem {
   const [best] = typedTableMatches(table, files);
   if (!best) {
-    return null;
+    return NOT_LINKED;
   }
   return {
     severity: "link",

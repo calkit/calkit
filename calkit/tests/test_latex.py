@@ -1189,6 +1189,11 @@ def test_get_log_excerpt() -> None:
         "See the LaTeX manual",
     ]
     assert len(calkit.latex.get_log_excerpt(log, max_lines=2)) == 2
+    # Including from files with spaces in their paths, or on another drive
+    for path in ["./chapters/my chapter.tex", "C:\\project\\chapter.tex"]:
+        line = f"{path}:5: Undefined control sequence."
+        log = "\n".join([line] + ["filler"] * 30)
+        assert calkit.latex.get_log_excerpt(log)[0] == line
     # Without errors, the end says what happened
     lines = [f"line {n}" for n in range(30)]
     assert calkit.latex.get_log_excerpt("\n".join(lines)) == lines[-20:]

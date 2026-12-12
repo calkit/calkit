@@ -871,6 +871,21 @@ def build(
             n += 1
         return "/".join([".."] * (len(s) - n) + list(target.parts[n:])) or "."
 
+    def find_fresh_logs(
+        search_dir: str, log_name: str, since: float
+    ) -> list[str]:
+        """Find the logs named ``log_name`` under ``search_dir`` written
+        since ``since``, outside hidden directories, e.g., ``.git``.
+        """
+        found = []
+        for dirpath, dirnames, filenames in os.walk(search_dir):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            if log_name in filenames:
+                path = os.path.join(dirpath, log_name)
+                if os.path.getmtime(path) >= since:
+                    found.append(path)
+        return found
+
     # A document a pipeline stage builds builds as that stage does, unless
     # an option the stage sets is given
     stage_options = [environment, latexmk_rc_path, output_dir, aux_dir]
@@ -1046,28 +1061,28 @@ def build(
         verbose=verbose,
     ):
         # -silent hides why, so show the errors LaTeX logged, from wherever
-        # this build wrote its log, e.g., a latexmkrc's aux directory
+        # this build wrote its log, e.g., a latexmkrc's aux directory, which
+        # can be anywhere in the project. The newest is this build's, unless
+        # another stage built a document of the same name just after
         if not verbose:
-            log_paths = [os.path.join(log_dir, stem + ".log")] + sorted(
-                glob.glob(
-                    os.path.join(tex_dir, "**", stem + ".log"), recursive=True
-                ),
-                key=os.path.getmtime,
-                reverse=True,
+            log_name = stem + ".log"
+            in_project = os.path.isfile(os.path.join(root, "calkit.yaml"))
+            log_paths = find_fresh_logs(
+                root if in_project else tex_dir, log_name, started
             )
-            for log_path in log_paths:
-                if (
-                    os.path.isfile(log_path)
-                    and os.path.getmtime(log_path) >= started
-                ):
-                    with open(
-                        log_path, encoding="utf-8", errors="replace"
-                    ) as f:
-                        excerpt = calkit.latex.get_log_excerpt(f.read())
-                    if excerpt:
-                        typer.echo(f"From {log_path}:", err=True)
-                        typer.echo("\n".join(excerpt), err=True)
-                    break
+            default_log_path = os.path.join(log_dir, log_name)
+            if (
+                os.path.isfile(default_log_path)
+                and os.path.getmtime(default_log_path) >= started
+            ):
+                log_paths.append(default_log_path)
+            if log_paths:
+                log_path = max(log_paths, key=os.path.getmtime)
+                with open(log_path, encoding="utf-8", errors="replace") as f:
+                    excerpt = calkit.latex.get_log_excerpt(f.read())
+                if excerpt:
+                    typer.echo(f"From {os.path.relpath(log_path)}:", err=True)
+                    typer.echo("\n".join(excerpt), err=True)
         raise_error("latexmk failed")
     # A latexmkrc or a pass-through -outdir can put the PDF elsewhere, so
     # whichever this build wrote gets its ID

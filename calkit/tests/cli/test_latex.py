@@ -271,28 +271,34 @@ def test_build(tmp_dir):
         assert b"/CreationDate" not in built[0]
         assert built[0].count(b"/ID [<") == 1
     # A failure shows the errors LaTeX logged, which -silent hides, also
-    # from a log a latexmkrc puts elsewhere
-    with open("paper/main.tex", "w") as f:
-        f.write(
-            r"""\documentclass{article}
-            \begin{document}
-            \undefinedcommand
-            \end{document}
-            """
-        )
-    with open("paper/latexmkrc", "w") as f:
-        f.write('$aux_dir = "aux";\n')
-    for rc_args in [[], ["--latexmk-rc", "paper/latexmkrc"]]:
+    # from a log a latexmkrc puts elsewhere, even beside the document's
+    # directory, and not a log an earlier build wrote moments before
+    for aux, command in [
+        (None, r"\undefinedone"),
+        ("aux", r"\undefinedtwo"),
+        ("../build", r"\undefinedthree"),
+    ]:
+        with open("paper/main.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\begin{document}\n"
+                f"{command}\n\\end{{document}}\n"
+            )
+        rc_args = []
+        if aux is not None:
+            with open("paper/latexmkrc", "w") as f:
+                f.write(f'$aux_dir = "{aux}";\n')
+            rc_args = ["--latexmk-rc", "paper/latexmkrc"]
         out = subprocess.run(
             ["calkit", "latex", "build", *rc_args, "paper/main.tex"],
             capture_output=True,
             text=True,
         )
         assert out.returncode != 0
-        assert "! Undefined control sequence." in out.stderr, rc_args
-        assert r"\undefinedcommand" in out.stderr
+        assert "! Undefined control sequence." in out.stderr, aux
+        assert command in out.stderr, aux
         assert "latexmk failed" in out.stderr
     assert os.path.isfile("paper/aux/main.log")
+    assert os.path.isfile("build/main.log")
 
 
 @skipif_windows_default_tex

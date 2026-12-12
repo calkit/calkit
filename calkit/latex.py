@@ -402,7 +402,7 @@ def get_log_excerpt(log: str, max_lines: int = 60) -> list[str]:
     lines = log.splitlines()
     excerpt: list[str] = []
     for i, line in enumerate(lines):
-        if re.match(r"!|[^\s:]+\.\w+:\d+: ", line):
+        if re.match(r"!|(?:[A-Za-z]:)?[^:\n]+\.\w+:\d+: ", line):
             excerpt += lines[i : i + 3]
     return excerpt[:max_lines] or lines[-20:]
 

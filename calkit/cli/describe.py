@@ -602,9 +602,9 @@ def describe_composite(
         for item in node["components"]:
             text = f"{indent}{item['kind']} {item['path']}"
             if item["key"] is not None:
-                text += f"#{item['key']}"
+                text += f" › {item['key']}"
             if item["format"]:
-                text += f":{item['format']}"
+                text += f" ({item['format']})"
             if item["stage"] is not None:
                 text += f" <- stage {item['stage']}"
             if item["up_to_date"] is False:

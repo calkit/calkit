@@ -699,7 +699,7 @@ def test_list_components_and_composites(tmp_dir):
     assert res.exit_code == 0, res.stdout
     assert res.stdout.splitlines() == [
         "figure figures/plot.png",
-        "value results/stats.json#gain:+.2f",
+        "value results/stats.json › gain (+.2f)",
         "table results/cases.csv",
     ]
     res = runner.invoke(

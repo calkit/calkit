@@ -224,12 +224,14 @@ def list_components(
 
 
 def _describe_component(c) -> str:
-    """A component on one line, e.g., value results/stats.json#gain:.2f."""
+    """A component on one line, e.g., value results/stats.json › gain (.2f),
+    as the PowerPoint add-in shows one.
+    """
     text = f"{c.kind} {c.path}"
     if c.key is not None:
-        text += f"#{c.key}"
+        text += f" › {c.key}"
     if c.format:
-        text += f":{c.format}"
+        text += f" ({c.format})"
     return text
 
 

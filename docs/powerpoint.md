@@ -142,7 +142,7 @@ Stage: export-talk -> presentations/talk.pdf
 Up to date
 Shows:
   figure figures/cp-curve.png <- stage analyze
-  value results/summary.json#cp_max:.2f <- stage analyze
+  value results/summary.json › cp_max (.2f) <- stage analyze
   figure figures/composite.png <- stage export-composite
     from figures/composite.pptx, which shows:
       figure figures/cp-curve.png <- stage analyze

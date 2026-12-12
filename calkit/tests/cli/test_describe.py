@@ -492,7 +492,7 @@ def test_describe_composite(tmp_dir):
         "Shows:",
         "  figure figures/composite.pdf <- stage export (out of date)",
         "    from figures/composite.pptx, which shows:",
-        "      value results/stats.json#gain:.2f",
+        "      value results/stats.json › gain (.2f)",
         "        origin not defined for results/stats.json",
     ]
     with patch("calkit.composites.describe_composite", return_value=tree):

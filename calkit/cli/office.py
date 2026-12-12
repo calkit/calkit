@@ -8,7 +8,7 @@ import typer
 from typing_extensions import Annotated
 
 import calkit
-from calkit.cli import raise_error
+from calkit.cli import raise_error, warn
 from calkit.office_link import DEFAULT_PORT
 
 office_app = typer.Typer(no_args_is_help=True)
@@ -142,25 +142,26 @@ def update_pptx(
         int, typer.Option("--dpi", help="Resolution of a PDF figure.")
     ] = 300,
 ) -> None:
-    import os
 
     from calkit.pptx import update_components
 
-    # PowerPoint would save over the update with what it has open
-    dest = source if output is None else output
-    folder, name = os.path.split(dest)
-    lock_path = os.path.join(folder, "~$" + name)
-    if os.path.exists(lock_path):
-        raise_error(
-            f"{dest} is open in PowerPoint, so close it first, or delete "
-            f"{lock_path} if it isn't"
-        )
+    _check_not_open(source if output is None else output)
+    unmatched: list = []
     try:
         done = update_components(
-            source, output=output, project_dir=project_dir, dpi=dpi
+            source,
+            output=output,
+            project_dir=project_dir,
+            dpi=dpi,
+            unmatched=unmatched,
         )
     except (OSError, ValueError) as e:
         raise_error(str(e))
+    for where, value in unmatched:
+        warn(
+            f"{where} no longer shows '{value.text}' where {value.tag} was, "
+            "so it's not linked; insert it again"
+        )
     if not done:
         typer.echo(
             f"Nothing in {source} is linked to the project; link a shape by "
@@ -175,6 +176,92 @@ def update_pptx(
         f"{n_changed} of {len(done)} linked "
         f"{'shape was' if len(done) == 1 else 'shapes were'} out of date"
     )
+
+
+def _check_not_open(path: str) -> None:
+    """Refuse to write a deck open in PowerPoint, which would save over it
+    with what it has open.
+    """
+    import os
+
+    folder, name = os.path.split(path)
+    lock_path = os.path.join(folder, "~$" + name)
+    if os.path.exists(lock_path):
+        raise_error(
+            f"{path} is open in PowerPoint, so close it first, or delete "
+            f"{lock_path} if it isn't"
+        )
+
+
+@office_app.command(name="link-pptx")
+def link_pptx(
+    source: Annotated[str, typer.Argument(help="PowerPoint file to link.")],
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output", "-o", help="File to write (default: link in place)."
+        ),
+    ] = None,
+    project_dir: Annotated[
+        str,
+        typer.Option(
+            "--project-dir",
+            help="Project whose files the deck shows, by their paths from it.",
+        ),
+    ] = ".",
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Link without asking.")
+    ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option(
+            "--json", help="Print what matches as JSON, linking nothing."
+        ),
+    ] = False,
+) -> None:
+    """Link the pictures, tables, and numbers a deck already shows to the
+    project's figures, tables, and results with the same content.
+
+    What matches more than one file is listed, not linked.
+    """
+    import sys
+
+    from calkit.cli import echo_json
+    from calkit.pptx_links import apply_links, find_links
+
+    try:
+        found = find_links(source, project_dir=project_dir)
+    except (OSError, ValueError) as e:
+        raise_error(str(e))
+    if as_json:
+        echo_json([s.to_dict() for s in found])
+        return
+    if not found:
+        typer.echo(f"Nothing in {source} matches the project's files")
+        return
+    for s in found:
+        what = f"'{s.text}' in {s.where}" if s.inline else s.where
+        if s.ambiguous:
+            typer.echo(f"{what} matches several, so it's not linked:")
+            for c in s.candidates:
+                typer.echo(f"  {c.tag}")
+        else:
+            typer.echo(f"{what}: {s.candidates[0].tag}")
+    linkable = [s for s in found if not s.ambiguous]
+    if not linkable:
+        return
+    n = len(linkable)
+    if not yes and not (
+        sys.stdin.isatty() and typer.confirm(f"Link {n}?", default=True)
+    ):
+        typer.echo("Linked nothing; pass --yes to link without asking")
+        return
+    _check_not_open(source if output is None else output)
+    try:
+        done = apply_links(source, found, output=output)
+    except (OSError, ValueError) as e:
+        raise_error(str(e))
+    typer.echo(f"Linked {len(done)} in {output or source}")
 
 
 @office_app.command(name="link")

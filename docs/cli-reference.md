@@ -3509,6 +3509,7 @@ Work with Microsoft Office.
 | [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                                                                                                                    |
 | [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file.                                                                                             |
 | [`update-pptx`](#subcommand-office-update-pptx)                   | Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text is 'calkit:figures/plot.png'. |
+| [`link-pptx`](#subcommand-office-link-pptx)                       | Link the pictures, tables, and numbers a deck already shows to the project's figures, tables, and results with the same content.                   |
 | [`link`](#subcommand-office-link)                                 | Let the PowerPoint add-in work with projects on this machine until stopped.                                                                        |
 | [`install`](#subcommand-office-install)                           | Set up the PowerPoint add-in to work with projects on this machine, starting its link now and at login.                                            |
 | [`uninstall`](#subcommand-office-uninstall)                       | Undo 'calkit office install'.                                                                                                                      |
@@ -3614,6 +3615,35 @@ Options:
 | `--output`, `-o` | str  | no       |         | File to write (default: update in place).                |
 | `--project-dir`  | str  | no       | .       | Project the linked files are in, by their paths from it. |
 | `--dpi`          | int  | no       | 300     | Resolution of a PDF figure.                              |
+
+<a id="subcommand-office-link-pptx"></a>
+
+#### `calkit office link-pptx`
+
+Link the pictures, tables, and numbers a deck already shows to the project's figures, tables, and results with the same content.
+
+What matches more than one file is listed, not linked.
+
+Usage:
+
+```text
+calkit office link-pptx [OPTIONS] SOURCE
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description              |
+| -------- | ---- | -------- | ------- | ------------------------ |
+| `source` | str  | yes      |         | PowerPoint file to link. |
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                                 |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------------- |
+| `--output`, `-o` | str     | no       |         | File to write (default: link in place).                     |
+| `--project-dir`  | str     | no       | .       | Project whose files the deck shows, by their paths from it. |
+| `--yes`, `-y`    | boolean | no       | False   | Link without asking.                                        |
+| `--json`         | boolean | no       | False   | Print what matches as JSON, linking nothing.                |
 
 <a id="subcommand-office-link"></a>
 

@@ -107,6 +107,43 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "results/stats.json doesn't exist" in result.output
 
 
+def test_link_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from calkit.cli.main.core import app
+    from calkit.pptx import Presentation
+    from calkit.presentations import get_figure_tag
+    from calkit.tests.test_pptx_links import make_linkable_project, strip_links
+
+    def link(*args: str):
+        return CliRunner().invoke(app, ["office", "link-pptx", *args])
+
+    deck = make_linkable_project(tmp_path / "proj")
+    strip_links(deck)
+    monkeypatch.chdir(tmp_path / "proj")
+    # What matches is listed, and only linked when confirmed
+    result = link("deck.pptx", "--json")
+    assert result.exit_code == 0, result.output
+    assert '"kind": "table"' in result.output
+    result = link("deck.pptx")
+    assert result.exit_code == 0, result.output
+    assert f"slide 1's 'Picture 1': {get_figure_tag('figures/plot.png')}" in (
+        result.output
+    )
+    assert "'+1.33' in slide 1's 'TextBox 4'" in result.output
+    assert "Linked nothing" in result.output
+    assert not Presentation("deck.pptx").get_linked_shapes()
+    # Not into a deck open in PowerPoint
+    Path("~$deck.pptx").write_text("")
+    result = link("deck.pptx", "-y")
+    assert result.exit_code != 0 and "open in PowerPoint" in result.output
+    os.remove("~$deck.pptx")
+    result = link("deck.pptx", "-y")
+    assert result.exit_code == 0, result.output
+    assert "Linked 4 in deck.pptx" in result.output
+    assert len(Presentation("deck.pptx").get_linked_shapes()) == 4
+    result = link("deck.pptx")
+    assert "Nothing in deck.pptx matches" in result.output
+
+
 def test_install_and_uninstall(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

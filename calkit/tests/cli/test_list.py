@@ -683,3 +683,46 @@ def test_list_kits(kit_project, tmp_path):
     res = runner.invoke(app, ["list", "kits", "--json"])
     assert res.exit_code == 0, res.stdout
     assert json.loads(res.stdout)[0]["name"] == tag_name
+
+
+def test_list_components_and_composites(tmp_dir):
+    import shutil
+
+    test_dir = os.path.join(
+        os.path.dirname(__file__), "..", "..", "..", "test"
+    )
+    shutil.copy(os.path.join(test_dir, "components.pptx"), "deck.pptx")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"presentations": [{"path": "deck.pptx"}]}, f)
+    runner = CliRunner()
+    res = runner.invoke(calkit_app, ["list", "components", "deck.pptx"])
+    assert res.exit_code == 0, res.stdout
+    assert res.stdout.splitlines() == [
+        "figure figures/plot.png",
+        "value results/stats.json#gain:+.2f",
+        "table results/cases.csv",
+    ]
+    res = runner.invoke(
+        calkit_app, ["list", "components", "deck.pptx", "--json"]
+    )
+    assert json.loads(res.stdout)[1] == {
+        "kind": "value",
+        "path": "results/stats.json",
+        "key": "gain",
+        "format": "+.2f",
+    }
+    res = runner.invoke(calkit_app, ["list", "components", "calkit.yaml"])
+    assert res.exit_code != 0
+    assert "isn't a PowerPoint" in res.stderr
+    res = runner.invoke(calkit_app, ["list", "components", "missing.pptx"])
+    assert res.exit_code != 0
+    assert "doesn't exist" in res.stderr
+    res = runner.invoke(calkit_app, ["list", "composites"])
+    assert res.exit_code == 0, res.stdout
+    assert res.stdout.splitlines()[:3] == [
+        "- path: deck.pptx",
+        "  format: powerpoint",
+        "  components: 3",
+    ]
+    res = runner.invoke(calkit_app, ["list", "composites", "--json"])
+    assert [c["path"] for c in json.loads(res.stdout)] == ["deck.pptx"]

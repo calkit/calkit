@@ -579,3 +579,66 @@ def describe_file(
         typer.echo("Provenance defined for all inputs")
     if stage is not None:
         typer.echo(f"No kit; to share with one: calkit new kit {rel_path}")
+
+
+@describe_app.command(name="composite")
+def describe_composite(
+    path: Annotated[
+        str, typer.Argument(help="Deck or document, e.g., a .pptx or .tex.")
+    ],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print as JSON.")
+    ] = False,
+) -> None:
+    """Describe a composite, what it shows, and where each part comes from.
+
+    Shows each figure, value, and table with the stage that makes it and
+    whether it's up to date, expanding those exported from another
+    composite, e.g., a figure laid out on a slide.
+    """
+    import calkit.composites
+
+    def echo_node(node: dict, indent: str) -> None:
+        for item in node["components"]:
+            text = f"{indent}{item['kind']} {item['path']}"
+            if item["key"] is not None:
+                text += f"#{item['key']}"
+            if item["format"]:
+                text += f":{item['format']}"
+            if item["stage"] is not None:
+                text += f" <- stage {item['stage']}"
+            if item["up_to_date"] is False:
+                text = typer.style(text + " (out of date)", fg="yellow")
+            typer.echo(text)
+            for gap in item["provenance_gaps"]:
+                typer.echo(typer.style(f"{indent}  {gap}", fg="red"))
+            if "composite" in item:
+                child = item["composite"]
+                typer.echo(f"{indent}  from {child['path']}, which shows:")
+                echo_node(child, indent + "    ")
+
+    try:
+        tree = calkit.composites.describe_composite(path)
+    except (FileNotFoundError, ValueError) as e:
+        raise_error(str(e))
+    except RuntimeError as e:
+        raise_error(f"Pipeline checks failed: {e}")
+    if as_json:
+        echo_json(tree)
+        return
+    typer.echo(f"{tree['path']}: {tree['format']}")
+    if tree["stage"] is not None:
+        line = f"Stage: {tree['stage']}"
+        if tree["outputs"]:
+            line += f" -> {', '.join(tree['outputs'])}"
+        typer.echo(line)
+        typer.echo(
+            "Up to date"
+            if tree["up_to_date"] is not False
+            else typer.style("Out of date", fg="yellow")
+        )
+    if not tree["components"]:
+        typer.echo("Shows nothing from the project")
+        return
+    typer.echo("Shows:")
+    echo_node(tree, "  ")

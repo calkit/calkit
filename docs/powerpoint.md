@@ -110,6 +110,38 @@ or kept in Git or DVC with at least one link.
 Whether such a deck's values are current isn't shown,
 since nothing records when it was last updated.
 
+<!-- TODO: needs human review -->
+
+A deck that shows components is a composite,
+as is a LaTeX, Quarto, or MyST document that does.
+List a composite's components,
+or the project's composites, with:
+
+```sh
+calkit list components presentations/talk.pptx
+calkit list composites
+```
+
+`calkit describe composite` shows where each component comes from:
+the stage that makes it, whether that's up to date,
+and any input with no origin.
+A component exported from another composite,
+e.g., a figure laid out on a slide, is expanded into what that one shows:
+
+```text
+$ calkit describe composite presentations/talk.pptx
+presentations/talk.pptx: powerpoint
+Stage: export-talk -> presentations/talk.pdf
+Up to date
+Shows:
+  figure figures/cp-curve.png <- stage analyze
+  value results/summary.json#cp_max:.2f <- stage analyze
+  figure figures/composite.png <- stage export-composite
+    from figures/composite.pptx, which shows:
+      figure figures/cp-curve.png <- stage analyze
+      figure figures/wake-profile.png <- stage analyze
+```
+
 ## Editing in other apps
 
 PowerPoint keeps links, including values in sentences,

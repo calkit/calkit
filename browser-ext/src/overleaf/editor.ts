@@ -605,8 +605,11 @@ function getFileTree(): Extract<FromEditor, { type: "tree" }>["tree"] {
     fileRefs?: { name: string; hash?: string }[];
     folders?: Folder[];
   }
-  const start = document.querySelector(
-    "[data-file-id], .cm-content, #ide-root",
+  // Whichever React drew, which the page's root, first of these, isn't
+  const start = [
+    ...document.querySelectorAll("[data-file-id], .cm-content, #ide-root"),
+  ].find((element) =>
+    Object.keys(element).some((k) => k.startsWith("__reactFiber")),
   );
   const key =
     start && Object.keys(start).find((k) => k.startsWith("__reactFiber"));

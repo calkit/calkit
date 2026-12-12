@@ -817,9 +817,44 @@ def test_start_job(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="already saving"):
         start_job({"kind": "save", "project": "me/proj"})
     os.remove(calkit.browser_link.get_job_path(saving["id"]))
+    # Or with a message of its own, e.g., from PowerPoint
+    saving = start_job(
+        {"kind": "save", "project": "me/proj", "message": "Save deck "}
+    )
+    assert saving["cmd"][-2:] == ["-m", "Save deck"]
+    os.remove(calkit.browser_link.get_job_path(saving["id"]))
+    for message in ["", 5, "x" * 501]:
+        with pytest.raises(ValueError, match="save message"):
+            start_job(
+                {"kind": "save", "project": "me/proj", "message": message}
+            )
     run_only = start_job({"kind": "run", "project": "me/proj", "sync": False})
     assert run_only["cmd"] == calkit_cmd + ["run"]
+    assert run_only["stages"] is None
     os.remove(calkit.browser_link.get_job_path(run_only["id"]))
+    # A run limited to some of the pipeline's stages
+    (project / "calkit.yaml").write_text(
+        "owner: me\nname: proj\npipeline:\n  stages:\n"
+        "    a: {kind: command, command: echo a}\n"
+        "    b: {kind: command, command: echo b}\n"
+    )
+    some = start_job(
+        {"kind": "run", "project": "me/proj", "stages": ["b", "a", "b"]}
+    )
+    assert some["cmd"] == calkit_cmd + ["run", "--save", "--overleaf"] + [
+        "b",
+        "a",
+    ]
+    assert some["stages"] == ["b", "a"]
+    os.remove(calkit.browser_link.get_job_path(some["id"]))
+    for stages, error in [
+        (["c"], "No stage 'c'"),
+        (["--force"], "No stage '--force'"),
+        ([], "list of names"),
+        ("a", "list of names"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            start_job({"kind": "run", "project": "me/proj", "stages": stages})
     # A project made from a folder here, signing in first, then importing
     # the paper and saving everything
     analysis = home / "calkit" / "analysis"
@@ -1775,6 +1810,19 @@ def test_record_origin_and_add_export_stage(tmp_path, monkeypatch):
     committed = repo.git.show("--name-only", "--format=", "HEAD").split()
     assert "drawings/setup.pptx.dvc" in committed
     assert "drawings/setup.pptx" not in committed
+    # A figure is its first slide, unless the whole deck is asked for
+    assert res["stage"]["outputs"] == [
+        {"path": "figures/setup.pdf", "slide": 1}
+    ]
+    res = add_export_stage(
+        str(project),
+        {
+            "source": "drawings/setup.pptx",
+            "output": "drawings/setup.pdf",
+            "all_slides": True,
+        },
+    )
+    assert res["stage"]["outputs"] == ["drawings/setup.pdf"]
     # One too big for Git is stored with DVC
     (project / "drawings" / "big.psd").write_bytes(b"0" * 1_000_001)
     res = add_export_stage(
@@ -1853,6 +1901,80 @@ def test_choose_folder(tmp_path, monkeypatch):
     monkeypatch.setattr("subprocess.run", missing)
     with pytest.raises(ValueError, match="no folder dialog"):
         choose_folder("Select")
+
+
+def test_open_in_app(tmp_path, monkeypatch):
+    from calkit.browser_link import open_in_app
+
+    proj = tmp_path / "proj"
+    (proj / "figures").mkdir(parents=True)
+    deck = proj / "figures" / "setup.pptx"
+    deck.write_bytes(b"")
+    (proj / "figures" / "logo.svg").write_text("<svg/>")
+    (proj / "run.command").write_text("echo hi")
+    (tmp_path / "out.pptx").write_bytes(b"")
+    calls = []
+    returncode = 0
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, "", "no app")
+
+    monkeypatch.setattr("subprocess.run", run)
+    powerpoint: list[str | None] = [None]
+    monkeypatch.setattr(
+        "calkit.office.find_app_path", lambda app: powerpoint[0]
+    )
+    # Slides open in PowerPoint when it's here, else in whatever opens them
+    monkeypatch.setattr(sys, "platform", "darwin")
+    powerpoint[0] = "/Applications/Microsoft PowerPoint.app"
+    assert open_in_app(str(proj), "figures/setup.pptx") == "PowerPoint"
+    assert calls[-1] == ["open", "-a", powerpoint[0], os.path.realpath(deck)]
+    powerpoint[0] = None
+    assert open_in_app(str(proj), "figures/setup.pptx") is None
+    assert calls[-1] == ["open", os.path.realpath(deck)]
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert open_in_app(str(proj), "figures/logo.svg") is None
+    assert calls[-1] == [
+        "xdg-open",
+        os.path.realpath(proj / "figures" / "logo.svg"),
+    ]
+    # Only what an app exports from, in the project, and here
+    n_calls = len(calls)
+    for path, error in [
+        ("run.command", "Can't open run.command"),
+        ("../out.pptx", "isn't in the project"),
+        ("figures/gone.pptx", "isn't on this machine"),
+        (None, "must be a string"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            open_in_app(str(proj), path)
+    assert len(calls) == n_calls
+    # Says why when it couldn't be opened
+    returncode = 1
+    with pytest.raises(ValueError, match="no app"):
+        open_in_app(str(proj), "figures/setup.pptx")
+    # A project that isn't here can't be opened
+    monkeypatch.setattr(
+        "calkit.browser_link.get_checkout_paths", lambda owner, name: []
+    )
+    reply = get_reply(
+        {"type": "project.openInApp", "project": "me/gone", "path": "a.pptx"}
+    )
+    assert reply["error"] == "me/gone isn't on this machine"
+    monkeypatch.setattr(
+        "calkit.browser_link.get_checkout_paths",
+        lambda owner, name: [str(proj)],
+    )
+    returncode = 0
+    reply = get_reply(
+        {
+            "type": "project.openInApp",
+            "project": "me/proj",
+            "path": "figures/setup.pptx",
+        }
+    )
+    assert reply["result"] == {"app": None}
 
 
 def test_get_printed_numbers(tmp_path):

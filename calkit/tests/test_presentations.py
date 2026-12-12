@@ -91,3 +91,23 @@ def test_tags(tmp_path, monkeypatch):
     (tmp_path / "blank.csv").write_text("\n\n")
     with pytest.raises(ValueError, match="is empty"):
         pr.get_table_rows("blank.csv")
+
+
+def test_alt_text_and_inline_values():
+    a = pr.get_figure_tag("a.png")
+    # Only the title holds a link, so the description stays for people
+    assert pr.read_tag(f" {a} ") == a
+    assert pr.read_tag("A plot") is None
+    assert pr.read_tag(None) is None
+    tag = pr.get_value_tag("a.json", "k")
+    assert pr.get_marker(tag) == "{{" + tag + "}}"
+    # Values in sentences are found where they were, nearest first
+    value = pr.InlineValue(tag, "0.45", 9)
+    assert pr.read_inline_values(pr.write_inline_values([value])) == [value]
+    assert (
+        pr.read_inline_values('[{"tag": "x", "text": "1", "start": 0}]') == []
+    )
+    assert pr.read_inline_values("not json") == []
+    assert pr.locate_inline_value("0.45 and 0.45", value) == 9
+    assert pr.locate_inline_value("xx 0.45 and", value) == 3
+    assert pr.locate_inline_value("0.46", value) is None

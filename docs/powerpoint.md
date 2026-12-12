@@ -77,6 +77,58 @@ Linked files that don't exist yet,
 e.g., because the stage making them hasn't run,
 are reported by name and slide.
 
+## Linking what a deck already shows
+
+<!-- TODO: needs human review -->
+
+A deck made the usual way,
+with plots pasted in, tables typed out, and numbers copied into sentences,
+can be linked without putting anything in again:
+
+```sh
+calkit office link-pptx slides/deck.pptx
+```
+
+It finds:
+
+- Pictures with the same image as one of the project's figures,
+  including ones PowerPoint compressed.
+- Tables with the same cells as a CSV or TSV file.
+- Numbers matching a value in a results file as it's formatted,
+  e.g., 0.4537 shown as 0.45, which is linked with the format `.2f`.
+  A text box showing only the number is linked whole,
+  and one in a sentence becomes a field.
+
+It lists what it found and links it once you confirm,
+or right away with `--yes`.
+Anything matching more than one file,
+e.g., two figures with the same image, is listed but not linked.
+`--json` prints what matched without linking anything.
+The project's figures, tables, and results files are those it declares,
+those detected in it, and those its stages write.
+
+## Putting results in from PowerPoint
+
+<!-- TODO: needs human review -->
+
+In the Calkit add-in's task pane:
+
+- **Insert** puts a figure, value, or table on the current slide,
+  or in place of an empty placeholder that's selected,
+  with a figure as big as fits inside it.
+- **In text** puts a value at the cursor in a sentence, showing it right
+  away.
+  Since an add-in can't make the field that shows a value in a sentence,
+  it's recorded in the text box's hidden tags, by its text and where it is.
+  **Sync** updates it from there,
+  and the next `calkit office update-pptx` or export turns it into a field.
+  If its text is edited, Sync says so rather than write over the edit;
+  insert it again to link it.
+- **Find links**, with a project on this machine, finds what the deck
+  shows from the project as `calkit office link-pptx` does,
+  for the deck as it's open, unsaved changes included,
+  with each match to check before linking it.
+
 ## Exporting a deck in the pipeline
 
 A [`pptx-export` stage](pipeline/index.md#pptx-export) exports a deck to
@@ -116,6 +168,43 @@ if it's listed in `calkit.yaml`'s `presentations`,
 or kept in Git or DVC with at least one link.
 Whether such a deck's values are current isn't shown,
 since nothing records when it was last updated.
+
+<!-- TODO: needs human review -->
+
+## Working with projects on this machine
+
+Calkit's PowerPoint add-in reads projects from the hub,
+and can also work with ones checked out on your machine,
+through a small link Calkit runs there.
+Set it up once with:
+
+```sh
+calkit office install
+```
+
+This:
+
+- Makes a certificate for `localhost` and asks your machine to trust it,
+  since the add-in can only reach the link over HTTPS.
+  If the add-in's dev setup already made one,
+  in `~/.office-addin-dev-certs`, that's used instead.
+  On Linux, it prints how to trust it.
+- Installs the add-in in PowerPoint from the hub, or from the manifest
+  given with `--manifest`, which can be a path or URL.
+- Starts the link, and starts it again at each login.
+
+Restart PowerPoint afterwards.
+`calkit office uninstall` undoes all of it.
+To run the link yourself instead, run `calkit office link`.
+
+The link listens on https://localhost:43117 and only answers the add-in,
+i.e., pages from the hub or the add-in's dev server,
+plus any origins listed, comma-separated,
+in the `CALKIT_OFFICE_ORIGINS` environment variable.
+For a deck open in PowerPoint that's in a project here, it lets the add-in
+see which project and stages it belongs to, read the project's files,
+add a stage exporting the deck to PDF, list it as a presentation,
+run the pipeline, and save, as the browser extension does for Overleaf.
 
 ## Editing in other apps
 

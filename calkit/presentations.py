@@ -25,6 +25,9 @@ from typing import Literal
 
 TAG_PREFIX = "calkit:"
 TABLE_EXTENSIONS = (".csv", ".tsv")
+# The hidden shape tag listing the values in a shape's sentences, as
+# PowerPoint keeps tag names, in capitals
+INLINE_VALUES_TAG = "CALKIT_VALUES"
 # The settings a link names its value with, in the order they're written
 SETTINGS = ("name", "key", "format")
 
@@ -87,6 +90,96 @@ def get_value_tag(path: str, key: str, fmt: str | None = None) -> str:
     """
     norm = posixpath.normpath(path.replace("\\", "/"))
     return get_tag(Component("value", norm, key, fmt or None))
+
+
+def is_tag(text: str | None) -> bool:
+    """Whether text is a Calkit tag, e.g., a field's type."""
+    return bool(text) and text.strip().startswith(TAG_PREFIX)
+
+
+def get_marker(tag: str) -> str:
+    """The text typed in a sentence to show a value there, filled by
+    Calkit, e.g., '{{calkit:results/wake.json?key=mean_deficit}}'.
+    """
+    return f"{{{{{tag}}}}}"
+
+
+def get_marker_pattern() -> str:
+    """A regular expression matching a typed marker, with its tag as the
+    first group.
+    """
+    import re
+
+    return r"\{\{\s*(" + re.escape(TAG_PREFIX) + r"[^{}]*?)\s*\}\}"
+
+
+def read_tag(title: str | None) -> str | None:
+    """The link in a shape's alt text title, which PowerPoint doesn't show,
+    so its description stays for people.
+    """
+    return title.strip() if is_tag(title) else None
+
+
+@dataclasses.dataclass
+class InlineValue:
+    """A value shown in a sentence, recorded in its shape's hidden tags,
+    since the PowerPoint add-in can't make the field that shows one.
+
+    ``start`` is where its text was, counting each paragraph or line break
+    as one character, as PowerPoint does, which says which of several
+    occurrences of the same text it is.
+    """
+
+    tag: str
+    text: str
+    start: int
+
+
+def read_inline_values(text: str | None) -> list[InlineValue]:
+    """The values in sentences a shape's tag records, skipping any that
+    can't be read.
+    """
+    import json
+
+    try:
+        entries = json.loads(text or "[]")
+    except ValueError:
+        return []
+    values = []
+    for entry in entries if isinstance(entries, list) else []:
+        if (
+            isinstance(entry, dict)
+            and is_tag(entry.get("tag"))
+            and isinstance(entry.get("text"), str)
+            and isinstance(entry.get("start"), int)
+        ):
+            values.append(
+                InlineValue(entry["tag"], entry["text"], entry["start"])
+            )
+    return values
+
+
+def write_inline_values(values: list[InlineValue]) -> str:
+    """The text of a shape's tag recording values in its sentences."""
+    import json
+
+    return json.dumps(
+        [dataclasses.asdict(v) for v in values], separators=(",", ":")
+    )
+
+
+def locate_inline_value(text: str, value: InlineValue) -> int | None:
+    """Where a value in a sentence is in its shape's text: the occurrence of
+    its text nearest where it was, or None if it's gone, e.g., edited.
+    """
+    found = []
+    i = text.find(value.text) if value.text else -1
+    while i >= 0:
+        found.append(i)
+        i = text.find(value.text, i + 1)
+    if not found:
+        return None
+    return min(found, key=lambda i: abs(i - value.start))
 
 
 def parse_tag(tag: str | None) -> Component:

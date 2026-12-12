@@ -8,7 +8,8 @@ import typer
 from typing_extensions import Annotated
 
 import calkit
-from calkit.cli import raise_error
+from calkit.cli import raise_error, warn
+from calkit.office_link import DEFAULT_PORT
 
 office_app = typer.Typer(no_args_is_help=True)
 
@@ -141,25 +142,26 @@ def update_pptx(
         int, typer.Option("--dpi", help="Resolution of a PDF figure.")
     ] = 300,
 ) -> None:
-    import os
 
     from calkit.pptx import update_components
 
-    # PowerPoint would save over the update with what it has open
-    dest = source if output is None else output
-    folder, name = os.path.split(dest)
-    lock_path = os.path.join(folder, "~$" + name)
-    if os.path.exists(lock_path):
-        raise_error(
-            f"{dest} is open in PowerPoint, so close it first, or delete "
-            f"{lock_path} if it isn't"
-        )
+    _check_not_open(source if output is None else output)
+    unmatched: list = []
     try:
         done = update_components(
-            source, output=output, project_dir=project_dir, dpi=dpi
+            source,
+            output=output,
+            project_dir=project_dir,
+            dpi=dpi,
+            unmatched=unmatched,
         )
     except (OSError, ValueError) as e:
         raise_error(str(e))
+    for where, value in unmatched:
+        warn(
+            f"{where} no longer shows '{value.text}' where {value.tag} was, "
+            "so it's not linked; insert it again"
+        )
     if not done:
         typer.echo(
             f"Nothing in {source} is linked to the project; link a shape by "
@@ -174,3 +176,208 @@ def update_pptx(
         f"{n_changed} of {len(done)} linked "
         f"{'shape was' if len(done) == 1 else 'shapes were'} out of date"
     )
+
+
+def _check_not_open(path: str) -> None:
+    """Refuse to write a deck open in PowerPoint, which would save over it
+    with what it has open.
+    """
+    import os
+
+    folder, name = os.path.split(path)
+    lock_path = os.path.join(folder, "~$" + name)
+    if os.path.exists(lock_path):
+        raise_error(
+            f"{path} is open in PowerPoint, so close it first, or delete "
+            f"{lock_path} if it isn't"
+        )
+
+
+@office_app.command(name="link-pptx")
+def link_pptx(
+    source: Annotated[str, typer.Argument(help="PowerPoint file to link.")],
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output", "-o", help="File to write (default: link in place)."
+        ),
+    ] = None,
+    project_dir: Annotated[
+        str,
+        typer.Option(
+            "--project-dir",
+            help="Project whose files the deck shows, by their paths from it.",
+        ),
+    ] = ".",
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Link without asking.")
+    ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option(
+            "--json", help="Print what matches as JSON, linking nothing."
+        ),
+    ] = False,
+) -> None:
+    """Link the pictures, tables, and numbers a deck already shows to the
+    project's figures, tables, and results with the same content.
+
+    What matches more than one file is listed, not linked.
+    """
+    import sys
+
+    from calkit.cli import echo_json
+    from calkit.pptx_links import apply_links, find_links
+
+    try:
+        found = find_links(source, project_dir=project_dir)
+    except (OSError, ValueError) as e:
+        raise_error(str(e))
+    if as_json:
+        echo_json([s.to_dict() for s in found])
+        return
+    if not found:
+        typer.echo(f"Nothing in {source} matches the project's files")
+        return
+    for s in found:
+        what = f"'{s.text}' in {s.where}" if s.inline else s.where
+        if s.ambiguous:
+            typer.echo(f"{what} matches several, so it's not linked:")
+            for c in s.candidates:
+                typer.echo(f"  {c.tag}")
+        else:
+            typer.echo(f"{what}: {s.candidates[0].tag}")
+    linkable = [s for s in found if not s.ambiguous]
+    if not linkable:
+        return
+    n = len(linkable)
+    if not yes and not (
+        sys.stdin.isatty() and typer.confirm(f"Link {n}?", default=True)
+    ):
+        typer.echo("Linked nothing; pass --yes to link without asking")
+        return
+    _check_not_open(source if output is None else output)
+    try:
+        done = apply_links(source, found, output=output)
+    except (OSError, ValueError) as e:
+        raise_error(str(e))
+    typer.echo(f"Linked {len(done)} in {output or source}")
+
+
+@office_app.command(name="link")
+def link(
+    port: Annotated[
+        int, typer.Option("--port", help="Port to listen on.")
+    ] = DEFAULT_PORT,
+) -> None:
+    """Let the PowerPoint add-in work with projects on this machine until
+    stopped.
+    """
+    from calkit.office_link import serve
+
+    try:
+        serve(port)
+    except ValueError as e:
+        raise_error(str(e))
+    except KeyboardInterrupt:
+        pass
+
+
+@office_app.command(name="install")
+def install(
+    manifest: Annotated[
+        str | None,
+        typer.Option(
+            "--manifest",
+            help="Add-in manifest path or URL (default: the hub's).",
+        ),
+    ] = None,
+) -> None:
+    """Set up the PowerPoint add-in to work with projects on this machine,
+    starting its link now and at login.
+    """
+    import subprocess
+
+    import calkit.hub
+    from calkit.cli import warn
+    from calkit.office_link import (
+        get_cert_paths,
+        get_linux_trust_text,
+        get_own_cert_paths,
+        get_trust_cmds,
+        make_certs,
+        sideload,
+        start_at_login,
+    )
+
+    # A certificate of Calkit's own, trusted here, unless the add-in's dev
+    # setup made one
+    own = get_own_cert_paths()
+    cert_paths = get_cert_paths()
+    if cert_paths is None or cert_paths[0] == own["localhost_crt"]:
+        if cert_paths is None:
+            make_certs()
+        cmds = get_trust_cmds(own["ca_crt"])
+        if not cmds:
+            typer.echo(get_linux_trust_text(own["ca_crt"]))
+        else:
+            typer.echo("Trusting Calkit's localhost certificate")
+        for cmd in cmds:
+            if subprocess.run(cmd).returncode != 0:
+                raise_error("Certificate not trusted")
+    else:
+        typer.echo(f"Using certificate {cert_paths[0]}")
+    source = manifest or (
+        calkit.hub.get_hub_url().rstrip("/") + "/office/manifest.xml"
+    )
+    try:
+        sideloaded = sideload(source)
+    except (OSError, ValueError) as e:
+        warn(f"Add-in not installed: {e}")
+    else:
+        if sideloaded is None:
+            typer.echo(
+                "Add-in not installed here; in PowerPoint on the web, select "
+                f"Add-ins, My Add-ins, Upload My Add-in, and upload {source}"
+            )
+        else:
+            typer.echo(f"Add-in installed: {sideloaded}")
+    try:
+        started = start_at_login()
+    except (OSError, ValueError) as e:
+        raise_error(str(e))
+    if started is None:
+        typer.echo("Start link with 'calkit office link'")
+    else:
+        typer.echo(f"Link started, and starts at login: {started}")
+    typer.echo("Restart PowerPoint to use add-in")
+
+
+@office_app.command(name="uninstall")
+def uninstall() -> None:
+    """Undo 'calkit office install'."""
+    import os
+    import shutil
+    import subprocess
+
+    from calkit.cli import warn
+    from calkit.office_link import (
+        get_link_dir,
+        get_own_cert_paths,
+        get_untrust_cmds,
+        stop_at_login,
+        unsideload,
+    )
+
+    stop_at_login()
+    try:
+        unsideload()
+    except (OSError, ValueError) as e:
+        warn(f"Add-in not removed: {e}")
+    ca_path = get_own_cert_paths()["ca_crt"]
+    if os.path.isfile(ca_path):
+        for cmd in get_untrust_cmds(ca_path):
+            if subprocess.run(cmd).returncode != 0:
+                warn(f"Failed: {' '.join(cmd)}")
+    shutil.rmtree(get_link_dir(), ignore_errors=True)
+    typer.echo("PowerPoint add-in's link removed")

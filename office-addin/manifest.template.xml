@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The add-in's manifest, with its URLs filled in by scripts/manifest.mjs -->
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0" xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="TaskPaneApp">
+  <Id>{{ID}}</Id>
+  <Version>{{VERSION}}</Version>
+  <ProviderName>Calkit</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="{{NAME}}"/>
+  <Description DefaultValue="Put a Calkit project's figures, values, and tables in slides, and keep them up to date."/>
+  <IconUrl DefaultValue="{{BASE}}icons/calkit-32.png"/>
+  <HighResolutionIconUrl DefaultValue="{{BASE}}icons/calkit-64.png"/>
+  <SupportUrl DefaultValue="https://docs.calkit.org"/>
+  <AppDomains>
+    <AppDomain>{{ORIGIN}}</AppDomain>
+  </AppDomains>
+  <Hosts>
+    <Host Name="Presentation"/>
+  </Hosts>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="{{BASE}}taskpane.html"/>
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Presentation">
+        <DesktopFormFactor>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="Calkit.Group">
+                <Label resid="Calkit.GroupLabel"/>
+                <Icon>
+                  <bt:Image size="16" resid="Calkit.Icon16"/>
+                  <bt:Image size="32" resid="Calkit.Icon32"/>
+                  <bt:Image size="80" resid="Calkit.Icon80"/>
+                </Icon>
+                <Control xsi:type="Button" id="Calkit.Open">
+                  <Label resid="Calkit.ButtonLabel"/>
+                  <Supertip>
+                    <Title resid="Calkit.ButtonLabel"/>
+                    <Description resid="Calkit.ButtonTip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Calkit.Icon16"/>
+                    <bt:Image size="32" resid="Calkit.Icon32"/>
+                    <bt:Image size="80" resid="Calkit.Icon80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>Calkit.Taskpane</TaskpaneId>
+                    <SourceLocation resid="Calkit.TaskpaneUrl"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Calkit.Icon16" DefaultValue="{{BASE}}icons/calkit-16.png"/>
+        <bt:Image id="Calkit.Icon32" DefaultValue="{{BASE}}icons/calkit-32.png"/>
+        <bt:Image id="Calkit.Icon80" DefaultValue="{{BASE}}icons/calkit-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="Calkit.TaskpaneUrl" DefaultValue="{{BASE}}taskpane.html"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="Calkit.GroupLabel" DefaultValue="Calkit"/>
+        <bt:String id="Calkit.ButtonLabel" DefaultValue="Calkit"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="Calkit.ButtonTip" DefaultValue="Insert and update figures, values, and tables from a Calkit project."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

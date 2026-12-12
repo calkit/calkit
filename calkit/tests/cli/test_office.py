@@ -105,3 +105,144 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = update("deck.pptx")
     assert result.exit_code != 0
     assert "results/stats.json doesn't exist" in result.output
+
+
+def test_link_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from calkit.cli.main.core import app
+    from calkit.pptx import Presentation
+    from calkit.presentations import get_figure_tag
+    from calkit.tests.test_pptx_links import make_linkable_project, strip_links
+
+    def link(*args: str):
+        return CliRunner().invoke(app, ["office", "link-pptx", *args])
+
+    deck = make_linkable_project(tmp_path / "proj")
+    strip_links(deck)
+    monkeypatch.chdir(tmp_path / "proj")
+    # What matches is listed, and only linked when confirmed
+    result = link("deck.pptx", "--json")
+    assert result.exit_code == 0, result.output
+    assert '"kind": "table"' in result.output
+    result = link("deck.pptx")
+    assert result.exit_code == 0, result.output
+    assert f"slide 1's 'Picture 1': {get_figure_tag('figures/plot.png')}" in (
+        result.output
+    )
+    assert "'+1.33' in slide 1's 'TextBox 4'" in result.output
+    assert "Linked nothing" in result.output
+    assert not Presentation("deck.pptx").get_linked_shapes()
+    # Not into a deck open in PowerPoint
+    Path("~$deck.pptx").write_text("")
+    result = link("deck.pptx", "-y")
+    assert result.exit_code != 0 and "open in PowerPoint" in result.output
+    os.remove("~$deck.pptx")
+    result = link("deck.pptx", "-y")
+    assert result.exit_code == 0, result.output
+    assert "Linked 4 in deck.pptx" in result.output
+    assert len(Presentation("deck.pptx").get_linked_shapes()) == 4
+    result = link("deck.pptx")
+    assert "Nothing in deck.pptx matches" in result.output
+
+
+def test_install_and_uninstall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    import sys
+
+    import calkit.office_link
+    from calkit.cli.main.core import app
+    from calkit.tests.test_browser_link import make_home
+    from calkit.tests.test_office_link import MANIFEST
+
+    home = make_home(tmp_path, monkeypatch)
+    manifest = tmp_path / "manifest.xml"
+    manifest.write_text(MANIFEST)
+    calls: list[list[str]] = []
+    returncode = 0
+
+    def run(cmd: list[str], **kwargs: object) -> object:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, "", "")
+
+    monkeypatch.setattr("subprocess.run", run)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)
+    monkeypatch.setattr(calkit.office_link, "stop", lambda: 0)
+    # Makes a certificate and trusts it, sideloads the add-in, and starts
+    # the link at login
+    result = CliRunner().invoke(
+        app, ["office", "install", "--manifest", str(manifest)]
+    )
+    assert result.exit_code == 0, result.output
+    link_dir = calkit.office_link.get_link_dir()
+    ca_path = os.path.join(link_dir, "ca.crt")
+    assert ["security", "add-trusted-cert"] == calls[0][:2]
+    assert calls[0][-1] == ca_path
+    sideloaded = calkit.office_link.get_sideload_path(
+        "0b3c4d5e-0000-5000-8000-000000000001"
+    )
+    assert Path(sideloaded).read_text() == MANIFEST
+    plist_path = home / "Library" / "LaunchAgents"
+    assert (plist_path / "io.calkit.office-link.plist").is_file()
+    assert calls[-1][:2] == ["launchctl", "bootstrap"]
+    assert "Restart PowerPoint" in result.output
+    # Again, it keeps the certificate, but trusts it again in case it
+    # wasn't, and the hub's manifest not being there isn't fatal
+    with open(ca_path, "rb") as f:
+        ca_bytes = f.read()
+    read_manifest = calkit.office_link.read_manifest
+    monkeypatch.setattr(
+        "calkit.office_link.read_manifest",
+        lambda source: (_ for _ in ()).throw(OSError("404")),
+    )
+    result = CliRunner().invoke(app, ["office", "install"])
+    assert result.exit_code == 0, result.output
+    assert "Add-in not installed: 404" in result.output
+    with open(ca_path, "rb") as f:
+        assert f.read() == ca_bytes
+    assert sum(c[:2] == ["security", "add-trusted-cert"] for c in calls) == 2
+    # Refusing to trust it stops there
+    returncode = 1
+    result = CliRunner().invoke(app, ["office", "install"])
+    assert result.exit_code == 1 and "not trusted" in result.output
+    returncode = 0
+    monkeypatch.setattr(
+        "calkit.office_link.read_manifest", read_manifest, raising=True
+    )
+    # Uninstalling undoes it all
+    n_calls = len(calls)
+    result = CliRunner().invoke(app, ["office", "uninstall"])
+    assert result.exit_code == 0, result.output
+    assert [c[:2] for c in calls[n_calls:]] == [
+        ["launchctl", "bootout"],
+        ["security", "remove-trusted-cert"],
+        ["security", "delete-certificate"],
+    ]
+    assert not os.path.exists(sideloaded)
+    assert not (plist_path / "io.calkit.office-link.plist").exists()
+    assert not os.path.exists(link_dir)
+    # Using the add-in's dev certificate, there's nothing to trust
+    dev_dir = home / ".office-addin-dev-certs"
+    dev_dir.mkdir()
+    paths = calkit.office_link.make_certs()
+    shutil.copy(paths["localhost_crt"], dev_dir / "localhost.crt")
+    shutil.copy(paths["localhost_key"], dev_dir / "localhost.key")
+    shutil.rmtree(link_dir)
+    n_calls = len(calls)
+    result = CliRunner().invoke(
+        app, ["office", "install", "--manifest", str(manifest)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Using certificate" in result.output
+    assert not any(c[0] == "security" for c in calls[n_calls:])
+
+
+def test_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from calkit.cli.main.core import app
+    from calkit.tests.test_browser_link import make_home
+
+    make_home(tmp_path, monkeypatch)
+    result = CliRunner().invoke(app, ["office", "link", "--port", "0"])
+    assert result.exit_code == 1
+    assert "calkit office install" in result.output

@@ -31,7 +31,7 @@ run.text = "0.00"
 run.font.bold = True
 run.font.size = Pt(40)
 run.font.color.rgb = RGBColor(0xC0, 0x00, 0x00)
-link(box, "calkit:results/stats.json#gain:+.2f", where="descr")
+link(box, "calkit:results/stats.json?key=gain&format=%2B.2f")
 note = slide.shapes.add_textbox(Inches(6), Inches(3), Inches(3), Inches(1))
 note.text_frame.text = "Not linked"
 link(note, "A note about the figure", where="descr")
@@ -40,7 +40,7 @@ inline = slide.shapes.add_textbox(Inches(1), Inches(6), Inches(8), Inches(1))
 para = inline.text_frame.paragraphs[0]
 para.add_run().text = "Gain: {{calkit:results/st"
 tail = para.add_run()
-tail.text = "ats.json#gain:+.2f}}% of energy"
+tail.text = "ats.json?key=gain&format=%2B.2f}}% of energy"
 tail.font.italic = True
 # A table
 slide = pres.slides.add_slide(blank)

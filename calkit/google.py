@@ -23,9 +23,9 @@ import typer
 
 import calkit
 from calkit.presentations import (
+    get_component,
     get_figure_tag,
     get_table_rows,
-    get_tag_parts,
     get_value_text,
 )
 
@@ -1387,6 +1387,9 @@ class Client:
         each with its kind, path, key, format, slide, and what's needed to
         update it.
         """
+        from calkit.presentations import get_results_by_name
+
+        results = get_results_by_name()
 
         def get_text(text: dict | None) -> str:
             # A text box always ends with a newline
@@ -1404,9 +1407,10 @@ class Client:
                     for c in get_found(child, slide_id)
                 ]
             try:
-                path, key, fmt = get_tag_parts(element.get("title"))
+                component = get_component(element.get("title"), results)
             except ValueError:
                 return []
+            path, key, fmt = component.path, component.key, component.format
             found = {
                 "path": path,
                 "key": key,

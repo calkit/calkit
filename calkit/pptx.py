@@ -12,6 +12,7 @@ import re
 import tempfile
 import uuid
 import zipfile
+from collections.abc import Mapping
 from xml.etree import ElementTree as ET
 
 from calkit.presentations import (
@@ -27,6 +28,18 @@ R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 IMAGE_REL = R + "/image"
+# Where a deck says which project its links are relative to
+CUSTOM_PROPS_PART = "docProps/custom.xml"
+CUSTOM_NS = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
+)
+VT_NS = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
+CUSTOM_PROPS_REL = R + "/custom-properties"
+CUSTOM_PROPS_TYPE = (
+    "application/vnd.openxmlformats-officedocument.custom-properties+xml"
+)
+CUSTOM_PROPS_FMTID = "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"
+PROJECT_PROPERTY = "calkit-project"
 # Where PowerPoint keeps an SVG, beside the PNG older versions show
 SVG_BLIP_URI = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}"
 IMAGE_TYPES = {
@@ -158,21 +171,22 @@ class Presentation:
                 continue
             tree.remove(shape)
 
-    def get_linked_shapes(self) -> list[LinkedShape]:
-        """The shapes whose alt text title, or description, is a Calkit tag,
-        e.g., 'calkit:figures/rates.png', and the values in their text, in
-        slide order.
+    def get_linked_shapes(
+        self, results: Mapping[str, str] | None = None
+    ) -> list[LinkedShape]:
+        """The shapes whose alt text title is a Calkit link, e.g.,
+        'calkit:figures/rates.png', and the values in their text, in slide
+        order, with declared results' names looked up in ``results``.
 
-        The title is where Google Slides keeps one, so a deck exported from
-        it keeps its links, and the description is the alt text PowerPoint
-        shows, so anyone can add one there.
+        The title is where Google Slides keeps one too, and PowerPoint
+        doesn't show it, so the description stays for alt text people read.
 
-        A value in a shape's text is a field whose type is its tag, which
+        A value in a shape's text is a field whose type is its link, which
         PowerPoint keeps and shows the text of. One typed in braces, e.g.,
-        '{{calkit:results/wake.json#mean_deficit:.2f}}', becomes a field
-        here, in the style of where it was typed.
+        '{{calkit:results/wake.json?key=mean_deficit&format=.2f}}', becomes
+        a field here, in the style of where it was typed.
 
-        Raises ``ValueError`` for a tag that names no file in the project,
+        Raises ``ValueError`` for a link that names no file in the project,
         or a shape that can't show what it names, e.g., a figure in a text
         box.
         """
@@ -200,7 +214,7 @@ class Presentation:
                     name = "" if props is None else props.get("name", "")
                     where = f"slide {number}'s '{name}'"
                     try:
-                        component = get_component(el.get("type"))
+                        component = get_component(el.get("type"), results)
                     except ValueError as e:
                         raise ValueError(
                             f"{where} has a field linked to {e}"
@@ -209,7 +223,7 @@ class Presentation:
                         raise ValueError(
                             f"{where} has a field showing {component.path}, "
                             "but a field can only show a value, e.g., "
-                            f"'{component.tag}#key'"
+                            f"'{component.tag}?key=...'"
                         )
                     found.append(LinkedShape(number, name, component, el))
                     continue
@@ -219,22 +233,12 @@ class Presentation:
                 if props is None:
                     continue
                 name = props.get("name", "")
-                descr = (props.get("descr") or "").strip().splitlines()
-                # The description first, since PowerPoint shows only it, and
-                # a title, e.g., from Google Slides, can be stale
-                tag = next(
-                    (
-                        t.strip()
-                        for t in descr[:1] + [props.get("title") or ""]
-                        if t.strip().startswith(TAG_PREFIX)
-                    ),
-                    None,
-                )
-                if tag is None:
+                tag = (props.get("title") or "").strip()
+                if not tag.startswith(TAG_PREFIX):
                     continue
                 where = f"slide {number}'s '{name}'"
                 try:
-                    component = get_component(tag)
+                    component = get_component(tag, results)
                 except ValueError as e:
                     raise ValueError(f"{where} is linked to {e}") from None
                 is_table = el.find(f".//{_tag(A, 'tbl')}") is not None
@@ -267,8 +271,10 @@ class Presentation:
         ``ValueError`` if one can't be filled, e.g., because its file
         doesn't exist yet.
         """
+        from calkit.presentations import get_results_by_name
+
         done = []
-        for linked in self.get_linked_shapes():
+        for linked in self.get_linked_shapes(get_results_by_name(project_dir)):
             c = linked.component
             path = os.path.join(project_dir, c.path)
             try:
@@ -438,6 +444,70 @@ class Presentation:
         for part in self._unlinked - linked:
             self.parts.pop(part, None)
         self._unlinked = set()
+
+    def get_project(self) -> str | None:
+        """The project the deck's links are relative to, e.g.,
+        'calkit://calkit/example-powerpoint', if it says.
+        """
+        if CUSTOM_PROPS_PART not in self.parts:
+            return None
+        for prop in self.xml(CUSTOM_PROPS_PART):
+            if prop.get("name") == PROJECT_PROPERTY:
+                return "".join(prop.itertext()).strip() or None
+        return None
+
+    def set_project(self, uri: str) -> bool:
+        """Record the project the deck's links are relative to, as a custom
+        document property, and say whether it changed.
+        """
+        if self.get_project() == uri:
+            return False
+        if CUSTOM_PROPS_PART not in self.parts:
+            self.parts[CUSTOM_PROPS_PART] = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                f'<Properties xmlns="{CUSTOM_NS}" xmlns:vt="{VT_NS}"/>'
+            ).encode()
+            rels = self.xml("_rels/.rels")
+            ids = {r.get("Id") for r in rels}
+            rel_id = next(
+                f"rId{n}"
+                for n in range(1, len(ids) + 2)
+                if f"rId{n}" not in ids
+            )
+            ET.SubElement(
+                rels,
+                _tag(PKG_REL, "Relationship"),
+                {
+                    "Id": rel_id,
+                    "Type": CUSTOM_PROPS_REL,
+                    "Target": CUSTOM_PROPS_PART,
+                },
+            )
+            ET.SubElement(
+                self.xml("[Content_Types].xml"),
+                _tag(CT, "Override"),
+                {
+                    "PartName": "/" + CUSTOM_PROPS_PART,
+                    "ContentType": CUSTOM_PROPS_TYPE,
+                },
+            )
+        props = self.xml(CUSTOM_PROPS_PART)
+        for prop in list(props):
+            if prop.get("name") == PROJECT_PROPERTY:
+                props.remove(prop)
+        # Property IDs start at 2 and are unique in the part
+        pid = max([int(p.get("pid", 1)) for p in props] + [1]) + 1
+        prop = ET.SubElement(
+            props,
+            _tag(CUSTOM_NS, "property"),
+            {
+                "fmtid": CUSTOM_PROPS_FMTID,
+                "pid": str(pid),
+                "name": PROJECT_PROPERTY,
+            },
+        )
+        ET.SubElement(prop, _tag(VT_NS, "lpwstr")).text = uri
+        return True
 
     def save(self, path: str | None = None) -> None:
         """Write it, beside the output first and then moved into place, so
@@ -790,13 +860,18 @@ def update_components(
     """Put the figures, values, and tables a deck's shapes are linked to in
     them, from the project in ``project_dir``.
 
-    Writes ``output``, or ``source`` itself if anything changed, and
+    Writes ``output``, or ``source`` itself if anything changed, recording
+    the project the links are relative to if it has an owner and name, and
     returns each linked shape and whether it changed. Raises
     ``ValueError`` before writing anything if one can't be filled.
     """
+    from calkit.presentations import get_project_uri
+
     pres = Presentation(source)
     done = pres.fill(project_dir=project_dir, dpi=dpi)
-    if output is not None or any(changed for _, changed in done):
+    uri = get_project_uri(project_dir)
+    recorded = uri is not None and pres.set_project(uri)
+    if output is not None or recorded or any(c for _, c in done):
         pres.save(output)
     return done
 
@@ -813,6 +888,7 @@ def get_linked_components(
     import json
 
     import calkit.core
+    from calkit.presentations import get_results_by_name
 
     cache_fpath = os.path.join(project_dir or ".", LINKS_CACHE_FPATH)
     full_path = os.path.join(project_dir or ".", path)
@@ -820,7 +896,13 @@ def get_linked_components(
         stat = os.stat(full_path)
     except OSError:
         return []
-    signature = [stat.st_size, stat.st_mtime_ns]
+    results = get_results_by_name(project_dir or ".")
+    # A declared result's path can change without the deck changing
+    signature = [
+        stat.st_size,
+        stat.st_mtime_ns,
+        [list(item) for item in sorted(results.items())],
+    ]
     try:
         with open(cache_fpath, encoding="utf-8") as f:
             cache = json.load(f)
@@ -835,11 +917,19 @@ def get_linked_components(
         and isinstance(entry.get("components"), list)
     ):
         try:
-            return [Component(**c) for c in entry["components"]]
+            return [
+                Component(
+                    **(
+                        c
+                        | {"options": tuple(map(tuple, c.get("options", [])))}
+                    )
+                )
+                for c in entry["components"]
+            ]
         except TypeError:
             pass
     try:
-        shapes = Presentation(full_path).get_linked_shapes()
+        shapes = Presentation(full_path).get_linked_shapes(results)
     except Exception:
         # Exporting says what's wrong
         shapes = []

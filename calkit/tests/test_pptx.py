@@ -328,7 +328,9 @@ def test_update_components(tmp_path: Path) -> None:
     )
     field = para.find(f"{{{A}}}fld")
     assert field is not None
-    assert field.get("type") == "calkit:results/stats.json#gain:+.2f"
+    assert (
+        field.get("type") == "calkit:results/stats.json?key=gain&format=%2B.2f"
+    )
     assert [
         (el.findtext(f"{{{A}}}t"), el.find(f"{{{A}}}rPr/[@i='1']") is not None)
         for el in para
@@ -385,15 +387,23 @@ def test_update_components(tmp_path: Path) -> None:
     assert not any(
         p.find(f"{{{A}}}br") is not None for p in slide1.iter(f"{{{A}}}p")
     )
-    # The alt text's description is what links a shape, over a title left
-    # from before, e.g., by Google Slides
+    # Only the alt text title links a shape, so the description stays for
+    # people, and a declared result is named rather than its path
     pres = Presentation(str(deck))
     props = pres.get_linked_shapes()[1].element.find(f"./*/{{{P}}}cNvPr")
     assert props is not None
-    props.set("title", "calkit:results/old.json#gone")
+    props.set("descr", "calkit:results/old.json?key=gone")
     pres.save(str(edited))
     linked = Presentation(str(edited)).get_linked_shapes()[1]
     assert linked.component.path == "results/stats.json"
+    props.set("title", "calkit:?name=stats&key=gain&format=%2B.2f")
+    pres.save(str(edited))
+    (tmp_path / "calkit.yaml").write_text(
+        "results:\n  - path: results/stats.json\n    name: stats\n"
+    )
+    done = update_components(str(edited), project_dir=str(tmp_path))
+    assert done[1][0].component.path == "results/stats.json"
+    (tmp_path / "calkit.yaml").unlink()
     # A smaller table drops rows and columns, and an output leaves the source
     (tmp_path / "results/cases.csv").write_text("Case\nA\n")
     out = tmp_path / "out.pptx"
@@ -406,14 +416,14 @@ def test_update_components(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has no gain, which slide 1's"):
         update_components(str(deck), project_dir=str(tmp_path))
     for tag, error in [
-        ("calkit:../secret.json#key", "doesn't name a file in the project"),
+        ("calkit:../secret.json?key=k", "doesn't name a file in the project"),
         ("calkit:figures/plot.png", "should be a picture"),
     ]:
         pres = Presentation(str(deck))
         box = [s for s in pres.get_linked_shapes() if s.component.key][0]
         props = box.element.find(f"./*/{{{P}}}cNvPr")
         assert props is not None
-        props.set("descr", tag)
+        props.set("title", tag)
         pres.save(str(out))
         with pytest.raises(ValueError, match=error):
             Presentation(str(out)).get_linked_shapes()
@@ -446,3 +456,34 @@ def test_get_linked_components(tmp_path: Path) -> None:
     assert (local / "pptx-links.json").is_file()
     assert get_linked_components("deck.pptx", str(tmp_path)) == found
     assert get_linked_components("missing.pptx", str(tmp_path)) == []
+
+
+def test_set_project(tmp_path: Path) -> None:
+    import shutil
+
+    from calkit.pptx import Presentation
+
+    shutil.copy(
+        os.path.join(os.path.dirname(FIXTURE), "components.pptx"),
+        tmp_path / "deck.pptx",
+    )
+    deck = str(tmp_path / "deck.pptx")
+    assert Presentation(deck).get_project() is None
+    # A deck records the project its links are relative to, once
+    (tmp_path / "calkit.yaml").write_text("owner: me\nname: proj\n")
+    pres = Presentation(deck)
+    assert pres.set_project("calkit://me/proj")
+    assert not pres.set_project("calkit://me/proj")
+    assert pres.set_project("calkit://me/other")
+    pres.save()
+    pres = Presentation(deck)
+    assert pres.get_project() == "calkit://me/other"
+    with zipfile.ZipFile(deck) as z:
+        assert z.read("docProps/custom.xml").count(b"calkit-project") == 1
+        assert b"custom-properties" in z.read("_rels/.rels")
+        assert b"/docProps/custom.xml" in z.read("[Content_Types].xml")
+    from calkit.presentations import get_project_uri
+
+    assert get_project_uri(str(tmp_path)) == "calkit://me/proj"
+    (tmp_path / "calkit.yaml").write_text("name: proj\n")
+    assert get_project_uri(str(tmp_path)) is None

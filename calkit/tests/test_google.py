@@ -694,7 +694,7 @@ def test_client_slides():
 
 def test_components(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    tag = "calkit:results/wake.json#mean_deficit:.2f"
+    tag = "calkit:results/wake.json?key=mean_deficit&format=.2f"
     # A presentation's components are found by their alt text titles
     pid = "deck"
     slides_url = f"{gs.SLIDES_API_URL}/{pid}"
@@ -727,7 +727,7 @@ def test_components(tmp_path, monkeypatch):
                             "children": [
                                 {
                                     "objectId": "empty",
-                                    "title": "calkit:results/wake.json#case.n",
+                                    "title": "calkit:results/wake.json?key=case.n",
                                     "shape": {},
                                 }
                             ]
@@ -787,7 +787,7 @@ def test_components(tmp_path, monkeypatch):
     # to fit their rows and columns
     resp = client.put_components(
         pid,
-        values={tag: "0.12", "calkit:results/wake.json#case.n": "3"},
+        values={tag: "0.12", "calkit:results/wake.json?key=case.n": "3"},
         tables={"calkit:t.csv": [["a", "b"], ["1", "2"]]},
     )
     assert resp == {"values": 2, "tables": 1, "modified_time": "t2"}
@@ -1493,7 +1493,7 @@ def test_cli_files(tmp_dir, monkeypatch):
         json.dump({"mean_deficit": 0.12345}, f)
     with open("results/cases.csv", "w") as f:
         f.write("case,u\nA,1.5\n")
-    value_tag = "calkit:results/wake.json#mean_deficit:.2f"
+    value_tag = "calkit:results/wake.json?key=mean_deficit&format=.2f"
     components += [
         {
             "kind": "figure",
@@ -1538,7 +1538,7 @@ def test_cli_files(tmp_dir, monkeypatch):
                 "format": None,
                 "slide_id": "s2",
                 "element_id": "leak",
-                "tag": f"calkit:{path}#token",
+                "tag": f"calkit:{path}?key=token",
                 "text": "",
             }
         )
@@ -1591,7 +1591,9 @@ def test_cli_files(tmp_dir, monkeypatch):
             for c in components
         ]
     # A key that isn't there says where it's shown
-    components[1] = dict(components[1], tag="calkit:results/wake.json#nope")
+    components[1] = dict(
+        components[1], tag="calkit:results/wake.json?key=nope"
+    )
     components[1]["key"] = "nope"
     res = runner.invoke(
         export_app,
@@ -1606,7 +1608,7 @@ def test_cli_files(tmp_dir, monkeypatch):
     )
     assert res.exit_code != 0
     assert "results/wake.json has no nope" in res.output
-    assert "text box tagged 'calkit:results/wake.json#nope'" in res.output
+    assert "text box tagged 'calkit:results/wake.json?key=nope'" in res.output
     components.clear()
     # Without Google connected, someone at a terminal is sent to connect it,
     # and the request is made again once they have

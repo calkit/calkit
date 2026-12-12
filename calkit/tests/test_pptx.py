@@ -423,3 +423,26 @@ def test_update_components(tmp_path: Path) -> None:
     pres.save(str(out))
     with pytest.raises(ValueError, match="a field can only show a value"):
         Presentation(str(out)).get_linked_shapes()
+
+
+def test_get_linked_components(tmp_path: Path) -> None:
+    import shutil
+
+    from calkit.pptx import get_linked_components
+
+    shutil.copy(
+        os.path.join(os.path.dirname(FIXTURE), "components.pptx"),
+        tmp_path / "deck.pptx",
+    )
+    found = get_linked_components("deck.pptx", str(tmp_path))
+    assert [(c.kind, c.path) for c in found] == [
+        ("figure", "figures/plot.png"),
+        ("value", "results/stats.json"),
+        ("table", "results/cases.csv"),
+    ]
+    # The cache is kept out of Git
+    local = tmp_path / ".calkit" / "local"
+    assert (local / ".gitignore").read_text() == "*\n"
+    assert (local / "pptx-links.json").is_file()
+    assert get_linked_components("deck.pptx", str(tmp_path)) == found
+    assert get_linked_components("missing.pptx", str(tmp_path)) == []

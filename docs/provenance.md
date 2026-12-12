@@ -90,6 +90,15 @@ calkit import path git@github.com:myorg/setups/setups/setup.sh \
   scripts/setup.sh --git-ref main
 ```
 
+<!-- TODO: needs human review -->
+
+However it's given, the address of a repo on GitHub, GitLab, Bitbucket, or
+Codeberg is recorded in its HTTPS form, since how one person signs in
+shouldn't be what everyone else has to use.
+Whichever of HTTPS and SSH works on a machine is what reads it there, with
+the form the project's own remote uses tried first.
+An address recorded over SSH by an earlier version is read the same way.
+
 The repo is taken to be the first two segments after the host, which is
 right for GitHub and for GitLab projects outside nested groups. For
 anything else---or for a repo Calkit can't read a URL for at all---name
@@ -135,6 +144,31 @@ The copy is committed here rather than fetched on demand, so the project
 stays self-contained and a pipeline stage can depend on the file like any
 other input.
 
+<!-- TODO: needs human review -->
+
+### Data the source keeps in DVC
+
+What the source keeps in DVC is usually too big to commit, so it's
+imported with DVC instead, whether it has its own `.dvc` file there or is
+an output of a pipeline, including one in a folder of the repo:
+
+```sh
+calkit import path \
+  myorg/analysis/results/timeseries.parquet data/timeseries.parquet \
+  --git-ref dev --kind dataset
+```
+
+The source doesn't have to declare the path as a dataset, which
+[`calkit import dataset`](cli-reference.md) needs.
+The entry and the lock are written as for any other import, but what's
+committed is a `.dvc` file like the one `dvc import` writes, which names
+the repo and the commit the data was read at.
+`calkit pull` then gets the data from the source's DVC remote, so it isn't
+stored again in this project's, and anyone pulling it needs to be able to
+read the source's repo and its remote.
+A folder that holds both files in Git and files in DVC is imported with
+DVC as a whole.
+
 To pick up later changes:
 
 ```sh
@@ -171,17 +205,23 @@ recorded in:
 calkit list imports
 ```
 
-And to refresh all of them at once:
+<!-- TODO: needs human review -->
+
+That includes anything imported with `dvc import` that `calkit.yaml` has
+no entry for, read from its `.dvc` file, and `calkit sync import` refreshes
+one of those by its path too.
+
+And to refresh every import `calkit.yaml` records at once:
 
 ```sh
 calkit sync import --all
 ```
 
-An entry that can't be refreshed in place---a dataset tracked by DVC, or a
-record named only by a DOI---is reported and skipped rather than stopping
-the rest, as is one whose source can't be reached, since a repo being down
-shouldn't leave every other import stale. The command exits non-zero when
-anything was skipped, so a script notices.
+An entry that can't be refreshed in place---a dataset brought in with
+`calkit import dataset`, or a record named only by a DOI---is reported and
+skipped rather than stopping the rest, as is one whose source can't be
+reached, since a repo being down shouldn't leave every other import stale.
+The command exits non-zero when anything was skipped, so a script notices.
 
 ## What goes where
 
@@ -192,9 +232,15 @@ it, and the `git_ref` to follow. What a fetch resolved to goes in
 ```json
 {
   "scripts/setup.sh": {
-    "fetched": "2026-08-31T23:14:21+00:00",
-    "rev": "4fadbcf62125c19c9cbf31de60831f656ffe5d4e",
-    "hash": "sha256:9f2b..."
+    "source": {
+      "kind": "git",
+      "repo_url": "https://github.com/myorg/setups.git",
+      "path": "setups/setup.sh",
+      "ref": "main"
+    },
+    "git_rev": "4fadbcf62125c19c9cbf31de60831f656ffe5d4e",
+    "hash": "sha256:9f2b...",
+    "fetched": "2026-08-31T23:14:21+00:00"
   }
 }
 ```
@@ -207,6 +253,11 @@ web app, or the extension rather than by hand.
 To pin an import, write the commit hash as its `git_ref`. A commit is a thing
 to follow that happens never to move, so no separate field is needed and
 `calkit.yaml` stays a statement of intent.
+
+<!-- TODO: needs human review -->
+
+For data imported with DVC, the checksum is the MD5 DVC recorded for it,
+which is also in its `.dvc` file.
 
 The recorded checksum is what makes a local edit visible. Refreshing a
 file that has been changed since it was fetched would discard that work,

@@ -124,3 +124,88 @@ def test_sync_overleaf_is_accessible():
     result = runner.invoke(app, ["sync", "overleaf", "--help"])
     assert result.exit_code == 0
     assert "Sync folders with Overleaf" in result.output
+
+
+def test_sync_import_kept_in_dvc(tmp_dir, monkeypatch):
+    import git
+
+    import calkit
+
+    repo = git.Repo.init(".")
+    with open("declared.csv.dvc", "w") as f:
+        f.write("outs:\n- md5: abc\n  path: declared.csv\n  remote: r\n")
+    with open("bare.csv.dvc", "w") as f:
+        f.write(
+            "frozen: true\n"
+            "deps:\n"
+            "- path: data/raw.csv\n"
+            "  repo:\n"
+            "    url: git@github.com:owner/repo.git\n"
+            "    rev: dev\n"
+            f"    rev_lock: {'a' * 40}\n"
+            "outs:\n"
+            "- md5: abc\n"
+            "  path: bare.csv\n"
+        )
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "datasets": [
+                    {
+                        "path": "declared.csv",
+                        "imported_from": {
+                            "project": "someone/project",
+                            "path": "declared.csv",
+                        },
+                    }
+                ]
+            },
+            f,
+        )
+    repo.git.add("-A")
+    actor = git.Actor("Tester", "t@example.com")
+    repo.index.commit("init", author=actor, committer=actor)
+    fetched = []
+
+    def fetch(imported_from, dest_path, source_entry=None):
+        fetched.append((imported_from, dest_path))
+        with open(dest_path + ".dvc", "a") as f:
+            f.write("# Updated\n")
+        return imported_from, {"git_rev": "b" * 40}
+
+    monkeypatch.setattr(calkit.provenance, "fetch", fetch)
+    # What 'calkit import dataset' brought in names no repo to refresh from
+    res = runner.invoke(app, ["sync", "import", "declared.csv", "--no-commit"])
+    assert res.exit_code != 0
+    assert "calkit import dataset" in res.output
+    assert not fetched
+    # What 'dvc import' brought in is refreshed from what its .dvc file
+    # names, with no entry in calkit.yaml or the lock file made for it
+    res = runner.invoke(app, ["sync", "import", "bare.csv", "--no-commit"])
+    assert res.exit_code == 0, res.output
+    assert fetched == [
+        (
+            {
+                "git_repo_url": "git@github.com:owner/repo.git",
+                "path": "data/raw.csv",
+                "git_ref": "dev",
+            },
+            "bare.csv",
+        )
+    ]
+    assert "Updated bare.csv" in res.output
+    assert repo.git.diff("--cached", "--name-only") == "bare.csv.dvc"
+    assert calkit.provenance.read_import_locks() == {}
+    assert (
+        calkit.provenance.find_artifact(calkit.load_calkit_info(), "bare.csv")
+        is None
+    )
+    # Not with --all, which is for what calkit.yaml records
+    fetched.clear()
+    res = runner.invoke(app, ["sync", "import", "--all", "--no-commit"])
+    assert res.exit_code != 0
+    assert "Skipped declared.csv" in res.output
+    assert not fetched
+    res = runner.invoke(app, ["sync", "import", "nothing.csv", "--no-commit"])
+    assert res.exit_code != 0
+    assert "Nothing recorded at 'nothing.csv'" in res.output

@@ -8,6 +8,10 @@ import zlib
 
 import pytest
 
+# DVC logs to whatever stdout is when it's first imported, which would be
+# closed by the time another test logs if that were inside a CliRunner
+import calkit.dvc  # noqa: F401
+
 TOOLS = ["docker", "juliaup", "chrome", "npm", "bun"]
 
 

@@ -1692,3 +1692,137 @@ def test_find_project_needing_repo(tmp_dir: str) -> None:
     os.remove("examples/a/dvc.lock")
     subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd="examples/a")
     assert calkit.dvc.find_project_needing_repo("examples/a") is None
+
+
+def test_repo_imports(tmp_dir, monkeypatch):
+    import atexit
+
+    import dvc.repo.open_repo
+    import dvc.scm
+
+    from calkit.dvc import (
+        get_repo_import_paths,
+        import_from_repo,
+        out_modified,
+        read_repo_import,
+        run_dvc_command,
+        tracks_path,
+    )
+
+    actor = git.Actor("Tester", "t@example.com")
+
+    def commit(repo, message):
+        repo.git.add("-A")
+        repo.index.commit(message, author=actor, committer=actor)
+        return repo.head.commit.hexsha
+
+    def write(path, text):
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    # A repo that keeps one file in DVC, with a remote, and one in Git
+    src = os.path.abspath("src")
+    remote = os.path.abspath("remote")
+    os.makedirs(remote)
+    src_repo = git.Repo.init(src, initial_branch="main")
+    assert run_dvc_command(["init", "-q"], cwd=src) == 0
+    run_dvc_command(["remote", "add", "-q", "-d", "local", remote], cwd=src)
+    write(os.path.join(src, "data", "big.csv"), "a\n1\n")
+    write(os.path.join(src, "data", "small.csv"), "b\n2\n")
+    assert run_dvc_command(["add", "-q", "data/big.csv"], cwd=src) == 0
+    first_rev = commit(src_repo, "init")
+    assert run_dvc_command(["push", "-q"], cwd=src) == 0
+    assert tracks_path("data/big.csv", repo_dir=src)
+    # A folder with anything in DVC counts, since Git has only part of it
+    assert tracks_path("data", repo_dir=src)
+    assert not tracks_path("data/small.csv", repo_dir=src)
+    assert not tracks_path("data/missing.csv", repo_dir=src)
+    os.makedirs("project")
+    monkeypatch.chdir("project")
+    # A project with no DVC repo has nothing to track an import with
+    repo = git.Repo.init(".", initial_branch="main")
+    with pytest.raises(ValueError, match="calkit init"):
+        import_from_repo(src, "data/big.csv", "in/big.csv")
+    assert run_dvc_command(["init", "-q"]) == 0
+    assert read_repo_import("in/big.csv") is None
+    assert get_repo_import_paths() == []
+    imported = import_from_repo(src, "data/big.csv", "in/big.csv")
+    assert imported == read_repo_import("in/big.csv")
+    assert imported["url"] == src
+    assert imported["path"] == "data/big.csv"
+    assert imported["rev"] is None
+    assert imported["rev_lock"] == first_rev
+    assert imported["size"] == 4
+    with open("in/big.csv") as f:
+        assert f.read() == "a\n1\n"
+    assert "in/big.csv" in repo.ignored("in/big.csv")
+    # Found whether or not Git has its .dvc file yet, unlike one DVC
+    # tracks without having imported it
+    write("own.csv", "c\n3\n")
+    assert run_dvc_command(["add", "-q", "own.csv"]) == 0
+    assert read_repo_import("own.csv") is None
+    assert get_repo_import_paths() == ["in/big.csv"]
+    commit(repo, "import")
+    assert get_repo_import_paths() == ["in/big.csv"]
+    # An edit is seen, by DVC's own record of what it imported
+    assert not out_modified("in/big.csv")
+    write("in/big.csv", "edited\n")
+    assert out_modified("in/big.csv")
+    assert not out_modified("in/missing.csv")
+    # The source changes on a branch, and the import is moved to follow it,
+    # then back to the default branch, which takes importing again
+    src_repo.git.checkout("-b", "next")
+    write(os.path.join(src, "data", "big.csv"), "a\n2\n")
+    assert run_dvc_command(["add", "-q", "data/big.csv"], cwd=src) == 0
+    next_rev = commit(src_repo, "change")
+    assert run_dvc_command(["push", "-q"], cwd=src) == 0
+    src_repo.git.checkout("main")
+    assert run_dvc_command(["checkout", "-q"], cwd=src) == 0
+    imported = import_from_repo(src, "data/big.csv", "in/big.csv", rev="next")
+    assert (imported["rev"], imported["rev_lock"]) == ("next", next_rev)
+    with open("in/big.csv") as f:
+        assert f.read() == "a\n2\n"
+    imported = import_from_repo(src, "data/big.csv", "in/big.csv")
+    assert (imported["rev"], imported["rev_lock"]) == (None, first_rev)
+    with open("in/big.csv") as f:
+        assert f.read() == "a\n1\n"
+    with pytest.raises(ValueError, match="Failed to import data/none.csv"):
+        import_from_repo(src, "data/none.csv", "in/none.csv")
+    # DVC clones a source over the form of its URL that works here, while
+    # the .dvc file keeps the one it was given
+    asked = []
+
+    def get_reachable_url(url, wdir=None):
+        asked.append(url)
+        return Path(src).as_uri()
+
+    monkeypatch.setattr(calkit.git, "get_reachable_url", get_reachable_url)
+    url = "https://github.com/calkit-test/repo-imports.git"
+    imported = import_from_repo(url, "data/big.csv", "in/remote.csv")
+    assert asked == [url]
+    assert imported["url"] == url
+    assert imported["rev_lock"] == first_rev
+    with open("in/remote.csv") as f:
+        assert f.read() == "a\n1\n"
+    # One that can't be read either way is cloned as it's written
+    monkeypatch.setattr(calkit.git, "get_reachable_url", lambda url: None)
+    cloned = []
+
+    def clone(url, to_path, **kwargs):
+        cloned.append(url)
+        raise RuntimeError("Not cloned")
+
+    monkeypatch.setattr(dvc.scm.Git, "clone", clone)
+    # Its clones are removed when the process exits, which DVC only does
+    # when run as a command
+    registered = []
+    register = atexit.register
+    monkeypatch.setattr(
+        atexit, "register", lambda f: registered.append(f) or register(f)
+    )
+    with pytest.raises(RuntimeError, match="Not cloned"):
+        dvc.scm.clone("https://github.com/calkit-test/other.git", "other")
+    assert cloned == ["https://github.com/calkit-test/other.git"]
+    assert registered == [dvc.repo.open_repo.clean_repos]
+    assert os.path.isdir(dvc.repo.open_repo.CLONES[url][0])

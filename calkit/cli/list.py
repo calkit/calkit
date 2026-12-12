@@ -861,10 +861,19 @@ def list_imports(
     What each import resolved to -- the commit, the checksum, when it was
     fetched -- is read from '.calkit/imports.json' and shown under
     'locked', so both halves of the record are in one listing.
+
+    Data imported with DVC is marked with 'storage: dvc'. That includes
+    what 'dvc import' brought in without 'calkit.yaml' recording it, which
+    has no kind, and whose source and locked commit are read from its
+    '.dvc' file.
     """
+    import os
+
     from calkit.provenance import (
         describe_source,
         get_artifact_types_with_imports,
+        get_dvc_lock,
+        get_unrecorded_imports,
         read_import_locks,
     )
 
@@ -873,16 +882,22 @@ def list_imports(
     # following it led. Joined here so a listing answers both without the
     # reader opening two files.
     locks = read_import_locks()
+    recorded = [
+        dict(obj, kind=kind)
+        for kind in get_artifact_types_with_imports()
+        for obj in ck_info.get(kind, []) or []
+        if isinstance(obj, dict) and obj.get("imported_from")
+    ]
     imports = []
-    for kind in get_artifact_types_with_imports():
-        for obj in ck_info.get(kind, []) or []:
-            if not isinstance(obj, dict) or not obj.get("imported_from"):
-                continue
-            entry = dict(obj, kind=kind)
-            lock = locks.get(obj.get("path"))
-            if lock:
-                entry["locked"] = lock
-            imports.append(entry)
+    for entry in recorded + get_unrecorded_imports(ck_info):
+        path = entry.get("path")
+        # A .dvc file is the lock of an import nothing else recorded
+        lock = locks.get(path) or (get_dvc_lock(path) if path else None)
+        if lock:
+            entry["locked"] = lock
+        if path and os.path.isfile(path + ".dvc"):
+            entry["storage"] = "dvc"
+        imports.append(entry)
     if json_output:
         echo_json(imports)
         return

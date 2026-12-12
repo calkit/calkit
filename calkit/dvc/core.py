@@ -809,6 +809,40 @@ def register_ck_scheme() -> None:
     }
 
 
+def _clone_over_reachable_urls() -> None:
+    """Make DVC clone an import's source repo over the form of its URL that
+    works on this machine, e.g., SSH where the ``.dvc`` file says HTTPS,
+    and remove its clones when this process exits.
+
+    A ``.dvc`` file made by ``dvc import`` names its repo by URL, and DVC
+    clones that URL to pull or update what it tracks. The file is shared,
+    but how each person signs in isn't, so the form is chosen for whoever
+    runs the command; see ``calkit.git.get_reachable_url``. DVC only removes
+    the clones it makes when it's run as a command.
+    """
+    import dvc.scm
+
+    original_clone = dvc.scm.clone
+    if getattr(original_clone, "chooses_url", False):
+        return
+
+    def clone(url: str, to_path: str, **kwargs: Any) -> Any:
+        import atexit
+
+        from dvc.repo.open_repo import clean_repos
+
+        import calkit.git
+
+        # Once, however many are made
+        atexit.unregister(clean_repos)
+        atexit.register(clean_repos)
+        url = calkit.git.get_reachable_url(url) or url
+        return original_clone(url, to_path, **kwargs)
+
+    clone.chooses_url = True  # type: ignore[attr-defined]
+    dvc.scm.clone = clone
+
+
 def run_dvc_cli(argv: list[str] | None = None) -> int:
     """Run DVC CLI with ``ck://`` scheme pre-registered.
 
@@ -838,6 +872,7 @@ def run_dvc_cli(argv: list[str] | None = None) -> int:
 
     register_ck_scheme()
     ensure_writable_site_cache()
+    _clone_over_reachable_urls()
     dvc.cli._log_unknown_exceptions = log_unknown_exceptions
     links = DropLinks()
     dvc.cli.logger.addFilter(links)
@@ -889,6 +924,7 @@ def get_dvc_repo(wdir: str | None = None) -> dvc.repo.Repo:
     """Return a DVC repo with ``ck://`` scheme support registered."""
     register_ck_scheme()
     ensure_writable_site_cache()
+    _clone_over_reachable_urls()
     return dvc.repo.Repo(wdir)
 
 
@@ -1798,6 +1834,162 @@ def add_external_remote(
         run_dvc_command(["remote", "modify", remote_name, "auth", "custom"])
         set_remote_auth(remote_name)
     return {"name": remote_name, "url": remote_url}
+
+
+def has_repo(wdir: str | None = None) -> bool:
+    """Whether a directory is in a DVC repo."""
+    from dvc.exceptions import NotDvcRepoError
+
+    try:
+        dvc.repo.Repo.find_root(wdir)
+    except NotDvcRepoError:
+        return False
+    return True
+
+
+def read_repo_import(path: str, wdir: str | None = None) -> dict | None:
+    """What a path's ``.dvc`` file says it was imported from, if it's one
+    made by ``dvc import``, or None.
+
+    Returns the source repo's ``url``, the ``path`` in it, the ``rev``
+    followed, if one is named, the ``rev_lock`` commit it was read at, and
+    the ``md5`` and ``size`` of what was imported.
+    """
+    fpath = os.path.join(wdir or "", path + ".dvc")
+    if not os.path.isfile(fpath):
+        return None
+    try:
+        with open(fpath, encoding="utf-8") as f:
+            content = calkit.ryaml.load(f)
+        dep = content["deps"][0]
+        source = dep["repo"]
+        url = source["url"]
+    except Exception:
+        return None
+    outs = content.get("outs") or [{}]
+    return {
+        "url": str(url),
+        "path": dep.get("path"),
+        "rev": source.get("rev"),
+        "rev_lock": source.get("rev_lock"),
+        "md5": outs[0].get("md5"),
+        "size": outs[0].get("size"),
+    }
+
+
+def get_repo_import_paths(wdir: str | None = None) -> list[str]:
+    """Paths of everything in the project imported with ``dvc import``,
+    whether or not ``calkit.yaml`` records it.
+    """
+    import calkit.git
+
+    try:
+        repo = calkit.git.get_repo(wdir)
+        listed = repo.git.ls_files(
+            "-z", "--cached", "--others", "--exclude-standard", "--", "*.dvc"
+        )
+    except Exception:
+        return []
+    paths = sorted({p.removesuffix(".dvc") for p in listed.split("\0") if p})
+    return [p for p in paths if read_repo_import(p, wdir=wdir) is not None]
+
+
+def import_from_repo(
+    url: str,
+    path: str,
+    out_path: str,
+    rev: str | None = None,
+    wdir: str | None = None,
+) -> dict:
+    """Import a path from another repo with DVC, as ``dvc import`` does, so
+    it's pulled from that repo's remote rather than stored again in this
+    project's.
+
+    What's at ``out_path`` is replaced. If it's already this import, it's
+    updated to where ``rev``, or the repo's default branch, is now, and its
+    ``.dvc`` file keeps the URL it has.
+    Returns what ``read_repo_import`` then reads. Raises ``ValueError`` if
+    it can't be imported.
+    """
+    from dvc.exceptions import NotDvcRepoError
+
+    import calkit.git
+
+    current = read_repo_import(out_path, wdir=wdir)
+    full_out_path = os.path.abspath(os.path.join(wdir or "", out_path))
+    os.makedirs(os.path.dirname(full_out_path), exist_ok=True)
+    try:
+        repo = get_dvc_repo(wdir)
+    except NotDvcRepoError:
+        raise ValueError(
+            f"{path} is kept in DVC in {url}, and this project has no DVC "
+            "repo to track it with; run 'calkit init' first"
+        )
+    try:
+        # DVC says how to stage what it wrote, which the caller does
+        repo.scm_context.quiet = True
+        # An update keeps the rev it follows unless given another, so going
+        # back to the default branch takes importing again
+        if (
+            current is not None
+            and calkit.git.same_repo(current["url"], url)
+            and current["path"] == path
+            and (rev is not None or current["rev"] is None)
+        ):
+            repo.update(targets=[full_out_path + ".dvc"], rev=rev)
+        else:
+            repo.imp(
+                url=url, path=path, out=full_out_path, rev=rev, force=True
+            )
+    except Exception as e:
+        raise ValueError(
+            f"Failed to import {path} from {url} with DVC: "
+            f"{e.__class__.__name__}: {e}"
+        )
+    finally:
+        repo.close()
+    imported = read_repo_import(out_path, wdir=wdir)
+    if imported is None:
+        raise ValueError(f"DVC didn't record importing {path} from {url}")
+    return imported
+
+
+def tracks_path(path: str, repo_dir: str) -> bool:
+    """Whether the repo checked out at ``repo_dir`` keeps ``path``, or
+    anything in it, in DVC rather than Git, e.g., as a pipeline output.
+    """
+    from dvc.fs import DVCFileSystem
+
+    register_ck_scheme()
+    _clone_over_reachable_urls()
+    try:
+        fs = DVCFileSystem(repo=repo_dir, subrepos=True)
+        try:
+            return "dvc_info" in fs.info(path)
+        finally:
+            fs.close()
+    except Exception:
+        return False
+
+
+def out_modified(path: str, wdir: str | None = None) -> bool:
+    """Whether what's at a path with its own ``.dvc`` file differs from what
+    that file records, e.g., since it was edited. False if nothing is there.
+    """
+    full_path = os.path.abspath(os.path.join(wdir or "", path))
+    if not os.path.exists(full_path):
+        return False
+    try:
+        repo = get_dvc_repo(wdir)
+    except Exception:
+        return False
+    try:
+        stage = repo.stage.load_one(path=full_path + ".dvc")
+        return bool(stage.outs[0].changed_checksum())
+    except Exception:
+        return False
+    finally:
+        repo.close()
 
 
 def read_pipeline(wdir: str = ".") -> dict:

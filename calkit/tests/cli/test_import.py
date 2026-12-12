@@ -638,6 +638,7 @@ def test_import_figure_from_a_hub_project(tmp_dir, monkeypatch):
         calls.append((path, params))
         ref = (params or {}).get("ref")
         return {
+            "storage": "dvc" if "kept-in-dvc" in path else "git",
             "content": base64.b64encode(f"png at {ref}".encode()).decode(),
             "commit_sha": (ref or "head")[0] * 40,
             "calkit_object": {
@@ -737,3 +738,535 @@ def test_import_figure_from_a_hub_project(tmp_dir, monkeypatch):
     assert "figures/p/a.png: up to date, from o/p/figures/a.png" in res.output
     res = runner.invoke(app, ["status", "-c", "git", "--json"])
     assert "imports" not in json.loads(res.output)
+    # A figure the source keeps in DVC is still copied and committed where
+    # there's no DVC repo to import it with, e.g., a blog's repo
+    res = runner.invoke(
+        app,
+        [
+            "import",
+            "figure",
+            "o/p/figures/kept-in-dvc.png",
+            "figures/p/c.png",
+            "--no-commit",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    with open("figures/p/c.png") as f:
+        assert f.read() == "png at None"
+    assert not os.path.exists("figures/p/c.png.dvc")
+    assert "figures/p/c.png" in gitpy.Repo(".").git.ls_files().split("\n")
+
+
+def _write(path, text):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def _read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def _commit(repo, message):
+    import git as gitpy
+
+    actor = gitpy.Actor("Tester", "t@example.com")
+    repo.git.add("-A")
+    repo.index.commit(message, author=actor, committer=actor)
+    return repo.head.commit.hexsha
+
+
+def _run_source_pipeline(src_repo, text):
+    # Recorded in the dvc.lock beside the pipeline, as running it would
+    from calkit.dvc import run_dvc_command
+
+    src = str(src_repo.working_dir)
+    _write(os.path.join(src, "sub", "out", "result.txt"), text)
+    assert (
+        run_dvc_command(["commit", "-q", "-f", "sub/dvc.yaml"], cwd=src) == 0
+    )
+    rev = _commit(src_repo, "run pipeline")
+    assert run_dvc_command(["push", "-q"], cwd=src) == 0
+    return rev
+
+
+def _make_dvc_source(src):
+    # A repo with a file tracked by its own .dvc file, a pipeline in a
+    # folder whose output is only recorded in that folder's dvc.lock, and a
+    # file in Git, with its data in a DVC remote, and the pipeline run
+    # further on a 'dev' branch
+    import git as gitpy
+
+    from calkit.dvc import run_dvc_command
+
+    remote = src + "-remote"
+    os.makedirs(remote)
+    os.makedirs(src)
+    src_repo = gitpy.Repo.init(src, initial_branch="main")
+    assert run_dvc_command(["init", "-q"], cwd=src) == 0
+    run_dvc_command(["remote", "add", "-q", "-d", "local", remote], cwd=src)
+    _write(os.path.join(src, "small.json"), '{"a": 1}\n')
+    _write(os.path.join(src, "data", "raw.csv"), "a,b\n1,2\n")
+    assert run_dvc_command(["add", "-q", "data/raw.csv"], cwd=src) == 0
+    _write(
+        os.path.join(src, "sub", "dvc.yaml"),
+        "stages:\n  make:\n    cmd: echo\n    outs:\n      - out/result.txt\n",
+    )
+    main_rev = _run_source_pipeline(src_repo, "v1\n")
+    src_repo.git.checkout("-b", "dev")
+    dev_rev = _run_source_pipeline(src_repo, "v2\n")
+    src_repo.git.checkout("main")
+    assert run_dvc_command(["checkout", "-q"], cwd=src) == 0
+    return src_repo, main_rev, dev_rev
+
+
+def _init_project(path):
+    import git as gitpy
+    from typer.testing import CliRunner
+
+    from calkit.cli.main import app
+
+    os.makedirs(path)
+    os.chdir(path)
+    repo = gitpy.Repo.init(".", initial_branch="main")
+    with repo.config_writer() as config:
+        config.set_value("user", "name", "Tester")
+        config.set_value("user", "email", "t@example.com")
+    assert CliRunner().invoke(app, ["init"]).exit_code == 0
+    _commit(repo, "init")
+    return repo
+
+
+def test_import_path_kept_in_dvc(tmp_dir, monkeypatch):
+    # Covers importing what a repo keeps in DVC, as a .dvc file or as a
+    # pipeline's output, refreshing it, and pulling it in another clone
+    import git as gitpy
+    from typer.testing import CliRunner
+
+    import calkit
+    from calkit.cli.main import app
+    from calkit.dvc import read_repo_import, run_dvc_command
+
+    runner = CliRunner()
+    commit, write, read = _commit, _write, _read
+
+    def invoke(*args):
+        return runner.invoke(app, list(args))
+
+    def locked(path):
+        return calkit.provenance.read_import_locks()[path]
+
+    src = os.path.abspath("src-repo")
+    src_repo, main_rev, dev_rev = _make_dvc_source(src)
+    monkeypatch.chdir(".")
+    repo = _init_project("project")
+    # A file with its own .dvc file, from the default branch
+    res = invoke(
+        "import",
+        "path",
+        "data/raw.csv",
+        "data/src/raw.csv",
+        "--git-repo",
+        src,
+        "--kind",
+        "dataset",
+    )
+    assert res.exit_code == 0, res.output
+    assert "with DVC" in res.output
+    assert read("data/src/raw.csv") == "a,b\n1,2\n"
+    # Tracked by DVC as an import, and not committed to Git
+    imported = read_repo_import("data/src/raw.csv")
+    assert imported is not None
+    assert imported["url"] == src
+    assert imported["path"] == "data/raw.csv"
+    assert imported["rev"] is None
+    assert imported["rev_lock"] == main_rev
+    tracked = repo.git.ls_files().split("\n")
+    assert "data/src/raw.csv" not in tracked
+    assert "data/src/raw.csv.dvc" in tracked
+    assert "data/src/.gitignore" in tracked
+    assert not repo.git.status("--porcelain")
+    # Recorded like any other import
+    entry = calkit.load_calkit_info()["datasets"][0]
+    assert entry == {
+        "path": "data/src/raw.csv",
+        "imported_from": {"git_repo_url": src, "path": "data/raw.csv"},
+    }
+    lock = locked("data/src/raw.csv")
+    assert lock["source"] == {
+        "kind": "git",
+        "repo_url": src,
+        "path": "data/raw.csv",
+    }
+    assert lock["git_rev"] == main_rev
+    assert lock["hash"] == f"md5:{imported['md5']}"
+    assert lock["fetched"]
+    # A pipeline output recorded in a dvc.lock in a folder, on a branch
+    # that isn't the default
+    res = invoke(
+        "import",
+        "path",
+        "sub/out/result.txt",
+        "data/src/result.txt",
+        "--git-repo",
+        src,
+        "--git-ref",
+        "dev",
+    )
+    assert res.exit_code == 0, res.output
+    assert read("data/src/result.txt") == "v2\n"
+    imported = read_repo_import("data/src/result.txt")
+    assert imported is not None
+    assert imported["rev"] == "dev"
+    assert imported["rev_lock"] == dev_rev
+    entry = calkit.load_calkit_info()["misc"][0]
+    assert entry["imported_from"] == {
+        "git_repo_url": src,
+        "path": "sub/out/result.txt",
+        "git_ref": "dev",
+    }
+    assert locked("data/src/result.txt")["git_rev"] == dev_rev
+    # A file the same repo keeps in Git is still committed here
+    res = invoke("import", "path", "small.json", "--git-repo", src)
+    assert res.exit_code == 0, res.output
+    assert "small.json" in repo.git.ls_files().split("\n")
+    assert not os.path.exists("small.json.dvc")
+    assert locked("small.json")["hash"].startswith("sha256:")
+    # A folder holding some of each is imported with DVC, which has it all
+    res = invoke("import", "path", "sub", "data/src/sub", "--git-repo", src)
+    assert res.exit_code == 0, res.output
+    assert read("data/src/sub/out/result.txt") == "v1\n"
+    assert os.path.isfile("data/src/sub.dvc")
+    # One whose data isn't here, e.g., not pulled yet, is still in the way
+    os.remove("data/src/raw.csv")
+    res = invoke(
+        "import", "path", "data/raw.csv", "data/src/raw.csv", "--git-repo", src
+    )
+    assert res.exit_code != 0
+    assert "already exists" in res.output
+    assert run_dvc_command(["checkout", "-q", "data/src/raw.csv.dvc"]) == 0
+    # Nothing was stored again in this project's remote, and another clone
+    # pulls it from the source's
+    own_remote = os.path.abspath("../own-remote")
+    os.makedirs(own_remote)
+    run_dvc_command(["remote", "add", "-q", "-d", "own", own_remote])
+    commit(repo, "add remote")
+    assert run_dvc_command(["push", "-q"]) == 0
+    assert not [f for _, _, files in os.walk(own_remote) for f in files]
+    clone = os.path.abspath("../clone")
+    gitpy.Repo.clone_from(os.getcwd(), clone)
+    assert run_dvc_command(["pull", "-q"], cwd=clone) == 0
+    assert read(os.path.join(clone, "data", "src", "raw.csv")) == "a,b\n1,2\n"
+    assert read(os.path.join(clone, "data", "src", "result.txt")) == "v2\n"
+    # The source's pipeline is run again, and a refresh brings that in,
+    # committing only what records it
+    src_repo.git.checkout("dev")
+    new_rev = _run_source_pipeline(src_repo, "v3\n")
+    src_repo.git.checkout("main")
+    assert run_dvc_command(["checkout", "-q"], cwd=src) == 0
+    res = invoke("status", "-c", "imports")
+    assert "data/src/result.txt: source has moved on" in res.output
+    res = invoke("sync", "import", "data/src/result.txt")
+    assert res.exit_code == 0, res.output
+    assert "Updated data/src/result.txt" in res.output
+    assert read("data/src/result.txt") == "v3\n"
+    assert locked("data/src/result.txt")["git_rev"] == new_rev
+    imported = read_repo_import("data/src/result.txt")
+    assert imported is not None
+    assert imported["rev_lock"] == new_rev
+    assert locked("data/src/result.txt")["hash"] == f"md5:{imported['md5']}"
+    assert sorted(repo.git.show("--name-only", "--format=").split("\n")) == [
+        ".calkit/imports.json",
+        "data/src/result.txt.dvc",
+    ]
+    assert not repo.git.status("--porcelain")
+    # Refreshing again changes nothing
+    res = invoke("sync", "import", "data/src/result.txt")
+    assert res.exit_code == 0, res.output
+    assert "already up-to-date" in res.output
+    # A local edit isn't silently overwritten
+    write("data/src/raw.csv", "a,b\n1,2\n3,4\n")
+    res = invoke("status", "-c", "imports")
+    assert "data/src/raw.csv: edited since imported" in res.output
+    res = invoke("sync", "import", "data/src/raw.csv")
+    assert res.exit_code != 0
+    assert "has been edited since it was imported" in res.output
+    assert read("data/src/raw.csv") == "a,b\n1,2\n3,4\n"
+    res = invoke("sync", "import", "--all")
+    assert res.exit_code != 0
+    assert "Skipped data/src/raw.csv" in res.output
+    res = invoke("sync", "import", "data/src/raw.csv", "--force")
+    assert res.exit_code == 0, res.output
+    assert read("data/src/raw.csv") == "a,b\n1,2\n"
+    res = invoke("sync", "import", "--all")
+    assert res.exit_code == 0, res.output
+    # Following another ref is recorded in calkit.yaml and the .dvc file
+    res = invoke("sync", "import", "data/src/sub", "--git-ref", "dev")
+    assert res.exit_code == 0, res.output
+    assert read("data/src/sub/out/result.txt") == "v3\n"
+    imported = read_repo_import("data/src/sub")
+    assert imported is not None
+    assert imported["rev"] == "dev"
+    entries = calkit.load_calkit_info()["misc"]
+    entry = next(e for e in entries if e["path"] == "data/src/sub")
+    assert entry["imported_from"]["git_ref"] == "dev"
+    # What 'dvc import' brought in with no record in calkit.yaml is
+    # refreshed by its path too, changing only its .dvc file
+    assert (
+        run_dvc_command(
+            ["import", "-q", src, "sub/out/result.txt", "-o", "bare.txt"]
+        )
+        == 0
+    )
+    commit(repo, "import with dvc")
+    assert read("bare.txt") == "v1\n"
+    res = invoke("sync", "import", "bare.txt", "--git-ref", "dev")
+    assert res.exit_code == 0, res.output
+    assert read("bare.txt") == "v3\n"
+    assert repo.git.show("--name-only", "--format=") == "bare.txt.dvc"
+    assert "bare.txt" not in calkit.provenance.read_import_locks()
+    assert (
+        calkit.provenance.find_artifact(calkit.load_calkit_info(), "bare.txt")
+        is None
+    )
+
+
+def test_import_path_records_no_transport(tmp_dir, monkeypatch):
+    # Covers recording a repo's address without how the importer signed in,
+    # reading it over whichever form works, entries recorded over SSH by
+    # earlier versions, and a hub project whose data is kept in DVC
+    import base64
+    import json
+    from pathlib import Path
+
+    from typer.testing import CliRunner
+
+    import calkit
+    from calkit.cli.main import app
+    from calkit.dvc import read_repo_import, run_dvc_command
+
+    runner = CliRunner()
+    read = _read
+
+    def invoke(*args):
+        return runner.invoke(app, list(args))
+
+    def locked(path):
+        return calkit.provenance.read_import_locks()[path]
+
+    src = os.path.abspath("src-repo")
+    src_repo, main_rev, dev_rev = _make_dvc_source(src)
+    # Stands in for a repo on GitHub that this machine reads one way, which
+    # is neither of the ways its address is written
+    asked = []
+    reachable = True
+
+    def get_reachable_url(url, wdir=None):
+        asked.append(url)
+        if "github.com" in url and reachable:
+            return Path(src).as_uri()
+        return None if "github.com" in url else url
+
+    monkeypatch.setattr(calkit.git, "get_reachable_url", get_reachable_url)
+    monkeypatch.chdir(".")
+    repo = _init_project("project")
+    https = "https://github.com/calkit-test/no-transport.git"
+    ssh = "git@github.com:calkit-test/no-transport.git"
+    # Given over SSH, a pipeline output kept in DVC is recorded over HTTPS
+    # everywhere, including in the .dvc file DVC reads to pull it
+    res = invoke(
+        "import",
+        "path",
+        f"{ssh.removesuffix('.git')}/sub/out/result.txt",
+        "data/result.txt",
+        "--git-ref",
+        "dev",
+    )
+    assert res.exit_code == 0, res.output
+    assert read("data/result.txt") == "v2\n"
+    entry = calkit.load_calkit_info()["misc"][0]
+    assert entry["imported_from"] == {
+        "git_repo_url": https,
+        "path": "sub/out/result.txt",
+        "git_ref": "dev",
+    }
+    assert locked("data/result.txt")["source"]["repo_url"] == https
+    assert locked("data/result.txt")["git_rev"] == dev_rev
+    imported = read_repo_import("data/result.txt")
+    assert imported is not None
+    assert imported["url"] == https
+    # Calkit's own clone was of what was typed, and DVC's of what's recorded
+    assert asked[0] == ssh
+    assert https in asked
+    assert "git@" not in read("calkit.yaml") + read(".calkit/imports.json")
+    # So is a file kept in Git
+    res = invoke("import", "path", "small.json", "--git-repo", ssh)
+    assert res.exit_code == 0, res.output
+    entry = calkit.load_calkit_info()["misc"][1]
+    assert entry["imported_from"]["git_repo_url"] == https
+    assert locked("small.json")["source"]["repo_url"] == https
+    # Another clone pulls it, whichever way its machine reads the repo
+    clone = os.path.abspath("../clone")
+    repo.git.clone(os.getcwd(), clone)
+    assert run_dvc_command(["pull", "-q"], cwd=clone) == 0
+    assert read(os.path.join(clone, "data", "result.txt")) == "v2\n"
+    # An entry an earlier version recorded over SSH, with a .dvc file made
+    # by 'dvc import' over SSH, still matches its lock, and is refreshed
+    # without either being rewritten
+    for path in ["calkit.yaml", ".calkit/imports.json", "data/result.txt.dvc"]:
+        _write(path, read(path).replace(https, ssh))
+    _commit(repo, "as recorded before")
+    res = invoke("status", "-c", "imports", "--json")
+    assert res.exit_code == 0, res.output
+    statuses = {
+        s["path"]: s["status"] for s in json.loads(res.output)["imports"]
+    }
+    assert statuses == {
+        "data/result.txt": "up-to-date",
+        "small.json": "up-to-date",
+    }
+    src_repo.git.checkout("dev")
+    new_rev = _run_source_pipeline(src_repo, "v3\n")
+    src_repo.git.checkout("main")
+    res = invoke("sync", "import", "--all")
+    assert res.exit_code == 0, res.output
+    assert read("data/result.txt") == "v3\n"
+    assert locked("data/result.txt")["git_rev"] == new_rev
+    entries = calkit.load_calkit_info()["misc"]
+    assert [e["imported_from"]["git_repo_url"] for e in entries] == [ssh, ssh]
+    imported = read_repo_import("data/result.txt")
+    assert imported is not None
+    assert imported["url"] == ssh
+    assert imported["rev_lock"] == new_rev
+    res = invoke("status", "-c", "imports", "--json")
+    assert {s["status"] for s in json.loads(res.output)["imports"]} == {
+        "up-to-date"
+    }
+    # A host that isn't known to serve both is recorded as given
+    res = invoke(
+        "import",
+        "path",
+        "small.json",
+        "other.json",
+        "--git-repo",
+        "git@git.example.com:owner/repo.git",
+    )
+    assert res.exit_code != 0
+    assert "git@git.example.com:owner/repo.git" in res.output
+    # A hub project's data kept in DVC is imported with DVC from the repo
+    # behind it, whether the hub says so or can't find the path at all,
+    # e.g., an output of a pipeline in a folder of the repo
+    project_repo_url = "https://github.com/calkit-test/no-transport-project"
+    hub_calls = []
+    hub_file = {
+        "md5": "0" * 32,
+        "commit_sha": main_rev,
+        "content": base64.b64encode(b"a,b\n9,9\n").decode(),
+    }
+
+    def hub_get(path, params=None, **kwargs):
+        hub_calls.append((path, params))
+        if path == "/projects/o/p":
+            return {"git_repo_url": project_repo_url}
+        if path == "/projects/o/p/contents/data/raw.csv":
+            return {
+                "storage": "dvc",
+                "url": "https://example.com/a-download-link",
+                "calkit_object": {"title": "Raw data"},
+                **hub_file,
+            }
+        raise RuntimeError(f"404: {path} does not exist")
+
+    monkeypatch.setenv("CALKIT_HUB", "https://calkit.io")
+    monkeypatch.setattr(calkit.hub, "get", hub_get)
+    res = invoke("import", "path", "o/p/data/raw.csv", "--kind", "dataset")
+    assert res.exit_code == 0, res.output
+    res = invoke(
+        "import",
+        "path",
+        "o/p/sub/out/result.txt",
+        "data/project-result.txt",
+        "--git-ref",
+        "dev",
+    )
+    assert res.exit_code == 0, res.output
+    assert read("data/raw.csv") == "a,b\n1,2\n"
+    assert read("data/project-result.txt") == "v3\n"
+    tracked = repo.git.ls_files().split("\n")
+    assert "data/raw.csv.dvc" in tracked
+    assert "data/raw.csv" not in tracked
+    assert "data/project-result.txt.dvc" in tracked
+    entry = calkit.load_calkit_info()["datasets"][0]
+    assert entry == {
+        "path": "data/raw.csv",
+        "title": "Raw data",
+        "imported_from": {"project": "o/p", "path": "data/raw.csv"},
+    }
+    lock = locked("data/project-result.txt")
+    assert lock["source"] == {
+        "kind": "calkit",
+        "hub": "https://calkit.io",
+        "project": "o/p",
+        "path": "sub/out/result.txt",
+        "git_repo_url": project_repo_url,
+        "git_ref": "dev",
+    }
+    assert lock["git_rev"] == new_rev
+    for path in ["data/raw.csv", "data/project-result.txt"]:
+        imported = read_repo_import(path)
+        assert imported is not None
+        assert imported["url"] == project_repo_url
+        assert locked(path)["hash"] == f"md5:{imported['md5']}"
+    # Refreshed from the repo, and checked against it where the hub can't
+    hub_calls.clear()
+    res = invoke("sync", "import", "data/project-result.txt")
+    assert res.exit_code == 0, res.output
+    assert "already up-to-date" in res.output
+    assert not [c for c in hub_calls if "/contents/" in c[0]]
+    res = invoke("status", "-c", "imports", "--json")
+    statuses = {
+        s["path"]: s["status"] for s in json.loads(res.output)["imports"]
+    }
+    assert statuses["data/project-result.txt"] == "up-to-date"
+    assert statuses["data/raw.csv"] == "up-to-date"
+    # At a later commit, the hub's hash for the file says if it changed
+    hub_file["commit_sha"] = "f" * 40
+    for md5, status in [
+        (locked("data/raw.csv")["hash"].removeprefix("md5:"), "up-to-date"),
+        ("0" * 32, "update-available"),
+    ]:
+        hub_file["md5"] = md5
+        res = invoke("status", "-c", "imports", "--json")
+        statuses = {
+            s["path"]: s["status"] for s in json.loads(res.output)["imports"]
+        }
+        assert statuses["data/raw.csv"] == status
+    # A copy an earlier version committed to Git stays there when
+    # refreshed, rather than being moved into DVC
+    _write("data/committed.csv", "a,b\n0,0\n")
+    ck_info = calkit.load_calkit_info()
+    ck_info["datasets"].append(
+        {
+            "path": "data/committed.csv",
+            "imported_from": {"project": "o/p", "path": "data/raw.csv"},
+        }
+    )
+    calkit.save_calkit_info(ck_info)
+    _commit(repo, "as imported before")
+    res = invoke("sync", "import", "data/committed.csv")
+    assert res.exit_code == 0, res.output
+    assert read("data/committed.csv") == "a,b\n9,9\n"
+    assert not os.path.exists("data/committed.csv.dvc")
+    assert "data/committed.csv" in repo.git.ls_files().split("\n")
+    assert locked("data/committed.csv")["hash"].startswith("sha256:")
+    # What the hub can't find isn't looked for in a repo that Git would
+    # have to ask how to sign in to
+    reachable = False
+    res = invoke("import", "path", "o/p/not/there.csv")
+    assert res.exit_code != 0
+    assert "Failed to fetch not/there.csv from o/p: 404" in res.output
+    # 'calkit import dataset' only takes what a project declares
+    res = invoke("import", "dataset", "o/p/sub/out/result.txt")
+    assert res.exit_code != 0
+    assert "calkit import path" in res.output

@@ -957,7 +957,11 @@ def get_running_pipeline_processes(wdir: str | None = None) -> list[dict]:
     is ``{"pid": int, "cmd": str}``. Entries are dropped unless the recorded
     PID is still running *the recorded command* (see
     :func:`_rwlock_holder_is_live`), so neither dead PIDs nor reused ones are
-    reported. An empty list means no pipeline run is currently in progress.
+    reported. So is a process that only reads, unless its command is one
+    that runs stages (see :func:`_rwlock_holder_runs_stages`): DVC takes
+    read locks to check status too, so another ``calkit status``, e.g., an
+    editor's, would otherwise be reported as a run. An empty list means no
+    pipeline run is currently in progress.
     """
 
     def is_in_project(path: str) -> bool:
@@ -988,9 +992,11 @@ def get_running_pipeline_processes(wdir: str | None = None) -> list[dict]:
     # The rwlock format is
     # {"write": {path: {pid, cmd}}, "read": {path: [{pid, cmd}]}}
     by_pid: dict[int, str] = {}
+    writers: set[int] = set()
     for path, info in lock.get("write", {}).items():
         if isinstance(info, dict) and "pid" in info and is_in_project(path):
             by_pid[info["pid"]] = info.get("cmd", "")
+            writers.add(info["pid"])
     for path, infos in lock.get("read", {}).items():
         if not is_in_project(path):
             continue
@@ -999,9 +1005,32 @@ def get_running_pipeline_processes(wdir: str | None = None) -> list[dict]:
                 by_pid[info["pid"]] = info.get("cmd", "")
     result = []
     for pid, cmd in by_pid.items():
+        if pid not in writers and not _rwlock_holder_runs_stages(cmd):
+            continue
         if _rwlock_holder_is_live(pid, cmd):
             result.append({"pid": pid, "cmd": cmd})
     return result
+
+
+def _rwlock_holder_runs_stages(recorded_cmd: str) -> bool:
+    """Whether an rwlock entry's command is one that runs pipeline stages.
+
+    A run holds only read locks between stages, and so does anything that
+    checks status, so the two are told apart by the subcommand DVC recorded:
+    ``calkit run`` or ``calkit xr``, or ``dvc repro`` or ``dvc exp``,
+    including through ``calkit dvc``.
+    """
+    tokens = recorded_cmd.split()[1:]
+    while tokens:
+        token = tokens.pop(0)
+        if token == "--cd":
+            # DVC's option for the directory to run in, and its value
+            tokens = tokens[1:]
+        elif token.startswith("-") or token == "dvc":
+            continue
+        else:
+            return token in ("run", "xr", "repro", "exp", "experiments")
+    return False
 
 
 def _rwlock_holder_is_live(pid: int, recorded_cmd: str) -> bool:
@@ -2074,7 +2103,12 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     if any(iterated.values()) and dvc_repo is not None:
         dvc_yaml_path = base / "dvc.yaml"
         for dvc_stage in dvc_repo.index.stages:
-            positions = iterated.get(dvc_stage.name.split("@")[0])
+            # A .dvc file's stage, e.g., that of a file added to or imported
+            # with DVC, has no name
+            dvc_name = getattr(dvc_stage, "name", None)
+            if not dvc_name:
+                continue
+            positions = iterated.get(dvc_name.split("@")[0])
             if not positions:
                 continue
             if Path(dvc_stage.path).resolve() != dvc_yaml_path:
@@ -2082,7 +2116,7 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
             for i in positions:
                 if i < len(dvc_stage.outs):
                     out_path = Path(dvc_stage.outs[i].fs_path).resolve()
-                    git_out_paths[out_path.as_posix()] = dvc_stage.name
+                    git_out_paths[out_path.as_posix()] = dvc_name
     # An inline subproject's stages are run from here, but an isolated one,
     # with its own DVC repo, runs on its own
     for subproject in ck_info.get("subprojects") or []:

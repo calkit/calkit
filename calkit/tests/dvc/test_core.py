@@ -1237,6 +1237,23 @@ def test_get_git_output_paths(tmp_dir: str) -> None:
     # An iterated stage's are found in DVC's index, once compiled
     assert get_paths() == expected
     calkit.pipeline.to_dvc(write=True)
+    # Alongside a file added to DVC, whose stage has no name
+    with open("raw.bin", "w") as f:
+        f.write("raw")
+    with open("raw.bin.dvc", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "outs": [
+                    {
+                        "md5": calkit.get_md5("raw.bin"),
+                        "size": 3,
+                        "hash": "md5",
+                        "path": "raw.bin",
+                    }
+                ]
+            },
+            f,
+        )
     dvc_repo = calkit.dvc.get_dvc_repo()
     try:
         assert get_paths(dvc_repo) == expected | {
@@ -1564,6 +1581,63 @@ def test_running_processes_in_project_below_dvc_root(tmp_dir):
     finally:
         proc.terminate()
         proc.wait()
+
+
+def test_running_processes_leave_out_readers(tmp_dir):
+    import json
+    import time
+
+    from calkit.dvc.core import _rwlock_holder_is_live
+
+    with open("holder.py", "w") as f:
+        f.write("import time\ntime.sleep(120)\n")
+    # As DVC records them, from sys.argv: a status check, e.g., an editor's,
+    # and a run between stages, each holding only read locks
+    cmds = ["holder.py status --json", "holder.py run --force"]
+    procs = [subprocess.Popen([sys.executable, *cmd.split()]) for cmd in cmds]
+    try:
+        deadline = time.monotonic() + 10
+        for proc, cmd in zip(procs, cmds):
+            while not _rwlock_holder_is_live(proc.pid, cmd):
+                assert time.monotonic() < deadline, "Lock holder never started"
+                time.sleep(0.05)
+        os.makedirs(os.path.join(".dvc", "tmp"))
+        dep = os.path.abspath("dep.txt")
+        entries = [
+            {"pid": proc.pid, "cmd": cmd} for proc, cmd in zip(procs, cmds)
+        ]
+        with open(os.path.join(".dvc", "tmp", "rwlock"), "w") as f:
+            json.dump({"read": {dep: entries}}, f)
+        assert calkit.dvc.get_running_pipeline_processes() == [entries[1]]
+        # One that writes is reported whatever its command
+        out = os.path.abspath("out.txt")
+        with open(os.path.join(".dvc", "tmp", "rwlock"), "w") as f:
+            json.dump({"read": {dep: entries}, "write": {out: entries[0]}}, f)
+        assert calkit.dvc.get_running_pipeline_processes() == entries
+    finally:
+        for proc in procs:
+            proc.terminate()
+            proc.wait()
+
+
+def test_rwlock_holder_runs_stages() -> None:
+    from calkit.dvc.core import _rwlock_holder_runs_stages
+
+    for cmd, runs in [
+        ("/usr/bin/calkit run", True),
+        ("/usr/bin/calkit run --force a b", True),
+        ("/usr/bin/calkit xr script.py", True),
+        ("/usr/bin/calkit dvc repro", True),
+        ("/lib/dvc/__main__.py repro --single-item sweep@1", True),
+        ("/usr/bin/dvc -q --cd sub exp run", True),
+        ("/usr/bin/calkit status --json -c pipeline", False),
+        ("/usr/bin/calkit list datasets --json", False),
+        ("/usr/bin/calkit dvc status", False),
+        ("/usr/bin/calkit describe file run", False),
+        ("/usr/bin/calkit", False),
+        ("", False),
+    ]:
+        assert _rwlock_holder_runs_stages(cmd) is runs, cmd
 
 
 def test_implied_remotes(tmp_dir: str) -> None:

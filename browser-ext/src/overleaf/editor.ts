@@ -7,6 +7,10 @@
  * extensions. Only the extension's world can reach the hub, so the two
  * talk with window messages: this side says what the document cites and
  * where, and the other says what's wrong and fills the hover tooltips.
+ *
+ * In Overleaf's visual editor, it also shows what the calkit.sty commands
+ * show, in place of them, as Overleaf does for its own, e.g., a figure
+ * rather than its \\ckfigure, which the other side fills in too.
  */
 import {
   type Citation,
@@ -46,6 +50,8 @@ export type FromEditor =
       items: EditorItem[];
     }
   | { calkit: "editor"; type: "replacedItem"; id: string; error?: string }
+  // An element put in place of a command, to fill with what it shows
+  | { calkit: "editor"; type: "show"; id: string; citation: Citation }
   | {
       calkit: "editor";
       type: "tooltip";
@@ -88,6 +94,8 @@ export type ToEditor =
   // From a script put in after the extension reloaded, which missed the
   // last scan
   | { calkit: "lint"; type: "rescan" }
+  // What commands show may have changed, e.g., with a sync
+  | { calkit: "lint"; type: "redraw" }
   | { calkit: "lint"; type: "read"; reqId: number }
   | { calkit: "lint"; type: "tree"; reqId: number }
   // Lines from `line` (from 1) replaced, if they and those either side are
@@ -125,11 +133,28 @@ let tooltips = 0;
 let checked = false;
 // The items the extension last marked, by index
 let marked = new Set<number>();
+// How bad what's wrong with each of them is
+let severities = new Map<number, string>();
+// How many elements have been put in place of commands, for their IDs
+let shownCount = 0;
+// Goes up when what commands show may have changed, so they're filled again
+let shownGeneration = 0;
 // The editor last scanned, and how to mark problems in it
 let active: {
   view: View;
   mark: (items: ToEditor & { type: "problems" }) => void;
+  /** Put what commands show in place of them again. */
+  redraw: () => void;
 } | null = null;
+
+/** Whether Overleaf's visual editor, rather than its code editor, is on. */
+function isVisual(): boolean {
+  return (
+    document.querySelector<HTMLInputElement>(
+      'input[name="editor"][value="rich-text"]',
+    )?.checked ?? false
+  );
+}
 
 type Without<T> = T extends unknown ? Omit<T, "calkit"> : never;
 
@@ -186,6 +211,10 @@ function scan(view: View): void {
   version++;
   citations = items.sort((a, b) => a.from - b.from);
   post({ type: "citations", version, items });
+  const editor = active;
+  if (editor && editor.view === view) {
+    editor.redraw();
+  }
 }
 
 window.addEventListener("UNSTABLE_editor:extensions", (event) => {
@@ -196,6 +225,7 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
     StateEffect,
     StateField,
     ViewPlugin,
+    WidgetType,
     hoverTooltip,
   } = CodeMirror;
   const setProblems = StateEffect.define();
@@ -212,6 +242,7 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
     },
     provide: (field: any) => EditorView.decorations.from(field),
   });
+  const redrawn = StateEffect.define();
   const scanner = ViewPlugin.define((view: View) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const mark = (message: ToEditor & { type: "problems" }) => {
@@ -219,6 +250,9 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
         return;
       }
       marked = new Set(message.items.map(({ index }) => index));
+      severities = new Map(
+        message.items.map(({ index, severity }) => [index, severity]),
+      );
       const length = view.state.doc.length;
       const ranges = message.items.flatMap(({ index, severity }) => {
         const item = citations[index];
@@ -232,7 +266,8 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
       });
       view.dispatch({ effects: setProblems.of(Decoration.set(ranges, true)) });
     };
-    active = { view, mark };
+    const redraw = () => view.dispatch({ effects: redrawn.of(null) });
+    active = { view, mark, redraw };
     timer = setTimeout(() => scan(view), 500);
     return {
       update(update: any) {
@@ -254,7 +289,7 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
                 }
               : { ...item, from, to };
           });
-          active = { view, mark };
+          active = { view, mark, redraw };
           clearTimeout(timer);
           timer = setTimeout(() => scan(view), 500);
         }
@@ -321,6 +356,122 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
     },
   });
   extensions.push(problems, scanner, tooltip, theme);
+  // An Overleaf whose CodeMirror has no widgets to offer shows the commands
+  if (!WidgetType) {
+    return;
+  }
+  // What a command shows, in its place: the command itself until the
+  // extension's world, which can read the project, fills it in, and if it
+  // can't
+  class ShownWidget extends WidgetType {
+    constructor(
+      readonly citation: Citation,
+      readonly source: string,
+      readonly severity: string,
+      readonly generation: number,
+    ) {
+      super();
+    }
+    eq(other: ShownWidget): boolean {
+      return (
+        other.source === this.source &&
+        other.severity === this.severity &&
+        other.generation === this.generation
+      );
+    }
+    toDOM(): HTMLElement {
+      const dom = document.createElement("span");
+      dom.id = `calkit-shown-${++shownCount}`;
+      dom.className = `calkit-shown calkit-shown-${this.citation.kind}${
+        this.severity ? ` calkit-problem-${this.severity}` : ""
+      }`;
+      dom.textContent = this.source;
+      post({ type: "show", id: dom.id, citation: this.citation });
+      return dom;
+    }
+    ignoreEvent(): boolean {
+      return false;
+    }
+  }
+  const shown = ViewPlugin.define(
+    (view: View) => {
+      const getDecorations = (state: any) => {
+        if (!isVisual()) {
+          return Decoration.none;
+        }
+        const ranges = [];
+        for (const [index, item] of citations.entries()) {
+          const { citation } = item;
+          // Overleaf shows what's included plainly, e.g., a figure, itself
+          if (!citation || citation.included || citation.kind === "file") {
+            continue;
+          }
+          // The command itself where the cursor is, to edit it, as Overleaf
+          // shows its own
+          if (
+            item.to > state.doc.length ||
+            state.selection.ranges.some(
+              (range: any) => range.from <= item.to && range.to >= item.from,
+            )
+          ) {
+            continue;
+          }
+          ranges.push(
+            Decoration.replace({
+              widget: new ShownWidget(
+                citation,
+                state.sliceDoc(item.from, item.to),
+                severities.get(index) ?? "",
+                shownGeneration,
+              ),
+            }).range(item.from, item.to),
+          );
+        }
+        return Decoration.set(ranges, true);
+      };
+      // Worked out again with every change to the editor, which turning
+      // the visual editor on is, since an unchanged one is kept as it is
+      const plugin = {
+        decorations: getDecorations(view.state),
+        update(update: any) {
+          plugin.decorations = getDecorations(update.state);
+        },
+      };
+      return plugin;
+    },
+    { decorations: (plugin: any) => plugin.decorations },
+  );
+  const shownTheme = EditorView.baseTheme({
+    // From the project, as the dotted line under one in the PDF's card says
+    ".calkit-shown-filled.calkit-shown-value": {
+      borderBottom: "1px dotted #009688",
+    },
+    ".calkit-shown-filled.calkit-shown-figure, .calkit-shown-filled.calkit-shown-table":
+      {
+        display: "inline-block",
+        maxWidth: "100%",
+        verticalAlign: "middle",
+      },
+    ".calkit-shown-figure img": { maxWidth: "100%", height: "auto" },
+    ".calkit-shown-table table": {
+      borderCollapse: "collapse",
+      borderTop: "2px solid currentColor",
+      borderBottom: "2px solid currentColor",
+      fontSize: "0.9em",
+      lineHeight: "1.4",
+    },
+    ".calkit-shown-table th": {
+      borderBottom: "1px solid currentColor",
+      fontWeight: "normal",
+    },
+    ".calkit-shown-table th, .calkit-shown-table td": { padding: "2px 10px" },
+    // Underlining doesn't show on a figure or table
+    ".calkit-shown-figure.calkit-problem-error img, .calkit-shown-table.calkit-problem-error table":
+      { outline: "2px solid #e5484d", outlineOffset: "2px" },
+    ".calkit-shown-figure.calkit-problem-warning img, .calkit-shown-table.calkit-problem-warning table":
+      { outline: "2px solid #d69e2e", outlineOffset: "2px" },
+  });
+  extensions.push(shown, shownTheme);
 });
 
 /**
@@ -423,6 +574,9 @@ window.addEventListener("message", (event) => {
     if (active) {
       scan(active.view);
     }
+  } else if (message.type === "redraw") {
+    shownGeneration++;
+    active?.redraw();
   } else if (message.type === "read") {
     post({
       type: "text",

@@ -1620,38 +1620,47 @@ async function getOverleafFiles(projectId: string): Promise<{
   try {
     await Promise.all(
       tree.docs.map(async (doc) => {
-        // Typing changes only the open one, so the rest are read again
-        // only once they may have been changed by someone else
-        const cached = overleafDocs.get(doc.id);
-        if (
-          cached &&
-          doc.id !== tree.openDocId &&
-          Date.now() - cached.at < DOC_CACHE_MS
-        ) {
-          shas[doc.path] = cached.sha;
-          texts[doc.path] = cached.text;
-          return;
-        }
-        const response = await fetch(
-          `/project/${projectId}/doc/${doc.id}/download`,
+        const read = await getOverleafDoc(
+          projectId,
+          doc,
+          doc.id !== tree.openDocId,
         );
-        if (!response.ok) {
-          throw new Error(`Couldn't read ${doc.path} (${response.status})`);
-        }
-        const data = new Uint8Array(await response.arrayBuffer());
-        shas[doc.path] = await getGitBlobSha(data);
-        texts[doc.path] = new TextDecoder().decode(data);
-        overleafDocs.set(doc.id, {
-          at: Date.now(),
-          sha: shas[doc.path],
-          text: texts[doc.path],
-        });
+        shas[doc.path] = read.sha;
+        texts[doc.path] = read.text;
       }),
     );
   } catch {
     return null;
   }
   return { shas, texts };
+}
+
+/**
+ * One of Overleaf's documents' Git hash and text. Typing changes only the
+ * open one, so another that was just read may be taken as it was then,
+ * since only someone else could have changed it.
+ */
+export async function getOverleafDoc(
+  projectId: string,
+  doc: { id: string; path: string },
+  cachedOk: boolean,
+): Promise<{ sha: string; text: string }> {
+  const cached = overleafDocs.get(doc.id);
+  if (cached && cachedOk && Date.now() - cached.at < DOC_CACHE_MS) {
+    return cached;
+  }
+  const response = await fetch(`/project/${projectId}/doc/${doc.id}/download`);
+  if (!response.ok) {
+    throw new Error(`Couldn't read ${doc.path} (${response.status})`);
+  }
+  const data = new Uint8Array(await response.arrayBuffer());
+  const read = {
+    at: Date.now(),
+    sha: await getGitBlobSha(data),
+    text: new TextDecoder().decode(data),
+  };
+  overleafDocs.set(doc.id, read);
+  return read;
 }
 
 // What each Overleaf document held when last read, by ID, and for how long

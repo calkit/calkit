@@ -749,10 +749,11 @@ A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.
 GIMP runs from the system, unless the stage is in an environment with
 it, e.g., a Docker one, which it then runs in.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
-| `source_path`           | str  | yes      |            | The XCF file to export from.                        |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                                      |
+| ----------------------- | ----------------------- | -------- | ---------- | -------------------------------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.                              |
+| `outputs`               | list[str \| PathOutput] | yes      |            | The file to export, whose extension says what format, e.g., 'figures/setup.png'. |
+| `source_path`           | str                     | yes      |            | The XCF file to export from.                                                     |
 
 ### `google-docs-export`
 
@@ -761,10 +762,11 @@ Model class: `GoogleDocsExportStage`
 A Google Docs document exported to the project, e.g., as a PDF,
 Word, or Markdown file.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
-| `url`                   | str  | yes      |            | URL of the document.                                |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                         |
+| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
+| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.   |
+| `url`                   | str                     | yes      |            | URL of the document.                                |
 
 ### `google-drawings-export`
 
@@ -773,10 +775,11 @@ Model class: `GoogleDrawingsExportStage`
 A Google Drawings file exported to the project as a figure, e.g., a
 PNG, SVG, or PDF.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
-| `url`                   | str  | yes      |            | URL of the drawing.                                 |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                         |
+| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
+| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.   |
+| `url`                   | str                     | yes      |            | URL of the drawing.                                 |
 
 ### `google-sheets-export`
 
@@ -785,10 +788,11 @@ Model class: `GoogleSheetsExportStage`
 A Google Sheets spreadsheet exported to the project, e.g., as an
 Excel file, or its first sheet as a CSV.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Name of the environment in which to run this stage. |
-| `url`                   | str  | yes      |            | URL of the spreadsheet.                             |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                         |
+| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
+| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.   |
+| `url`                   | str                     | yes      |            | URL of the spreadsheet.                             |
 
 ### `google-slides-export`
 
@@ -814,7 +818,7 @@ that CSV's cells.
 | Kind-specific parameter | Type                           | Required | Default    | Description                                                                                                                               |
 | ----------------------- | ------------------------------ | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `environment`           | str                            | no       | '\_system' | Name of the environment in which to run this stage.                                                                                       |
-| `outputs`               | list[str \| GoogleSlideOutput] | no       |            | Files to export it to, by extension, e.g., a PDF, or a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}. |
+| `outputs`               | list[str \| GoogleSlideOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF, or a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}. |
 | `url`                   | str                            | yes      |            | URL of the presentation.                                                                                                                  |
 
 ### `inkscape-export`
@@ -826,11 +830,12 @@ A figure Inkscape exports from an SVG, e.g., a PNG or PDF.
 Inkscape runs from the system, unless the stage is in an environment
 with it, e.g., a Docker one, which it then runs in.
 
-| Kind-specific parameter | Type        | Required | Default    | Description                                         |
-| ----------------------- | ----------- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str         | no       | '\_system' | Name of the environment in which to run this stage. |
-| `source_path`           | str         | yes      |            | The SVG to export from.                             |
-| `dpi`                   | int \| None | no       | null       | Resolution of an exported PNG.                      |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                                      |
+| ----------------------- | ----------------------- | -------- | ---------- | -------------------------------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.                              |
+| `outputs`               | list[str \| PathOutput] | yes      |            | The file to export, whose extension says what format, e.g., 'figures/setup.png'. |
+| `source_path`           | str                     | yes      |            | The SVG to export from.                                                          |
+| `dpi`                   | int \| None             | no       | null       | Resolution of an exported PNG.                                                   |
 
 ### `json-to-latex`
 
@@ -1022,10 +1027,11 @@ The CLI comes from its environment, an npm or Bun one with
 `@mermaid-js/mermaid-cli` in its package.json, so its version is
 locked with the project.
 
-| Kind-specific parameter | Type        | Required | Default | Description                                           |
-| ----------------------- | ----------- | -------- | ------- | ----------------------------------------------------- |
-| `source_path`           | str         | yes      |         | The Mermaid file to draw, e.g., 'figures/setup.mmd'.  |
-| `config_path`           | str \| None | no       | null    | Mermaid configuration JSON file, e.g., for its theme. |
+| Kind-specific parameter | Type                    | Required | Default | Description                                                                      |
+| ----------------------- | ----------------------- | -------- | ------- | -------------------------------------------------------------------------------- |
+| `outputs`               | list[str \| PathOutput] | yes      |         | The file to export, whose extension says what format, e.g., 'figures/setup.png'. |
+| `source_path`           | str                     | yes      |         | The Mermaid file to draw, e.g., 'figures/setup.mmd'.                             |
+| `config_path`           | str \| None             | no       | null    | Mermaid configuration JSON file, e.g., for its theme.                            |
 
 ### `myst`
 
@@ -1070,7 +1076,7 @@ from machine to machine.
 | Kind-specific parameter | Type                     | Required | Default    | Description                                                                                                                    |
 | ----------------------- | ------------------------ | -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `environment`           | str                      | no       | '\_system' | Name of the environment in which to run this stage.                                                                            |
-| `outputs`               | list[str \| SlideOutput] | no       |            | Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide. |
+| `outputs`               | list[str \| SlideOutput] | yes      |            | Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide. |
 | `source_path`           | str                      | yes      |            | The PowerPoint file to export from.                                                                                            |
 | `dpi`                   | int \| None              | no       | null       | Resolution of an exported PNG.                                                                                                 |
 | `trim`                  | bool \| None             | no       | null       | Crop each slide to what's drawn on it, which it does unless a PDF shows several.                                               |

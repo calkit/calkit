@@ -392,6 +392,21 @@ def find_missing_tex_files(log: str, fls: str | None = None) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def get_log_excerpt(log: str, max_lines: int = 60) -> list[str]:
+    """The errors in a LaTeX log, each with the two lines after it, which
+    say where it is, or the log's last 20 lines if it names none.
+
+    An error starts with ``!``, or with its file and line number under
+    ``-file-line-error``.
+    """
+    lines = log.splitlines()
+    excerpt: list[str] = []
+    for i, line in enumerate(lines):
+        if re.match(r"!|[^\s:]+\.\w+:\d+: ", line):
+            excerpt += lines[i : i + 3]
+    return excerpt[:max_lines] or lines[-20:]
+
+
 def _read_tex_tree(tex_file: str, base_dir: str | None = None) -> list[str]:
     """Read a TeX file and the files it inputs, without comments.
 

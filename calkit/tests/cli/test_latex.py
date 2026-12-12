@@ -270,6 +270,29 @@ def test_build(tmp_dir):
         assert built[0] == built[1], engine
         assert b"/CreationDate" not in built[0]
         assert built[0].count(b"/ID [<") == 1
+    # A failure shows the errors LaTeX logged, which -silent hides, also
+    # from a log a latexmkrc puts elsewhere
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            r"""\documentclass{article}
+            \begin{document}
+            \undefinedcommand
+            \end{document}
+            """
+        )
+    with open("paper/latexmkrc", "w") as f:
+        f.write('$aux_dir = "aux";\n')
+    for rc_args in [[], ["--latexmk-rc", "paper/latexmkrc"]]:
+        out = subprocess.run(
+            ["calkit", "latex", "build", *rc_args, "paper/main.tex"],
+            capture_output=True,
+            text=True,
+        )
+        assert out.returncode != 0
+        assert "! Undefined control sequence." in out.stderr, rc_args
+        assert r"\undefinedcommand" in out.stderr
+        assert "latexmk failed" in out.stderr
+    assert os.path.isfile("paper/aux/main.log")
 
 
 @skipif_windows_default_tex

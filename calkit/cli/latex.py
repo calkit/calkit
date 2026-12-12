@@ -1045,6 +1045,29 @@ def build(
         no_check=no_check,
         verbose=verbose,
     ):
+        # -silent hides why, so show the errors LaTeX logged, from wherever
+        # this build wrote its log, e.g., a latexmkrc's aux directory
+        if not verbose:
+            log_paths = [os.path.join(log_dir, stem + ".log")] + sorted(
+                glob.glob(
+                    os.path.join(tex_dir, "**", stem + ".log"), recursive=True
+                ),
+                key=os.path.getmtime,
+                reverse=True,
+            )
+            for log_path in log_paths:
+                if (
+                    os.path.isfile(log_path)
+                    and os.path.getmtime(log_path) >= started
+                ):
+                    with open(
+                        log_path, encoding="utf-8", errors="replace"
+                    ) as f:
+                        excerpt = calkit.latex.get_log_excerpt(f.read())
+                    if excerpt:
+                        typer.echo(f"From {log_path}:", err=True)
+                        typer.echo("\n".join(excerpt), err=True)
+                    break
         raise_error("latexmk failed")
     # A latexmkrc or a pass-through -outdir can put the PDF elsewhere, so
     # whichever this build wrote gets its ID
@@ -2256,16 +2279,10 @@ def _build_diff(
             # -silent hides why, so show the errors LaTeX logged
             log_path = Path(aux_dir, f"{job}.log")
             try:
-                log_lines = log_path.read_text(
-                    encoding="utf-8", errors="replace"
-                ).splitlines()
+                log = log_path.read_text(encoding="utf-8", errors="replace")
             except OSError:
-                log_lines = []
-            shown: list[str] = []
-            for i, line in enumerate(log_lines):
-                if line.startswith("!"):
-                    shown += log_lines[i : i + 3]
-            excerpt = shown[:60] or log_lines[-20:]
+                log = ""
+            excerpt = calkit.latex.get_log_excerpt(log)
             # Not the aux directory's, which is removed afterwards
             if excerpt:
                 typer.echo(

@@ -643,11 +643,60 @@ def get_graph(
     }
 
 
+def get_tracked_decks(wdir: str = ".") -> list[str]:
+    """The PowerPoint decks a project keeps in Git or DVC, including in
+    folders DVC tracks, relative to ``wdir``.
+    """
+    import subprocess
+
+    import calkit
+
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--", "*.dvc"]
+            + [f":(icase)*{ext}" for ext in DECK_EXTENSIONS],
+            cwd=wdir,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split("\0")
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    decks = []
+    for path in filter(None, listed):
+        if path.lower().endswith(DECK_EXTENSIONS):
+            decks.append(path)
+            continue
+        try:
+            with open(os.path.join(wdir, path)) as f:
+                outs = (calkit.ryaml.load(f) or {}).get("outs") or []
+        except Exception:
+            continue
+        for out in outs:
+            if not isinstance(out, dict) or not isinstance(
+                out.get("path"), str
+            ):
+                continue
+            out_path = posixpath.normpath(
+                posixpath.join(posixpath.dirname(path), out["path"])
+            )
+            if out_path.lower().endswith(DECK_EXTENSIONS):
+                decks.append(out_path)
+                continue
+            for root, _, fnames in os.walk(os.path.join(wdir, out_path)):
+                rel = os.path.relpath(root, wdir).replace(os.sep, "/")
+                decks += [
+                    posixpath.join(rel, fname)
+                    for fname in fnames
+                    if fname.lower().endswith(DECK_EXTENSIONS)
+                ]
+    return decks
+
+
 def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     """:func:`get_graph` for a project on disk, as its pipeline was last
     compiled.
     """
-    import subprocess
 
     import calkit
     import calkit.config
@@ -663,49 +712,6 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
     import calkit.questions
     import calkit.reproducibility
     from calkit.browser_link import get_checkout_status
-
-    def get_tracked_decks() -> list[str]:
-        # The decks kept in Git or DVC, including in folders DVC tracks
-        try:
-            listed = subprocess.run(
-                ["git", "ls-files", "-z", "--", "*.dvc"]
-                + [f":(icase)*{ext}" for ext in DECK_EXTENSIONS],
-                cwd=wdir,
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.split("\0")
-        except (OSError, subprocess.CalledProcessError):
-            return []
-        decks = []
-        for path in filter(None, listed):
-            if path.lower().endswith(DECK_EXTENSIONS):
-                decks.append(path)
-                continue
-            try:
-                with open(os.path.join(wdir, path)) as f:
-                    outs = (calkit.ryaml.load(f) or {}).get("outs") or []
-            except Exception:
-                continue
-            for out in outs:
-                if not isinstance(out, dict) or not isinstance(
-                    out.get("path"), str
-                ):
-                    continue
-                out_path = posixpath.normpath(
-                    posixpath.join(posixpath.dirname(path), out["path"])
-                )
-                if out_path.lower().endswith(DECK_EXTENSIONS):
-                    decks.append(out_path)
-                    continue
-                for root, _, fnames in os.walk(os.path.join(wdir, out_path)):
-                    rel = os.path.relpath(root, wdir).replace(os.sep, "/")
-                    decks += [
-                        posixpath.join(rel, fname)
-                        for fname in fnames
-                        if fname.lower().endswith(DECK_EXTENSIONS)
-                    ]
-        return decks
 
     def read_yaml(name: str) -> dict:
         fpath = os.path.join(wdir, name)
@@ -807,7 +813,7 @@ def get_project_graph(wdir: str = ".") -> dict[str, list[dict]]:
         if isinstance(entry, dict) and isinstance(entry.get("path"), str)
     ]
     decks: dict[str, list[dict]] = {}
-    for deck_path in list(dict.fromkeys(listed + get_tracked_decks())):
+    for deck_path in list(dict.fromkeys(listed + get_tracked_decks(wdir))):
         # One that isn't pulled can't be read
         if (
             deck_path in exported

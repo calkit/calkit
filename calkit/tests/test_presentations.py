@@ -65,3 +65,7 @@ def test_tags(tmp_path, monkeypatch):
     assert pr.get_table_rows("t.csv") == [["a", "b"], ["1", "2"], ["3", "4"]]
     with pytest.raises(ValueError, match="CSV or TSV"):
         pr.get_table_rows("t.xlsx")
+    # One of only blank lines has no table
+    (tmp_path / "blank.csv").write_text("\n\n")
+    with pytest.raises(ValueError, match="is empty"):
+        pr.get_table_rows("blank.csv")

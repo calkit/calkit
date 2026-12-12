@@ -9,59 +9,67 @@ import {
   getFigureTag,
   getMarker,
   getTag,
-  getTagParts,
   getValueTag,
   normPath,
   readTag,
-  setTagInDescription,
 } from "./tags";
 
 describe("tags", () => {
-  it("name a path, and for a value, its key and format", () => {
+  it("are URIs naming a path, and for a value, its key and format", () => {
     expect(getFigureTag("figures/./a.png")).toBe("calkit:figures/a.png");
+    expect(getFigureTag("figures/a b.png")).toBe("calkit:figures/a%20b.png");
     const tag = getValueTag("results/wake.json", "mean_deficit", ".2f");
-    expect(tag).toBe("calkit:results/wake.json#mean_deficit:.2f");
-    expect(getTagParts(tag)).toEqual([
-      "results/wake.json",
-      "mean_deficit",
-      ".2f",
-    ]);
-    expect(getTagParts("calkit:results/wake.json#a.b")).toEqual([
-      "results/wake.json",
-      "a.b",
-      null,
-    ]);
-    expect(getTagParts("calkit:t.csv")).toEqual(["t.csv", null, null]);
-    expect(() => getTagParts("Photo of the tank")).toThrow();
-    expect(getMarker(tag)).toBe(
-      "{{calkit:results/wake.json#mean_deficit:.2f}}",
+    expect(tag).toBe("calkit:results/wake.json?key=mean_deficit&format=.2f");
+    // Encoded as Python's urlencode does, so both write the same link
+    expect(getValueTag("r.json", "x", "+.2f")).toBe(
+      "calkit:r.json?key=x&format=%2B.2f",
     );
+    expect(getValueTag("r.json", "x", "{value:.1f} m/s")).toBe(
+      "calkit:r.json?key=x&format=%7Bvalue%3A.1f%7D+m%2Fs",
+    );
+    expect(getMarker(tag)).toBe("{{" + tag + "}}");
   });
 
   it("say what kind they are, and stay in the project", () => {
-    const tag = "calkit:results/wake.json#mean_deficit:.2f";
+    const tag = "calkit:results/wake.json?key=mean_deficit&format=.2f";
     expect(getComponent(tag)).toEqual({
       kind: "value",
       path: "results/wake.json",
       key: "mean_deficit",
       format: ".2f",
+      name: null,
+      options: [],
     });
     expect(getTag(getComponent(tag))).toBe(tag);
-    expect(getComponent("calkit:./t.TSV")).toEqual({
+    expect(getComponent("calkit:./t.TSV")).toMatchObject({
       kind: "table",
       path: "t.TSV",
-      key: null,
-      format: null,
     });
     expect(getComponent("calkit:figures/a.png").kind).toBe("figure");
     expect(getComponent("calkit:a/../b.png").path).toBe("b.png");
+    expect(getComponent("calkit:figures/a%20b.png").path).toBe(
+      "figures/a b.png",
+    );
+    // Unknown settings are kept, in a fixed order after the known ones
+    const reordered = getComponent("calkit:r.json?rows=3&format=.1f&key=x");
+    expect(reordered.options).toEqual([["rows", "3"]]);
+    expect(getTag(reordered)).toBe("calkit:r.json?key=x&format=.1f&rows=3");
+    // A declared result is named instead of a path
+    const named = getComponent("calkit:?name=wake&key=n");
+    expect(named).toMatchObject({ kind: "value", path: "", name: "wake" });
+    expect(getTag(named)).toBe("calkit:?name=wake&key=n");
     for (const bad of [
+      "Photo of the tank",
       "calkit:",
       "calkit:../secret.csv",
       "calkit:a/../../b.png",
-      "calkit:/etc/passwd#x",
+      "calkit:/etc/passwd?key=x",
       "calkit:C:/x.png",
       "calkit:..",
+      "calkit:results/wake.json#mean_deficit:.2f",
+      "calkit://calkit/other/r.json?key=x",
+      "calkit:?name=wake",
+      "calkit:r.json?name=wake&key=x",
     ]) {
       expect(() => getComponent(bad), bad).toThrow();
     }
@@ -69,19 +77,10 @@ describe("tags", () => {
     expect(normPath("../a/../../b")).toBe("../../b");
   });
 
-  it("are read from alt text and written in the description", () => {
-    expect(readTag("calkit:a.png", "calkit:b.png")).toBe("calkit:b.png");
-    expect(readTag("calkit:a.png", "A plot")).toBe("calkit:a.png");
-    expect(readTag("Title", " calkit:b.png\nA plot")).toBe("calkit:b.png");
-    expect(readTag("", "A plot\ncalkit:b.png")).toBeNull();
-    expect(readTag(null, null)).toBeNull();
-    expect(setTagInDescription("", "calkit:a.png")).toBe("calkit:a.png");
-    expect(setTagInDescription("A plot", "calkit:a.png")).toBe(
-      "calkit:a.png\nA plot",
-    );
-    expect(setTagInDescription("calkit:old.png\nA plot", "calkit:a.png")).toBe(
-      "calkit:a.png\nA plot",
-    );
+  it("are read from the alt text title only", () => {
+    expect(readTag(" calkit:a.png ")).toBe("calkit:a.png");
+    expect(readTag("A plot")).toBeNull();
+    expect(readTag(null)).toBeNull();
   });
 
   it("record values in sentences, found where they were", () => {

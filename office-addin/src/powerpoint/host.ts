@@ -30,7 +30,6 @@ import {
   locateInlineValue,
   readInlineValues,
   readTag,
-  setTagInDescription,
   shiftInlineValues,
   writeInlineValues,
   type InlineValue,
@@ -316,9 +315,8 @@ async function setLink(
   shape: PowerPoint.Shape,
   tag: string,
 ): Promise<void> {
-  shape.load("altTextDescription");
+  shape.altTextTitle = tag;
   await context.sync();
-  shape.altTextDescription = setTagInDescription(shape.altTextDescription, tag);
 }
 
 export class PowerPointHost implements PresentationHost {
@@ -368,7 +366,7 @@ export class PowerPointHost implements PresentationHost {
               });
               continue;
             }
-            const tag = readTag(shape.altTextTitle, shape.altTextDescription);
+            const tag = readTag(shape.altTextTitle);
             if (tag === null) {
               if (TEXT_SHAPE_TYPES.includes(shape.type)) {
                 const item = shape.tags.getItemOrNullObject(INLINE_VALUES_TAG);
@@ -606,12 +604,9 @@ export class PowerPointHost implements PresentationHost {
       const shapes = context.presentation.slides.getItem(linked.slideId).shapes;
       const shape = shapes.getItem(id);
       shape.name = old.name;
-      shape.altTextDescription = setTagInDescription(
-        old.description,
-        linked.tag,
-      );
-      if (old.title && old.title !== linked.tag) {
-        shape.altTextTitle = old.title;
+      shape.altTextTitle = linked.tag;
+      if (old.description) {
+        shape.altTextDescription = old.description;
       }
       shape.tags.add(FIGURE_HASH_TAG, hash);
       shapes.getItem(linked.id).delete();
@@ -864,7 +859,7 @@ export class PowerPointHost implements PresentationHost {
       const slideNumber = slides.items.findIndex((s) => s.id === slideId) + 1;
       const linked: LinkedShape[] = [];
       for (const shape of shapes.items) {
-        const tag = readTag(shape.altTextTitle, shape.altTextDescription);
+        const tag = readTag(shape.altTextTitle);
         if (tag === null) {
           if (!TEXT_SHAPE_TYPES.includes(shape.type)) {
             continue;

@@ -1,12 +1,15 @@
 /**
- * Calkit tags: what links a shape in a presentation to a project's figure,
+ * Calkit links: what links a shape in a presentation to a project's figure,
  * value, or table, the same in every app, as `calkit/presentations.py`
- * reads them.
+ * reads and writes them, in a shape's alt text title.
  *
- * A tag is `calkit:` and a path from the project, e.g.,
- * `calkit:figures/rates.png` for a figure,
- * `calkit:results/wake.json#mean_deficit:.2f` for a value, or
- * `calkit:results/cases.csv` for a table.
+ * A link is a URI of `calkit:` and a path from the project, with the kind
+ * implied by the shape, e.g., `calkit:figures/rates.png` on a picture,
+ * `calkit:results/cases.csv` on a table, or
+ * `calkit:results/wake.json?key=mean_deficit&format=.2f` on a text box,
+ * or a declared result by name, e.g., `calkit:?name=wake&key=n`.
+ * Settings are encoded as Python's `urlencode` does, so both write the same
+ * link, and unknown ones are kept.
  */
 
 export const TAG_PREFIX = "calkit:";
@@ -14,12 +17,20 @@ export const TABLE_EXTENSIONS = [".csv", ".tsv"];
 
 export type ComponentKind = "figure" | "value" | "table";
 
-/** A figure, value, or table a tag names. */
+/** The settings a link names its value with, in the order they're written. */
+export const SETTINGS = ["name", "key", "format"];
+
+/**
+ * A figure, value, or table a link names, with a declared result's `name`
+ * instead of a path, and settings this version doesn't know in `options`.
+ */
 export interface Component {
   kind: ComponentKind;
   path: string;
   key: string | null;
   format: string | null;
+  name?: string | null;
+  options?: [string, string][];
 }
 
 /** A path with `.` and `..` resolved, as Python's `posixpath.normpath`. */
@@ -54,8 +65,47 @@ export function getExtension(path: string): string {
   return dot > 0 ? name.slice(dot).toLowerCase() : "";
 }
 
+/** Text encoded as Python's `quote_plus`, with `safe` left as it is. */
+function encode(text: string, safe = ""): string {
+  let out = encodeURIComponent(text)
+    .replace(
+      /[!'()*]/g,
+      (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
+    )
+    .replace(/%20/g, "+");
+  for (const c of safe) {
+    out = out.split(encodeURIComponent(c)).join(c);
+  }
+  return out;
+}
+
+/** A link's settings, in a fixed order, as a query. */
+function getQuery(component: Component): string {
+  const settings: [string, string | null | undefined][] = [
+    ["name", component.name],
+    ["key", component.key],
+    ["format", component.format],
+  ];
+  const parts = settings
+    .filter((s): s is [string, string] => Boolean(s[1]))
+    .concat(component.options ?? [])
+    .map(([k, v]) => `${encode(k)}=${encode(v)}`);
+  return parts.length ? "?" + parts.join("&") : "";
+}
+
+export function getTag(component: Component): string {
+  const path = component.name
+    ? ""
+    : encode(component.path, "/").replace(/\+/g, "%20");
+  return TAG_PREFIX + path + getQuery(component);
+}
+
 export function getFigureTag(path: string): string {
-  return TAG_PREFIX + normPath(path.replace(/\\/g, "/"));
+  const norm = normPath(path.replace(/\\/g, "/"));
+  const kind = TABLE_EXTENSIONS.includes(getExtension(norm))
+    ? "table"
+    : "figure";
+  return getTag({ kind, path: norm, key: null, format: null });
 }
 
 export function getValueTag(
@@ -63,48 +113,59 @@ export function getValueTag(
   key: string,
   format: string | null = null,
 ): string {
-  const tag = `${getFigureTag(path)}#${key}`;
-  return format ? `${tag}:${format}` : tag;
-}
-
-export function getTag(component: Component): string {
-  return component.key === null
-    ? getFigureTag(component.path)
-    : getValueTag(component.path, component.key, component.format);
+  const norm = normPath(path.replace(/\\/g, "/"));
+  return getTag({ kind: "value", path: norm, key, format: format || null });
 }
 
 /**
- * The path, key, and format a tag names, with no key or format for a
- * figure or a table, throwing for text that isn't a tag.
- */
-export function getTagParts(
-  title: string | null | undefined,
-): [string, string | null, string | null] {
-  if (!title || !title.startsWith(TAG_PREFIX)) {
-    throw new Error(`'${title ?? ""}' isn't a Calkit tag`);
-  }
-  const rest = title.slice(TAG_PREFIX.length).trim();
-  const hash = rest.indexOf("#");
-  if (hash < 0) {
-    return [rest, null, null];
-  }
-  const path = rest.slice(0, hash);
-  const keyAndFormat = rest.slice(hash + 1);
-  const colon = keyAndFormat.lastIndexOf(":");
-  if (colon < 0) {
-    return [path, keyAndFormat, null];
-  }
-  const format = keyAndFormat.slice(colon + 1);
-  return [path, keyAndFormat.slice(0, colon), format || null];
-}
-
-/**
- * The component a tag names: a value if it has a key, a table if it's a
- * CSV or TSV, and otherwise a figure, throwing for a path that leaves the
- * project, since anyone who can edit a presentation can tag a shape.
+ * The component a link names: a value if it has a key, a table if it's a
+ * CSV or TSV, and otherwise a figure, throwing for one that isn't Calkit's,
+ * one to another project, or a path that leaves the project, since anyone
+ * who can edit a presentation can link a shape.
  */
 export function getComponent(tag: string | null | undefined): Component {
-  const [path, key, format] = getTagParts(tag);
+  const text = (tag ?? "").trim();
+  if (!text.startsWith(TAG_PREFIX)) {
+    throw new Error(`'${tag ?? ""}' isn't a Calkit link`);
+  }
+  const rest = text.slice(TAG_PREFIX.length);
+  if (rest.startsWith("//")) {
+    throw new Error(
+      `'${tag}' links to another project, which isn't supported yet`,
+    );
+  }
+  if (rest.includes("#")) {
+    throw new Error(`'${tag}' has a '#'; a key is named with '?key='`);
+  }
+  const q = rest.indexOf("?");
+  const rawPath = q < 0 ? rest : rest.slice(0, q);
+  const known: Record<string, string> = {};
+  const options: [string, string][] = [];
+  for (const [k, v] of new URLSearchParams(q < 0 ? "" : rest.slice(q + 1))) {
+    if (SETTINGS.includes(k) && !(k in known)) {
+      known[k] = v;
+    } else {
+      options.push([k, v]);
+    }
+  }
+  const name = known.name || null;
+  const key = known.key || null;
+  const format = known.format || null;
+  let path: string;
+  try {
+    path = decodeURIComponent(rawPath);
+  } catch {
+    throw new Error(`'${tag}' has a badly encoded path`);
+  }
+  if (name !== null) {
+    if (path) {
+      throw new Error(`'${tag}' names both a path and a result`);
+    }
+    if (key === null) {
+      throw new Error(`'${tag}' names a result without a key`);
+    }
+    return { kind: "value", path: "", key, format, name, options };
+  }
   const norm = normPath(path.replace(/\\/g, "/"));
   if (
     !path ||
@@ -116,46 +177,20 @@ export function getComponent(tag: string | null | undefined): Component {
     throw new Error(`'${tag}' doesn't name a file in the project`);
   }
   if (key !== null) {
-    return { kind: "value", path: norm, key, format };
+    return { kind: "value", path: norm, key, format, name: null, options };
   }
-  if (TABLE_EXTENSIONS.includes(getExtension(norm))) {
-    return { kind: "table", path: norm, key: null, format: null };
-  }
-  return { kind: "figure", path: norm, key: null, format: null };
+  const kind = TABLE_EXTENSIONS.includes(getExtension(norm))
+    ? "table"
+    : "figure";
+  return { kind, path: norm, key: null, format: null, name: null, options };
 }
 
 /**
- * The tag in a shape's alt text: the first line of its description, which
- * PowerPoint shows and LibreOffice keeps, or else its title, which is where
- * Google Slides keeps one, but which can be stale since PowerPoint hides it.
+ * The link in a shape's alt text title, which PowerPoint doesn't show, so
+ * its description stays for people.
  */
-export function readTag(
-  title: string | null | undefined,
-  description: string | null | undefined,
-): string | null {
-  const first = (description ?? "").trim().split(/\r?\n|\r/)[0] ?? "";
-  for (const text of [first, title ?? ""]) {
-    if (text.trim().startsWith(TAG_PREFIX)) {
-      return text.trim();
-    }
-  }
-  return null;
-}
-
-/**
- * A description with a tag as its first line, replacing a tag already
- * there and keeping whatever else describes the shape.
- */
-export function setTagInDescription(
-  description: string | null | undefined,
-  tag: string,
-): string {
-  const lines = (description ?? "").split(/\r?\n|\r/);
-  if (lines.length && lines[0].trim().startsWith(TAG_PREFIX)) {
-    lines.shift();
-  }
-  const rest = lines.join("\n").trim();
-  return rest ? `${tag}\n${rest}` : tag;
+export function readTag(title: string | null | undefined): string | null {
+  return isTag(title) ? title!.trim() : null;
 }
 
 /** The text typed in a sentence to show a value there, filled by Calkit. */

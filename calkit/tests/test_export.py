@@ -138,8 +138,17 @@ def test_exporter_here(tmp_path, monkeypatch):
     )
     assert stage.get_app_versions() == {"inkscape": None}
     assert len(cmds) == 2
-    # An app that can't run in one has no version there
+    # An app that can't run in one has no version there, nor does one whose
+    # version command fails, whatever it prints
     assert calkit.export.POWERPOINT.version(env_name="img") is None
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(
+            cmd, 1, stdout="Inkscape 1.4.2\n"
+        ),
+    )
+    assert inkscape.version(env_name="img") is None
 
 
 def test_get_slide_environment() -> None:

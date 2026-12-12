@@ -662,32 +662,30 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "gimp: 3.0.4 in environment 'img'" in result.output
     # One is checked alone by its name, however it's cased, wherever it's
     # declared or implied, e.g., Git, which every project needs
-    for args in (["reqs", "--name", "Inkscape"], ["req", "-n", "inkscape"]):
-        result = CliRunner().invoke(calkit_app, ["check", *args])
-        assert result.exit_code == 0, result.output
-        assert "inkscape: 1.4.2 in environment 'img'" in result.output
-        assert "Checking requirements of stage 'sys'" in result.output
-        for other in ("gimp", "docker", "git", "stage 'photo'", "the project"):
-            assert other not in result.output
-    result = CliRunner().invoke(calkit_app, ["check", "req", "-n", "git"])
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "Inkscape"])
+    assert result.exit_code == 0, result.output
+    assert "inkscape: 1.4.2 in environment 'img'" in result.output
+    assert "Checking requirements of stage 'sys'" in result.output
+    for other in ("gimp", "docker", "git", "stage 'photo'", "the project"):
+        assert other not in result.output
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "git"])
     assert result.exit_code == 0, result.output
     assert "Checking requirements of the project\n  git: " in result.output
     assert "stage" not in result.output
     versions.pop(("gimp", "img"))
-    result = CliRunner().invoke(calkit_app, ["check", "req", "-n", "gimp"])
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "gimp"])
     assert result.exit_code != 0
     assert "stage 'photo': app 'gimp' not found in environment 'img'" in (
         result.output
     )
     assert "inkscape" not in result.output
-    result = CliRunner().invoke(calkit_app, ["check", "req", "-n", "nope"])
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "nope"])
     assert result.exit_code != 0
     assert "No requirement named 'nope'" in result.output
     assert "Checking requirements" not in result.output
     # Several can be named, and each nothing has is said
     result = CliRunner().invoke(
-        calkit_app,
-        ["check", "req", "-n", "git", "-n", "Inkscape", "-n", "a", "-n", "b"],
+        calkit_app, ["check", "reqs", "git", "Inkscape", "a", "b"]
     )
     assert result.exit_code != 0
     assert "Checking requirements of the project\n  git: " in result.output
@@ -706,8 +704,7 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ),
     ):
         result = CliRunner().invoke(
-            calkit_app,
-            ["check", "req", "-n", "Rscript", "-n", "sh", "-e", "img"],
+            calkit_app, ["check", "reqs", "Rscript", "sh", "-e", "img"]
         )
         assert result.exit_code != 0
         assert (
@@ -720,14 +717,14 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert asked == [("Rscript", "img"), ("sh", "img")]
         assert env_checks == ["img"]
         result = CliRunner().invoke(
-            calkit_app, ["check", "req", "-n", "Rscript", "-e", "img"]
+            calkit_app, ["check", "reqs", "Rscript", "--env", "img"]
         )
         assert result.exit_code == 0, result.output
     for args, error in [
-        (["-e", "img"], "--env needs --name"),
-        (["-n", "sh", "-e", "nope"], "Environment 'nope' not found"),
+        (["-e", "img"], "--env needs a name"),
+        (["sh", "-e", "nope"], "Environment 'nope' not found"),
     ]:
-        result = CliRunner().invoke(calkit_app, ["check", "req", *args])
+        result = CliRunner().invoke(calkit_app, ["check", "reqs", *args])
         assert result.exit_code != 0
         assert error in result.output
     # An environment that fails its check is what's wrong, and one that
@@ -744,6 +741,31 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code != 0
     assert "environment 'img': app 'docker' not found" in result.output
     assert "failed its check" not in result.output
+    # Nor is one a switch picks, or whose app the stage or the project
+    # declares, and Git is checked by name alongside what's declared
+    with open("calkit.yaml") as f:
+        ck_info = calkit.ryaml.load(f)
+    ck_info["environments"]["pick"] = {
+        "kind": "switch",
+        "switch": [{"use": "img"}],
+    }
+    ck_info["pipeline"]["stages"]["fig2"]["environment"] = "pick"
+    ck_info["pipeline"]["stages"]["photo"]["requirements"] = ["docker"]
+    for project_requirements, where in [
+        ([], "stage 'photo'"),
+        (["docker"], "the project"),
+    ]:
+        ck_info["requirements"] = project_requirements
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+        result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+        assert result.exit_code != 0
+        assert f"{where}: app 'docker' not found" in result.output
+        assert "failed its check" not in result.output
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "docker", "git"])
+    assert result.exit_code != 0
+    assert "the project: app 'docker' not found" in result.output
+    assert "\n  git: " in result.output
     # With --install, what's missing is installed without asking, e.g., a
     # font, for the user
     if sys.platform == "win32":

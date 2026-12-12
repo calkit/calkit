@@ -4850,23 +4850,28 @@ Check that this machine meets the project's requirements.
 
 That's the project's own, and those of every stage and environment, including the app each environment is built with, e.g., Conda, and the one a stage's kind runs, e.g., Word, so this says whether the whole project can run here. One that runs in its stage's environment, e.g., Inkscape in a Docker one, is asked for there, which checks the environment first. Subprojects' are checked too. On a terminal, what's missing is offered, as by 'calkit run', and with '--install' it's installed or set up without asking. Those of an environment on another machine are checked there, by 'calkit run'.
 
-With '--name', only requirements with that name are checked, e.g., to debug one. With '--env' too, each is an app looked for in that environment, by asking its version there, whether or not anything requires it, e.g., 'calkit check req -n soffice -e libreoffice'.
+With names, only requirements with those names are checked, e.g., 'calkit check reqs inkscape docker', to debug them. With '--env' too, each is an app looked for in that environment, by asking its version there, whether or not anything requires it, e.g., 'calkit check reqs soffice --env libreoffice'.
 
 Usage:
 
 ```text
-calkit check reqs|requirements [OPTIONS]
+calkit check reqs|requirements [OPTIONS] [NAMES...]
 ```
+
+Arguments:
+
+| Argument | Type      | Required | Default | Description                                                                          |
+| -------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------ |
+| `names`  | list[str] | no       |         | Only check requirements with these names, e.g., an app's, wherever they're declared. |
 
 Options:
 
-| Option         | Type      | Required | Default | Description                                                                                                                 |
-| -------------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `--name`, `-n` | list[str] | no       |         | Only check requirements with this name, e.g., an app's, wherever they're declared. Can be given more than once.             |
-| `--env`, `-e`  | str       | no       |         | Look for the apps named in this environment (rather than checking the project's requirements).                              |
-| `--no-cache`   | boolean   | no       | False   | Re-probe every setup requirement, ignoring (and clearing) the cache at .calkit/local/dep-checks.sqlite.                     |
-| `--stale`      | boolean   | no       | False   | Only check what 'calkit run' needs now: the project's requirements, and those of out-of-date stages and their environments. |
-| `--install`    | boolean   | no       | False   | Install or set up what's missing without asking, e.g., in CI: apps Calkit can install, fonts, and setup commands.           |
+| Option        | Type    | Required | Default | Description                                                                                                                 |
+| ------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `--env`, `-e` | str     | no       |         | Look for the apps named in this environment (rather than checking the project's requirements).                              |
+| `--no-cache`  | boolean | no       | False   | Re-probe every setup requirement, ignoring (and clearing) the cache at .calkit/local/dep-checks.sqlite.                     |
+| `--stale`     | boolean | no       | False   | Only check what 'calkit run' needs now: the project's requirements, and those of out-of-date stages and their environments. |
+| `--install`   | boolean | no       | False   | Install or set up what's missing without asking, e.g., in CI: apps Calkit can install, fonts, and setup commands.           |
 
 <a id="subcommand-check-stage-runs"></a>
 

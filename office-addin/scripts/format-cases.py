@@ -1,9 +1,12 @@
-"""Write the cases the format tests check against, as Python formats them.
+"""Write the cases the format tests check against, as Calkit formats them
+for slides, i.e., as Python does, with Calkit's ``r`` and ``m``.
 
-Run with ``python scripts/format-cases.py`` from ``office-addin``.
+Run with ``uv run python scripts/format-cases.py`` from ``office-addin``.
 """
 
 import json
+
+from calkit.results import format_with_spec
 
 VALUES = [
     0,
@@ -29,6 +32,10 @@ VALUES = [
     1 / 3,
     -2.5,
     0.0,
+    868.37,
+    9.96,
+    0.0123,
+    -0.0001234,
 ]
 SPECS = [
     ".2f",
@@ -62,6 +69,24 @@ SPECS = [
     ",d",
     "+d",
     "08d",
+    ".2r",
+    ".3r",
+    ".1r",
+    ".0r",
+    "r",
+    ",.3r",
+    "+.2r",
+    "10.2r",
+    "<8.2r",
+    "08.2r",
+    ".2m",
+    ".3m",
+    ".0m",
+    "m",
+    "+.1m",
+    " .2m",
+    ",.2m",
+    "10.2m",
 ]
 cases = []
 for value in VALUES:
@@ -70,7 +95,7 @@ for value in VALUES:
         continue
     for spec in SPECS:
         try:
-            out = format(value, spec)
+            out = format_with_spec(value, spec, math_style="unicode")
         except ValueError:
             out = None
         cases.append([value, spec, out])

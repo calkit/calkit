@@ -288,35 +288,136 @@ function group(whole: string, separator: string): string {
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, separator);
 }
 
+// Significant figures written in full, e.g., .2r, and scientific notation
+// written as math, e.g., .2m, which takes what 'e' does but padding
+const FIGURES_SPEC_RE = /^(.*?)(?:\.(\d+))?r$/su;
+const MATH_SPEC_RE = /^[-+ ]?z?#?[,_]?(?:\.\d+)?m$/u;
+const SUPERSCRIPTS: Record<string, string> = {
+  "0": "⁰",
+  "1": "¹",
+  "2": "²",
+  "3": "³",
+  "4": "⁴",
+  "5": "⁵",
+  "6": "⁶",
+  "7": "⁷",
+  "8": "⁸",
+  "9": "⁹",
+  "-": "⁻",
+};
+
+/** A number's digits as Python's repr writes them, which 'r' rounds. */
+function getReprDecimal(abs: number): Decimal {
+  const [mantissa, exp] = abs.toExponential().split("e");
+  return {
+    digits: mantissa.replace(".", "").replace(/0+$/, ""),
+    point: Number(exp) + 1,
+  };
+}
+
+/**
+ * Format with 'r', rounding half up to significant figures, as calkit.sty
+ * does, and keeping the zeros that are significant, e.g., 1 as '1.0' with
+ * '.2r'.
+ */
+function formatFigures(value: number, head: string, figures: number): string {
+  if (!Number.isFinite(value)) {
+    return formatNumber(value, head + "f");
+  }
+  const m = SPEC_RE.exec(head + ".0f");
+  if (m === null) {
+    throw new Error(`Invalid format specifier '${head}r'`);
+  }
+  const keep = Math.max(figures, 1);
+  const abs = Math.abs(value);
+  let body = "0";
+  if (abs !== 0) {
+    const d = getReprDecimal(abs);
+    let digits = d.digits.slice(0, keep);
+    let point = d.point;
+    if (d.digits.length > keep && d.digits[keep] >= "5") {
+      const chars = digits.split("");
+      let i = chars.length - 1;
+      while (i >= 0 && chars[i] === "9") {
+        chars[i] = "0";
+        i--;
+      }
+      if (i < 0) {
+        // Rounding up to a power of 10, e.g., 9.96 to 10, drops a figure
+        chars.unshift("1");
+        chars.pop();
+        point++;
+      } else {
+        chars[i] = String(Number(chars[i]) + 1);
+      }
+      digits = chars.join("");
+    }
+    digits = digits.padEnd(keep, "0");
+    if (point >= keep) {
+      body = digits + "0".repeat(point - keep);
+    } else if (point > 0) {
+      body = `${digits.slice(0, point)}.${digits.slice(point)}`;
+    } else {
+      body = `0.${"0".repeat(-point)}${digits}`;
+    }
+  }
+  if (m[5] && !body.includes(".")) {
+    body += ".";
+  }
+  return layout(m, body, value < 0 || Object.is(value, -0));
+}
+
+/** Format with 'm', scientific notation written as math, in Unicode. */
+function formatMath(value: number, spec: string): string {
+  if (!MATH_SPEC_RE.test(spec)) {
+    throw new Error(
+      `Can't pad math, as format '${spec}' would; 'm' takes a sign, a ',' ` +
+        "or '_' separator, and a precision",
+    );
+  }
+  const text = formatNumber(value, spec.slice(0, -1) + "e");
+  const match = /^([-+ ]?)(\d+(?:\.\d*)?)e([-+]\d+)$/u.exec(text);
+  // One that isn't finite is as 'e' writes it
+  if (match === null) {
+    return text;
+  }
+  const [, sign, mantissa, exp] = match;
+  const exponent = String(Number(exp))
+    .split("")
+    .map((c) => SUPERSCRIPTS[c])
+    .join("");
+  // A space for a sign stays in front, and a minus is a minus sign
+  const lead = sign === " " ? " " : sign === "-" ? "\u2212" : sign;
+  return `${lead}${mantissa} × 10${exponent}`;
+}
+
 const SPEC_RE =
   /^(?:(.)?([<>=^]))?([-+ ])?(z)?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([bcdeEfFgGnosxX%])?$/su;
 
 /**
  * Format a number with a Python format spec, as `format(value, spec)`
  * does, for the fill, alignment, sign, grouping, width, precision, and the
- * 'd', 'n', 'e', 'E', 'f', 'F', 'g', 'G', and '%' types.
+ * 'd', 'n', 'e', 'E', 'f', 'F', 'g', 'G', and '%' types, and Calkit's 'r'
+ * and 'm', as `calkit.results.format_with_spec` writes them for slides.
  *
  * JSON can't tell 1 from 1.0, so a whole number counts as an int for 'd'
  * and for no type, where Python would format a float 1.0 as '1.0'.
  */
 export function formatNumber(value: number, spec: string): string {
+  if (spec.endsWith("m")) {
+    return formatMath(value, spec);
+  }
+  const figures = FIGURES_SPEC_RE.exec(spec);
+  if (figures !== null) {
+    return formatFigures(value, figures[1], Number(figures[2] ?? 6));
+  }
   const m = SPEC_RE.exec(spec);
   if (m === null) {
     throw new Error(`Invalid format specifier '${spec}'`);
   }
-  const [, fillChar, alignChar, signChar, , alt, zero, widthText, sep] = m;
+  const alt = m[5];
   const precisionText = m[9];
   let type = m[10] ?? "";
-  let fill = fillChar ?? " ";
-  let align = alignChar ?? "";
-  if (zero && !alignChar) {
-    fill = "0";
-    align = "=";
-  }
-  if (!align) {
-    align = ">";
-  }
-  const width = widthText ? Number(widthText) : 0;
   const precision = precisionText === undefined ? null : Number(precisionText);
   const isInt = Number.isInteger(value);
   if (["b", "c", "o", "x", "X", "s"].includes(type)) {
@@ -383,13 +484,21 @@ export function formatNumber(value: number, spec: string): string {
       }
     }
   }
+  return layout(m, body + suffix, negative);
+}
+
+/** Digits laid out as a format spec says: grouped, signed, and padded. */
+function layout(m: RegExpExecArray, body: string, negative: boolean): string {
+  const [, fillChar, alignChar, signChar, , , zero, widthText, sep] = m;
+  const fill = zero && !alignChar ? "0" : fillChar ?? " ";
+  const align = zero && !alignChar ? "=" : alignChar || ">";
+  const width = widthText ? Number(widthText) : 0;
   if (sep) {
-    const [whole, frac] = body.split(".");
+    const [whole, rest] = body.split(".");
     if (/^\d+$/.test(whole)) {
-      body = group(whole, sep) + (frac !== undefined ? "." + frac : "");
+      body = group(whole, sep) + (rest !== undefined ? "." + rest : "");
     }
   }
-  body += suffix;
   const sign = negative
     ? "-"
     : signChar === "+"

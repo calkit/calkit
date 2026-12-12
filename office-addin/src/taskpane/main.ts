@@ -577,7 +577,8 @@ function renderValues(
       type: "text",
       class: "mono",
       placeholder: "Format, e.g., .2f",
-      title: "Python format spec, e.g., .2f, .1%, or ,.0f",
+      title:
+        "Python format spec, e.g., .2f or ,.0f, or .2r for significant figures, or .2m for scientific notation",
     });
     const rows = el("div", { class: "list" });
     const message = el("div", { class: "empty" });

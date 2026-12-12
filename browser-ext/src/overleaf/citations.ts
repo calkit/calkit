@@ -56,6 +56,7 @@ import {
 import { valueText, renderProvenance } from "./origins";
 import { drawPdfBoxes, scheduleReviewThreads } from "./pdf-viewer";
 import { markRailTab, drawRail } from "./sidebar";
+import { fillShown, showCard } from "./visual";
 
 /**
  * Type into Overleaf's editor at the cursor, as if the user had.
@@ -659,6 +660,10 @@ export function watchEditor(): void {
       lastEditorVersion = message.version;
     } else if (message.type === "tooltip") {
       void fillTooltip(message.id, message.version, message.index);
+    } else if (message.type === "show") {
+      void fillShown(message.id, message.citation);
+    } else if (message.type === "card") {
+      showCard(message.id, message.citation);
     } else if (
       message.type === "text" ||
       message.type === "replaced" ||

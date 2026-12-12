@@ -1165,3 +1165,35 @@ def test_get_latexmk_programs(tmp_dir):
     assert get_latexmk_programs(cmd) == ["xelatex"]
     cmd = ["latexmk", "-r", "paper/latexmkrc", "-pdf", "main.tex"]
     assert get_latexmk_programs(cmd) == ["pdflatex"]
+
+
+def test_get_log_excerpt() -> None:
+    log = "\n".join(
+        [
+            "This is pdfTeX",
+            "! Undefined control sequence.",
+            "l.3 \\undefinedcommand",
+            "",
+            "./main.tex:5: LaTeX Error: Environment foo undefined.",
+            "",
+            "See the LaTeX manual",
+            "Output written on main.pdf",
+        ]
+    )
+    assert calkit.latex.get_log_excerpt(log) == [
+        "! Undefined control sequence.",
+        "l.3 \\undefinedcommand",
+        "",
+        "./main.tex:5: LaTeX Error: Environment foo undefined.",
+        "",
+        "See the LaTeX manual",
+    ]
+    assert len(calkit.latex.get_log_excerpt(log, max_lines=2)) == 2
+    # Including from files with spaces in their paths, or on another drive
+    for path in ["./chapters/my chapter.tex", "C:\\project\\chapter.tex"]:
+        line = f"{path}:5: Undefined control sequence."
+        log = "\n".join([line] + ["filler"] * 30)
+        assert calkit.latex.get_log_excerpt(log)[0] == line
+    # Without errors, the end says what happened
+    lines = [f"line {n}" for n in range(30)]
+    assert calkit.latex.get_log_excerpt("\n".join(lines)) == lines[-20:]

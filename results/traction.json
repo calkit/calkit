@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-11",
+  "date": "2026-12-12",
   "hub_users": 146,
   "hub_projects": 54,
   "hub_projects_worked_on": 19,
@@ -9,14 +9,14 @@
     "petebachant",
     "pwbachant"
   ],
-  "hub_monthly_active_users": 2,
+  "hub_monthly_active_users": 3,
   "hub_monthly_active_signed_in_users": 1,
   "hub_human_project_visits_last_30_days": 7,
-  "hub_projects_viewed_last_30_days": 9,
+  "hub_projects_viewed_last_30_days": 8,
   "github_stars": 62,
-  "github_forks": 21,
-  "pypi_downloads_last_month": 6497,
-  "releases": 381,
-  "releases_per_week_last_90_days": 9.2,
+  "github_forks": 22,
+  "pypi_downloads_last_month": 6541,
+  "releases": 382,
+  "releases_per_week_last_90_days": 9.3,
   "papers_shipped": 5
 }

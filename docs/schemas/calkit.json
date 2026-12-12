@@ -2302,27 +2302,21 @@
           "title": "Name"
         },
         "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
+          "description": "The file to export, whose extension says what format, e.g., 'figures/setup.png'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
               },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
         },
         "requirements": {
           "default": [],
@@ -2432,6 +2426,7 @@
         }
       },
       "required": [
+        "outputs",
         "source_path"
       ],
       "title": "GimpExportStage",
@@ -2550,7 +2545,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export it to, by extension, e.g., a PDF.",
           "items": {
             "anyOf": [
@@ -2562,6 +2556,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -2673,6 +2668,7 @@
         }
       },
       "required": [
+        "outputs",
         "url"
       ],
       "title": "GoogleDocsExportStage",
@@ -2791,7 +2787,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export it to, by extension, e.g., a PDF.",
           "items": {
             "anyOf": [
@@ -2803,6 +2798,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -2914,6 +2910,7 @@
         }
       },
       "required": [
+        "outputs",
         "url"
       ],
       "title": "GoogleDrawingsExportStage",
@@ -3032,7 +3029,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export it to, by extension, e.g., a PDF.",
           "items": {
             "anyOf": [
@@ -3044,6 +3040,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -3155,6 +3152,7 @@
         }
       },
       "required": [
+        "outputs",
         "url"
       ],
       "title": "GoogleSheetsExportStage",
@@ -3342,7 +3340,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export it to, by extension, e.g., a PDF, or a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}.",
           "items": {
             "anyOf": [
@@ -3354,6 +3351,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -3465,6 +3463,7 @@
         }
       },
       "required": [
+        "outputs",
         "url"
       ],
       "title": "GoogleSlidesExportStage",
@@ -3706,27 +3705,21 @@
           "title": "Name"
         },
         "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
+          "description": "The file to export, whose extension says what format, e.g., 'figures/setup.png'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
               },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
         },
         "requirements": {
           "default": [],
@@ -3836,6 +3829,7 @@
         }
       },
       "required": [
+        "outputs",
         "source_path"
       ],
       "title": "InkscapeExportStage",
@@ -8064,27 +8058,21 @@
           "title": "Name"
         },
         "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
+          "description": "The file to export, whose extension says what format, e.g., 'figures/setup.png'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
               },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
         },
         "requirements": {
           "default": [],
@@ -8195,6 +8183,7 @@
       },
       "required": [
         "environment",
+        "outputs",
         "source_path"
       ],
       "title": "MermaidExportStage",
@@ -9725,7 +9714,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide.",
           "items": {
             "anyOf": [
@@ -9737,6 +9725,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -9861,6 +9850,7 @@
         }
       },
       "required": [
+        "outputs",
         "source_path"
       ],
       "title": "PptxExportStage",

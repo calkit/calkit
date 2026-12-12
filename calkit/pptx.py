@@ -812,6 +812,8 @@ def get_linked_components(
     """
     import json
 
+    import calkit.core
+
     cache_fpath = os.path.join(project_dir or ".", LINKS_CACHE_FPATH)
     full_path = os.path.join(project_dir or ".", path)
     try:
@@ -847,7 +849,7 @@ def get_linked_components(
         "components": [dataclasses.asdict(c) for c in components],
     }
     try:
-        os.makedirs(os.path.dirname(cache_fpath), exist_ok=True)
+        calkit.core.ensure_local_dir(project_dir)
         with open(cache_fpath, "w", encoding="utf-8") as f:
             json.dump(cache, f, sort_keys=True)
     except OSError:

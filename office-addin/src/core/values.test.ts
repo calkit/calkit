@@ -11,6 +11,17 @@ import {
   resolveKey,
 } from "./values";
 
+describe("formatValue", () => {
+  it("fills a template as Calkit does", () => {
+    expect(formatValue(0.4537, "{value:.1f} m/s")).toBe("0.5 m/s");
+    expect(formatValue(1234.5, "~{value:,.0f} MWh")).toBe("~1,234 MWh");
+    expect(formatValue(0.12345, "{:.2r}%")).toBe("0.12%");
+    expect(formatValue(3, "{value}")).toBe("3");
+    expect(formatValue(0.000123, "{value:.1m} s")).toBe("1.2 × 10⁻⁴ s");
+    expect(formatValue("A", "{value} case")).toBe("A case");
+  });
+});
+
 describe("formatNumber", () => {
   it("formats as Python's format() does", () => {
     const failures: string[] = [];

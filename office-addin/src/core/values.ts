@@ -526,9 +526,16 @@ function layout(m: RegExpExecArray, body: string, negative: boolean): string {
 
 /**
  * A value as text, formatted with a Python format spec if it's a number,
- * and otherwise as Python's `str` would write it.
+ * or a template, e.g., `{value:.1f} m/s`, and otherwise as Python's `str`
+ * would write it.
  */
 export function formatValue(value: unknown, format: string | null): string {
+  if (format && format.includes("{")) {
+    return format.replace(
+      /\{(?:value)?(?::([^{}]*))?\}/g,
+      (_, spec: string | undefined) => formatValue(value, spec || null),
+    );
+  }
   if (format && typeof value === "number") {
     return formatNumber(value, format);
   }

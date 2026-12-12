@@ -4848,7 +4848,7 @@ Options:
 
 Check that this machine meets the project's requirements.
 
-That's the project's own, and those of every stage and environment, including the app each environment is built with, e.g., Conda, and the one a stage's kind runs, e.g., Word, so this says whether the whole project can run here. Subprojects' are checked too. On a terminal, what's missing is offered, as by 'calkit run', and with '--install' it's installed or set up without asking. Those of an environment on another machine are checked there, by 'calkit run'.
+That's the project's own, and those of every stage and environment, including the app each environment is built with, e.g., Conda, and the one a stage's kind runs, e.g., Word, so this says whether the whole project can run here. One that runs in its stage's environment, e.g., Inkscape in a Docker one, is asked for there, which checks the environment first. Subprojects' are checked too. On a terminal, what's missing is offered, as by 'calkit run', and with '--install' it's installed or set up without asking. Those of an environment on another machine are checked there, by 'calkit run'.
 
 Usage:
 

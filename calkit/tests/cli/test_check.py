@@ -9,14 +9,17 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import git
 import pytest
+import typer
 
 import calkit
 import calkit.conda
 import calkit.environments
 import calkit.fonts
+from calkit.export import GIMP, INKSCAPE
 
 
 def engine_records_build_digests() -> bool:
@@ -590,6 +593,87 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code != 0
     assert "environment 'script.py': app 'uv' not found" in result.output
     assert result.output.count("App 'uv' is not installed") == 1
+    # The app a stage's kind runs in its environment, e.g., Inkscape in a
+    # Docker one, is asked for there, once, after checking the environment
+    env_checks: list[str] = []
+    versions = {("inkscape", "img"): "1.4.2"}
+    missing_apps: set[str] = set()
+    monkeypatch.setattr(
+        calkit.core,
+        "check_dep_exists",
+        lambda name, *args, **kwargs: name not in missing_apps,
+    )
+    monkeypatch.setattr(
+        "calkit.cli.check.check_environment",
+        lambda env_name, **kwargs: env_checks.append(env_name),
+    )
+    for exporter in (INKSCAPE, GIMP):
+        monkeypatch.setattr(
+            exporter,
+            "version",
+            lambda env_name=None, name=exporter.name: versions.get(
+                (name, env_name)
+            ),
+        )
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {"img": {"kind": "docker", "image": "ink"}},
+                "pipeline": {
+                    "stages": {
+                        name: {
+                            "kind": kind,
+                            "source_path": source,
+                            "environment": env_name,
+                            "outputs": [f"{name}.png"],
+                        }
+                        for name, kind, source, env_name in [
+                            ("fig", "inkscape-export", "fig.svg", "img"),
+                            ("fig2", "inkscape-export", "fig2.svg", "img"),
+                            ("sys", "inkscape-export", "sys.svg", "_system"),
+                            ("photo", "gimp-export", "photo.xcf", "img"),
+                        ]
+                    }
+                },
+            },
+            f,
+        )
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    for heading, line in [
+        ("stage 'fig'", "inkscape: 1.4.2 in environment 'img'"),
+        ("stage 'fig2'", "inkscape: checked above"),
+        ("stage 'photo'", "app 'gimp' not found in environment 'img'"),
+    ]:
+        assert (
+            f"Checking requirements of {heading}\n  {line}\n" in result.output
+        )
+    assert "Checking requirements of stage 'sys'\n  inkscape: " in (
+        result.output
+    )
+    assert "stage 'photo': app 'gimp' not found in environment 'img'" in (
+        result.output
+    )
+    assert "stage 'fig" not in result.output.split("doesn't meet")[1]
+    assert env_checks == ["img", "img"]
+    versions["gimp", "img"] = "3.0.4"
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code == 0, result.output
+    assert "gimp: 3.0.4 in environment 'img'" in result.output
+    # An environment that fails its check is what's wrong, and one that
+    # can't be built here, e.g., without Docker, isn't asked
+    monkeypatch.setattr(
+        "calkit.cli.check.check_environment", Mock(side_effect=typer.Exit(1))
+    )
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "stage 'fig': environment 'img' failed its check" in result.output
+    assert "not found in environment" not in result.output
+    missing_apps.add("docker")
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "environment 'img': app 'docker' not found" in result.output
+    assert "failed its check" not in result.output
     # With --install, what's missing is installed without asking, e.g., a
     # font, for the user
     if sys.platform == "win32":

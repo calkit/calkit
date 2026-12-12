@@ -3,9 +3,8 @@
  * project, and putting figures, values, and tables in slides, through
  * Office.js.
  *
- * Links are written as the first line of a shape's alt text description,
- * which PowerPoint shows in its Alt Text pane and LibreOffice keeps, unlike
- * the title. A title that's a tag, e.g., from Google Slides, is read too.
+ * Links are written as a shape's alt text title, which PowerPoint doesn't
+ * show, leaving the description for people.
  *
  * Office.js can't make the field that shows a value in a sentence, so one
  * put in here is recorded in its shape's hidden tags, by its text and where

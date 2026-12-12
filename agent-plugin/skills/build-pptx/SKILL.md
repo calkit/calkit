@@ -21,23 +21,30 @@ it.
 
 ## How linking works
 
-A shape is linked when the first line of its alt text description is
-`calkit:` and a path from the project root:
+A shape is linked when its alt text title is a Calkit link: a URI of
+`calkit:`, a path from the project root, and for a value, URL-encoded
+settings. The shape says what kind of component it shows:
 
-| Shape                         | Link                                   |
-| ----------------------------- | -------------------------------------- |
-| Picture (PNG, JPEG, GIF, PDF) | `calkit:figures/gain.png`              |
-| Text box, whole text a value  | `calkit:results/gain.json#pct:+.2f`    |
-| Table, filled from CSV or TSV | `calkit:results/monthly.csv`           |
-| Value inside a sentence       | `{{calkit:results/gain.json#pct:.2f}}` |
+| Shape                         | Link                                              |
+| ----------------------------- | ------------------------------------------------- |
+| Picture (PNG, JPEG, GIF, PDF) | `calkit:figures/gain.png`                         |
+| Text box, whole text a value  | `calkit:results/gain.json?key=pct&format=%2B.2f`  |
+| Table, filled from CSV or TSV | `calkit:results/monthly.csv`                      |
+| Value inside a sentence       | `{{calkit:results/gain.json?key=pct&format=.2f}}` |
 
-A value names a JSON, YAML, or TOML file, a key after `#` (dots reach into
-nested values), and optionally a Python format spec after `:`. A value inside
-a sentence is typed in double braces in the text itself, and becomes a field
-showing the value when the deck is updated. `calkit office update-pptx` puts
-the latest of each in place, keeping each shape's position, width, and style,
-and a `pptx-export` stage does the same before exporting, with the linked
-files as its inputs.
+A value names a JSON, YAML, or TOML file, a `key` (dots reach into nested
+values), and optionally a `format`: a Python format spec, `.2r` for
+significant figures, `.2m` for scientific notation, or a template, e.g.,
+`{value:.1f} m/s`. A result declared in `calkit.yaml` with a `name` is
+linked by name instead of path, e.g., `calkit:?name=gain&key=pct`. Build
+links with `urllib.parse.urlencode`, as below, rather than by hand. Leave the
+alt text description for a description of the shape for people.
+
+A value inside a sentence is typed in double braces in the text itself, and
+becomes a field showing the value when the deck is updated. `calkit office
+update-pptx` puts the latest of each in place, keeping each shape's
+position, width, and style, and a `pptx-export` stage does the same before
+exporting, with the linked files as its inputs.
 
 <!-- TODO: needs human review -->
 
@@ -78,16 +85,21 @@ uv run --with python-pptx python build_deck.py
 
 ```python
 import csv
+from urllib.parse import quote, urlencode
 
 from pptx import Presentation
 from pptx.util import Inches, Pt
 
 
-def link(shape, tag: str) -> None:
-    """Make a Calkit link the first line of a shape's alt text."""
-    props = shape._element.xpath("./*/p:cNvPr")[0]
-    rest = props.get("descr", "")
-    props.set("descr", tag + ("\n" + rest if rest else ""))
+def tag(path: str, **settings: str) -> str:
+    """A Calkit link to a project file, e.g., with a key and format."""
+    query = urlencode(settings)
+    return "calkit:" + quote(path) + ("?" + query if query else "")
+
+
+def link(shape, link: str) -> None:
+    """Make a Calkit link a shape's alt text title."""
+    shape._element.xpath("./*/p:cNvPr")[0].set("title", link)
 
 
 # The person's template, or Presentation() for python-pptx's 4:3 one
@@ -100,7 +112,7 @@ slide.shapes.title.text = "Gain by month"
 pic = slide.shapes.add_picture(
     "figures/monthly-gain.png", Inches(0.5), Inches(1.5), width=Inches(6)
 )
-link(pic, "calkit:figures/monthly-gain.png")
+link(pic, tag("figures/monthly-gain.png"))
 
 # A headline value, and one inside a sentence
 box = slide.shapes.add_textbox(
@@ -108,12 +120,11 @@ box = slide.shapes.add_textbox(
 )
 box.text_frame.text = "0.00"
 box.text_frame.paragraphs[0].runs[0].font.size = Pt(40)
-link(box, "calkit:results/gain.json#pct:+.2f")
+link(box, tag("results/gain.json", key="pct", format="+.2f"))
 note = slide.shapes.add_textbox(Inches(6.8), Inches(3), Inches(2.8), Inches(2))
 note.text_frame.word_wrap = True
-note.text_frame.text = (
-    "That's {{calkit:results/gain.json#mwh:,.0f}} MWh since March."
-)
+mwh = tag("results/gain.json", key="mwh", format=",.0f")
+note.text_frame.text = f"That's {{{{{mwh}}}}} MWh since March."
 
 # A table, sized from the CSV it shows
 with open("results/monthly.csv", newline="") as f:
@@ -131,7 +142,7 @@ table = slide.shapes.add_table(
 for r, row in enumerate(rows):
     for c, text in enumerate(row):
         table.table.cell(r, c).text = text
-link(table, "calkit:results/monthly.csv")
+link(table, tag("results/monthly.csv"))
 
 prs.save("slides/progress.pptx")
 ```
@@ -171,8 +182,8 @@ its slide, or a table running off the bottom all need fixing in the deck.
 Commit the deck and `calkit.yaml`. Tell the person:
 
 - the deck is theirs to edit in PowerPoint, which keeps its links,
-- a link is the first line of a shape's alt text (**View Alt Text**), and a
-  value in a sentence is typed in double braces,
+- links are kept in shapes' alt text titles, which PowerPoint doesn't show,
+  and the Calkit add-in shows what each shape is linked to and adds more,
 - `calkit office update-pptx <deck>` updates it, with the deck closed, and
   `calkit run` exports the PDF with the latest results.
 

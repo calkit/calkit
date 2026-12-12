@@ -3503,16 +3503,16 @@ Options:
 
 Work with Microsoft Office.
 
-| Command                                                           | Description                                                                                                                                        |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`excel-chart-to-image`](#subcommand-office-excel-chart-to-image) | Extract a chart from Excel and save to image.                                                                                                      |
-| [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                                                                                                                    |
-| [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file.                                                                                             |
-| [`update-pptx`](#subcommand-office-update-pptx)                   | Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text is 'calkit:figures/plot.png'. |
-| [`link-pptx`](#subcommand-office-link-pptx)                       | Link the pictures, tables, and numbers a deck already shows to the project's figures, tables, and results with the same content.                   |
-| [`link`](#subcommand-office-link)                                 | Let the PowerPoint add-in work with projects on this machine until stopped.                                                                        |
-| [`install`](#subcommand-office-install)                           | Set up the PowerPoint add-in to work with projects on this machine, starting its link now and at login.                                            |
-| [`uninstall`](#subcommand-office-uninstall)                       | Undo 'calkit office install'.                                                                                                                      |
+| Command                                                           | Description                                                                                                                                              |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`excel-chart-to-image`](#subcommand-office-excel-chart-to-image) | Extract a chart from Excel and save to image.                                                                                                            |
+| [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                                                                                                                          |
+| [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file.                                                                                                   |
+| [`update-pptx`](#subcommand-office-update-pptx)                   | Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png'. |
+| [`link-pptx`](#subcommand-office-link-pptx)                       | Link the pictures, tables, and numbers a deck already shows to the project's figures, tables, and results with the same content.                         |
+| [`link`](#subcommand-office-link)                                 | Let the PowerPoint add-in work with projects on this machine until stopped.                                                                              |
+| [`install`](#subcommand-office-install)                           | Set up the PowerPoint add-in to work with projects on this machine, starting its link now and at login.                                                  |
+| [`uninstall`](#subcommand-office-uninstall)                       | Undo 'calkit office install'.                                                                                                                            |
 
 <a id="subcommand-office-excel-chart-to-image"></a>
 
@@ -3594,7 +3594,7 @@ Options:
 
 #### `calkit office update-pptx`
 
-Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text is 'calkit:figures/plot.png'.
+Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png'.
 
 Usage:
 

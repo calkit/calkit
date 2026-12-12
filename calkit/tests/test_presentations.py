@@ -50,6 +50,13 @@ def test_tags(tmp_path, monkeypatch):
     assert pr.get_value_text("results/wake.json", "mean_deficit", ".2f") == (
         "0.12"
     )
+    assert pr.get_value_text("results/wake.json", "mean_deficit", ".2r") == (
+        "0.12"
+    )
+    # Scientific notation as text, since slides don't read Markdown math
+    assert pr.get_value_text("results/wake.json", "mean_deficit", ".1m") == (
+        "1.2 × 10⁻¹"
+    )
     assert pr.get_value_text("results/wake.json", "case.name", ".2f") == "A"
     assert pr.get_value_text("results/wake.json", "case.n") == "3"
     with pytest.raises(KeyError):

@@ -18,8 +18,16 @@ if TYPE_CHECKING:
 export_app = typer.Typer(no_args_is_help=True)
 
 
-def _prepare(exporter: Exporter, source: str, output: str) -> str:
-    """Get ready to export, returning the executable to run."""
+def _prepare(
+    exporter: Exporter, source: str, output: str, env_name: str | None = None
+) -> tuple[list[str], str, str]:
+    """Get ready to export, returning the command that runs the app, from
+    this machine or else in an environment, and the source and output as
+    it's given them.
+    """
+    import sys
+    from pathlib import Path
+
     exporter.check(source, output)
     if not os.path.isfile(source):
         raise ValueError(f"'{source}' doesn't exist")
@@ -27,26 +35,43 @@ def _prepare(exporter: Exporter, source: str, output: str) -> str:
     # What was there is from before, so it can't pass for a new export
     if os.path.exists(output):
         os.remove(output)
+    if env_name is not None:
+        if exporter.env_command is None:
+            raise ValueError(f"{exporter.app} can't run in an environment")
+        cmd = [sys.executable, "-m", "calkit", "xenv", "-n", env_name]
+        cmd += ["--no-check", "--", exporter.env_command]
+        # An environment sees the project, so by their paths from here
+        return (
+            cmd,
+            Path(os.path.relpath(source)).as_posix(),
+            Path(os.path.relpath(output)).as_posix(),
+        )
     exe = exporter.find_executable()
     if exe is None:
         raise ValueError(
             f"Exporting '{source}' needs {exporter.app} installed"
         )
-    return exe
+    return [exe], source, output
 
 
 def export_with_inkscape(
-    source: str, output: str, dpi: int | None = None
+    source: str,
+    output: str,
+    dpi: int | None = None,
+    env_name: str | None = None,
 ) -> None:
     """Export a drawing to the format ``output``'s extension names,
     raising ``ValueError`` if it can't be.
+
+    Inkscape runs from the system, or in an environment if ``env_name`` is
+    given.
     """
     import subprocess
 
     from calkit.export import INKSCAPE
 
-    exe = _prepare(INKSCAPE, source, output)
-    cmd = [exe, source, f"--export-filename={output}"]
+    cmd, src, dst = _prepare(INKSCAPE, source, output, env_name=env_name)
+    cmd += [src, f"--export-filename={dst}"]
     if dpi is not None:
         cmd.append(f"--export-dpi={dpi}")
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -58,21 +83,26 @@ def export_with_inkscape(
         )
 
 
-def export_with_gimp(source: str, output: str) -> None:
+def export_with_gimp(
+    source: str, output: str, env_name: str | None = None
+) -> None:
     """Flatten a GIMP document into the format ``output``'s extension
     names, raising ``ValueError`` if it can't be.
 
-    Runs GIMP 3's batch dialect, then GIMP 2's, which differ in their file
-    procedures. Neither reports a failed script in its exit code, so the
-    written file is what says it worked.
+    GIMP runs from the system, or in an environment if ``env_name`` is
+    given. Runs GIMP 3's batch dialect, then GIMP 2's, which differ in
+    their file procedures. Neither reports a failed script in its exit
+    code, so the written file is what says it worked.
     """
     import subprocess
 
     from calkit.export import GIMP
 
-    exe = _prepare(GIMP, source, output)
-    src = os.path.abspath(source).replace("\\", "\\\\").replace('"', '\\"')
-    dst = os.path.abspath(output).replace("\\", "\\\\").replace('"', '\\"')
+    cmd, src, dst = _prepare(GIMP, source, output, env_name=env_name)
+    if env_name is None:
+        src, dst = os.path.abspath(src), os.path.abspath(dst)
+    src = src.replace("\\", "\\\\").replace('"', '\\"')
+    dst = dst.replace("\\", "\\\\").replace('"', '\\"')
     v3 = (
         f'(let* ((image (car (gimp-file-load RUN-NONINTERACTIVE "{src}"))))'
         "  (gimp-image-flatten image)"
@@ -90,11 +120,11 @@ def export_with_gimp(source: str, output: str) -> None:
         "  (gimp-quit 0))"
     )
     detail = ""
-    for cmd in [
-        [exe, "-i", "--batch-interpreter=plug-in-script-fu-eval", "-b", v3],
-        [exe, "-i", "-b", v2],
+    for args in [
+        ["-i", "--batch-interpreter=plug-in-script-fu-eval", "-b", v3],
+        ["-i", "-b", v2],
     ]:
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd + args, capture_output=True, text=True)
         if os.path.isfile(output):
             return
         detail = (result.stderr or result.stdout or "").strip()
@@ -524,9 +554,17 @@ def export_inkscape(
     dpi: Annotated[
         int | None, typer.Option("--dpi", help="Resolution of a PNG.")
     ] = None,
+    env_name: Annotated[
+        str | None,
+        typer.Option(
+            "--env",
+            "-e",
+            help="Environment to run Inkscape in (default the system).",
+        ),
+    ] = None,
 ) -> None:
     try:
-        export_with_inkscape(source, output, dpi=dpi)
+        export_with_inkscape(source, output, dpi=dpi, env_name=env_name)
     except ValueError as e:
         raise_error(str(e))
 
@@ -542,9 +580,17 @@ def export_gimp(
             "--output", "-o", help="File to export to, e.g., a PNG or TIFF."
         ),
     ],
+    env_name: Annotated[
+        str | None,
+        typer.Option(
+            "--env",
+            "-e",
+            help="Environment to run GIMP in (default the system).",
+        ),
+    ] = None,
 ) -> None:
     try:
-        export_with_gimp(source, output)
+        export_with_gimp(source, output, env_name=env_name)
     except ValueError as e:
         raise_error(str(e))
 

@@ -7,11 +7,161 @@ gets cited, the way a question's value evidence names one.
 from __future__ import annotations
 
 import os
-from typing import Any
+import re
+import string
+from typing import Any, Literal
 
 # Extensions whose keys can be read, which are the ones a question's
 # value evidence can cite
 EXTENSIONS = (".json", ".toml", ".yaml", ".yml")
+# A format spec for significant figures without exponents, e.g., .2r, as in
+# d3-format, which extends Python's specs with it
+_FIGURES_SPEC_RE = re.compile(r"^(?P<head>.*?)(?:\.(?P<figures>\d+))?r$")
+# A format spec for scientific notation written as math, e.g., .2m, with m,
+# for math, a type neither Python nor d3-format uses, taking what e does
+# but padding, since math isn't laid out in characters
+_MATH_SPEC_RE = re.compile(r"^[-+ ]?z?#?[,_]?(?:\.\d+)?m$")
+# Scientific notation as e writes it, which m writes as math
+_EXPONENT_RE = re.compile(
+    r"(?P<sign>[-+ ]?)(?P<mantissa>\d+(?:\.\d*)?)e(?P<exp>[-+]\d+)"
+)
+# The math m writes, as LaTeX
+_MATH_RE = re.compile(
+    r"(?P<sign>[-+]?)(?P<mantissa>[\d.]+) \\times 10\^\{(?P<exp>-?\d+)\}"
+)
+_SUPERSCRIPTS = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+# Around the math in text formatted with math_style="marked", control
+# characters that text in a document or results file doesn't hold, so the
+# math can be told from dollar signs in a template's text
+MATH_START = "\x02"
+MATH_END = "\x03"
+_MARKED_MATH_RE = re.compile(f"{MATH_START}([^{MATH_END}]*){MATH_END}")
+
+
+def get_unicode_math(tex: str) -> str:
+    """The math ``m`` writes, e.g., ``1.23 \\times 10^{-4}``, as Unicode
+    text, e.g., ``1.23 × 10⁻⁴``, with a minus sign rather than a hyphen.
+    """
+    match = _MATH_RE.fullmatch(tex)
+    if match is None:
+        raise ValueError(f"{tex!r} isn't math a format wrote")
+    sign, mantissa, exponent = match.group("sign", "mantissa", "exp")
+    return (
+        ("\u2212" if sign == "-" else sign)
+        + f"{mantissa} × 10"
+        + exponent.translate(_SUPERSCRIPTS)
+    )
+
+
+def split_math(text: str) -> list[tuple[str, bool]]:
+    """Text formatted with ``math_style="marked"`` as pieces of text, and
+    of math, as LaTeX, each with whether it's math.
+    """
+    parts = _MARKED_MATH_RE.split(text)
+    return [(part, i % 2 == 1) for i, part in enumerate(parts) if part]
+
+
+def format_with_spec(
+    value: Any,
+    spec: str,
+    math_style: Literal["markdown", "unicode", "marked"] = "markdown",
+) -> str:
+    """Format a value with a Python format spec, with ``r`` for
+    significant figures without exponents, e.g., 868.37 as ``870`` with
+    ``.2r``, where ``.2g`` would give ``8.7e+02``, or ``m`` for scientific
+    notation written as math, e.g., 12345.678 as
+    ``$1.23 \\times 10^{4}$`` with ``.2m``, where ``.2e`` would give
+    ``1.23e+04``.
+
+    ``r`` rounds half up, the way ``calkit.sty`` does for ``\\ckvalue``,
+    and keeps the zeros that are significant, e.g., 1 as ``1.0`` with
+    ``.2r``. Anything before the precision, e.g., ``,`` to group
+    thousands, means what it does for ``f``, and for ``m``, what it does
+    for ``e``.
+
+    Parameters
+    ----------
+    value : Any
+        What to format.
+    spec : str
+        The format spec, e.g., ``.2f`` or ``,.3r``.
+    math_style : {"markdown", "unicode", "marked"}
+        How to write ``m``'s math: as LaTeX between dollar signs, as
+        Unicode text, e.g., ``1.23 × 10⁴``, for text that isn't read as
+        Markdown, or as LaTeX between ``MATH_START`` and ``MATH_END``,
+        which ``split_math`` splits text at.
+
+    Returns
+    -------
+    str
+        The formatted value.
+    """
+    import decimal
+    import math
+    import numbers
+
+    if spec.endswith("m") and isinstance(value, numbers.Real):
+        if not _MATH_SPEC_RE.match(spec):
+            raise ValueError(
+                f"Can't pad math, as format '{spec}' would; 'm' takes a "
+                "sign, a ',' or '_' separator, and a precision"
+            )
+        text = format(value, spec[:-1] + "e")
+        match = _EXPONENT_RE.fullmatch(text)
+        # One that isn't finite is as e writes it
+        if match is None:
+            return text
+        sign, mantissa = match.group("sign", "mantissa")
+        # A space for a sign is outside the math, which would drop it
+        space = " " if sign == " " else ""
+        sign = sign.strip()
+        tex = f"{sign}{mantissa} \\times 10^{{{int(match.group('exp'))}}}"
+        if math_style == "unicode":
+            return space + get_unicode_math(tex)
+        if math_style == "marked":
+            return f"{space}{MATH_START}{tex}{MATH_END}"
+        return f"{space}${tex}$"
+    match = _FIGURES_SPEC_RE.match(spec)
+    if match is None or not isinstance(value, numbers.Real):
+        return format(value, spec)
+    head = match.group("head")
+    figures = max(int(match.group("figures") or 6), 1)
+    if isinstance(value, numbers.Integral):
+        number = decimal.Decimal(int(value))
+    elif math.isfinite(float(value)):
+        # Its digits as written to a results file, which calkit.sty rounds
+        number = decimal.Decimal(repr(float(value)))
+    else:
+        return format(float(value), head + "f")
+    with decimal.localcontext() as context:
+        context.prec = max(context.prec, figures + 1)
+        if number:
+            exponent = number.adjusted() - figures + 1
+            number = number.quantize(
+                decimal.Decimal(1).scaleb(exponent), decimal.ROUND_HALF_UP
+            )
+            # Rounding up to a power of 10, e.g., 9.96 to 10, makes one more
+            # figure, which is dropped
+            if number.adjusted() - figures + 1 > exponent:
+                number = number.quantize(
+                    decimal.Decimal(1).scaleb(exponent + 1)
+                )
+        return format(number, head + "f")
+
+
+class SpecFormatter(string.Formatter):
+    """``str.format`` with ``r`` and ``m`` among the format spec's types, as
+    ``format_with_spec`` takes them.
+    """
+
+    def __init__(
+        self,
+        math_style: Literal["markdown", "unicode", "marked"] = "markdown",
+    ) -> None:
+        self.math_style = math_style
+
+    def format_field(self, value: Any, format_spec: str) -> Any:
+        return format_with_spec(value, format_spec, math_style=self.math_style)
 
 
 def list_results(

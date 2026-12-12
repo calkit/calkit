@@ -1,6 +1,7 @@
 """Tests for ``calkit.models.pipeline``."""
 
 import base64
+import datetime
 import json
 import os
 import re
@@ -1381,8 +1382,138 @@ def test_stageiteration(monkeypatch, tmp_path):
             march | {"step": "1 day"},
         ],
     )
+    # Days and half-months are named alike, so can't both have a period
+    # starting on the same day
+    days = march | {"step": "1 day"}
+    halves = march | {"step": "half-month"}
+    for values in [
+        [days, halves],
+        [halves, days | {"start": "2026-02-20"}],
+        [
+            halves | {"stop": "today"},
+            days | {"start": "2026-03-15", "stop": "2026-03-20"},
+        ],
+        [
+            days | {"stop": "today"},
+            halves | {"start": "2027-01-10", "stop": "2027-02"},
+        ],
+    ]:
+        with pytest.raises(ValidationError, match="overlap"):
+            StageIteration(arg_name="m", values=values)
+    for values in [
+        [halves, days | {"start": "2026-03-02", "stop": "2026-03-03"}],
+        [
+            halves | {"stop": "today"},
+            days | {"start": "2026-03-16", "stop": "2026-03-20"},
+        ],
+        [
+            march | {"step": "2 days", "stop": "2026-03-02"},
+            march | {"step": "3 days", "stop": "2026-03-02"},
+        ],
+    ]:
+        StageIteration(arg_name="m", values=values)
     with pytest.raises(ValidationError):
         StageIteration(arg_name=["q", "x"], values=[stateful])
+    # With two arg names, a date range gives each period's window, as can
+    # a list, and YAML's dates are read as their text
+    halves = {
+        "kind": "date-range",
+        "start": datetime.date(2025, 1, 1),
+        "stop": "2025-02-01",
+        "step": "half-month",
+    }
+    i = StageIteration(
+        arg_name=["start", "end"],
+        values=[halves, [datetime.date(2025, 4, 1), "2025-08-01"]],
+        exclude=[{"start": datetime.date(2025, 1, 15)}],
+    )
+    assert i.expand_values(params={}) == [
+        {"start": "2025-01-01", "end": "2025-01-15"},
+        {"start": "2025-01-15", "end": "2025-02-01"},
+        {"start": "2025-04-01", "end": "2025-08-01"},
+    ]
+    assert i.exclusions == [{"start": "2025-01-15"}]
+    # Windows are named by their bounds, so ranges can share a period
+    early = halves | {"start": "2025-01-01", "stop": "2025-01-10"}
+    late = halves | {"start": "2025-01-10", "stop": "2025-01-15"}
+    with pytest.raises(ValidationError, match="overlap"):
+        StageIteration(arg_name="start", values=[early, late])
+    i = StageIteration(arg_name=["start", "end"], values=[early, late])
+    assert i.expand_values(params={}) == [
+        {"start": "2025-01-01", "end": "2025-01-10"},
+        {"start": "2025-01-10", "end": "2025-01-15"},
+    ]
+    assert StageIteration(
+        arg_name="n", values=[1, 2], exclude=[2]
+    ).exclusions == [{"n": 2}]
+    for arg_name, values, exclude in [
+        (["start", "mid", "end"], [halves], None),
+        (["start", "end"], [quarters | {"state_storage": "git"}], None),
+        (["start", "end"], [halves], ["2025-01-15"]),
+    ]:
+        with pytest.raises(ValidationError):
+            StageIteration(arg_name=arg_name, values=values, exclude=exclude)
+    # Values can be rows, inline or from a project parameter, YAML's dates
+    # read as their text, while a range is still a range
+    sites = [
+        {"name": "A", "stop": datetime.date(2025, 2, 1)},
+        {"name": "B", "stop": "2025-01-15"},
+    ]
+    i = StageIteration(arg_name="site", values=sites)
+    rows = [{"name": "A", "stop": "2025-02-01"}, sites[1]]
+    assert i.expand_values(params={}) == rows
+    params = {"sites": sites + [{"kind": "range", "start": 0, "stop": 1}]}
+    i = StageIteration(arg_name="site", values=[{"parameter": "sites"}])
+    with pytest.raises(ValueError, match="must all be rows"):
+        i.expand_values(params=params)
+    assert i.expand_values(params={"sites": sites}) == rows
+    for values in [
+        [sites[0], {"stop": "2025-01-15", "name": "B"}],
+        [sites[0], {"name": "B"}],
+        [sites[0], "C"],
+    ]:
+        with pytest.raises(ValueError, match="must all be rows"):
+            StageIteration(arg_name="site", values=values).expand_values({})
+    with pytest.raises(ValidationError):
+        StageIteration(arg_name="site", values=[{"name": "A", "kind": "x"}])
+    with pytest.raises(ValidationError):
+        StageIteration(arg_name=["site", "x"], values=sites)
+    # A date range can use an earlier iteration's values, filled in per item
+    per_site = halves | {"stop": "{site.stop}"}
+    i = StageIteration(arg_name=["start", "end"], values=[per_site])
+    assert i.used_arg_names == {"site"}
+    assert i.expand_values(params={}, item={"site": rows[1]}) == [
+        {"start": "2025-01-01", "end": "2025-01-15"}
+    ]
+    for iterate_over in [
+        [{"arg_name": ["start", "end"], "values": [per_site]}],
+        [
+            {"arg_name": ["start", "end"], "values": [per_site]},
+            {"arg_name": "site", "values": sites},
+        ],
+    ]:
+        with pytest.raises(ValidationError, match="no iteration before"):
+            PythonScriptStage(
+                kind="python-script",
+                script_path="fetch.py",
+                environment="py",
+                iterate_over=iterate_over,
+            )
+    # An exclusion can name the stage's other args, but no others
+    with pytest.raises(ValidationError, match="doesn't iterate over"):
+        PythonScriptStage(
+            kind="python-script",
+            script_path="fetch.py",
+            environment="py",
+            iterate_over=[
+                {"arg_name": "site", "values": ["A", "B"]},
+                {
+                    "arg_name": ["start", "end"],
+                    "values": [halves],
+                    "exclude": [{"site": "B", "stat": "2025-01-15"}],
+                },
+            ],
+        )
     with pytest.raises(ValidationError, match="Only one iteration"):
         PythonScriptStage(
             kind="python-script",

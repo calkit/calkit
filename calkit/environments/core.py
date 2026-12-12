@@ -568,6 +568,39 @@ def get_docker_arch() -> str:
     return mach
 
 
+def get_docker_platform_arch(platform: str | None) -> str | None:
+    """Return the lock architecture a Docker platform string pins, if any.
+
+    ``platform`` is what an image is pulled and run as, e.g., 'linux/amd64'
+    or 'linux/arm64/v8'. None means it pins nothing a lock is kept for,
+    i.e., it's unset or isn't a Linux platform.
+    """
+    from calkit import docker as ck_docker
+
+    if not platform:
+        return None
+    parts = platform.strip().lower().split("/")
+    # Docker takes these as other names for the same architectures
+    aliases = {"x86_64": "amd64", "x86-64": "amd64", "aarch64": "arm64"}
+    if len(parts) > 1:
+        parts[1] = aliases.get(parts[1], parts[1])
+    # Docker takes arm64 alone to mean v8, and this machine's architecture
+    # is named without it, so naming it mustn't give an image another lock
+    if parts[1:] == ["arm64", "v8"]:
+        parts = parts[:2]
+    return ck_docker.platform_to_arch_name("/".join(parts))
+
+
+def get_docker_lock_arch(env: dict) -> str:
+    """Return the architecture a Docker environment's lock is kept for.
+
+    An environment that pins a ``platform`` runs the same image on every
+    machine, so it's locked for that platform's architecture wherever it's
+    checked. One that doesn't runs, and is locked for, this machine's.
+    """
+    return get_docker_platform_arch(env.get("platform")) or get_docker_arch()
+
+
 def get_all_conda_lock_fpaths(
     env_name: str,
     wdir: str | None = None,
@@ -673,7 +706,7 @@ def get_env_lock_fpath(
             lock_fpath += ".json"
         else:
             lock_fpath = os.path.join(
-                env_lock_dir, env_name, get_docker_arch() + ".json"
+                env_lock_dir, env_name, get_docker_lock_arch(env) + ".json"
             )
             if for_dvc:
                 lock_fpath = os.path.dirname(lock_fpath)
@@ -2514,13 +2547,30 @@ KIND_APPS = {
     "uv": "uv",
     "uv-venv": "uv",
 }
-# The app each kind of stage runs from the system, which it needs whatever
-# environment it's in
+# The app each kind of stage runs from the system, which it needs here
+# whatever machine it names
 STAGE_KIND_APPS = {
     "gimp-export": "gimp",
     "inkscape-export": "inkscape",
     "word-to-pdf": "word",
 }
+# Those that run their app in their environment instead, unless it's only
+# a machine
+STAGE_KINDS_RUN_IN_ENV = frozenset({"gimp-export", "inkscape-export"})
+
+
+def get_stage_app_env_name(stage: dict, envs: dict) -> str | None:
+    """Get the name of the environment a stage runs its kind's app in,
+    rather than from the system, if it's in one, e.g., a Docker one.
+    """
+    if stage.get("kind") not in STAGE_KINDS_RUN_IN_ENV:
+        return None
+    # The inner one, since the app runs here whatever machine it names
+    names = str(stage.get("environment") or "_system").split(COMPOSITE_ENV_SEP)
+    name = names[-1]
+    if get_env(name, envs) is None or env_can_be_outer(name, envs):
+        return None
+    return name
 
 
 def describe_missing_app(env_name: str, app: str, env: dict) -> str:
@@ -2611,13 +2661,21 @@ def get_implied_stage_app(
     stage: dict, used: list[tuple[str, dict]], project_requirements: list
 ) -> str | None:
     """Get the app a stage's kind runs here from the system, e.g., Word,
-    unless it's declared here.
+    unless it's declared here, or runs in the stage's environment, e.g.,
+    Inkscape in a Docker one.
 
-    Such a stage runs here whatever environment it names, so what's
-    declared for another machine doesn't count.
+    Such a stage runs here whatever machine it names, so what's declared
+    for another machine doesn't count.
     """
-    app = STAGE_KIND_APPS.get(str(stage.get("kind")))
+    kind = str(stage.get("kind"))
+    app = STAGE_KIND_APPS.get(kind)
     if app is None:
+        return None
+    # A switch counts as what it picks, which is among those used
+    machine_kinds = (*VALID_OUTER_ENV_KINDS, SWITCH_KIND)
+    if kind in STAGE_KINDS_RUN_IN_ENV and any(
+        env.get("kind") not in machine_kinds for _, env in used
+    ):
         return None
     here = [(n, env) for n, env in used if not runs_elsewhere(env)]
     if app in get_declared_app_names(stage, here, project_requirements):

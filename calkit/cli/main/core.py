@@ -1596,8 +1596,67 @@ def add(
                 f"'calkit -C {os.path.relpath(owner_dir)} push dvc'"
             )
 
+    def auto_ignore(path: str) -> bool:
+        """Ignore a path rather than add it, if it's one Calkit ignores
+        automatically, returning whether it is.
+
+        Each line is written to the project's ``.gitignore`` once, however
+        many paths it covers.
+        """
+        # As written in the project's .gitignore
+        ignore_path = calkit.get_auto_ignore_path(
+            os.path.relpath(os.path.join(here, path), project_dir)
+        )
+        if ignore_path is None:
+            return False
+        if ignore_path in auto_ignored:
+            return True
+        gitignore_path = os.path.relpath(
+            os.path.join(project_dir, ".gitignore")
+        )
+        if os.path.isfile(gitignore_path):
+            with open(gitignore_path) as f:
+                if ignore_path in f.read().splitlines():
+                    typer.echo(f"Skipping {path} since it's ignored")
+                    return True
+        auto_ignored.add(ignore_path)
+        if dry_run:
+            typer.echo(f"Would ignore {ignore_path}")
+        else:
+            typer.echo(f"Automatically ignoring {ignore_path}")
+            with open(gitignore_path, "a") as f:
+                f.write("\n" + ignore_path + "\n")
+            # Staged now, since it may already have been visited
+            git_add(gitignore_path)
+        return True
+
+    def add_dir_files(dir_path: str) -> None:
+        """Queue a directory's new and changed files to be added one by
+        one, leaving out those Git ignores.
+        """
+        listed = repo.git.ls_files(
+            "-z",
+            "--modified",
+            "--others",
+            "--exclude-standard",
+            "--",
+            os.path.abspath(dir_path),
+        ).split("\0")
+        dir_files = calkit.git.get_paths_in_dir(
+            repo, [f for f in listed if f], dir_path
+        )
+        if not dir_files:
+            typer.echo(f"No new or changed files in {dir_path}")
+        # The loop over paths visits these after the rest
+        paths.extend([f for f in dict.fromkeys(dir_files) if f not in paths])
+
+    # A copy, since the queue grows as directories are split, and a caller,
+    # e.g., save, keeps what it asked for
+    paths = list(paths)
     # Absolute and posix, found once DVC's repo is open
     git_out_paths: list[str] = []
+    # Lines this call ignores, so each is written once
+    auto_ignored: set[str] = set()
     if dry_run:
         typer.echo("Dry run: No files will be added")
     if auto_commit_message:
@@ -1900,28 +1959,8 @@ def add(
                         "run 'calkit pull' to fetch their data"
                     )
             if not disable_auto_ignore and not existing_only:
-                auto_ignored = set()
                 for untracked_file in untracked_git_files:
-                    # As written in the project's .gitignore
-                    ignore_path = calkit.get_auto_ignore_path(
-                        os.path.relpath(
-                            os.path.join(here, untracked_file), project_dir
-                        )
-                    )
-                    if ignore_path is None or ignore_path in auto_ignored:
-                        continue
-                    auto_ignored.add(ignore_path)
-                    if dry_run:
-                        typer.echo(f"Would ignore {ignore_path}")
-                    else:
-                        typer.echo(f"Automatically ignoring {ignore_path}")
-                        gitignore_path = os.path.relpath(
-                            os.path.join(project_dir, ".gitignore")
-                        )
-                        with open(gitignore_path, "a") as f:
-                            f.write("\n" + ignore_path + "\n")
-                        if gitignore_path not in paths:
-                            paths.append(gitignore_path)
+                    auto_ignore(untracked_file)
             # TODO: Figure out if we should group large folders for dvc
             # Now add untracked files automatically
             if not existing_only:
@@ -1965,9 +2004,33 @@ def add(
                     typer.echo(f"Adding {path} via DVC zip")
                     calkit.dvc.zip.add(path)
                 continue
+            in_git = bool(repo.git.ls_files("--", os.path.abspath(path)))
+            is_dir = os.path.isdir(path)
+            # Whether it was named or found in a directory, it's never added
+            can_ignore = not (in_git or is_dir or disable_auto_ignore)
+            if can_ignore and auto_ignore(path):
+                continue
+            # A directory headed for Git has its files sized up one by one,
+            # so, e.g., a slide deck in it goes to DVC; submodules, links,
+            # and directories with outputs stored in Git are added whole
+            abs_posix = Path(path).resolve().as_posix().rstrip("/")
+            split_dir = (
+                is_dir
+                and not os.path.islink(path)
+                and not os.path.exists(os.path.join(path, ".git"))
+                and output_storage is None
+                and not any(
+                    out == abs_posix
+                    or out.startswith(abs_posix + "/")
+                    or abs_posix.startswith(out + "/")
+                    for out in git_out_paths
+                )
+            )
             # Detect if this file should be tracked with Git or DVC
             # First see if it's in Git
-            if repo.git.ls_files("--", os.path.abspath(path)):
+            if in_git and split_dir:
+                add_dir_files(path)
+            elif in_git:
                 if dry_run:
                     typer.echo(
                         f"Would add {path} to Git (already tracked in repo)"
@@ -2075,6 +2138,8 @@ def add(
                         f"{limit_mb:g} MB"
                     )
                     dvc_add(path)
+            elif split_dir:
+                add_dir_files(path)
             else:
                 if dry_run:
                     typer.echo(f"Would add {path} to Git")
@@ -2159,9 +2224,6 @@ def commit(
             repo.git.add("-u", "--", project_pathspec)
     staged_status = calkit.git.get_staged_files_with_status(repo=repo)
     staged_paths = [f["path"] for f in staged_status]
-    if not staged_paths:
-        typer.echo("No changes to commit; exiting")
-        raise typer.Exit(0)
     # Git runs from the repo root, so interpret any requested paths, which
     # were typed relative to the working directory, relative to that
     repo_root = Path(str(repo.working_dir)).resolve()
@@ -2196,8 +2258,18 @@ def commit(
     restrict = bool(requested_paths) and not merging
     if restrict:
         zip_path_map = calkit.dvc.zip.get_zip_path_map()
+        # A pipeline output is recorded in dvc.lock, so that's its own change
+        lock_path = posixpath.normpath(
+            posixpath.join(project_path, "dvc.lock")
+        )
+        lock_out_paths: list[str] = []
+        if lock_path in staged_paths:
+            lock_out_paths = [
+                posixpath.normpath(posixpath.join(project_path, p))
+                for p in calkit.dvc.get_lock_out_paths(wdir=project_dir)
+            ]
 
-        def staged_for(path: str) -> list[str]:
+        def staged_for(path: str) -> tuple[list[str], list[str]]:
             # A requested path is often not what ends up staged for it, e.g.,
             # a DVC-tracked file stays out of Git entirely and is represented
             # by a .dvc pointer and an ignore rule, so committing the path
@@ -2206,26 +2278,46 @@ def commit(
             candidates.add(path + ".dvc")
             if path in zip_path_map:
                 candidates.add(zip_path_map[path] + ".dvc")
-            # These are shared bookkeeping files Calkit writes on behalf of
-            # whatever is being added, so they ride along if they're staged
-            candidates.update(
-                posixpath.normpath(posixpath.join(project_path, p))
-                for p in ["dvc.lock", calkit.dvc.zip.PATH_MAP_PATH]
-            )
+            if any(
+                path == out
+                or path.startswith(out + "/")
+                or out.startswith(path + "/")
+                for out in lock_out_paths
+            ):
+                candidates.add(lock_path)
+            # Bookkeeping Calkit writes for whatever is being added rides
+            # along, but alone doesn't count as a change to this path
+            shared = {
+                lock_path,
+                posixpath.normpath(
+                    posixpath.join(project_path, calkit.dvc.zip.PATH_MAP_PATH)
+                ),
+            }
             # What .dvcignore excludes decides the hashes in dvc.lock
             for parent in [Path(path)] + list(Path(path).parents):
-                candidates.add((parent / ".gitignore").as_posix())
-                candidates.add((parent / ".dvcignore").as_posix())
-            return [p for p in staged_paths if p in candidates]
+                shared.add((parent / ".gitignore").as_posix())
+                shared.add((parent / ".dvcignore").as_posix())
+            return (
+                [p for p in staged_paths if p in candidates],
+                [p for p in staged_paths if p in shared],
+            )
 
         commit_paths = []
         for requested_path in requested_paths:
-            for staged_path in staged_for(requested_path):
+            owned, shared = staged_for(requested_path)
+            if not owned:
+                # Commit the rest, but don't drop this one silently
+                warn(f"No changes staged for {requested_path}; skipping")
+                continue
+            for staged_path in owned + shared:
                 if staged_path not in commit_paths:
                     commit_paths.append(staged_path)
         if not commit_paths:
             typer.echo(f"No changes staged for {requested_paths}; exiting")
             raise typer.Exit(0)
+    elif not staged_paths:
+        typer.echo("No changes to commit; exiting")
+        raise typer.Exit(0)
     else:
         commit_paths = staged_paths
     if auto_commit_message and message is None:
@@ -3070,7 +3162,9 @@ def push(
         asked_for_docker = "docker" in (targets or [])
         pushable = {}
         for env_name, info in images.items():
-            identity = calkit.docker.inspect_image_for_lock(info["image"])
+            identity = calkit.docker.inspect_image_for_lock(
+                info["image"], platform=info["env"].get("platform")
+            )
             if identity is None:
                 # Not an error: an environment whose image was never built
                 # here is one this machine has nothing to publish for
@@ -4523,6 +4617,8 @@ def run(
                     requirements_by_stage=unmet_requirements,
                     blocked_by=blocked_by,
                     checked=gate_checked,
+                    machines_by_stage=remote_machines,
+                    unreachable=unreachable_stages,
                 )
             # A machine that couldn't be reached may only need asking about,
             # e.g., for its host
@@ -4757,6 +4853,10 @@ def run(
     # What each requirement the gate checks came to, so it's checked and
     # said once, however many times the gate runs
     gate_checked: dict[str, str | None] = {}
+    # The machine each stage runs on, where that's another one
+    remote_machines: dict[str, tuple[str, dict]] = {}
+    # Those of them skipped because it couldn't be reached
+    unreachable_stages: set[str] = set()
     # Those skipped for requirements, with them, which are offered for each
     # one that would run, and those skipped for another's missing output
     unmet_requirements: dict[str, list] = {}
@@ -5319,6 +5419,121 @@ def run(
         and not translated_targets_have_dvc_yaml
     ):
         args.append("--all-pipelines")
+    # Each cluster a stage this run would run submits jobs to has to answer
+    # without a prompt, which is checked once per login, before anything
+    # runs, rather than failing partway through with an SSH error
+    from calkit.cli.scheduler import SCHEDULER_KINDS, _mock_enabled
+
+    # One skipped because its cluster couldn't be reached, e.g., to check its
+    # requirements, would fail the run, so that's said now too
+    unreachable_clusters = unreachable_stages & set(gate_errors)
+    on_clusters = {
+        stage_name: machine
+        for stage_name, machine in remote_machines.items()
+        if (
+            stage_name not in gated_stages
+            or stage_name in unreachable_clusters
+        )
+        and machine[1].get("kind") in SCHEDULER_KINDS
+    }
+    # As are those of subprojects that run with this project, rather than
+    # from a DVC repo of their own, named as DVC names them here, and shown
+    # as Calkit does
+    shown_as: dict[str, str] = {}
+    for sp_wdir, sp_info in calkit.iter_projects(ck_info=ck_info):
+        sp = Path(sp_wdir).as_posix()
+        parts = sp.split("/")
+        if sp == "." or any(
+            os.path.isdir(os.path.join(*parts[:i], ".dvc"))
+            for i in range(1, len(parts) + 1)
+        ):
+            continue
+        try:
+            with calkit.in_project(sp_wdir):
+                sp_machines = calkit.pipeline.get_stage_machines(
+                    calkit.markdown.expand_ck_info(sp_info).ck_info
+                )
+        except Exception:
+            # Its stages are left to fail as they're submitted, if they do
+            continue
+        for sp_stage, sp_machine in sp_machines.items():
+            if sp_machine[1].get("kind") in SCHEDULER_KINDS:
+                on_clusters[f"{sp}/dvc.yaml:{sp_stage}"] = sp_machine
+                shown_as[f"{sp}/dvc.yaml:{sp_stage}"] = (
+                    calkit.qualify_with_project(sp, sp_stage)
+                )
+    if on_clusters and not dry and not _mock_enabled():
+        # Only those the run reaches, as its targets and selectors, e.g.,
+        # --downstream, decide
+        parent_targets = [a for a in args if not a.startswith("--")]
+        try:
+            # Targets only in isolated subprojects are run from their own DVC
+            # repos, and nothing here is
+            in_run = (
+                set()
+                if isolated_sp_targets and not parent_targets
+                else calkit.pipeline.get_stages_in_repro(
+                    parent_targets
+                    + ([pipeline] if pipeline is not None else [])
+                    + (downstream or []),
+                    recursive=recursive,
+                    pipeline=pipeline is not None,
+                    all_pipelines="--all-pipelines" in args,
+                    downstream=downstream is not None,
+                    single_item=single_item,
+                    glob=glob,
+                )
+            )
+            on_clusters = {n: m for n, m in on_clusters.items() if n in in_run}
+        except Exception:
+            # Without knowing, assume it reaches them all
+            pass
+        try:
+            would_run = calkit.pipeline.get_stages_that_would_run(
+                list(on_clusters), force=force, single_item=single_item
+            )
+        except Exception:
+            # Without knowing, assume they would
+            would_run = set(on_clusters)
+        # A host is checked once per account and key it's logged in to with,
+        # since one may be let in where another isn't
+        hosts: dict[tuple[str, ...], tuple[str, dict, list[str]]] = {}
+        for cluster_stage in sorted(would_run):
+            machine_name, machine = on_clusters[cluster_stage]
+            connection = tuple(
+                os.path.expandvars(str(machine.get(field) or ""))
+                for field in ("host", "user", "ssh_key")
+            )
+            if connection not in hosts:
+                hosts[connection] = (machine_name, machine, [])
+            hosts[connection][2].append(cluster_stage)
+        for connection, (machine_name, machine, names) in hosts.items():
+            ssh_host, ssh_user, _ = connection
+            cluster_host = f"{ssh_user}@{ssh_host}" if ssh_user else ssh_host
+            if not quiet:
+                calkit.echo(f"🔌 Checking connection to {cluster_host}")
+            try:
+                # Only connecting is checked, so where the workspace goes
+                # doesn't matter yet
+                ws = calkit.workspace.Workspace.from_env(
+                    env=machine | {"wdir": machine.get("wdir") or "~"},
+                    env_name=machine_name,
+                )
+                # Whoever's there was already asked about one that couldn't
+                # be reached
+                calkit.workspace.ensure_ssh_host(
+                    ws,
+                    interactive=can_ask
+                    and not unreachable_clusters & set(names),
+                )
+            except (ValueError, subprocess.CalledProcessError) as e:
+                os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                raise_error(
+                    f"Can't reach host '{cluster_host}' to submit "
+                    f"{'stages' if len(names) > 1 else 'stage'} "
+                    f"{', '.join(repr(shown_as.get(n, n)) for n in names)}: "
+                    f"{e}"
+                )
     failed = False
     # Run isolated subproject stage targets directly inside their directories.
     if isolated_sp_targets:
@@ -5836,26 +6051,38 @@ def run(
                 from calkit.install import NAME_ALIASES
                 from calkit.models.pipeline import Pipeline
 
+                item = ck_stage
                 try:
+                    items = calkit.pipeline.get_stage_items(
+                        base_name, ck_stage, params=ck_info.get("parameters")
+                    )
+                    item = items.get(lock_name) or items.get(
+                        base_name, ck_stage
+                    )
+                    reqs = calkit.pipeline.get_stage_requirements(
+                        item, run_envs, picks
+                    )
+                except Exception as e:
+                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
+                    reqs = []
+                try:
+                    # In the item's environment, if it depends on its values
                     model = Pipeline.model_validate(
-                        {"stages": {base_name: ck_stage}}
+                        {
+                            "stages": {
+                                base_name: ck_stage
+                                | {
+                                    k: v
+                                    for k, v in item.items()
+                                    if k == "environment"
+                                }
+                            }
+                        }
                     ).stages[base_name]
                     undeclared = model.get_app_versions()
                 except Exception as e:
                     warn(f"Couldn't read what {stage_name} records: {e}")
                     undeclared = {}
-                try:
-                    items = calkit.pipeline.get_stage_items(
-                        base_name, ck_stage, params=ck_info.get("parameters")
-                    )
-                    reqs = calkit.pipeline.get_stage_requirements(
-                        items.get(lock_name) or items.get(base_name, ck_stage),
-                        run_envs,
-                        picks,
-                    )
-                except Exception as e:
-                    warn(f"Couldn't read {stage_name}'s requirements: {e}")
-                    reqs = []
                 for req in reqs:
                     binary = NAME_ALIASES.get(req["name"], req["name"])
                     version_key = f"{binary.lower()}_version"

@@ -47,6 +47,15 @@ export type ToReview =
   | { calkit: "review"; type: "status"; text: string }
   | { calkit: "review"; type: "boxes"; boxes: PdfBox[] }
   | { calkit: "review"; type: "reveal"; rect: PdfRect }
+  // Which of these boxes, drawn or not, a point in the viewer is in
+  | {
+      calkit: "review";
+      type: "findBox";
+      reqId: number;
+      boxes: PdfBox[];
+      clientX: number;
+      clientY: number;
+    }
   // Whether a reply or post to Overleaf the viewer asked for went through
   | { calkit: "review"; type: "sent"; reqId: number; ok: boolean }
   | {
@@ -117,14 +126,10 @@ export type FromReview =
   | {
       calkit: "review";
       type: "pointer";
-      point: {
-        page: number;
-        x: number;
-        y: number;
-        clientX: number;
-        clientY: number;
-      } | null;
-    };
+      point: { clientX: number; clientY: number } | null;
+    }
+  // The item of the box a point is in, if it's in one
+  | { calkit: "review"; type: "foundBox"; reqId: number; item: number | null };
 
 /** Who's writing a comment, as the schema names them. */
 export interface CommentAuthor {

@@ -97,6 +97,9 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     Path("~$deck.pptx").write_text("")
     result = update("deck.pptx")
     assert result.exit_code != 0 and "open in PowerPoint" in result.output
+    # As is one open that another would be written to
+    result = update("plain.pptx", "-o", "deck.pptx")
+    assert result.exit_code != 0 and "deck.pptx is open" in result.output
     os.remove("~$deck.pptx")
     os.remove("results/stats.json")
     result = update("deck.pptx")

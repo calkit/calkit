@@ -66,7 +66,8 @@ describe("tags", () => {
   });
 
   it("are read from alt text and written in the description", () => {
-    expect(readTag("calkit:a.png", "calkit:b.png")).toBe("calkit:a.png");
+    expect(readTag("calkit:a.png", "calkit:b.png")).toBe("calkit:b.png");
+    expect(readTag("calkit:a.png", "A plot")).toBe("calkit:a.png");
     expect(readTag("Title", " calkit:b.png\nA plot")).toBe("calkit:b.png");
     expect(readTag("", "A plot\ncalkit:b.png")).toBeNull();
     expect(readTag(null, null)).toBeNull();

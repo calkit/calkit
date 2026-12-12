@@ -125,16 +125,16 @@ export function getComponent(tag: string | null | undefined): Component {
 }
 
 /**
- * The tag in a shape's alt text: its title if that's a tag, which is where
- * Google Slides keeps one, or else the first line of its description,
- * which PowerPoint shows and LibreOffice keeps.
+ * The tag in a shape's alt text: the first line of its description, which
+ * PowerPoint shows and LibreOffice keeps, or else its title, which is where
+ * Google Slides keeps one, but which can be stale since PowerPoint hides it.
  */
 export function readTag(
   title: string | null | undefined,
   description: string | null | undefined,
 ): string | null {
   const first = (description ?? "").trim().split(/\r?\n|\r/)[0] ?? "";
-  for (const text of [title ?? "", first]) {
+  for (const text of [first, title ?? ""]) {
     if (text.trim().startsWith(TAG_PREFIX)) {
       return text.trim();
     }

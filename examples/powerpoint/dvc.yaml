@@ -58,7 +58,10 @@ stages:
     deps:
       - paper/main.tex
       - .calkit/env-locks/tex
+      - results/summary.json
       - figures/composite.pdf
+      - paper/calkit.sty
+      - paper/_calkit/values.tex
     outs:
       - paper/main.pdf:
           cache: false

@@ -109,12 +109,24 @@ stages:
       hash: md5
       md5: f6849b1ff47739f86d757eb9e4f6e70c
       size: 61450
+    - path: paper/_calkit/values.tex
+      hash: md5
+      md5: 9def2a3076a06b720adf1aa46484e61b
+      size: 164
+    - path: paper/calkit.sty
+      hash: md5
+      md5: 0afb5ab4ec230571c7b8596e570a019a
+      size: 18965
     - path: paper/main.tex
       hash: md5
-      md5: b9ef1885ae06de5f9955da7ff6baa76c
-      size: 548
+      md5: 3bb4925374ba9f56f03dab874155ed02
+      size: 703
+    - path: results/summary.json
+      hash: md5
+      md5: 5ea6026a3b7ca39263776d8689e13074
+      size: 57
     outs:
     - path: paper/main.pdf
       hash: md5
-      md5: 827d5890f532608b23c2c68c768167ee
-      size: 98281
+      md5: 47166fa4c9ba2015b801b9ff4c23cf30
+      size: 107429

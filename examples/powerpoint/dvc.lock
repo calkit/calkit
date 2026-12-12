@@ -3,15 +3,18 @@ stages:
   analyze:
     cmd: calkit xenv -n py --no-check -- python scripts/analyze.py
     deps:
-    - path: .calkit/env-locks/py
+    - path: .python-version
       hash: md5
-      md5: 6a3f1ccf11e0d139b7911b006a763613.dir
-      size: 930
-      nfiles: 5
+      md5: 789ee353b44223a8ed8031aa190631dd
+      size: 5
     - path: scripts/analyze.py
       hash: md5
       md5: a81fff76d1ec40be38353e66f9297292
       size: 1980
+    - path: uv.lock
+      hash: md5
+      md5: fd31999466e687c7675ea82513e35d11
+      size: 112565
     outs:
     - path: figures/cp-curve.png
       hash: md5
@@ -100,11 +103,10 @@ stages:
   build-paper:
     cmd: calkit latex build -e tex --no-check paper/main.tex
     deps:
-    - path: .calkit/env-locks/tex
+    - path: .calkit/env-locks/tex.json
       hash: md5
-      md5: 480ab7be04380e346fb4f6dcdc7aa83d.dir
-      size: 2918
-      nfiles: 2
+      md5: b2881616f97caebf759f0ffa8f355d1e
+      size: 28942
     - path: figures/composite.pdf
       hash: md5
       md5: f6849b1ff47739f86d757eb9e4f6e70c
@@ -128,5 +130,5 @@ stages:
     outs:
     - path: paper/main.pdf
       hash: md5
-      md5: 47166fa4c9ba2015b801b9ff4c23cf30
-      size: 107429
+      md5: 3ee8c0985f1593d0f898661a8a0f0c4a
+      size: 107414

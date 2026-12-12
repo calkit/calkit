@@ -3,7 +3,8 @@ stages:
     cmd: calkit xenv -n py --no-check -- python scripts/analyze.py
     deps:
       - scripts/analyze.py
-      - .calkit/env-locks/py
+      - uv.lock
+      - .python-version
     outs:
       - figures/cp-curve.png:
           cache: false
@@ -57,7 +58,7 @@ stages:
     cmd: calkit latex build -e tex --no-check paper/main.tex
     deps:
       - paper/main.tex
-      - .calkit/env-locks/tex
+      - .calkit/env-locks/tex.json
       - results/summary.json
       - figures/composite.pdf
       - paper/calkit.sty

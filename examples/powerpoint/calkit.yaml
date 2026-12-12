@@ -11,19 +11,17 @@ requirements:
 
 environments:
   py:
-    kind: uv-venv
-    path: requirements.txt
-    python: "3.13"
-    prefix: .venv
+    kind: uv
+    path: pyproject.toml
     description: Python for the analysis.
   libreoffice:
     kind: docker
     image: ghcr.io/calkit/libreoffice:0.1.0
     description: Exports slides with LibreOffice, the same on any machine.
   tex:
-    kind: docker
-    image: ghcr.io/calkit/latex:0.1.8
-    description: Calkit's TeX Live image via Docker.
+    kind: texlive
+    release: 2025
+    description: TeX Live for the paper, without Docker.
 
 pipeline:
   stages:

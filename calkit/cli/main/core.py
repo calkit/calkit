@@ -3162,7 +3162,9 @@ def push(
         asked_for_docker = "docker" in (targets or [])
         pushable = {}
         for env_name, info in images.items():
-            identity = calkit.docker.inspect_image_for_lock(info["image"])
+            identity = calkit.docker.inspect_image_for_lock(
+                info["image"], platform=info["env"].get("platform")
+            )
             if identity is None:
                 # Not an error: an environment whose image was never built
                 # here is one this machine has nothing to publish for

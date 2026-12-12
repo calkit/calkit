@@ -219,6 +219,41 @@ def test_pull_image_with_login(monkeypatch):
     assert logins == ["ghcr.io/o/p:latest"]
 
 
+def test_inspect_image(monkeypatch):
+    import subprocess
+
+    calls = []
+
+    def check_output(cmd, stderr=None):
+        calls.append(cmd)
+        if "--platform" in cmd and not supports_platform:
+            raise subprocess.CalledProcessError(125, cmd)
+        arch = cmd[cmd.index("--platform") + 1] if "--platform" in cmd else ""
+        return f'[{{"Architecture": "{arch or "arm64"}"}}]'.encode()
+
+    monkeypatch.setattr(subprocess, "check_output", check_output)
+    # A platform's image, which the containerd store keeps beside this
+    # machine's under one name
+    supports_platform = True
+    assert calkit.docker.inspect_image("img:1", platform="linux/amd64") == {
+        "Architecture": "linux/amd64"
+    }
+    assert calls == [
+        ["docker", "image", "inspect", "--platform", "linux/amd64", "img:1"]
+    ]
+    # Docker before 28 can't inspect by platform, so the name's one image
+    calls.clear()
+    supports_platform = False
+    assert calkit.docker.inspect_image("img:1", platform="linux/amd64") == {
+        "Architecture": "arm64"
+    }
+    assert calls[-1] == ["docker", "inspect", "img:1"]
+    # Without one, as before
+    calls.clear()
+    assert calkit.docker.inspect_image("img:1") == {"Architecture": "arm64"}
+    assert calls == [["docker", "inspect", "img:1"]]
+
+
 def test_is_auth_error():
     # What GHCR says when the token lacks 'write:packages'
     assert is_auth_error(

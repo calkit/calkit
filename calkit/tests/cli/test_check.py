@@ -1276,7 +1276,10 @@ def _fake_docker_host(monkeypatch: pytest.MonkeyPatch, machine: str) -> dict:
     """Stand in for a Docker host with the given ``platform.machine()``.
 
     Pulling an image gives the architecture it's pulled for, as Docker
-    does, so what ends up locked says which one was asked for.
+    does, so what ends up locked says which one was asked for. With
+    ``state["host_variant"]``, the name also holds this machine's image, as
+    the containerd image store can, which is what inspecting it without a
+    platform describes.
     """
     import platform
 
@@ -1291,13 +1294,23 @@ def _fake_docker_host(monkeypatch: pytest.MonkeyPatch, machine: str) -> dict:
         }
 
     host_arch = calkit.environments.get_docker_arch
-    state: dict = {"local": None, "pulls": [], "remote_asked": 0}
+    state: dict = {
+        "local": None,
+        "pulls": [],
+        "remote_asked": 0,
+        "host_variant": False,
+    }
 
     def pull(ref: str, platform: str | None = None) -> bool:
         state["pulls"].append((ref, platform))
         arch = calkit.environments.get_docker_platform_arch(platform)
         state["local"] = identity(arch or host_arch())
         return True
+
+    def inspect(ref: str, platform: str | None = None) -> dict | None:
+        if platform is None and state["host_variant"] and state["local"]:
+            return identity(host_arch())
+        return state["local"]
 
     def remote_locks(ref: str) -> dict:
         state["remote_asked"] += 1
@@ -1308,9 +1321,7 @@ def _fake_docker_host(monkeypatch: pytest.MonkeyPatch, machine: str) -> dict:
 
     monkeypatch.setattr(platform, "machine", lambda: machine)
     monkeypatch.setattr(calkit.docker, "ensure_ready", lambda **_: None)
-    monkeypatch.setattr(
-        calkit.docker, "inspect_image_for_lock", lambda ref: state["local"]
-    )
+    monkeypatch.setattr(calkit.docker, "inspect_image_for_lock", inspect)
     monkeypatch.setattr(calkit.docker, "pull_image_with_login", pull)
     monkeypatch.setattr(calkit.docker, "tag_image", lambda src, dst: True)
     monkeypatch.setattr(
@@ -1380,6 +1391,17 @@ def test_check_docker_env_locks_its_pinned_platform(
     with open(lock_fpath, "rb") as f:
         assert f.read() == lock_bytes
     assert os.listdir(".calkit/env-locks/main") == [f"{arch}.json"]
+    # It's the pinned platform's image that's checked against the lock, even
+    # where the name also holds this machine's
+    state["host_variant"] = True
+    state["local"] = None
+    env_docker.check("main", env)
+    assert state["pulls"][-1] == ("example/img@sha256:" + "a" * 64, platform)
+    n_pulls = len(state["pulls"])
+    env_docker.check("main", env)
+    assert len(state["pulls"]) == n_pulls
+    with open(lock_fpath, "rb") as f:
+        assert f.read() == lock_bytes
 
 
 def test_check_docker_env_keeps_locks_without_the_pinned_platform_image(

@@ -255,7 +255,7 @@ def check_image(
     # left over from a different image resolving to anything
     digest_source_ref = remote_ref if remote_ref is not None else tag
     typer.echo(f"Checking for existing image with tag {tag}", file=outfile)
-    identity = ck_docker.inspect_image_for_lock(tag)
+    identity = ck_docker.inspect_image_for_lock(tag, platform=platform)
     if identity is None:
         typer.echo(f"No image with tag {tag} found locally", file=outfile)
     # Only a lock for this architecture can say whether the image here is
@@ -300,7 +300,9 @@ def check_image(
                 if not ck_docker.tag_image(digest_ref, tag):
                     warn(f"Failed to tag pulled image as {tag}")
                     continue
-                identity = ck_docker.inspect_image_for_lock(tag)
+                identity = ck_docker.inspect_image_for_lock(
+                    tag, platform=platform
+                )
                 if identity is None:
                     continue
                 if lock_is_current_arch and not lock_matches_image(
@@ -357,7 +359,9 @@ def check_image(
                 if calkit.releases.fetch_archived_docker_image(
                     release_name, entry
                 ) and ck_docker.tag_image(image_id, tag):
-                    identity = ck_docker.inspect_image_for_lock(tag)
+                    identity = ck_docker.inspect_image_for_lock(
+                        tag, platform=platform
+                    )
                     if identity is not None and lock_matches_image(
                         lock, identity
                     ):
@@ -453,7 +457,7 @@ def check_image(
             typer.echo(f"Pulling image: {tag}", err=True)
             if not ck_docker.pull_image_with_login(tag, platform=platform):
                 raise_error(f"Failed to pull image: {tag}")
-    identity = ck_docker.inspect_image_for_lock(tag)
+    identity = ck_docker.inspect_image_for_lock(tag, platform=platform)
     if identity is None:
         raise_error(f"Failed to inspect image with tag {tag}")
     assert identity is not None

@@ -419,13 +419,30 @@ CONTAINERD_STORE_DOCS_URL = (
 )
 
 
-def inspect_image(ref: str) -> dict | None:
-    """Return ``docker inspect`` output for an image, or None if absent."""
-    try:
-        out = subprocess.check_output(
-            ["docker", "inspect", ref], stderr=subprocess.DEVNULL
-        ).decode()
-    except (subprocess.CalledProcessError, FileNotFoundError):
+def inspect_image(ref: str, platform: str | None = None) -> dict | None:
+    """Return ``docker inspect`` output for an image, or None if absent.
+
+    With a platform, it's that platform's image, since the containerd image
+    store keeps one per platform under a name, and otherwise describes this
+    machine's.
+    """
+    cmds = [["docker", "inspect", ref]]
+    if platform is not None:
+        # Docker before 28 can't inspect by platform, and its image store
+        # keeps one image per name anyway
+        cmds.insert(
+            0, ["docker", "image", "inspect", "--platform", platform, ref]
+        )
+    out = None
+    for cmd in cmds:
+        try:
+            out = subprocess.check_output(
+                cmd, stderr=subprocess.DEVNULL
+            ).decode()
+            break
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            continue
+    if out is None:
         return None
     try:
         resp: list = json.loads(out)
@@ -437,9 +454,11 @@ def inspect_image(ref: str) -> dict | None:
     return first if isinstance(first, dict) else None
 
 
-def inspect_image_for_lock(ref: str) -> dict | None:
+def inspect_image_for_lock(
+    ref: str, platform: str | None = None
+) -> dict | None:
     """Return the identity-defining subset of an image's inspect output."""
-    resp = inspect_image(ref)
+    resp = inspect_image(ref, platform=platform)
     if resp is None:
         return None
     return {key: resp.get(key) for key in LOCK_INSPECT_KEYS}

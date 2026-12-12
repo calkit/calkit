@@ -220,10 +220,12 @@ class Presentation:
                     continue
                 name = props.get("name", "")
                 descr = (props.get("descr") or "").strip().splitlines()
+                # The description first, since PowerPoint shows only it, and
+                # a title, e.g., from Google Slides, can be stale
                 tag = next(
                     (
                         t.strip()
-                        for t in [props.get("title") or ""] + descr[:1]
+                        for t in descr[:1] + [props.get("title") or ""]
                         if t.strip().startswith(TAG_PREFIX)
                     ),
                     None,
@@ -333,7 +335,23 @@ class Presentation:
             r.get("Id"): _target_part(slide, r.get("Target", ""))
             for r in rels_root
         }.get(blip.get(_tag(R, "embed")))
-        if shown == media and blip_fill.find(_tag(A, "srcRect")) is None:
+        # Its height from its width, so a resized picture is refitted even
+        # if its figure is the same
+        size = pic.find(
+            f"{_tag(P, 'spPr')}/{_tag(A, 'xfrm')}/{_tag(A, 'ext')}"
+        )
+        fitted = (
+            None
+            if size is None
+            else _get_fitted_height(root, pic, size, width, height)
+        )
+        if (
+            shown == media
+            and blip_fill.find(_tag(A, "srcRect")) is None
+            and (
+                size is None or fitted is None or size.get("cy") == str(fitted)
+            )
+        ):
             return False
         self.parts[media] = data
         if not any(
@@ -384,42 +402,8 @@ class Presentation:
         src_rect = blip_fill.find(_tag(A, "srcRect"))
         if src_rect is not None:
             blip_fill.remove(src_rect)
-        # Its height from its width, through any groups stretching it
-        size = pic.find(
-            f"{_tag(P, 'spPr')}/{_tag(A, 'xfrm')}/{_tag(A, 'ext')}"
-        )
-        if size is not None:
-            parents = {c: p for p in root.iter() for c in p}
-            scale_x = scale_y = 1.0
-            el = pic
-            while el in parents:
-                el = parents[el]
-                if el.tag != _tag(P, "grpSp"):
-                    continue
-                xfrm = el.find(f"{_tag(P, 'grpSpPr')}/{_tag(A, 'xfrm')}")
-                ext_el = None if xfrm is None else xfrm.find(_tag(A, "ext"))
-                ch_ext = None if xfrm is None else xfrm.find(_tag(A, "chExt"))
-                if ext_el is None or ch_ext is None:
-                    continue
-                ch_cx, ch_cy = (
-                    int(ch_ext.get("cx", 0)),
-                    int(ch_ext.get("cy", 0)),
-                )
-                if ch_cx and ch_cy:
-                    scale_x *= int(ext_el.get("cx", 0)) / ch_cx
-                    scale_y *= int(ext_el.get("cy", 0)) / ch_cy
-            if scale_y:
-                size.set(
-                    "cy",
-                    str(
-                        round(
-                            int(size.get("cx", 0))
-                            * scale_x
-                            * height
-                            / (width * scale_y)
-                        )
-                    ),
-                )
+        if size is not None and fitted is not None:
+            size.set("cy", str(fitted))
         # Images the slide no longer shows
         used = {
             v
@@ -577,9 +561,49 @@ def _convert_markers(para: ET.Element) -> bool:
     return changed
 
 
+def _get_fitted_height(
+    root: ET.Element,
+    pic: ET.Element,
+    size: ET.Element,
+    width: int,
+    height: int,
+) -> int | None:
+    """A picture's height for a figure's shape at its width, through any
+    groups stretching it.
+    """
+    parents = {c: p for p in root.iter() for c in p}
+    scale_x = scale_y = 1.0
+    el = pic
+    while el in parents:
+        el = parents[el]
+        if el.tag != _tag(P, "grpSp"):
+            continue
+        xfrm = el.find(f"{_tag(P, 'grpSpPr')}/{_tag(A, 'xfrm')}")
+        ext_el = None if xfrm is None else xfrm.find(_tag(A, "ext"))
+        ch_ext = None if xfrm is None else xfrm.find(_tag(A, "chExt"))
+        if ext_el is None or ch_ext is None:
+            continue
+        ch_cx, ch_cy = int(ch_ext.get("cx", 0)), int(ch_ext.get("cy", 0))
+        if ch_cx and ch_cy:
+            scale_x *= int(ext_el.get("cx", 0)) / ch_cx
+            scale_y *= int(ext_el.get("cy", 0)) / ch_cy
+    if not scale_y:
+        return None
+    return round(int(size.get("cx", 0)) * scale_x * height / (width * scale_y))
+
+
 def _get_text(tx_body: ET.Element) -> str:
+    """A shape's or cell's text as it shows, with a line per paragraph or
+    line break.
+    """
     return "\n".join(
-        "".join(t.text or "" for t in p.iter(_tag(A, "t")))
+        "".join(
+            "\n"
+            if el.tag == _tag(A, "br")
+            else el.findtext(_tag(A, "t")) or ""
+            for el in p
+            if el.tag in (_tag(A, "r"), _tag(A, "fld"), _tag(A, "br"))
+        )
         for p in tx_body.findall(_tag(A, "p"))
     )
 
@@ -592,12 +616,14 @@ def _set_text(tx_body: ET.Element, text: str) -> bool:
         return False
     paragraphs = tx_body.findall(_tag(A, "p"))
     first = paragraphs[0] if paragraphs else ET.Element(_tag(A, "p"))
-    # The style its text had, or the one it would have if it had any
-    run_props = first.find(f"{_tag(A, 'r')}/{_tag(A, 'rPr')}")
-    if run_props is None:
-        run_props = first.find(f"{_tag(A, 'fld')}/{_tag(A, 'rPr')}")
-    if run_props is None:
-        run_props = first.find(_tag(A, "endParaRPr"))
+    # The style of its first run, which may inherit its style, or the one
+    # it would have if it had any
+    lead = next(
+        (el for el in first if el.tag in (_tag(A, "r"), _tag(A, "fld"))),
+        None,
+    )
+    end_props = first.find(_tag(A, "endParaRPr"))
+    run_props = end_props if lead is None else lead.find(_tag(A, "rPr"))
     para_props = first.find(_tag(A, "pPr"))
     for p in paragraphs:
         tx_body.remove(p)
@@ -612,8 +638,9 @@ def _set_text(tx_body: ET.Element, text: str) -> bool:
                 props.tag = _tag(A, "rPr")
                 r.append(props)
             ET.SubElement(r, _tag(A, "t")).text = line
-        if run_props is not None:
-            end = copy.deepcopy(run_props)
+        end_style = run_props if run_props is not None else end_props
+        if end_style is not None:
+            end = copy.deepcopy(end_style)
             end.tag = _tag(A, "endParaRPr")
             p.append(end)
     return True

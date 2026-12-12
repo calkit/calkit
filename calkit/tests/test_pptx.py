@@ -348,6 +348,52 @@ def test_update_components(tmp_path: Path) -> None:
     done = update_components(str(deck), project_dir=str(tmp_path))
     assert [changed for _, changed in done] == [False, False, False, False]
     assert deck.read_bytes() == filled
+    # A picture resized since is refitted, a line break that isn't in the
+    # value is removed, and a value's style is its first run's, even when
+    # that one inherits it
+    edited = tmp_path / "edited.pptx"
+    pres = Presentation(str(deck))
+    pic, box = [s.element for s in pres.get_linked_shapes()[:2]]
+    size = pic.find(f"{{{P}}}spPr/{{{A}}}xfrm/{{{A}}}ext")
+    assert size is not None
+    size.set("cx", str(int(size.get("cx", 0)) * 2))
+    para = box.find(f"{{{P}}}txBody/{{{A}}}p")
+    assert para is not None
+    run = para.find(f"{{{A}}}r")
+    assert run is not None
+    plain = ET.Element(f"{{{A}}}r")
+    ET.SubElement(plain, f"{{{A}}}t").text = "+1."
+    para.insert(list(para).index(run), plain)
+    para.insert(list(para).index(run), ET.Element(f"{{{A}}}br"))
+    t = run.find(f"{{{A}}}t")
+    assert t is not None
+    t.text = "33"
+    pres.save(str(edited))
+    done = update_components(str(edited), project_dir=str(tmp_path))
+    assert [changed for _, changed in done] == [True, True, False, False]
+    slide1 = read(edited)[0]
+    pic = next(slide1.iter(f"{{{P}}}pic"))
+    size = pic.find(f"{{{P}}}spPr/{{{A}}}xfrm/{{{A}}}ext")
+    assert size is not None
+    assert int(size.get("cx", 0)) == 3 * int(size.get("cy", 0))
+    value = [
+        r
+        for r in slide1.iter(f"{{{A}}}r")
+        if r.findtext(f"{{{A}}}t") == "+1.33"
+    ]
+    assert len(value) == 1 and value[0].find(f"{{{A}}}rPr") is None
+    assert not any(
+        p.find(f"{{{A}}}br") is not None for p in slide1.iter(f"{{{A}}}p")
+    )
+    # The alt text's description is what links a shape, over a title left
+    # from before, e.g., by Google Slides
+    pres = Presentation(str(deck))
+    props = pres.get_linked_shapes()[1].element.find(f"./*/{{{P}}}cNvPr")
+    assert props is not None
+    props.set("title", "calkit:results/old.json#gone")
+    pres.save(str(edited))
+    linked = Presentation(str(edited)).get_linked_shapes()[1]
+    assert linked.component.path == "results/stats.json"
     # A smaller table drops rows and columns, and an output leaves the source
     (tmp_path / "results/cases.csv").write_text("Case\nA\n")
     out = tmp_path / "out.pptx"

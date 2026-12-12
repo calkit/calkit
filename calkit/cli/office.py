@@ -147,11 +147,12 @@ def update_pptx(
     from calkit.pptx import update_components
 
     # PowerPoint would save over the update with what it has open
-    folder, name = os.path.split(source)
+    dest = source if output is None else output
+    folder, name = os.path.split(dest)
     lock_path = os.path.join(folder, "~$" + name)
-    if output is None and os.path.exists(lock_path):
+    if os.path.exists(lock_path):
         raise_error(
-            f"{source} is open in PowerPoint, so close it first, or delete "
+            f"{dest} is open in PowerPoint, so close it first, or delete "
             f"{lock_path} if it isn't"
         )
     try:

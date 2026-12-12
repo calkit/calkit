@@ -120,6 +120,7 @@ def get_table_rows(path: str) -> list[list[str]]:
         )
     with open(path, newline="", encoding="utf-8") as f:
         rows = list(csv.reader(f, delimiter="\t" if ext == ".tsv" else ","))
-    if not rows:
+    # Blank lines are read as empty rows
+    if not any(rows):
         raise ValueError(f"{path} is empty")
     return rows

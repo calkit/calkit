@@ -705,23 +705,26 @@ def _request(
                 continue
         # A personal access token's expiry is only known to the hub, e.g., an
         # old CI secret's, so GitHub can vouch for the run instead, as for an
-        # expired JWT in ``get_token``
+        # expired JWT in ``get_token``. Only for the hub that login is for,
+        # which another endpoint, e.g., a ck:// remote's, could otherwise
+        # get a token for, and only with an attempt left to use it
+        hub_api_url = get_base_url()
         if (
             looks_like_auth_failure
             and detail == "Token has expired"
             and not oidc_login_attempted
-            and not uses_link(get_base_url())
+            and retry_num < max_retries
+            and base_url.rstrip("/") == hub_api_url.rstrip("/")
+            and not uses_link(hub_api_url)
         ):
             oidc_login_attempted = True
             # Once for all threads, e.g., DVC's transfers
             with _refresh_lock:
-                current = _tokens.get(get_base_url())
+                current = _tokens.get(hub_api_url)
                 sent = req_headers.get("Authorization")
                 replaced = current is not None and sent != f"Bearer {current}"
                 if not replaced:
-                    replaced = (
-                        _token_from_github_oidc(get_base_url()) is not None
-                    )
+                    replaced = _token_from_github_oidc(hub_api_url) is not None
                     if replaced:
                         logger.warning(
                             "Hub token has expired; logged in through GitHub "

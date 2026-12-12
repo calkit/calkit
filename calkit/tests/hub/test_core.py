@@ -561,6 +561,16 @@ def test_request_replaces_expired_pat_through_github_oidc(monkeypatch, caplog):
     with pytest.raises(hub.HTTPError, match="403: Invalid token"):
         hub._request("get", "/test", base_url=base_url)
     assert oidc_logins == []
+    # Nor is one refused by another endpoint, which would be sent the hub's
+    # new token, or with no attempt left to use it
+    details[0] = "Token has expired"
+    for kwargs in [
+        {"base_url": "https://other.example"},
+        {"base_url": base_url, "max_retries": 0},
+    ]:
+        with pytest.raises(hub.HTTPError, match="403: Token has expired"):
+            hub._request("get", "/test", **kwargs)
+    assert oidc_logins == []
 
 
 def test_request_permission_403_does_not_trigger_refresh(monkeypatch):

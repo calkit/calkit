@@ -195,11 +195,15 @@ const TOOLTIP_STYLES = `
 }
 `;
 
-/** Fill a tooltip the editor opened over something the document shows. */
+/**
+ * Fill a tooltip the editor opened over something the document shows,
+ * opening what it's exported from in its app at once if it's to be edited.
+ */
 export async function fillTooltip(
   id: string,
   version: number,
   index: number,
+  editing = false,
 ): Promise<void> {
   const link = currentLink;
   const item =
@@ -223,7 +227,7 @@ export async function fillTooltip(
   style.textContent = STYLES + TOOLTIP_STYLES;
   const body = el("div", { class: "tip" });
   root.append(style, body);
-  await fillCard(body, link, item, { version, index });
+  await fillCard(body, link, item, { version, index }, editing);
 }
 
 /**
@@ -235,6 +239,7 @@ export async function fillCard(
   link: OverleafLinkPublic,
   item: EditorItem,
   at: { version: number; index: number },
+  editing = false,
 ): Promise<void> {
   clear(body).append(loading());
   try {
@@ -255,7 +260,7 @@ export async function fillCard(
     }
     const provenance = await citationProvenance(link, item.citation);
     clear(body);
-    renderProvenance(body, link, item.citation, provenance, false);
+    renderProvenance(body, link, item.citation, provenance, false, editing);
     body.append(bringUpToDate(link, item.citation, provenance));
   } catch (e) {
     clear(body).append(

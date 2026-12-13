@@ -1,9 +1,14 @@
 """Pipeline-related functionality."""
 
+import contextlib
 import itertools
 import os
 import posixpath
 import re
+import shutil
+import sys
+import tempfile
+import time
 import warnings
 from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
@@ -1578,10 +1583,8 @@ def get_gated_stages(
     definition, whether or not it's skipped, and each skipped because that
     machine can't be reached is added to ``unreachable``.
     """
-    import contextlib
     import json
     import subprocess
-    import sys
 
     import calkit.environments as envs_mod
 
@@ -3275,6 +3278,12 @@ def _dump_yaml_if_changed(data, fpath: str, verbose: bool = False) -> bool:
     trivial reformatting is not treated as a change. DVC keys stage staleness on
     ``dvc.lock`` (not on ``dvc.yaml``'s mtime), so skipping a no-op write is
     safe. Returns whether the file was written.
+
+    A file that exists is replaced all at once, so nothing reading it, e.g.,
+    a run's DVC while an editor checks status with a version of Calkit that
+    compiles the pipeline differently, finds it empty or half written. What
+    replaces it is written in the ``.calkit/local`` beside it, which Git
+    ignores, and is on the same drive, as moving it into place needs.
     """
     if os.path.isfile(fpath):
         try:
@@ -3286,7 +3295,42 @@ def _dump_yaml_if_changed(data, fpath: str, verbose: bool = False) -> bool:
             pass
     if verbose:
         typer.echo(f"Writing to {os.path.basename(fpath)}")
-    with open(fpath, "w", newline=calkit.git.get_checkout_newline(fpath)) as f:
+    newline = calkit.git.get_checkout_newline(fpath)
+    # Through a symlink, the file it leads to is what's replaced
+    real_fpath = os.path.realpath(fpath)
+    # One that can't be written to isn't replaced either
+    if os.path.isfile(real_fpath) and os.access(real_fpath, os.W_OK):
+        tmp_fpath = None
+        try:
+            fd, tmp_fpath = tempfile.mkstemp(
+                dir=calkit.ensure_local_dir(
+                    os.path.dirname(os.path.abspath(fpath))
+                ),
+                prefix=os.path.basename(real_fpath) + ".",
+                suffix=".tmp",
+            )
+            with os.fdopen(fd, "w", newline=newline) as f:
+                calkit.ryaml.dump(data, f)
+            shutil.copymode(real_fpath, tmp_fpath)
+            # Windows refuses to replace a file while another process reads it
+            n_retries = 40 if sys.platform == "win32" else 0
+            for n_retries_left in range(n_retries, -1, -1):
+                try:
+                    os.replace(tmp_fpath, real_fpath)
+                    return True
+                except PermissionError:
+                    if n_retries_left == 0:
+                        raise
+                    time.sleep(0.05)
+        except OSError:
+            # Written in place instead, e.g., in a project that can't be
+            # added to
+            pass
+        finally:
+            if tmp_fpath is not None:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp_fpath)
+    with open(fpath, "w", newline=newline) as f:
         calkit.ryaml.dump(data, f)
     return True
 
@@ -4735,7 +4779,6 @@ def reproduce_targets_concurrently(
     ``{target: returncode}``. ``run_one`` is injectable for testing.
     """
     import subprocess
-    import sys
     from concurrent.futures import ThreadPoolExecutor
 
     args = extra_args or []

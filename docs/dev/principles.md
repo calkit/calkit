@@ -6,6 +6,32 @@
 
 <!-- TODO: needs human review -->
 
+## Reuse without losing the trail
+
+<!-- TODO: needs human review -->
+
+Reproducibility is necessary, but it isn't the main problem.
+What a project makes, e.g., figures, tables, and values,
+makes its way out into the world:
+into presentations, documents, emails, and Slack,
+and into other people's work.
+On the way, each copy loses where it came from,
+so nobody can tell whether it's out of date,
+update it when the analysis changes,
+or follow it back to how it was made.
+
+Calkit's main job is to let people reuse what a project makes anywhere,
+while every copy keeps a trail back to where it was made:
+how, from what, and at which commit,
+whether it's still current,
+and how to make it again.
+
+This is where Calkit differs from literate programming.
+A notebook keeps a result next to its code by putting them in one file.
+Calkit lets each part be worked on in its own tool and context,
+and reused in other documents,
+without breaking the link between a copy and where it came from.
+
 ## For people, with agents as helpers
 
 A project is a place where people do research together,

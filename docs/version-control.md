@@ -275,6 +275,13 @@ e.g., you both edited its script,
 the merged inputs match neither run,
 so it will rerun either way.
 
+<!-- TODO: needs human review -->
+
+Stages Calkit adds for a stage, e.g., to detect its inputs,
+follow the choice made for it rather than asking again.
+The inputs they found are never left in conflict,
+since the next `calkit run` finds them again.
+
 Choices can also be given up front:
 
 ```sh

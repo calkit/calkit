@@ -3817,14 +3817,14 @@ def _warn_on_system_env(stage_name: str, stage) -> None:
 
 
 # Where a stage's detected inputs are written, by its name
-DETECTED_INPUTS_DIR = ".calkit/detected-inputs"
+DETECTED_INPUTS_DIR = calkit.core.DETECTED_INPUTS_DIR
 # What the stage detecting a stage's inputs is named after it
 DETECT_INPUTS_SUFFIX = "/detect-inputs"
 # What the stage recording an item's listed outputs is named, between the
 # iterated stage's name and the item's
 RECORD_OUTPUTS_INFIX = "/outputs/"
 # Where the hashes of an item's inputs that other stages make are written
-INPUT_HASHES_DIR = ".calkit/input-hashes"
+INPUT_HASHES_DIR = calkit.core.INPUT_HASHES_DIR
 # What the stage hashing them is named, as for outputs
 HASH_INPUTS_INFIX = "/inputs/"
 # The kinds whose inputs Calkit can detect
@@ -3991,6 +3991,34 @@ def fold_generated_stale_stages(
                 target.cannot_run_here or stale_stage.cannot_run_here
             )
     return folded
+
+
+def get_parent_stage_name(
+    stage_name: str, stage_names: Iterable[str] = ()
+) -> str | None:
+    """Return the name of the stage a generated stage was made for, e.g.,
+    ``S`` for ``S/detect-inputs`` and ``S@a`` for ``S/outputs/a``, or
+    ``None`` if it isn't one.
+
+    An item's name has characters a stage's can't replaced, so one that had
+    any is only found among ``stage_names``, e.g., those in ``dvc.lock``;
+    otherwise its name is taken to be as it appears.
+    """
+    parsed = parse_generated_stage_name(stage_name)
+    if parsed is None or not parsed[0]:
+        return None
+    parent, infix, item_name = parsed
+    if item_name is None:
+        return parent
+    for name in stage_names:
+        base, at, item = name.partition("@")
+        if (
+            at
+            and base == parent
+            and get_item_stage_name(parent, infix, item) == stage_name
+        ):
+            return name
+    return parent + "@" + item_name
 
 
 def get_detected_inputs_path(stage_name: str) -> str:

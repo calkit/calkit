@@ -1204,6 +1204,10 @@ def get_env_suffix(sep: str = "-") -> str:
 
 
 LOCAL_DIR = ".calkit/local"
+# Where generated stages record a stage's detected inputs, and the hashes of
+# an item's inputs that other stages make, which merges leave them to redo
+DETECTED_INPUTS_DIR = ".calkit/detected-inputs"
+INPUT_HASHES_DIR = ".calkit/input-hashes"
 
 
 def ensure_local_dir(wdir: str | None = None) -> str:

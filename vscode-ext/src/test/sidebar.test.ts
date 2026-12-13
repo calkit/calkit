@@ -366,3 +366,43 @@ test("an artifact someone created has an origin, wherever it's recorded", () => 
     );
   assert.equal(other.tooltip, "data/other.csv — no source defined");
 });
+
+test("an export stage shows its source, opening slides in their app", () => {
+  const provider = new CalkitSidebarProvider();
+  provider.refresh(
+    "/workspace",
+    {
+      pipeline: {
+        stages: {
+          slides: {
+            kind: "pptx-export",
+            source_path: "figures/setup.pptx",
+            outputs: [{ path: "figures/setup.png", slide: 1 }],
+          },
+          chart: {
+            kind: "mermaid-export",
+            source_path: "figures/flow.mmd",
+            outputs: ["figures/flow.png"],
+          },
+        },
+      },
+    } as never,
+    undefined,
+    new Set(),
+  );
+  const getSource = (name: string) =>
+    (
+      provider.getChildren(
+        new SidebarItem(name, 1, "stage", name),
+      ) as InstanceType<typeof SidebarItem>[]
+    ).find((c) => c.label === "Source");
+  const slides = getSource("slides");
+  assert.equal(slides?.description, "figures/setup.pptx");
+  assert.equal(slides?.command?.command, "calkit-vscode.openInApp");
+  assert.equal(
+    slides?.command?.arguments?.[0].fsPath,
+    "/workspace/figures/setup.pptx",
+  );
+  // Text, edited here
+  assert.equal(getSource("chart")?.command?.command, "vscode.open");
+});

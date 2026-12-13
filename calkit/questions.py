@@ -335,11 +335,13 @@ class _Formatter(string.Formatter):
         return kwargs[field_name], field_name
 
     def format_field(self, value: Any, format_spec: str) -> Any:
+        from calkit.results import format_with_spec
+
         # A value the spec can't format, e.g., a null under ':.2f', raises
         # TypeError, which callers don't expect; as ValueError it is
         # reported as a template that cannot render rather than a crash
         try:
-            return super().format_field(value, format_spec)
+            return format_with_spec(value, format_spec)
         except TypeError as e:
             raise ValueError(
                 f"{value!r} cannot be formatted as {format_spec!r}"

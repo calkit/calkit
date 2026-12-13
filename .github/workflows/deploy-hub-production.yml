@@ -34,6 +34,10 @@ jobs:
         working-directory: hub
     env:
       ENVIRONMENT: production
+      # API processes per service, set here rather than in a repo
+      # variable so Git history records each change
+      BACKEND_WORKERS: 4
+      BACKEND_DVC_WORKERS: 2
       PROJECT_NAME: ${{ vars.PROJECT_NAME }}
       DOMAIN: ${{ vars.DOMAIN }}
       BACKEND_CORS_ORIGINS: "https://${{ vars.DOMAIN }}"

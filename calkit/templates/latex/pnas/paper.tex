@@ -1,0 +1,80 @@
+% A PNAS template, with pnas-new.cls v1.45 (LPPL)
+\documentclass[9pt,twocolumn,twoside]{pnas-new}
+% pnasresearcharticle for a research article or Brief Report
+\templatetype{pnasresearcharticle}
+% Hide the class's DRAFT watermark
+\setboolean{displaywatermark}{false}
+% Placeholder text. The class adds the significance statement after the
+% first page, so a document that ends on it doesn't compile.
+\usepackage{lipsum}
+
+\title{Title of the paper}
+
+\author[a,1]{First Author}
+\author[b]{Second Author}
+
+\affil[a]{Department, Institution, City, Postal code, Country}
+\affil[b]{Department, Institution, City, Postal code, Country}
+
+\leadauthor{Author}
+
+\significancestatement{Why the work matters, in at most 120 words, for a
+  broad audience.}
+
+\authorcontributions{Author contributions: F.A. and S.A. designed research,
+  performed research, analyzed data, and wrote the paper.}
+\authordeclaration{The authors declare no competing interest.}
+\correspondingauthor{\textsuperscript{1}To whom correspondence should be
+  addressed. Email: first.author@example.com}
+
+\keywords{keyword 1 $|$ keyword 2 $|$ keyword 3}
+
+\begin{abstract}
+  What was done and found, in at most 250 words.
+\end{abstract}
+
+\dates{This manuscript was compiled on \today}
+\doi{\url{https://doi.org/10.1073/pnas.XXXXXXXXXX}}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{firststyle}
+\ifthenelse{\boolean{shortarticle}}{\ifthenelse{\boolean{singlecolumn}}{\abscontentformatted}{\abscontent}}{}
+
+\dropcap{T}his is the first paragraph of the introduction, which cites
+earlier work \cite{author2024}.
+
+% A number from a pipeline output, e.g., a key in a JSON file:
+% \ckvalue[.2f]{results/stats.json}{mean}
+
+\section*{Results}
+
+Fig.~\ref{fig:example} shows the results.
+
+\lipsum[1-4]
+
+\begin{figure}
+  \centering
+  % A figure from a pipeline output:
+  % \ckfigure[width=\linewidth]{figures/my-figure.pdf}
+  \caption{Caption for the figure.}
+  \label{fig:example}
+\end{figure}
+
+\section*{Discussion}
+
+\lipsum[5-8]
+
+\matmethods{Lorem ipsum.}
+
+\showmatmethods{}
+
+\acknow{Lorem ipsum.}
+
+\showacknow{}
+
+% The class sets the bibliography style to pnas-new.bst
+\bibliography{references}
+
+\end{document}

@@ -3477,6 +3477,25 @@ function watchContextMenu(): void {
   observePage(addItem, null);
 }
 
+/**
+ * Look again at what the paper shows on coming back to Overleaf, e.g., from
+ * editing a figure's source in its app on this machine, so it shows out of
+ * date.
+ */
+function watchFocus(): void {
+  window.addEventListener(
+    "focus",
+    () => {
+      if (!currentLink?.local_path) {
+        return;
+      }
+      provenanceCache.clear();
+      void checkCitations();
+    },
+    { signal: watching.signal },
+  );
+}
+
 runContentScript({
   id: "overleaf",
   watch: () => {
@@ -3488,6 +3507,7 @@ runContentScript({
     watchContextMenu();
     watchPdfSwitch();
     watchReview();
+    watchFocus();
   },
   sync,
   teardown: shutdown,

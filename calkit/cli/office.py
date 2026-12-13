@@ -261,7 +261,9 @@ def link_pptx(
         return
     _check_not_open(source if output is None else output)
     try:
-        done = apply_links(source, found, output=output)
+        done = apply_links(
+            source, found, output=output, project_dir=project_dir
+        )
     except (OSError, ValueError) as e:
         raise_error(str(e))
     typer.echo(f"Linked {len(done)} in {output or source}")

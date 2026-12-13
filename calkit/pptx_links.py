@@ -233,11 +233,11 @@ def find_links(path: str, project_dir: str = ".") -> list[Suggestion]:
         _tag,
         _target_part,
     )
-    from calkit.presentations import get_table_rows
+    from calkit.presentations import get_project_ref, get_table_rows
 
     pres = Presentation(path)
     # Values in shapes' tags become fields, so they're not found again
-    pres.get_linked_shapes()
+    pres.get_linked_shapes(local=pres.get_local_projects(project_dir))
     paths = get_candidate_paths(project_dir)
     full = {
         p: os.path.join(project_dir, p) for ps in paths.values() for p in ps
@@ -389,6 +389,19 @@ def find_links(path: str, project_dir: str = ".") -> list[Suggestion]:
                             start=m.start(),
                         )
                     )
+    # Links name the project when it has a name, so they lead back to it
+    # from a copy of the deck kept anywhere
+    here = get_project_ref(project_dir)
+    if here is not None:
+        suggestions = [
+            dataclasses.replace(
+                s,
+                candidates=[
+                    dataclasses.replace(c, project=here) for c in s.candidates
+                ],
+            )
+            for s in suggestions
+        ]
     return suggestions
 
 
@@ -397,9 +410,11 @@ def apply_links(
     suggestions: list[Suggestion],
     output: str | None = None,
     choices: dict[int, int] | None = None,
+    project_dir: str = ".",
 ) -> list[Suggestion]:
     """Link the shapes and values suggestions name, writing ``output``, or
-    ``path`` itself, and return those linked.
+    ``path`` itself, and return those linked, with the deck's links to the
+    project in ``project_dir`` read as its own.
 
     An ambiguous one is linked only to the candidate ``choices`` picks for
     it, by their positions in ``suggestions`` and its ``candidates``.
@@ -407,7 +422,7 @@ def apply_links(
     from calkit.pptx import Presentation
 
     pres = Presentation(path)
-    pres.get_linked_shapes()
+    pres.get_linked_shapes(local=pres.get_local_projects(project_dir))
     done = []
     for i, s in enumerate(suggestions):
         pick = (choices or {}).get(i, None if s.ambiguous else 0)

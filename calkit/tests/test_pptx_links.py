@@ -128,6 +128,17 @@ def test_find_and_apply_links(tmp_path):
     assert len(done) == 4
     assert get_links(deck) == linked
     assert find_links(str(deck), project_dir=str(project)) == []
+    # In a project with an owner and name, links name it, and a deck
+    # linked to it is read as its own
+    strip_links(deck)
+    calkit_yaml = project / "calkit.yaml"
+    calkit_yaml.write_text("owner: me\nname: proj\n" + calkit_yaml.read_text())
+    found = find_links(str(deck), project_dir=str(project))
+    assert found[0].to_dict()["candidates"][0]["tag"] == (
+        "calkit://calkit.io/me/proj/figures/plot.png?kind=figure"
+    )
+    assert len(apply_links(str(deck), found, project_dir=str(project))) == 4
+    assert find_links(str(deck), project_dir=str(project)) == []
 
 
 def test_find_links_similar_and_ambiguous(tmp_path):

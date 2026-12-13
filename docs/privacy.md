@@ -313,9 +313,11 @@ Nothing is sent anywhere for Calkit's own purposes.
   to, in the add-in's storage in PowerPoint.
   Signing out deletes them.
 - **In the deck itself**, saved with it and sent with it to anyone you share
-  it with: which project the deck belongs to, as a document property,
-  e.g., `calkit://owner/name`, and on each linked shape, hidden tags naming
-  the file it shows, e.g., `calkit:figures/gain.png`, and for a picture,
+  it with: which project the deck was last updated in, as a document
+  property, e.g., `calkit://calkit.io/owner/name`, and on each linked
+  shape, hidden tags naming the project and file it shows, e.g.,
+  `calkit://calkit.io/owner/name/figures/gain.png?kind=figure`, and for a
+  picture,
   a hash of its contents, so an update can skip it if it's current.
 
 ### What is sent, and where

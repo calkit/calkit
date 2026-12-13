@@ -8039,3 +8039,31 @@ def test_expand_found_paths(tmp_dir):
                     }
                 }
             )
+
+
+def test_get_generated_stage_parent():
+    from calkit.pipeline import get_generated_stage_parent
+
+    items = ["run@a", "run@data/b.csv", "other@c"]
+    assert get_generated_stage_parent("run/detect-inputs", items) == "run"
+    assert get_generated_stage_parent("run/inputs/a", items) == "run@a"
+    # An item's stage is named with characters outside [\w.-] replaced
+    assert (
+        get_generated_stage_parent("run/outputs/data-b.csv", items)
+        == "run@data/b.csv"
+    )
+    # With no item to match, it's the stage's
+    assert get_generated_stage_parent("run/outputs/z") == "run"
+    # Including one in a subproject, or declared by a Markdown file
+    assert get_generated_stage_parent("sub:run/detect-inputs") == "sub:run"
+    assert get_generated_stage_parent("doc/fig/inputs/a") == "doc/fig"
+    for name in [
+        "run",
+        "run@a",
+        "doc/fig",
+        "run/inputs",
+        "run/inputs/",
+        "/detect-inputs",
+        "run/outputs/a@b",
+    ]:
+        assert get_generated_stage_parent(name, items) is None

@@ -31,23 +31,29 @@ export function expandDvcMatrix(
     }
     combos = next;
   }
-  return combos.map((combo) => {
-    const flat: Record<string, string> = {};
-    for (const [key, value] of Object.entries(combo)) {
-      // A nested-dict value substitutes `${item.key.subkey}`; any other value
-      // is a scalar substituting `${item.key}`.
-      if (value !== null && typeof value === "object") {
-        for (const [subKey, subVal] of Object.entries(
-          value as Record<string, unknown>,
-        )) {
-          flat[`${key}.${subKey}`] = toDvcStr(subVal);
-        }
-      } else {
-        flat[key] = toDvcStr(value);
-      }
+  return combos.map((combo) => flattenItem(combo));
+}
+
+// An item's values by their full names, e.g., `_arg0.site.lat`, as a stage
+// refers to them as `${item._arg0.site.lat}`. Mirrors calkit's
+// `_flatten_item`: a nested-dict value substitutes by its keys, at any depth,
+// and any other value is a scalar substituting `${item.key}`.
+function flattenItem(
+  item: Record<string, unknown>,
+  prefix = "",
+): Record<string, string> {
+  const flat: Record<string, string> = {};
+  for (const [key, value] of Object.entries(item)) {
+    if (value !== null && typeof value === "object") {
+      Object.assign(
+        flat,
+        flattenItem(value as Record<string, unknown>, `${prefix}${key}.`),
+      );
+    } else {
+      flat[`${prefix}${key}`] = toDvcStr(value);
     }
-    return flat;
-  });
+  }
+  return flat;
 }
 
 // A value as DVC writes it into a templated string, e.g., `1e-06` rather than
@@ -127,12 +133,22 @@ function getForeachItems(
   return foreach as Record<string, Record<string, unknown>>;
 }
 
+// An item's values as DVC fills them in. A row's values, e.g., a site's, are
+// filled in by key, e.g., `${item.site.lat}`, and stand for its first value
+// alone, as `{site}` does in calkit.yaml.
 function stringifyValues(
   values: Record<string, unknown> | undefined,
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(values ?? {})) {
-    result[key] = toDvcStr(value);
+    if (value !== null && typeof value === "object") {
+      const row = value as Record<string, unknown>;
+      const first = Object.values(row)[0];
+      result[key] = first === undefined ? "" : toDvcStr(first);
+      Object.assign(result, flattenItem(row, `${key}.`));
+    } else {
+      result[key] = toDvcStr(value);
+    }
   }
   return result;
 }
@@ -205,13 +221,14 @@ export function countStageIterations(stage: DvcStage | undefined): number {
   return lengths.length ? lengths.reduce((a, b) => a * b, 1) : 0;
 }
 
-// Fill an iteration's values into a calkit.yaml path, e.g., "{name}.tex".
-// Mirrors calkit's `fill_item_values`: other braces are left as they are.
+// Fill an iteration's values into a calkit.yaml path, e.g., "{name}.tex" or
+// "{site.lat}.csv". Mirrors calkit's `fill_item_values`: other braces are
+// left as they are.
 export function fillItemValues(
   template: string,
   values: Record<string, string>,
 ): string {
-  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+  return template.replace(/\{(\w+(?:\.\w+)?)\}/g, (match, name: string) =>
     name in values ? values[name] : match,
   );
 }

@@ -836,7 +836,7 @@
               "type": "string"
             }
           ],
-          "description": "When the range starts, either a day, e.g., '2024-03-22', or a period, e.g., '2024-03', '2024Q1', or 2024; the first item is the period containing it.",
+          "description": "When the range starts, either a day, e.g., '2024-03-22', or a period, e.g., '2024-03', '2024Q1', or 2024; the first item is the period containing it. It can be an earlier iteration's value, e.g., '{site.start}', for a range per item.",
           "title": "Start"
         },
         "state_storage": {
@@ -858,7 +858,7 @@
         },
         "step": {
           "default": "1 month",
-          "description": "The length of each period, e.g., '1 day', '1 week', '1 month', '1 quarter', or '1 year', which names it as it starts, e.g., '2026-11-10', '2026-W46', '2026-11', '2026Q4', or '2026'. Multiples are counted from 1970, so '2 months' always start in an odd month.",
+          "description": "The length of each period, e.g., '1 day', '1 week', 'half-month', '1 month', '1 quarter', or '1 year', which names it as it starts, e.g., '2026-11-10', '2026-W46', '2026-11-15', '2026-11', '2026Q4', or '2026'. Half-months start on the 1st and 15th. Multiples are counted from 1970, so '2 months' always start in an odd month.",
           "title": "Step",
           "type": "string"
         },
@@ -2191,7 +2191,7 @@
     },
     "GimpExportStage": {
       "additionalProperties": false,
-      "description": "A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.",
+      "description": "A figure GIMP exports, flattened, from an XCF file, e.g., a PNG.\n\nGIMP runs from the system, unless the stage is in an environment with\nit, e.g., a Docker one, which it then runs in.",
       "properties": {
         "always_run": {
           "default": false,
@@ -2302,27 +2302,21 @@
           "title": "Name"
         },
         "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
+          "description": "The file to export, whose extension says what format, e.g., 'figures/setup.png'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
               },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
         },
         "requirements": {
           "default": [],
@@ -2432,6 +2426,7 @@
         }
       },
       "required": [
+        "outputs",
         "source_path"
       ],
       "title": "GimpExportStage",
@@ -2550,7 +2545,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export it to, by extension, e.g., a PDF.",
           "items": {
             "anyOf": [
@@ -2562,6 +2556,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -2673,6 +2668,7 @@
         }
       },
       "required": [
+        "outputs",
         "url"
       ],
       "title": "GoogleDocsExportStage",
@@ -2791,7 +2787,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export it to, by extension, e.g., a PDF.",
           "items": {
             "anyOf": [
@@ -2803,6 +2798,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -2914,6 +2910,7 @@
         }
       },
       "required": [
+        "outputs",
         "url"
       ],
       "title": "GoogleDrawingsExportStage",
@@ -3032,7 +3029,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export it to, by extension, e.g., a PDF.",
           "items": {
             "anyOf": [
@@ -3044,6 +3040,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -3155,6 +3152,7 @@
         }
       },
       "required": [
+        "outputs",
         "url"
       ],
       "title": "GoogleSheetsExportStage",
@@ -3342,7 +3340,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export it to, by extension, e.g., a PDF, or a figure made from one slide, e.g., {path: figures/setup.pdf, slide: g2c3a1b9_0_12}.",
           "items": {
             "anyOf": [
@@ -3354,6 +3351,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -3465,6 +3463,7 @@
         }
       },
       "required": [
+        "outputs",
         "url"
       ],
       "title": "GoogleSlidesExportStage",
@@ -3582,7 +3581,7 @@
     },
     "InkscapeExportStage": {
       "additionalProperties": false,
-      "description": "A figure Inkscape exports from an SVG, e.g., a PNG or PDF.",
+      "description": "A figure Inkscape exports from an SVG, e.g., a PNG or PDF.\n\nInkscape runs from the system, unless the stage is in an environment\nwith it, e.g., a Docker one, which it then runs in.",
       "properties": {
         "always_run": {
           "default": false,
@@ -3706,27 +3705,21 @@
           "title": "Name"
         },
         "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
+          "description": "The file to export, whose extension says what format, e.g., 'figures/setup.png'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
               },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
         },
         "requirements": {
           "default": [],
@@ -3836,6 +3829,7 @@
         }
       },
       "required": [
+        "outputs",
         "source_path"
       ],
       "title": "InkscapeExportStage",
@@ -8064,27 +8058,21 @@
           "title": "Name"
         },
         "outputs": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "$ref": "#/$defs/PathOutput"
-                  }
-                ]
+          "description": "The file to export, whose extension says what format, e.g., 'figures/setup.png'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
               },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
-          "description": "Paths this stage produces.",
-          "title": "Outputs"
+              {
+                "$ref": "#/$defs/PathOutput"
+              }
+            ]
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
         },
         "requirements": {
           "default": [],
@@ -8195,6 +8183,7 @@
       },
       "required": [
         "environment",
+        "outputs",
         "source_path"
       ],
       "title": "MermaidExportStage",
@@ -9725,7 +9714,6 @@
           "title": "Name"
         },
         "outputs": {
-          "default": [],
           "description": "Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide.",
           "items": {
             "anyOf": [
@@ -9737,6 +9725,7 @@
               }
             ]
           },
+          "minItems": 1,
           "title": "Outputs",
           "type": "array"
         },
@@ -9861,6 +9850,7 @@
         }
       },
       "required": [
+        "outputs",
         "source_path"
       ],
       "title": "PptxExportStage",
@@ -13407,7 +13397,7 @@
           "type": "string"
         },
         "period": {
-          "description": "How often the stage runs, i.e., once per this period, e.g., '1 day', '1d', '6 hours', '2w', or 'monthly'. Units are minutes, hours, days, weeks (starting on Monday), months, quarters, and years; 'm' is a minute and 'mo' a month.",
+          "description": "How often the stage runs, i.e., once per this period, e.g., '1 day', '1d', '6 hours', '2w', or 'monthly'. Units are minutes, hours, days, weeks (starting on Monday), half-months (starting on the 1st and 15th), months, quarters, and years; 'm' is a minute and 'mo' a month.",
           "title": "Period",
           "type": "string"
         },
@@ -14585,7 +14575,7 @@
       "type": "object"
     },
     "StageIteration": {
-      "description": "A model for the ``iterate_over`` key in a stage definition.\n\nIf ``arg_name`` is a list, ``values`` also must be a list of lists with\neach sublist the length of ``arg_name``.",
+      "description": "A model for the ``iterate_over`` key in a stage definition.\n\nIf ``arg_name`` is a list, ``values`` also must be a list of lists with\neach sublist the length of ``arg_name``, or, when it names two, date\nranges, whose periods' windows give its start and end.\n\nValues can also be rows of a table, e.g., a site's name and location,\neach with the same keys. A stage refers to a row's first value as,\ne.g., ``{site}``, which also names its items, and to the others by\nkey, e.g., ``{site.lat}``.",
       "properties": {
         "arg_name": {
           "anyOf": [
@@ -14601,6 +14591,48 @@
           ],
           "description": "Name(s) of the argument(s) to substitute into the stage's command and paths.",
           "title": "Arg Name"
+        },
+        "exclude": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Items to leave out, each as the values an item has, by arg name, from this iteration or another of the stage's, e.g., {site: A, start: 2025-03-15}, or for a single 'arg_name', just its value. An item with all of an exclusion's values is left out.",
+          "title": "Exclude"
         },
         "values": {
           "description": "Values over which to iterate.",
@@ -14639,6 +14671,22 @@
                   ]
                 },
                 "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
               }
             ]
           },
@@ -17010,6 +17058,22 @@
                     },
                     {
                       "$ref": "#/$defs/RangeIteration"
+                    },
+                    {
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "type": "object"
                     }
                   ]
                 },

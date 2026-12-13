@@ -20,17 +20,19 @@ import calkit.git
 import calkit.notebooks
 import calkit.pipeline
 from calkit.environments import get_env_lock_fpath
-from calkit.models.pipeline import LatexStage, Pipeline
+from calkit.models.pipeline import LatexStage, Pipeline, StageIteration
 from calkit.pipeline import (
     StaleStage,
     collapse_dvc_stages,
     stages_are_similar,
 )
 from calkit.pipeline.core import (
+    _dump_yaml_if_changed,
     _ensure_latex_aux_gitignore,
     _expand_dep_excluding_subprojects,
     _status_target_matches,
     _warn_on_latexmkrc_out_dir_mismatch,
+    get_iteration_matrix,
 )
 
 
@@ -999,6 +1001,96 @@ def test_to_dvc_skips_no_op_writes(tmp_dir):
     calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     with open("dvc.yaml") as f:
         assert f.read() != reformatted
+    # While it's being written, the file is still whole for anything reading
+    # it, e.g., a run's DVC during an editor's status check
+    repo = git.Repo()
+    repo.git.add(A=True)
+    repo.index.commit("Add pipeline")
+    with open("dvc.yaml") as f:
+        before = f.read()
+    os.chmod("dvc.yaml", 0o640)
+    seen = []
+    orig_replace = os.replace
+
+    def replace(src, dst):
+        if os.path.basename(dst) == "dvc.yaml":
+            with open(dst) as f:
+                seen.append(f.read())
+            # Where Git ignores it, so it can't be committed
+            assert Path(src).parent == Path(".calkit/local").resolve()
+            assert not repo.untracked_files
+        orig_replace(src, dst)
+
+    ck_info["pipeline"]["stages"]["s1"]["command"] = "echo c > a.txt"
+    with mock.patch("os.replace", replace):
+        calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    assert seen == [before]
+    with open("dvc.yaml") as f:
+        assert "echo c > a.txt" in f.read()
+    assert not list(Path(".calkit/local").glob("*.tmp"))
+    if sys.platform != "win32":
+        assert os.stat("dvc.yaml").st_mode & 0o777 == 0o640
+    # In a project a file can't be added to, it's written in place
+    ck_info["pipeline"]["stages"]["s1"]["command"] = "echo d > a.txt"
+    with mock.patch("tempfile.mkstemp", side_effect=PermissionError):
+        calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("dvc.yaml") as f:
+        assert "echo d > a.txt" in f.read()
+    # Windows refuses to replace a file another process is reading, so it's
+    # tried again
+    with open("dvc.yaml") as f:
+        dvc_yaml = calkit.ryaml.load(f)
+    n_calls = 0
+
+    def replace_when_free(src, dst):
+        nonlocal n_calls
+        n_calls += 1
+        if n_calls < 3:
+            raise PermissionError
+        orig_replace(src, dst)
+
+    dvc_yaml["stages"]["s1"]["cmd"] = "echo w > a.txt"
+    with (
+        mock.patch("sys.platform", "win32"),
+        mock.patch("time.sleep"),
+        mock.patch("os.replace", replace_when_free),
+    ):
+        assert _dump_yaml_if_changed(dvc_yaml, "dvc.yaml")
+    assert n_calls == 3
+    with open("dvc.yaml") as f:
+        assert "echo w > a.txt" in f.read()
+    # Where it can't be moved into place, e.g., from another drive, it's
+    # written in place
+    dvc_yaml["stages"]["s1"]["cmd"] = "echo x > a.txt"
+    with mock.patch("os.replace", side_effect=OSError):
+        assert _dump_yaml_if_changed(dvc_yaml, "dvc.yaml")
+    with open("dvc.yaml") as f:
+        assert "echo x > a.txt" in f.read()
+    assert not list(Path(".calkit/local").glob("*.tmp"))
+    # One that can't be written to is left as it is
+    if sys.platform != "win32" and os.geteuid() != 0:
+        os.chmod("dvc.yaml", 0o440)
+        dvc_yaml["stages"]["s1"]["cmd"] = "echo y > a.txt"
+        with pytest.raises(PermissionError):
+            _dump_yaml_if_changed(dvc_yaml, "dvc.yaml")
+        with open("dvc.yaml") as f:
+            assert "echo x > a.txt" in f.read()
+        os.chmod("dvc.yaml", 0o640)
+    # A link to it stays one, and what replaces the file it leads to is
+    # written in this project
+    os.makedirs("elsewhere")
+    os.rename("dvc.yaml", "elsewhere/real-dvc.yaml")
+    try:
+        os.symlink("elsewhere/real-dvc.yaml", "dvc.yaml")
+    except OSError:
+        # Windows without the privilege to make links
+        return
+    ck_info["pipeline"]["stages"]["s1"]["command"] = "echo e > a.txt"
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    assert os.path.islink("dvc.yaml")
+    with open("elsewhere/real-dvc.yaml") as f:
+        assert "echo e > a.txt" in f.read()
+    assert os.listdir("elsewhere") == ["real-dvc.yaml"]
 
 
 def test_sbatch_stage_to_dvc(tmp_dir):
@@ -2085,6 +2177,30 @@ def test_gitignore_updated_when_stage_output_renamed(tmp_dir):
     assert "/b_sparsity_plot.pdf" not in lines
     assert "/B_sparsity_plot.pdf" in lines
     assert repo.ignored("B_sparsity_plot.pdf")
+    # An iterated stage's outputs are unignored item by item, not by template
+    os.makedirs("out")
+    with open("out/.gitignore", "w") as f:
+        f.write("*.txt\n")
+    ck_info["pipeline"]["stages"]["each"] = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "touch out/{name}.txt",
+        "outputs": [{"path": "out/{name}.txt", "storage": "git"}],
+        "iterate_over": [{"arg_name": "name", "values": ["a", "b"]}],
+    }
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("out/.gitignore") as f:
+        lines = f.read().splitlines()
+    assert lines == ["*.txt", "!a.txt", "!b.txt"]
+    # Including when renamed
+    ck_info["pipeline"]["stages"]["each"]["outputs"][0]["path"] = (
+        "out/{name}-x.txt"
+    )
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("out/.gitignore") as f:
+        lines = f.read().splitlines()
+    assert not [line for line in lines if "{" in line]
+    assert "!a-x.txt" in lines and "!b-x.txt" in lines
 
 
 def test_to_dvc_output_ignores(tmp_dir):
@@ -5058,11 +5174,170 @@ def test_table_iteration_names(tmp_dir):
     assert lock["ev@3-_mm-2"] == {"cmd": "b"}
     names = subprocess.check_output(["dvc", "stage", "list", "--name-only"])
     assert "ev@3-_mm-2" in names.decode()
+    # Items left out are listed, as the rest are named crossed, and a date
+    # range's windows fill two args
+    windows = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "echo {site} {start} {end} > w{site}{start}.txt",
+        "iterate_over": [
+            {"arg_name": "site", "values": ["A", "B"]},
+            {
+                "arg_name": ["start", "end"],
+                "values": [
+                    {
+                        "kind": "date-range",
+                        "start": "2025-01-01",
+                        "stop": "2025-02-01",
+                        "step": "half-month",
+                    }
+                ],
+                "exclude": [{"site": "B", "start": "2025-01-15"}],
+            },
+        ],
+        "outputs": ["w{site}{start}.txt"],
+    }
+    ck_info["pipeline"]["stages"]["windows"] = windows
+    stages = calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    assert len(stages["windows"]["matrix"]["_arg0"]) == 3
+    with open("dvc.yaml") as f:
+        written = calkit.ryaml.load(f)["stages"]["windows"]
+    assert list(written["foreach"]) == [
+        "A-2025-01-01-2025-01-15",
+        "A-2025-01-15-2025-02-01",
+        "B-2025-01-01-2025-01-15",
+    ]
+    assert written["do"]["outs"] == ["w${item.site}${item.start}.txt"]
+    assert list(calkit.pipeline.get_iteration_items(windows)) == list(
+        written["foreach"]
+    )
+    names = subprocess.check_output(["dvc", "stage", "list", "--name-only"])
+    assert "windows@B-2025-01-01-2025-01-15" in names.decode()
+    # Rows are named by their first values, which is what {site} is, and
+    # can give each item's date range its own bounds
+    ck_info["parameters"] = {
+        "sites": [
+            {"name": "A", "stop": "2025-02-01"},
+            {"name": "B", "stop": "2025-01-15"},
+        ]
+    }
+    windows["command"] = "echo {site.stop} > w{site}{start}.txt"
+    windows["iterate_over"][0]["values"] = [{"parameter": "sites"}]
+    windows["iterate_over"][1]["values"][0]["stop"] = "{site.stop}"
+    windows["iterate_over"][1]["exclude"] = [
+        {"site": "A", "start": "2025-01-15"}
+    ]
+    ck_info["pipeline"]["stages"]["collect-windows"] = {
+        "kind": "shell-command",
+        "environment": "_system",
+        "command": "cat w*.txt > w.txt",
+        "inputs": [{"from_stage_outputs": "windows"}],
+        "outputs": ["w.txt"],
+    }
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("dvc.yaml") as f:
+        written = calkit.ryaml.load(f)["stages"]
+    assert written["windows"]["foreach"] == {
+        "A-2025-01-01-2025-01-15": {
+            "site": {"name": "A", "stop": "2025-02-01"},
+            "start": "2025-01-01",
+            "end": "2025-01-15",
+        },
+        "B-2025-01-01-2025-01-15": {
+            "site": {"name": "B", "stop": "2025-01-15"},
+            "start": "2025-01-01",
+            "end": "2025-01-15",
+        },
+    }
+    assert written["windows"]["do"]["outs"] == [
+        "w${item.site.name}${item.start}.txt"
+    ]
+    assert "echo ${item.site.stop} >" in written["windows"]["do"]["cmd"]
+    assert written["collect-windows"]["deps"] == [
+        "wA2025-01-01.txt",
+        "wB2025-01-01.txt",
+    ]
+    assert list(
+        calkit.pipeline.get_iteration_items(windows, ck_info["parameters"])
+    ) == list(written["windows"]["foreach"])
+    # A row's keys can be any names
+    _, refs = get_iteration_matrix(
+        [
+            StageIteration(
+                arg_name="site",
+                values=[{"name": "A", "_path": "p", "_keys": "k"}],
+                exclude=[{"site": "B"}],
+            )
+        ]
+    )
+    assert "{site} {site._path} {site._keys}".format(**refs) == (
+        "${item._arg0.site.name} ${item._arg0.site._path} "
+        "${item._arg0.site._keys}"
+    )
+    # A key a row doesn't have is an error
+    windows["command"] = "echo {site.lat}"
+    with pytest.raises(ValueError, match="has no 'lat'"):
+        calkit.pipeline.to_dvc(ck_info=ck_info, write=False)
+    del ck_info["pipeline"]["stages"]["collect-windows"]
+    del ck_info["pipeline"]["stages"]["windows"]
     # Rows that would share a name keep DVC's positional names
     ck_info["pipeline"]["stages"]["ev"] = stage([["a", ""], ["", "a"]])
     calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     with open("dvc.yaml") as f:
         assert "matrix" in calkit.ryaml.load(f)["stages"]["ev"]
+
+
+def test_exclusions_keep_item_names(tmp_dir):
+    from dvc.repo import Repo
+
+    subprocess.check_call(["git", "init", "-q"])
+    subprocess.check_call(["dvc", "init", "-q"])
+
+    def dvc_items(iterate_over: list[dict]) -> dict[str, str]:
+        # Each item DVC lists, by name, with the command it runs
+        stage = {
+            "kind": "shell-command",
+            "environment": "_system",
+            "command": "echo " + " ".join(f"{{{n}}}" for n in arg_names),
+            "iterate_over": iterate_over,
+        }
+        calkit.pipeline.to_dvc(
+            ck_info={"pipeline": {"stages": {"s": stage}}}, write=True
+        )
+        items = {s.addressing: s.cmd for s in Repo(".").index.stages}
+        assert list(calkit.pipeline.get_iteration_items(stage)) == [
+            name.removeprefix("s@") for name in items
+        ]
+        return items
+
+    # Leaving items out, or not, renames none of the rest, including those
+    # named with an empty value, or by position, since by value they'd be
+    # ambiguous
+    sites = [{"name": "A", "lat": 1}, {"name": "A", "lat": 2}]
+    for first, arg_names in [
+        ({"arg_name": "sfx", "values": ["", "x"]}, ["sfx", "n"]),
+        (
+            {"arg_name": ["a", "b"], "values": [["a", ""], ["", "a"]]},
+            ["a", "b", "n"],
+        ),
+        (
+            {"arg_name": ["a", "b"], "values": [["a", "b"], ["", "c"]]},
+            ["a", "b", "n"],
+        ),
+        ({"arg_name": "site", "values": sites}, ["site", "n"]),
+        # An argument may have any name, including one Calkit could use
+        (
+            {"arg_name": ["_name", "m"], "values": [["A", 1], ["A", 2]]},
+            ["_name", "m", "n"],
+        ),
+    ]:
+        n = {"arg_name": "n", "values": [1, 2]}
+        everything = dvc_items([first, n])
+        assert len(everything) == 4
+        assert dvc_items([first, n | {"exclude": [3]}]) == everything
+        left = dvc_items([first, n | {"exclude": [2]}])
+        assert len(left) == len(everything) / 2
+        assert left.items() <= everything.items()
 
 
 def test_get_stage_items(tmp_dir):
@@ -5129,6 +5404,21 @@ def test_get_stage_items(tmp_dir):
         {"kind": "setup", "check_command": "awk '{print $1}' 1.txt"},
     ]
     assert by_item["rows@word-1-2"]["requirements"][0] == "word"
+    # A row is filled in as its first value, or another by key
+    engines = stages["plain"] | {
+        "iterate_over": [
+            {
+                "arg_name": "engine",
+                "values": [{"name": "word", "app": "Microsoft Word"}],
+            }
+        ],
+        "requirements": ["{engine}", "{engine.app}", "{engine.os}", "{x.y}"],
+    }
+    assert calkit.pipeline.get_stage_items("e", engines)["e@word"][
+        "requirements"
+    ] == ["word", "Microsoft Word", "{engine.os}", "{x.y}"]
+    engines["requirements"] = ["{engine.app}"]
+    assert list(calkit.pipeline.get_stage_items("e", engines)) == ["e@word"]
     # The rest of the stage is left as it is
     assert by_item["plain@libreoffice-1"]["command"] == "echo {engine}"
     # So is an environment, unless it uses the values too
@@ -5406,6 +5696,7 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
                 "requirements": ["git"],
             },
             "far-free": {"kind": "system", "host": "calkit-test.invalid"},
+            "far-queue": {"kind": "slurm", "host": "calkit-test.invalid"},
             "by-id": {"kind": "system", "machine_id": "ef-01"},
             "needs-app": {
                 "kind": "system",
@@ -5506,6 +5797,11 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
                     "command": "true",
                     "environment": "far-free",
                 },
+                "far-queued": {
+                    "kind": "shell-command",
+                    "command": "true",
+                    "environment": "far-queue",
+                },
                 "by-id": {
                     "kind": "shell-command",
                     "command": "true",
@@ -5566,11 +5862,15 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     os.makedirs("made")
     by_requirements: dict[str, list] = {}
     blocked_by: dict[str, set[str]] = {}
+    machines: dict[str, tuple[str, dict]] = {}
+    unreachable: set[str] = set()
     gated, errors = calkit.pipeline.get_gated_stages(
         ck_info,
         interactive=False,
         requirements_by_stage=by_requirements,
         blocked_by=blocked_by,
+        machines_by_stage=machines,
+        unreachable=unreachable,
     )
     no_sbatch = shutil.which("sbatch") is None
     assert set(gated) - {"queued"} == {
@@ -5610,6 +5910,18 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
     # A local system env that can't run here could from here with a host
     assert "giving environment 'lab' a 'host'" in gated["in-lab"]
     assert "can't reach host 'calkit-test.invalid'" in errors["far-away"]
+    # Each stage on another machine is said to be, skipped or not, and a
+    # cluster with nothing to check isn't connected to until it's needed
+    assert {k: v[0] for k, v in machines.items()} == {
+        "far-away": "far",
+        "far-free": "far-free",
+        "far-queued": "far-queue",
+    }
+    # Of those, the ones skipped because their machine couldn't be reached
+    # are said to be
+    assert unreachable == {"far-away"}
+    # Which can be found without checking anything
+    assert calkit.pipeline.get_stage_machines(ck_info) == machines
     assert "picks no environment" in gated["no-pick"]
     # Those skipped for requirements are kept with them, to be offered, and
     # say where that's done, unless it's the machine itself that's wrong
@@ -5892,7 +6204,15 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
     check_dep_exists = calkit.core.check_dep_exists
 
     def fake_check_dep_exists(name: str, *args: Any, **kwargs: Any) -> bool:
-        if name in ("pixi", "julia", "juliaup", "uv", "word", "inkscape"):
+        if name in (
+            "pixi",
+            "julia",
+            "juliaup",
+            "uv",
+            "word",
+            "inkscape",
+            "docker",
+        ):
             return name not in hidden
         return check_dep_exists(name, *args, **kwargs)
 
@@ -6064,6 +6384,58 @@ def test_get_gated_stages_for_apps_environments_are_built_with(
         ),
     }
     assert by_requirements == {"doc": ["word"], "fig": ["inkscape"]}
+    # An app that exports runs in the stage's environment instead, if it's
+    # in one, even inside another machine's, so only what the environment
+    # is built with is needed
+    ck_info["environments"]["img"] = {"kind": "docker", "image": "inkscape"}
+    fig = ck_info["pipeline"]["stages"]["fig"]
+
+    def get_fig_cmd() -> str:
+        compiled = fig | {"outputs": [fig["output_path"]]}
+        del compiled["output_path"]
+        dvc_stages = calkit.pipeline.to_dvc(
+            ck_info={
+                "environments": ck_info["environments"],
+                "pipeline": {"stages": {"fig": compiled}},
+            },
+            write=False,
+        )
+        return str(dvc_stages["fig"]["cmd"])
+
+    for env_name in ["img", "far:img"]:
+        fig["environment"] = env_name
+        gated, errors = calkit.pipeline.get_gated_stages(
+            ck_info, stage_names=["fig"], interactive=False, system_info={}
+        )
+        assert gated == {} and errors == {}
+        assert get_fig_cmd() == (
+            "calkit export inkscape fig.svg -o fig.pdf --env img"
+        )
+    hidden.add("docker")
+    gated, errors = calkit.pipeline.get_gated_stages(
+        ck_info, stage_names=["fig"], interactive=False, system_info={}
+    )
+    assert gated == {} and errors == {
+        "fig": (
+            "environment 'img' is built with docker, which isn't "
+            f"installed; {hint}"
+        )
+    }
+    # One that depends on an item's values is each item's
+    fig["environment"] = "far:{env}"
+    fig["iterate_over"] = [{"arg_name": "env", "values": ["img", "uv-env"]}]
+    assert get_fig_cmd() == (
+        'calkit export inkscape fig.svg -o fig.pdf --env "${item.env}"'
+    )
+    del fig["iterate_over"]
+    # A machine alone has no app of its own, so it's still the system's
+    fig["environment"] = "far"
+    gated, errors = calkit.pipeline.get_gated_stages(
+        ck_info, stage_names=["fig"], interactive=False, system_info={}
+    )
+    assert "inkscape-export stages need inkscape" in errors["fig"]
+    assert get_fig_cmd() == "calkit export inkscape fig.svg -o fig.pdf"
+    del fig["environment"]
     # Once they're here, nothing's skipped for them
     hidden.clear()
     monkeypatch.setattr(calkit.conda, "find_conda_exe", lambda: sys.executable)

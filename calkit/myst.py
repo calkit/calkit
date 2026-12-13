@@ -421,6 +421,17 @@ function makeComponent(name, kind, options) {
   };
 }
 
+// A value's text as nodes, with the math a format like .2m writes, e.g.,
+// 1.23 \times 10^{4}, as math, from the parts Calkit recorded it in
+function getValueNodes(role) {
+  if (!role.parts) {
+    return [text(role.text)];
+  }
+  return role.parts.map((part) => (part.math === undefined
+    ? text(part.text)
+    : { type: "inlineMath", value: part.math }));
+}
+
 // Where a value's view is, at the end of its document, unique to it
 function getValueId(projectDir, docPath, key) {
   const digest = crypto.createHash("sha1")
@@ -444,7 +455,7 @@ function makeValueRole(name) {
       }
       // As Calkit read and formatted it, since MyST doesn't read results
       // files, so a mark says when the file changed since
-      const out = [text(role.text)];
+      const out = getValueNodes(role);
       const value = (records.values || {})[role.key];
       if (!role.provenance || !value || !value.provenance || EXPORTS_ONLY) {
         return out;
@@ -464,7 +475,8 @@ function makeValueRole(name) {
         children: [{
           type: "abbreviation",
           // And what's wrong, if anything
-          title: `Where ${role.text} came from` + (warn ? `: ${summary}` : ""),
+          title: `Where ${role.text} came from`
+            + (warn ? `: ${summary}` : ""),
           children: [{
             type: "superscript",
             children: [text(warn ? WARNING_MARK : MARK)],
@@ -1297,24 +1309,39 @@ def add_role_values(
 ) -> None:
     """Add what each role shows to a document's record, by its name and
     content, as the plugin finds it: the value's text, formatted as Quarto
-    and LaTeX format it, what its provenance is recorded under, and
-    whether to show it.
+    and LaTeX format it, with math, e.g., from ``.2m``, in Unicode, and
+    also in parts of text and math if it has any, what its provenance is
+    recorded under, and whether to show it.
+
+    The texts are as ``calkit.quarto.check_values`` writes them with
+    ``math_style="marked"``.
     """
     import json
 
     import calkit
     from calkit.quarto import get_value_key
+    from calkit.results import get_unicode_math, split_math
 
     with open(record_path, encoding="utf-8") as f:
         record = json.load(f)
     by_role: dict[str, dict] = {}
     for (name, args, value), text in zip(roles, texts):
-        by_role.setdefault(name, {})[args.strip()] = {
-            "text": text,
+        parts = split_math(text)
+        entry: dict = {
+            "text": "".join(
+                get_unicode_math(part) if is_math else part
+                for part, is_math in parts
+            ),
             "key": get_value_key(value),
             "path": value.path,
             "provenance": value.provenance,
         }
+        if any(is_math for _, is_math in parts):
+            entry["parts"] = [
+                {"math" if is_math else "text": part}
+                for part, is_math in parts
+            ]
+        by_role.setdefault(name, {})[args.strip()] = entry
     record["roles"] = by_role
     calkit.core.write_if_changed(
         record_path, json.dumps(record, indent=2, ensure_ascii=False) + "\n"

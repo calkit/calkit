@@ -152,6 +152,9 @@ input::placeholder {
   gap: 8px;
   border-bottom: 1px solid var(--border);
 }
+.mac .top-row {
+  padding-right: 34px;
+}
 .project-name {
   font-weight: 600;
   font-size: 14px;

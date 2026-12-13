@@ -143,7 +143,7 @@ function render(): void {
     renderStatus();
     return;
   }
-  const account = el("div", { class: "row" }, [
+  const account = el("div", { class: "row top-row" }, [
     el("span", { class: "account muted", text: state.email ?? "" }),
     el("span", { class: "spacer" }),
     button("Sign out", signOut, { class: "link" }),
@@ -176,7 +176,7 @@ function render(): void {
   const project = state.project;
   // A deck saved in a project belongs to it, so it isn't changed here
   const inProject = Boolean(state.deck?.project);
-  const projectRow = el("div", { class: "row" }, [
+  const projectRow = el("div", { class: "row top-row" }, [
     el("span", {
       class: "project-name",
       text: getProjectName(project),
@@ -1307,7 +1307,12 @@ function applyTheme(): void {
   root.dataset.theme = dark.matches ? "dark" : "light";
 }
 
-Office.onReady(async () => {
+Office.onReady(async (info) => {
+  // PowerPoint on a Mac puts its add-in menu over the pane's top right
+  document.body.classList.toggle(
+    "mac",
+    info.host !== null && info.platform === Office.PlatformType.Mac,
+  );
   applyTheme();
   window
     .matchMedia("(prefers-color-scheme: dark)")

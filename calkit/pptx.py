@@ -178,8 +178,8 @@ class Presentation:
         'calkit:figures/rates.png', and the values in their text, in slide
         order, with declared results' names looked up in ``results``.
 
-        The title is where Google Slides keeps one too, and PowerPoint
-        doesn't show it, so the description stays for alt text people read.
+        The title is where Google Slides keeps one too, leaving the
+        description for alt text people read.
 
         A value in a shape's text is a field whose type is its link, which
         PowerPoint keeps and shows the text of. One typed in braces, e.g.,

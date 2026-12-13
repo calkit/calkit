@@ -281,7 +281,11 @@ export function showCard(id: string, citation: Citation): void {
     (provenance) => {
       if (!signal.aborted && getEditKind(link, provenance) === "script") {
         close();
-        openScriptEditor(link, citation, provenance);
+        openScriptEditor(link, {
+          stage: provenance.stage ?? "",
+          source: provenance.source ?? "",
+          path: provenance.copied_from ?? provenance.path,
+        });
       }
     },
     // The card says what went wrong

@@ -180,31 +180,39 @@ and the latest of each is put in place,
 keeping what the person made of the slide:
 its position, width, and style.
 
-### Text formats instruct, presentations annotate
+### Same components, typed, in every format
 
-In a text format, people type a command,
-e.g., `\ckvalue`, `{{< ckvalue >}}`, or `{ckvalue}`,
-which is the only thing saying what to draw,
-so it names the kind and is short and positional.
-In a presentation the shape already exists,
-and its link only records where its contents come from,
-so the kind follows from the shape:
-a picture shows a figure, a table a table, and text a value.
-Naming the kind as well would add an error that can't otherwise happen,
-e.g., a picture linked as a table.
-If a shape could ever show more than one kind,
-e.g., a CSV drawn as a plot, a setting can say which.
+<!-- TODO: needs human review -->
 
-Links are written by tools, i.e., the add-in, `calkit office`, and agents,
-not typed by people,
-so how they read matters less than what they can carry.
+Text formats embed components as typed commands,
+e.g., `\ckfigure`, `\cktable`, and `\ckvalue` in LaTeX,
+or `{{< ckvalue >}}` in Quarto.
+A presentation's link names the kind the same way,
+e.g., `kind=figure`, rather than leaving it to follow from the shape or
+the file,
+so a figure is a figure in every format,
+and tools that work across them,
+e.g., the connections graph, the hub's index,
+or an agent moving a paper's figures into a talk,
+see one set of components.
+The shape still has to suit the kind,
+e.g., a picture can't show a value,
+but that's a check between two named things, not a guess,
+and leaves room for pairs that make sense later,
+e.g., a table drawn as a picture.
+Kinds were first inferred,
+a key meaning a value, a CSV a table, and anything else a figure,
+which broke down as soon as a CSV could be a chart
+or a JSON file a table.
 
 ### One reference model, written as a URI
 
-Every reference to a component has three parts,
+<!-- TODO: needs human review -->
+
+Every reference to a component has four parts,
 whichever format it's in:
-a source, i.e., a path now,
-and later a declared name or another project's file;
+the project it's in;
+a source in it, i.e., a path, or a declared result's name;
 what to read from it, e.g., a key;
 and how to show it, e.g., a format.
 Each format parses into that model,
@@ -212,13 +220,17 @@ and `calkit/presentations.py` resolves it,
 for PowerPoint and Google Slides alike.
 
 In a presentation it's written as a URI,
-with each setting named as the `ckvalue` shortcode names it:
+with the project's hub, owner, and name before the path,
+and each setting named as the text commands name it:
 
-- `calkit:figures/rates.png` on a picture,
-- `calkit:results/cases.csv` on a table,
-- `calkit:results/wake.json?key=mean_deficit&format=.2f` on text,
-- `calkit:?name=wake&key=mean_deficit` for a declared result,
-  with no path.
+- `calkit://calkit.io/alice/wake/figures/rates.png?kind=figure`
+  on a picture,
+- `calkit://calkit.io/alice/wake/results/cases.csv?kind=table`
+  on a table,
+- `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit`
+  on text,
+- `calkit://calkit.io/alice/wake?kind=value&name=wake&key=deficit`
+  for a declared result, with no path.
 
 The first form was `calkit:path#key:fmt`,
 and `calkit figure path key=...` was considered,
@@ -237,6 +249,9 @@ but a URI won because:
   i.e., an alt text title, a field's type, a shape tag,
   a Word content control's tag, or a hyperlink.
   JSON would carry as much, but only fits hidden storage.
+- **It matches the hub's URL for the file**,
+  e.g., `https://calkit.io/alice/wake/figures/rates.png`,
+  apart from the scheme and settings.
 
 It's encoded as Python's `urlencode` encodes a query,
 which the add-in's `URLSearchParams` decodes, and the reverse,
@@ -244,37 +259,53 @@ with the settings in a fixed order,
 so the same component is always written the same way.
 Settings a version doesn't know are kept when it rewrites a link,
 so an older add-in doesn't drop a newer Calkit's setting.
-A `#` is an error rather than part of a path,
-so a link in the first form is never read as a figure,
-and a link naming both a path and a result is an error too.
+A link without a kind is an error,
+and so is a `#`, so a link in the first form is never misread,
+and a link naming both a path and a result.
 Anyone who can edit a deck can link a shape to any path,
 so a path leaving the project is refused.
-
-### Relative to the deck's project
-
-A `calkit:` link, with no `//`, is relative to the project that holds
-the deck,
-as a relative link in HTML is to its page,
-so a copy, a fork, or a project started from a template keeps working,
-and links resolve from the files alone,
-e.g., on a clone, in CI, or offline.
-`calkit://owner/project/path` is kept for links to other projects,
-which will likely want `rev=` too,
-so another project's changes don't silently change the slides,
-and are refused until they're built.
 This is a different scheme from the `ck://` DVC remote,
 which names where a project's data is kept, not a component.
 
-A deck that leaves its project, e.g., one that's emailed,
-or a Google Slides deck, which lives in Drive,
-still needs to know which project its links are relative to,
-so that's recorded once per deck, as HTML's `<base>` is,
-rather than in every link:
-in PowerPoint, the custom document property `calkit-project`,
-e.g., `calkit://calkit/example-powerpoint`;
-in Google Slides, later, the Drive file's app properties.
-A deck copied into another project gets a new base,
-and its links don't change.
+### Links name their project
+
+<!-- TODO: needs human review -->
+
+Text documents mostly live in their project's repo,
+so a path relative to the project is enough.
+Presentations and other WYSIWYG documents get emailed, put in shared
+drives, and copied between people,
+and slides get copied from one deck into another,
+so a link has to say which project it means,
+or it silently shows another project's file of the same name.
+So a link names the project's hub, owner, and name whenever they're known,
+i.e., when `calkit.yaml` has an owner and name,
+with the hub it names, or `calkit.io`.
+A project without them, e.g., one kept offline,
+with no hub or even a Git host,
+writes `calkit:figures/rates.png?kind=figure`,
+relative to the project holding the deck.
+
+A link to the project holding the deck is read from its working tree,
+e.g., on a clone, in CI, or offline.
+The deck records the project it was last updated in,
+in PowerPoint as the custom document property `calkit-project`,
+e.g., `calkit://calkit.io/calkit/example-powerpoint`,
+and later, in Google Slides, as the Drive file's app properties.
+Links to that project are read as the deck's own too,
+so a deck in a fork, a renamed project,
+or a project started from a template still shows its own files,
+and updating it rewrites them,
+along with any relative ones, to name the project as it is now.
+
+Links to other projects are refused until they're built.
+In a project, they'd be read through an `imported_from` entry pinning the
+other project at a commit, made when the component is inserted,
+so the pin shows in `calkit.yaml` rather than inside the deck,
+and staleness shows across projects as it does for any import.
+A deck in no project would read the latest from a local clone,
+found with the folders recorded in `~/.calkit/project-paths.json`,
+or from the hub.
 
 ### Where a PowerPoint link is kept
 

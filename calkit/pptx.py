@@ -12,12 +12,13 @@ import re
 import tempfile
 import uuid
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from xml.etree import ElementTree as ET
 
 from calkit.presentations import (
     Component,
     InlineValue,
+    ProjectRef,
     get_component,
     get_marker_pattern,
     get_table_rows,
@@ -447,26 +448,31 @@ class Presentation:
         ET.SubElement(tags, _tag(P, "tag"), {"name": name, "val": value})
 
     def get_linked_shapes(
-        self, results: Mapping[str, str] | None = None
+        self,
+        results: Mapping[str, str] | None = None,
+        local: Iterable[ProjectRef] = (),
     ) -> list[LinkedShape]:
         """The shapes linked to a component, e.g.,
-        'calkit:figures/rates.png', by :meth:`get_component_tag`, and the
-        values in their text, in slide order, with declared results' names
-        looked up in ``results``.
+        'calkit://calkit.io/alice/wake/figures/rates.png?kind=figure', by
+        :meth:`get_component_tag`, and the values in their text, in slide
+        order, with declared results' names looked up in ``results``, and
+        links to projects in ``local`` read as links to the one holding the
+        deck.
 
         A value in a shape's text is a field whose type is its link, which
         PowerPoint keeps and shows the text of. One typed in braces, e.g.,
-        '{{calkit:results/wake.json?key=mean_deficit&format=.2f}}', becomes
+        '{{calkit:results/wake.json?kind=value&key=mean_deficit}}', becomes
         a field here, in the style of where it was typed, as does one the
         add-in recorded in the shape's hidden tags, since it can't make
         fields.
 
         Raises ``ValueError`` for a link that names no file in the project,
-        or a shape that can't show what it names, e.g., a figure in a text
-        box.
+        one to another project, or a shape that can't show what it names,
+        e.g., a figure in a text box.
         """
         from calkit.presentations import is_tag
 
+        local = tuple(local)
         found = []
         self.unmatched = []
         kinds = {
@@ -489,16 +495,18 @@ class Presentation:
                     name = "" if props is None else props.get("name", "")
                     where = f"slide {number}'s '{name}'"
                     try:
-                        component = get_component(el.get("type"), results)
+                        component = get_component(
+                            el.get("type"), results, local
+                        )
                     except ValueError as e:
                         raise ValueError(
                             f"{where} has a field linked to {e}"
                         ) from None
                     if component.kind != "value":
                         raise ValueError(
-                            f"{where} has a field showing {component.path}, "
-                            "but a field can only show a value, e.g., "
-                            f"'{component.tag}?key=...'"
+                            f"{where} has a field linked to a "
+                            f"{component.kind}, but a field can only show a "
+                            "value"
                         )
                     found.append(LinkedShape(number, name, component, el))
                     continue
@@ -513,7 +521,7 @@ class Presentation:
                     continue
                 where = f"slide {number}'s '{name}'"
                 try:
-                    component = get_component(tag, results)
+                    component = get_component(tag, results, local)
                 except ValueError as e:
                     raise ValueError(f"{where} is linked to {e}") from None
                 is_table = el.find(f".//{_tag(A, 'tbl')}") is not None
@@ -529,8 +537,8 @@ class Presentation:
                         "table": "a table",
                     }[component.kind]
                     raise ValueError(
-                        f"{where} shows {component.path}, so it should be "
-                        f"{shape_kind}"
+                        f"{where} is linked to a {component.kind}, so it "
+                        f"should be {shape_kind}"
                     )
                 found.append(LinkedShape(number, name, component, el))
         return found
@@ -549,7 +557,10 @@ class Presentation:
         from calkit.presentations import get_results_by_name
 
         done = []
-        for linked in self.get_linked_shapes(get_results_by_name(project_dir)):
+        for linked in self.get_linked_shapes(
+            get_results_by_name(project_dir),
+            self.get_local_projects(project_dir),
+        ):
             c = linked.component
             path = os.path.join(project_dir, c.path)
             try:
@@ -720,9 +731,26 @@ class Presentation:
             self.parts.pop(part, None)
         self._unlinked = set()
 
+    def get_local_projects(self, project_dir: str = ".") -> list[ProjectRef]:
+        """The projects whose links are to the one in ``project_dir``: it,
+        and the one the deck was last updated in, so a deck in a fork, a
+        renamed project, or a project started from a template still shows
+        its own project's files.
+        """
+        from calkit.presentations import get_project_ref, parse_project_uri
+
+        return [
+            p
+            for p in (
+                get_project_ref(project_dir),
+                parse_project_uri(self.get_project()),
+            )
+            if p is not None
+        ]
+
     def get_project(self) -> str | None:
-        """The project the deck's links are relative to, e.g.,
-        'calkit://calkit/example-powerpoint', if it says.
+        """The project the deck was last updated in, e.g.,
+        'calkit://calkit.io/calkit/example-powerpoint', if it says.
         """
         if CUSTOM_PROPS_PART not in self.parts:
             return None
@@ -732,7 +760,7 @@ class Presentation:
         return None
 
     def set_project(self, uri: str) -> bool:
-        """Record the project the deck's links are relative to, as a custom
+        """Record the project the deck was updated in, as a custom
         document property, and say whether it changed.
         """
         if self.get_project() == uri:
@@ -972,12 +1000,23 @@ def _get_unfielded(
     values: list[InlineValue], fields: list[InlineValue]
 ) -> list[InlineValue]:
     """The recorded values no field shows, pairing each with the nearest
-    unpaired field with its link, whose text may have been updated since.
+    unpaired field with its link, whose text may have been updated since,
+    and whose link may name the project differently, e.g., once updating
+    has named it.
     """
+    from calkit.presentations import parse_tag
+
+    def get_key(tag: str) -> object:
+        try:
+            return dataclasses.replace(parse_tag(tag), project=None)
+        except ValueError:
+            return tag
+
     left = list(fields)
     unfielded = []
     for value in values:
-        same = [f for f in left if f.tag == value.tag]
+        key = get_key(value.tag)
+        same = [f for f in left if get_key(f.tag) == key]
         if same:
             left.remove(min(same, key=lambda f: abs(f.start - value.start)))
         else:
@@ -1001,8 +1040,9 @@ def _shape_span_to_field(
 
 def _convert_markers(para: ET.Element) -> bool:
     """Turn the values typed in braces in a paragraph, e.g.,
-    '{{calkit:results/wake.json?key=mean_deficit&format=.2f}}', into fields, each in
-    the style of the run it starts in, and say whether there were any.
+    '{{calkit:results/wake.json?kind=value&key=deficit}}', into fields,
+    each in the style of the run it starts in, and say whether there were
+    any.
     """
     text = "".join(shown for _, shown in _get_para_items(para))
     changed = False
@@ -1232,24 +1272,39 @@ def update_components(
     """Put the figures, values, and tables a deck's shapes are linked to in
     them, from the project in ``project_dir``.
 
-    Writes ``output``, or ``source`` itself if anything changed, recording
-    the project the links are relative to if it has an owner and name, and
-    returns each linked shape and whether it changed, adding to
-    ``unmatched`` the values in sentences whose text was edited away.
-    Raises ``ValueError`` before writing anything if one can't be filled.
+    Writes ``output``, or ``source`` itself if anything changed, and
+    returns each linked shape and whether what it shows changed, adding to
+    ``unmatched`` the values in sentences whose text was edited away. If
+    the project has an owner and name, links to it are rewritten to name it
+    as it is now, e.g., in a fork, with its hub, so they still lead to it
+    from a copy kept elsewhere, and it's recorded as the project the deck
+    was updated in. Raises ``ValueError`` before writing anything if a
+    shape can't be filled.
     """
-    from calkit.presentations import get_project_uri
+    from calkit.presentations import get_project_ref
 
     pres = Presentation(source)
     done = pres.fill(project_dir=project_dir, dpi=dpi)
     if unmatched is not None:
         unmatched += pres.unmatched
-    uri = get_project_uri(project_dir)
-    recorded = uri is not None and pres.set_project(uri)
+    here = get_project_ref(project_dir)
+    relinked = False
+    if here is not None:
+        for linked, _ in done:
+            tag = dataclasses.replace(linked.component, project=here).tag
+            if tag == linked.component.tag:
+                continue
+            if linked.inline:
+                linked.element.set("type", tag)
+            else:
+                pres.link(linked.slide, linked.element, tag)
+            relinked = True
+    recorded = here is not None and pres.set_project(here.uri)
     recorded_components = pres.record_components()
     if (
         output is not None
         or pres.converted
+        or relinked
         or recorded
         or recorded_components
         or any(changed for _, changed in done)
@@ -1270,7 +1325,7 @@ def get_linked_components(
     import json
 
     import calkit.core
-    from calkit.presentations import get_results_by_name
+    from calkit.presentations import get_project_ref, get_results_by_name
 
     cache_fpath = os.path.join(project_dir or ".", LINKS_CACHE_FPATH)
     full_path = os.path.join(project_dir or ".", path)
@@ -1279,11 +1334,14 @@ def get_linked_components(
     except OSError:
         return []
     results = get_results_by_name(project_dir or ".")
-    # A declared result's path can change without the deck changing
+    here = get_project_ref(project_dir or ".")
+    # A declared result's path, or the project's name, can change without
+    # the deck changing
     signature = [
         stat.st_size,
         stat.st_mtime_ns,
         [list(item) for item in sorted(results.items())],
+        None if here is None else here.uri,
     ]
     try:
         with open(cache_fpath, encoding="utf-8") as f:
@@ -1303,7 +1361,14 @@ def get_linked_components(
                 Component(
                     **(
                         c
-                        | {"options": tuple(map(tuple, c.get("options", [])))}
+                        | {
+                            "options": tuple(map(tuple, c.get("options", []))),
+                            "project": (
+                                ProjectRef(**c["project"])
+                                if c.get("project")
+                                else None
+                            ),
+                        }
                     )
                 )
                 for c in entry["components"]
@@ -1313,11 +1378,12 @@ def get_linked_components(
     unmatched: list[Component] = []
     try:
         pres = Presentation(full_path)
-        shapes = pres.get_linked_shapes(results)
+        local = pres.get_local_projects(project_dir or ".")
+        shapes = pres.get_linked_shapes(results, local)
         # One edited away still says what the deck was meant to show
         for _, value in pres.unmatched:
             try:
-                unmatched.append(get_component(value.tag, results))
+                unmatched.append(get_component(value.tag, results, local))
             except ValueError:
                 pass
     except Exception:

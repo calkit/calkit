@@ -33,7 +33,7 @@ format: ## Automatically format files and regenerate what's generated.
 DATA_STAGES := find-calkit-projects find-calkit-papers traction
 
 # The examples run-pipeline.yml runs, as its EXAMPLES lists them
-EXAMPLES := latex-word markdown markdown-python myst quarto subprojects
+EXAMPLES := latex-word markdown markdown-python myst powerpoint quarto subprojects
 
 .PHONY: pr
 pr: ## Get a pull request ready to pass: format, and run the pipelines.

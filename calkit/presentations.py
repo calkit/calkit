@@ -2,27 +2,34 @@
 e.g., PowerPoint or Google Slides.
 
 A shape shows a project's figure, value, or table when its hidden tag, or
-alt text title, is a Calkit link, a URI whose path is the file's, relative
-to the project,
-with the kind of component implied by the shape: e.g.,
-``calkit:figures/rates.png`` on a picture,
-``calkit:results/cases.csv`` on a table, or
-``calkit:results/wake.json?key=mean_deficit&format=.2f`` on a text box,
-with the same settings as the ``ckvalue`` shortcode takes by name.
+alt text title, is a Calkit link: a URI naming the project, the file's path
+in it, and settings, starting with the kind of component, as the text
+commands name them, e.g.,
+``calkit://calkit.io/alice/wake/figures/rates.png?kind=figure`` on a
+picture, or
+``calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit``
+on a text box, with the same settings as the ``ckvalue`` shortcode takes by
+name.
 A declared result is named instead of a path, e.g.,
-``calkit:?name=wake&key=mean_deficit``.
+``calkit://calkit.io/alice/wake?kind=value&name=wake&key=deficit``.
+
+Presentations are often kept, sent, and copied outside their project's
+repo, so a link names its project's hub, owner, and name when the project
+has them.
+A project without them, e.g., one kept offline, writes links relative to
+the project holding the presentation, e.g.,
+``calkit:figures/rates.png?kind=figure``.
 
 Links are written and read by tools, not typed, so they're encoded as any
 URI is, and settings a version doesn't know are kept.
-``calkit://`` is kept for links to other projects.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import posixpath
-from collections.abc import Mapping
-from typing import Literal
+from collections.abc import Iterable, Mapping
+from typing import Literal, cast, get_args
 
 TAG_PREFIX = "calkit:"
 TABLE_EXTENSIONS = (".csv", ".tsv")
@@ -30,10 +37,26 @@ TABLE_EXTENSIONS = (".csv", ".tsv")
 # values in its sentences, as PowerPoint keeps tag names, in capitals
 COMPONENT_TAG = "CALKIT_COMPONENT"
 INLINE_VALUES_TAG = "CALKIT_VALUES"
-# The settings a link names its value with, in the order they're written
-SETTINGS = ("name", "key", "format")
+# The settings a link names its component with, in the order they're
+# written
+SETTINGS = ("kind", "name", "key", "format")
 
 ComponentKind = Literal["figure", "value", "table"]
+
+
+@dataclasses.dataclass(frozen=True)
+class ProjectRef:
+    """A project as links name it: its hub's host, e.g., 'calkit.io', its
+    owner, and its name.
+    """
+
+    hub: str
+    owner: str
+    name: str
+
+    @property
+    def uri(self) -> str:
+        return f"calkit://{self.hub}/{self.owner}/{self.name}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -41,7 +64,9 @@ class Component:
     """A figure, value, or table a Calkit link names.
 
     ``path`` is the file's, which for a declared result is the one its name
-    stands for, and ``options`` are settings this version doesn't know.
+    stands for, ``options`` are settings this version doesn't know, and
+    ``project`` is the one the link names, or None for the project holding
+    the presentation.
     """
 
     kind: ComponentKind
@@ -50,6 +75,7 @@ class Component:
     format: str | None = None
     name: str | None = None
     options: tuple[tuple[str, str], ...] = ()
+    project: ProjectRef | None = None
 
     @property
     def tag(self) -> str:
@@ -65,6 +91,7 @@ def get_tag(component: Component) -> str:
     settings = [
         (name, value)
         for name, value in (
+            ("kind", component.kind),
             ("name", component.name),
             ("key", component.key),
             ("format", component.format),
@@ -72,26 +99,50 @@ def get_tag(component: Component) -> str:
         if value
     ] + list(component.options)
     path = "" if component.name else quote(component.path, safe="/")
-    query = "?" + urlencode(settings) if settings else ""
-    return TAG_PREFIX + path + query
+    if component.project is not None:
+        base = component.project.uri
+        path = base + "/" + path if path else base
+    else:
+        path = TAG_PREFIX + path
+    return path + "?" + urlencode(settings)
 
 
-def get_figure_tag(path: str) -> str:
+def get_figure_tag(path: str, project: ProjectRef | None = None) -> str:
+    """The link of a picture showing a figure, or of a table showing a
+    CSV or TSV.
+    """
     norm = posixpath.normpath(path.replace("\\", "/"))
-    kind = (
+    kind: ComponentKind = (
         "table"
         if posixpath.splitext(norm)[1].lower() in TABLE_EXTENSIONS
         else "figure"
     )
-    return get_tag(Component(kind, norm))
+    return get_tag(Component(kind, norm, project=project))
 
 
-def get_value_tag(path: str, key: str, fmt: str | None = None) -> str:
+def get_value_tag(
+    path: str,
+    key: str,
+    fmt: str | None = None,
+    project: ProjectRef | None = None,
+) -> str:
     """The link of a text box showing a value from a results file, e.g.,
-    'calkit:results/wake.json?key=mean_deficit&format=.2f'.
+    'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f'.
     """
     norm = posixpath.normpath(path.replace("\\", "/"))
-    return get_tag(Component("value", norm, key, fmt or None))
+    return get_tag(Component("value", norm, key, fmt or None, project=project))
+
+
+def parse_project_uri(uri: str | None) -> ProjectRef | None:
+    """The project a URI like 'calkit://calkit.io/alice/wake' names, or
+    None if it doesn't name one.
+    """
+    if not uri or not uri.strip().startswith(TAG_PREFIX + "//"):
+        return None
+    parts = uri.strip()[len(TAG_PREFIX) + 2 :].split("/")
+    if len(parts) != 3 or not all(parts):
+        return None
+    return ProjectRef(parts[0].lower(), parts[1], parts[2])
 
 
 def is_tag(text: str | None) -> bool:
@@ -101,7 +152,7 @@ def is_tag(text: str | None) -> bool:
 
 def get_marker(tag: str) -> str:
     """The text typed in a sentence to show a value there, filled by
-    Calkit, e.g., '{{calkit:results/wake.json?key=mean_deficit}}'.
+    Calkit, e.g., '{{calkit:results/wake.json?kind=value&key=deficit}}'.
     """
     return f"{{{{{tag}}}}}"
 
@@ -188,21 +239,26 @@ def parse_tag(tag: str | None) -> Component:
     """The component a Calkit link names, without looking up a declared
     result's name, so its path is empty.
 
-    Raises ``ValueError`` for a link that isn't Calkit's, one to another
-    project, or one whose path leaves the project.
+    Raises ``ValueError`` for a link that isn't Calkit's, one without a
+    kind, or one whose path leaves the project.
     """
     from urllib.parse import parse_qsl, unquote
 
     if not tag or not tag.strip().startswith(TAG_PREFIX):
         raise ValueError(f"{tag!r} isn't a Calkit link")
     rest = tag.strip()[len(TAG_PREFIX) :]
-    if rest.startswith("//"):
-        raise ValueError(
-            f"{tag!r} links to another project, which isn't supported yet"
-        )
     raw_path, _, query = rest.partition("?")
     if "#" in raw_path or "#" in query:
         raise ValueError(f"{tag!r} has a '#'; a key is named with '?key='")
+    project = None
+    if raw_path.startswith("//"):
+        parts = raw_path[2:].split("/", 3)
+        if len(parts) < 3 or not all(parts[:3]):
+            raise ValueError(
+                f"{tag!r} doesn't name a project's hub, owner, and name"
+            )
+        project = ProjectRef(parts[0].lower(), parts[1], parts[2])
+        raw_path = parts[3] if len(parts) > 3 else ""
     known: dict[str, str] = {}
     options = []
     for setting, value in parse_qsl(query, keep_blank_values=True):
@@ -210,16 +266,32 @@ def parse_tag(tag: str | None) -> Component:
             known[setting] = value
         else:
             options.append((setting, value))
+    kind = known.get("kind") or None
+    if kind is None:
+        raise ValueError(
+            f"{tag!r} has no kind, e.g., '?kind=figure', '?kind=value', or "
+            "'?kind=table'"
+        )
+    if kind not in get_args(ComponentKind):
+        raise ValueError(
+            f"{tag!r} has kind {kind!r}, but a presentation shows a figure, "
+            "value, or table"
+        )
     name = known.get("name") or None
     key = known.get("key") or None
     fmt = known.get("format") or None
+    if kind == "value" and key is None:
+        raise ValueError(f"{tag!r} names a value without a key")
+    if kind != "value" and (key, fmt, name) != (None, None, None):
+        raise ValueError(
+            f"{tag!r} is a {kind}, which takes no key, format, or name"
+        )
+    kind_ = cast(ComponentKind, kind)
     path = unquote(raw_path)
     if name is not None:
         if path:
             raise ValueError(f"{tag!r} names both a path and a result")
-        if key is None:
-            raise ValueError(f"{tag!r} names a result without a key")
-        return Component("value", "", key, fmt, name, tuple(options))
+        return Component(kind_, "", key, fmt, name, tuple(options), project)
     norm = posixpath.normpath(path.replace("\\", "/"))
     # Anyone who can edit a presentation can link a shape to any path, so
     # only the project's files are shown
@@ -230,24 +302,31 @@ def parse_tag(tag: str | None) -> Component:
         or (len(norm) > 1 and norm[1] == ":")
     ):
         raise ValueError(f"{tag!r} doesn't name a file in the project")
-    if key is not None:
-        return Component("value", norm, key, fmt, None, tuple(options))
-    if posixpath.splitext(norm)[1].lower() in TABLE_EXTENSIONS:
-        return Component("table", norm, options=tuple(options))
-    return Component("figure", norm, options=tuple(options))
+    return Component(kind_, norm, key, fmt, None, tuple(options), project)
 
 
 def get_component(
-    tag: str | None, results: Mapping[str, str] | None = None
+    tag: str | None,
+    results: Mapping[str, str] | None = None,
+    local: Iterable[ProjectRef] = (),
 ) -> Component:
-    """The component a Calkit link names: a value if it has a key, a table
-    if it's a CSV or TSV, and otherwise a figure, with a declared result's
-    name looked up in ``results``, which maps names to paths.
+    """The component a Calkit link names, with a declared result's name
+    looked up in ``results``, which maps names to paths.
 
-    Raises ``ValueError`` as ``parse_tag`` does, or for a name that isn't
-    declared.
+    A link is to the project holding the presentation if it names no
+    project, or one in ``local``, i.e., what that project is called now,
+    and what it was called when the presentation was last updated, in case
+    it's since been forked or renamed.
+
+    Raises ``ValueError`` as ``parse_tag`` does, for a link to another
+    project, or for a name that isn't declared.
     """
     component = parse_tag(tag)
+    if component.project is not None and component.project not in set(local):
+        raise ValueError(
+            f"{tag!r} links to another project, {component.project.uri}, "
+            "which isn't supported yet"
+        )
     if component.name is None:
         return component
     path = (results or {}).get(component.name)
@@ -258,12 +337,15 @@ def get_component(
     )
 
 
-def get_project_uri(project_dir: str = ".") -> str | None:
-    """What a document records as the project its links are relative to,
-    e.g., 'calkit://calkit/example-powerpoint', or None for a project
-    without an owner and name.
+def get_project_ref(project_dir: str = ".") -> ProjectRef | None:
+    """The project in ``project_dir`` as links name it, on the hub its
+    calkit.yaml names, or the default one, or None for a project without
+    an owner and name.
     """
+    from urllib.parse import urlsplit
+
     import calkit
+    from calkit.config import normalize_hub_url
 
     try:
         ck_info = calkit.load_calkit_info(wdir=project_dir, read_only=True)
@@ -272,7 +354,8 @@ def get_project_uri(project_dir: str = ".") -> str | None:
     owner, name = ck_info.get("owner"), ck_info.get("name")
     if not owner or not name:
         return None
-    return f"calkit://{owner}/{name}"
+    hub = urlsplit(normalize_hub_url(str(ck_info.get("hub") or "calkit.io")))
+    return ProjectRef(hub.netloc.lower(), str(owner), str(name))
 
 
 def get_results_by_name(project_dir: str = ".") -> dict[str, str]:

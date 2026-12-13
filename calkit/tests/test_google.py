@@ -177,7 +177,8 @@ def test_add_file():
             gs.add_file(ck_info, *args, **kwargs)
 
 
-def test_client():
+def test_client(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     pid = "deck"
     file_url = f"{gs.DRIVE_API_URL}/{pid}"
     slides_url = f"{gs.SLIDES_API_URL}/{pid}"
@@ -189,7 +190,7 @@ def test_client():
             "modifiedTime": "t1",
         }
     )
-    tag = "calkit:figures/a.png"
+    tag = "calkit:figures/a.png?kind=figure"
     # A tagged image inside a group, and another tagged with a different
     # figure, which is left alone
     deck = FakeResponse(
@@ -213,7 +214,7 @@ def test_client():
                         {
                             "objectId": "img2",
                             "image": {},
-                            "title": "calkit:figures/b.png",
+                            "title": "calkit:figures/b.png?kind=figure",
                         },
                     ],
                 }
@@ -262,7 +263,7 @@ def test_client():
     assert create["createImage"]["elementProperties"] == {"pageObjectId": "s1"}
     assert alt_text["updatePageElementAltText"] == {
         "objectId": create["createImage"]["objectId"],
-        "title": "calkit:figures/c.gif",
+        "title": "calkit:figures/c.gif?kind=figure",
     }
     # What Slides says is wrong with an image is passed on
     routes[("post", f"{slides_url}:batchUpdate")] = FakeResponse(
@@ -694,7 +695,7 @@ def test_client_slides():
 
 def test_components(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    tag = "calkit:results/wake.json?key=mean_deficit&format=.2f"
+    tag = "calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f"
     # A presentation's components are found by their alt text titles
     pid = "deck"
     slides_url = f"{gs.SLIDES_API_URL}/{pid}"
@@ -712,7 +713,7 @@ def test_components(tmp_path, monkeypatch):
                 "pageElements": [
                     {
                         "objectId": "img",
-                        "title": "calkit:figures/rates.png",
+                        "title": "calkit:figures/rates.png?kind=figure",
                         "image": {},
                     },
                     {
@@ -722,12 +723,24 @@ def test_components(tmp_path, monkeypatch):
                     },
                     {"objectId": "plain", "shape": {"text": text(["Hi\n"])}},
                     {
+                        "objectId": "own",
+                        "title": "calkit://calkit.io/me/wake/figures/a.png"
+                        "?kind=figure",
+                        "image": {},
+                    },
+                    {
+                        "objectId": "other",
+                        "title": "calkit://calkit.io/bob/x/figures/a.png"
+                        "?kind=figure",
+                        "image": {},
+                    },
+                    {
                         "objectId": "group",
                         "elementGroup": {
                             "children": [
                                 {
                                     "objectId": "empty",
-                                    "title": "calkit:results/wake.json?key=case.n",
+                                    "title": "calkit:results/wake.json?kind=value&key=case.n",
                                     "shape": {},
                                 }
                             ]
@@ -735,7 +748,7 @@ def test_components(tmp_path, monkeypatch):
                     },
                     {
                         "objectId": "tbl",
-                        "title": "calkit:t.csv",
+                        "title": "calkit:t.csv?kind=table",
                         "table": {
                             "tableRows": [
                                 {"tableCells": [cell(["a\n"]), cell(["\n"])]}
@@ -764,6 +777,12 @@ def test_components(tmp_path, monkeypatch):
     client.http = http
     found = {c["element_id"]: c for c in client.get_components(pid)}
     assert set(found) == {"img", "box", "empty", "tbl"}
+    # A link naming the project is its own, and one to another isn't read
+    (tmp_path / "calkit.yaml").write_text("owner: me\nname: wake\n")
+    found = {c["element_id"]: c for c in client.get_components(pid)}
+    assert set(found) == {"img", "box", "own", "empty", "tbl"}
+    assert found["own"]["path"] == "figures/a.png"
+    (tmp_path / "calkit.yaml").unlink()
     assert found["img"]["kind"] == "figure"
     assert found["box"] == {
         "kind": "value",
@@ -787,8 +806,11 @@ def test_components(tmp_path, monkeypatch):
     # to fit their rows and columns
     resp = client.put_components(
         pid,
-        values={tag: "0.12", "calkit:results/wake.json?key=case.n": "3"},
-        tables={"calkit:t.csv": [["a", "b"], ["1", "2"]]},
+        values={
+            tag: "0.12",
+            "calkit:results/wake.json?kind=value&key=case.n": "3",
+        },
+        tables={"calkit:t.csv?kind=table": [["a", "b"], ["1", "2"]]},
     )
     assert resp == {"values": 2, "tables": 1, "modified_time": "t2"}
     batch = http.calls[-2][2]["json"]["requests"]
@@ -1493,7 +1515,9 @@ def test_cli_files(tmp_dir, monkeypatch):
         json.dump({"mean_deficit": 0.12345}, f)
     with open("results/cases.csv", "w") as f:
         f.write("case,u\nA,1.5\n")
-    value_tag = "calkit:results/wake.json?key=mean_deficit&format=.2f"
+    value_tag = (
+        "calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f"
+    )
     components += [
         {
             "kind": "figure",
@@ -1502,7 +1526,7 @@ def test_cli_files(tmp_dir, monkeypatch):
             "format": None,
             "slide_id": "s1",
             "element_id": "img",
-            "tag": "calkit:figures/rates.png",
+            "tag": "calkit:figures/rates.png?kind=figure",
         },
         {
             "kind": "value",
@@ -1521,7 +1545,7 @@ def test_cli_files(tmp_dir, monkeypatch):
             "format": None,
             "slide_id": "s2",
             "element_id": "tbl",
-            "tag": "calkit:results/cases.csv",
+            "tag": "calkit:results/cases.csv?kind=table",
             "rows": [["old"]],
         },
     ]
@@ -1538,7 +1562,7 @@ def test_cli_files(tmp_dir, monkeypatch):
                 "format": None,
                 "slide_id": "s2",
                 "element_id": "leak",
-                "tag": f"calkit:{path}?key=token",
+                "tag": f"calkit:{path}?kind=value&key=token",
                 "text": "",
             }
         )
@@ -1578,7 +1602,12 @@ def test_cli_files(tmp_dir, monkeypatch):
     assert res.exit_code == 0, res.output
     assert put[-1][1] == {
         "values": {value_tag: "0.12"},
-        "tables": {"calkit:results/cases.csv": [["case", "u"], ["A", "1.5"]]},
+        "tables": {
+            "calkit:results/cases.csv?kind=table": [
+                ["case", "u"],
+                ["A", "1.5"],
+            ]
+        },
     }
     assert "Updated 1 value(s) and 1 table(s)" in res.output
     with open(f".calkit/google/{pid}-components.json") as f:
@@ -1592,7 +1621,7 @@ def test_cli_files(tmp_dir, monkeypatch):
         ]
     # A key that isn't there says where it's shown
     components[1] = dict(
-        components[1], tag="calkit:results/wake.json?key=nope"
+        components[1], tag="calkit:results/wake.json?kind=value&key=nope"
     )
     components[1]["key"] = "nope"
     res = runner.invoke(
@@ -1608,7 +1637,10 @@ def test_cli_files(tmp_dir, monkeypatch):
     )
     assert res.exit_code != 0
     assert "results/wake.json has no nope" in res.output
-    assert "text box tagged 'calkit:results/wake.json?key=nope'" in res.output
+    assert (
+        "text box tagged 'calkit:results/wake.json?kind=value&key=nope'"
+        in res.output
+    )
     components.clear()
     # Without Google connected, someone at a terminal is sent to connect it,
     # and the request is made again once they have

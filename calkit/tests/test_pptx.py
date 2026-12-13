@@ -328,8 +328,8 @@ def test_update_components(tmp_path: Path) -> None:
     )
     field = para.find(f"{{{A}}}fld")
     assert field is not None
-    assert (
-        field.get("type") == "calkit:results/stats.json?key=gain&format=%2B.2f"
+    assert field.get("type") == (
+        "calkit:results/stats.json?kind=value&key=gain&format=%2B.2f"
     )
     assert [
         (el.findtext(f"{{{A}}}t"), el.find(f"{{{A}}}rPr/[@i='1']") is not None)
@@ -392,11 +392,11 @@ def test_update_components(tmp_path: Path) -> None:
     pres = Presentation(str(deck))
     props = pres.get_linked_shapes()[1].element.find(f"./*/{{{P}}}cNvPr")
     assert props is not None
-    props.set("descr", "calkit:results/old.json?key=gone")
+    props.set("descr", "calkit:results/old.json?kind=value&key=gone")
     pres.save(str(edited))
     linked = Presentation(str(edited)).get_linked_shapes()[1]
     assert linked.component.path == "results/stats.json"
-    props.set("title", "calkit:?name=stats&key=gain&format=%2B.2f")
+    props.set("title", "calkit:?kind=value&name=stats&key=gain&format=%2B.2f")
     pres.save(str(edited))
     (tmp_path / "calkit.yaml").write_text(
         "results:\n  - path: results/stats.json\n    name: stats\n"
@@ -416,8 +416,12 @@ def test_update_components(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="has no gain, which slide 1's"):
         update_components(str(deck), project_dir=str(tmp_path))
     for tag, error in [
-        ("calkit:../secret.json?key=k", "doesn't name a file in the project"),
-        ("calkit:figures/plot.png", "should be a picture"),
+        (
+            "calkit:../secret.json?kind=value&key=k",
+            "doesn't name a file in the project",
+        ),
+        ("calkit:figures/plot.png?kind=figure", "should be a picture"),
+        ("calkit:results/stats.json?key=gain", "has no kind"),
     ]:
         pres = Presentation(str(deck))
         box = [s for s in pres.get_linked_shapes() if s.component.key][0]
@@ -429,7 +433,7 @@ def test_update_components(tmp_path: Path) -> None:
             Presentation(str(out)).get_linked_shapes()
     pres = Presentation(str(deck))
     field = [s for s in pres.get_linked_shapes() if s.inline][0].element
-    field.set("type", "calkit:results/cases.csv")
+    field.set("type", "calkit:results/cases.csv?kind=table")
     pres.save(str(out))
     with pytest.raises(ValueError, match="a field can only show a value"):
         Presentation(str(out)).get_linked_shapes()
@@ -613,13 +617,16 @@ def test_record_components(tmp_path: Path) -> None:
     props = pic.find(f"{{{P}}}nvPicPr/{{{P}}}cNvPr")
     assert "title" not in props.attrib
     tag_el = pres._get_shape_tag(1, pic, COMPONENT_TAG)
-    assert tag_el.get("val") == "calkit:figures/plot.png"
+    assert tag_el.get("val") == "calkit:figures/plot.png?kind=figure"
     assert len(pres.get_linked_shapes()) == 4
     # A title written since is newer, so it wins
-    props.set("title", "calkit:figures/other.png")
-    assert pres.get_component_tag(1, pic) == "calkit:figures/other.png"
+    props.set("title", "calkit:figures/other.png?kind=figure")
+    assert (
+        pres.get_component_tag(1, pic)
+        == "calkit:figures/other.png?kind=figure"
+    )
     assert pres.record_components()
-    assert tag_el.get("val") == "calkit:figures/other.png"
+    assert tag_el.get("val") == "calkit:figures/other.png?kind=figure"
     assert not pres.record_components()
     before = deck.read_bytes()
     update_components(str(deck), project_dir=str(tmp_path))
@@ -630,32 +637,105 @@ def test_record_components(tmp_path: Path) -> None:
     assert get_values() == [("+12.25", 6)]
 
 
-def test_set_project(tmp_path: Path) -> None:
+def test_projects(tmp_path: Path) -> None:
     import shutil
 
-    from calkit.pptx import Presentation
+    from calkit.pptx import Presentation, get_linked_components
+
+    def read_links(path: Path) -> list[str]:
+        return [
+            s.component.tag
+            for s in Presentation(str(path)).get_linked_shapes(
+                local=Presentation(str(path)).get_local_projects(str(tmp_path))
+            )
+        ]
 
     shutil.copy(
         os.path.join(os.path.dirname(FIXTURE), "components.pptx"),
         tmp_path / "deck.pptx",
     )
-    deck = str(tmp_path / "deck.pptx")
-    assert Presentation(deck).get_project() is None
-    # A deck records the project its links are relative to, once
-    (tmp_path / "calkit.yaml").write_text("owner: me\nname: proj\n")
-    pres = Presentation(deck)
-    assert pres.set_project("calkit://me/proj")
-    assert not pres.set_project("calkit://me/proj")
-    assert pres.set_project("calkit://me/other")
+    deck = tmp_path / "deck.pptx"
+    assert Presentation(str(deck)).get_project() is None
+    # A deck records the project it was updated in, once
+    pres = Presentation(str(deck))
+    assert pres.set_project("calkit://calkit.io/me/proj")
+    assert not pres.set_project("calkit://calkit.io/me/proj")
+    assert pres.set_project("calkit://calkit.io/me/other")
     pres.save()
-    pres = Presentation(deck)
-    assert pres.get_project() == "calkit://me/other"
+    pres = Presentation(str(deck))
+    assert pres.get_project() == "calkit://calkit.io/me/other"
     with zipfile.ZipFile(deck) as z:
         assert z.read("docProps/custom.xml").count(b"calkit-project") == 1
         assert b"custom-properties" in z.read("_rels/.rels")
         assert b"/docProps/custom.xml" in z.read("[Content_Types].xml")
-    from calkit.presentations import get_project_uri
-
-    assert get_project_uri(str(tmp_path)) == "calkit://me/proj"
-    (tmp_path / "calkit.yaml").write_text("name: proj\n")
-    assert get_project_uri(str(tmp_path)) is None
+    # Updating in a project without an owner and name leaves links
+    # relative, and records nothing
+    shutil.copy(
+        os.path.join(os.path.dirname(FIXTURE), "components.pptx"), deck
+    )
+    (tmp_path / "figures").mkdir()
+    (tmp_path / "results").mkdir()
+    Image.new("RGB", (600, 200), "orange").save(tmp_path / "figures/plot.png")
+    (tmp_path / "results/stats.json").write_text('{"gain": 1.5}')
+    (tmp_path / "results/cases.csv").write_text("a,b\n1,2\n")
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert Presentation(str(deck)).get_project() is None
+    assert all(
+        t.startswith("calkit:results/") or t.startswith("calkit:figures/")
+        for t in read_links(deck)
+    )
+    # With them, links name the project, so a copy kept elsewhere still
+    # leads back to it
+    (tmp_path / "calkit.yaml").write_text("owner: me\nname: proj\n")
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert Presentation(str(deck)).get_project() == (
+        "calkit://calkit.io/me/proj"
+    )
+    assert read_links(deck) == [
+        "calkit://calkit.io/me/proj/figures/plot.png?kind=figure",
+        "calkit://calkit.io/me/proj/results/stats.json?kind=value&key=gain"
+        "&format=%2B.2f",
+        "calkit://calkit.io/me/proj/results/stats.json?kind=value&key=gain"
+        "&format=%2B.2f",
+        "calkit://calkit.io/me/proj/results/cases.csv?kind=table",
+    ]
+    filled = deck.read_bytes()
+    assert not any(
+        changed
+        for _, changed in update_components(
+            str(deck), project_dir=str(tmp_path)
+        )
+    )
+    assert deck.read_bytes() == filled
+    # In a fork, or after a rename, links to the project the deck was
+    # updated in are its own, and are renamed with it
+    (tmp_path / "calkit.yaml").write_text(
+        "owner: you\nname: fork\nhub: https://staging.calkit.io\n"
+    )
+    assert [
+        c.path for c in get_linked_components("deck.pptx", str(tmp_path))
+    ] == [
+        "figures/plot.png",
+        "results/stats.json",
+        "results/cases.csv",
+    ]
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert Presentation(str(deck)).get_project() == (
+        "calkit://staging.calkit.io/you/fork"
+    )
+    assert read_links(deck)[0] == (
+        "calkit://staging.calkit.io/you/fork/figures/plot.png?kind=figure"
+    )
+    # A shape linked to another project, e.g., from a slide copied in,
+    # isn't read from this one
+    pres = Presentation(str(deck))
+    props = pres.get_linked_shapes(
+        local=pres.get_local_projects(str(tmp_path))
+    )[0].element.find(f"./*/{{{P}}}cNvPr")
+    assert props is not None
+    props.set(
+        "title", "calkit://calkit.io/bob/other/figures/plot.png?kind=figure"
+    )
+    pres.save()
+    with pytest.raises(ValueError, match="another project"):
+        update_components(str(deck), project_dir=str(tmp_path))

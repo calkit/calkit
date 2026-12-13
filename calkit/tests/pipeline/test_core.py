@@ -1000,6 +1000,47 @@ def test_to_dvc_skips_no_op_writes(tmp_dir):
     calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     with open("dvc.yaml") as f:
         assert f.read() != reformatted
+    # While it's being written, the file is still whole for anything reading
+    # it, e.g., a run's DVC during an editor's status check
+    with open("dvc.yaml") as f:
+        before = f.read()
+    os.chmod("dvc.yaml", 0o640)
+    seen = []
+    orig_replace = os.replace
+
+    def replace(src, dst):
+        if os.path.basename(dst) == "dvc.yaml":
+            with open(dst) as f:
+                seen.append(f.read())
+        orig_replace(src, dst)
+
+    ck_info["pipeline"]["stages"]["s1"]["command"] = "echo c > a.txt"
+    with mock.patch("os.replace", replace):
+        calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    assert seen == [before]
+    with open("dvc.yaml") as f:
+        assert "echo c > a.txt" in f.read()
+    assert [p for p in os.listdir() if p.endswith(".tmp")] == []
+    if sys.platform != "win32":
+        assert os.stat("dvc.yaml").st_mode & 0o777 == 0o640
+    # In a folder a file can't be added to, it's written in place
+    ck_info["pipeline"]["stages"]["s1"]["command"] = "echo d > a.txt"
+    with mock.patch("tempfile.mkstemp", side_effect=PermissionError):
+        calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    with open("dvc.yaml") as f:
+        assert "echo d > a.txt" in f.read()
+    # A link to it stays one
+    os.rename("dvc.yaml", "real-dvc.yaml")
+    try:
+        os.symlink("real-dvc.yaml", "dvc.yaml")
+    except OSError:
+        # Windows without the privilege to make links
+        return
+    ck_info["pipeline"]["stages"]["s1"]["command"] = "echo e > a.txt"
+    calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
+    assert os.path.islink("dvc.yaml")
+    with open("real-dvc.yaml") as f:
+        assert "echo e > a.txt" in f.read()
 
 
 def test_sbatch_stage_to_dvc(tmp_dir):

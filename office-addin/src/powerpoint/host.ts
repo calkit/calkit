@@ -38,9 +38,10 @@ import {
 // in 1.9, so one check covers everything
 export const REQUIRED_API = "1.10";
 const SETTINGS_PROJECT = "calkit.project";
-// The document property naming the deck's project, as 'owner/name', which
-// shows in PowerPoint's properties and is read by the CLI too
-const PROJECT_PROPERTY = "Calkit project";
+// The document property naming the deck's project, e.g.,
+// 'calkit://owner/name', which the CLI writes too
+const PROJECT_PROPERTY = "calkit-project";
+const PROJECT_PREFIX = "calkit://";
 const SHAPE_PROPS =
   "items/id,items/name,items/type,items/altTextTitle,items/altTextDescription";
 // The picture's content hash, so an update can skip one already current
@@ -752,7 +753,11 @@ export class PowerPointHost implements PresentationHost {
       await context.sync();
       return prop.isNullObject ? null : String(prop.value);
     });
-    const parts = (named ?? "").split("/");
+    const parts = (
+      named?.startsWith(PROJECT_PREFIX)
+        ? named.slice(PROJECT_PREFIX.length)
+        : ""
+    ).split("/");
     if (parts.length === 2 && parts[0] && parts[1]) {
       return { owner: parts[0], name: parts[1] };
     }
@@ -779,7 +784,10 @@ export class PowerPointHost implements PresentationHost {
         prop.delete();
       }
       if (project !== null) {
-        props.add(PROJECT_PROPERTY, `${project.owner}/${project.name}`);
+        props.add(
+          PROJECT_PROPERTY,
+          `${PROJECT_PREFIX}${project.owner}/${project.name}`,
+        );
       }
       await context.sync();
     });

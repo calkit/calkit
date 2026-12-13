@@ -118,10 +118,14 @@ In the Calkit add-in's task pane:
   with a figure as big as fits inside it.
 - **In text** puts a value at the cursor in a sentence, showing it right
   away.
-  Since an add-in can't make the field that shows a value in a sentence,
+  Since an add-in can't make or read the field that shows a value in a
+  sentence,
   it's recorded in the text box's hidden tags, by its text and where it is.
   **Sync** updates it from there,
   and the next `calkit office update-pptx` or export turns it into a field.
+  Updating also records each field in those tags,
+  so the add-in sees values linked any other way too.
+  <!-- TODO: needs human review -->
   If its text is edited, Sync says so rather than write over the edit;
   insert it again to link it.
 - **Find links**, with a project on this machine, finds what the deck

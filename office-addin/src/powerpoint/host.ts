@@ -6,9 +6,9 @@
  * Links are written as a shape's alt text title, which PowerPoint doesn't
  * show, leaving the description for people.
  *
- * Office.js can't make the field that shows a value in a sentence, so one
- * put in here is recorded in its shape's hidden tags, by its text and where
- * it is, which Calkit turns into a field when it next updates the deck.
+ * Office.js can't make or read the field that shows a value in a sentence,
+ * so values are recorded in their shape's hidden tags, by text and where
+ * they are, which Calkit keeps matching the deck's fields on update.
  */
 import {
   encodeBase64,

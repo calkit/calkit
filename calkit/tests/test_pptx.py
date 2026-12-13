@@ -552,6 +552,13 @@ def test_inline_values_and_link(tmp_path: Path) -> None:
         ("fld", "1.50"),
     ]
     assert "9.99" in tags and "1.33" not in tags
+    # The field is recorded alongside, so the add-in can see it
+    from calkit.presentations import InlineValue, read_inline_values
+
+    values = read_inline_values(
+        ET.fromstring(tags).find(f"{{{P}}}tag").get("val")
+    )
+    assert InlineValue(tag, "1.50", 19) in values and len(values) == 2
     assert "results/stats.json" in [
         c.path for c in get_linked_components("deck.pptx", str(tmp_path))
     ]
@@ -569,6 +576,41 @@ def test_inline_values_and_link(tmp_path: Path) -> None:
     assert read_link(props) == other
     with pytest.raises(ValueError, match="no shape 'Nope'"):
         pres.get_shape(1, "Nope")
+
+
+def test_mirror_inline_values(tmp_path: Path) -> None:
+    from calkit.presentations import read_inline_values
+
+    deck = tmp_path / "deck.pptx"
+    shutil.copy(
+        os.path.join(os.path.dirname(FIXTURE), "components.pptx"), deck
+    )
+    (tmp_path / "figures").mkdir()
+    (tmp_path / "results").mkdir()
+    Image.new("RGB", (600, 200), "orange").save(tmp_path / "figures/plot.png")
+    (tmp_path / "results/stats.json").write_text('{"gain": 1.5}')
+    (tmp_path / "results/cases.csv").write_text("a,b\n1,2\n")
+
+    def get_values() -> list:
+        pres = Presentation(str(deck))
+        found = []
+        for number in range(1, len(pres.slides) + 1):
+            for shape in pres.get_shapes(number):
+                el = pres._get_inline_values_tag(number, shape)
+                if el is not None:
+                    found += read_inline_values(el.get("val"))
+        return [(v.text, v.start) for v in found]
+
+    # A value typed in braces becomes a field, recorded in a new tags part
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert get_values() == [("+1.50", 6)]
+    before = deck.read_bytes()
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert deck.read_bytes() == before
+    # A field's record follows its value
+    (tmp_path / "results/stats.json").write_text('{"gain": 12.25}')
+    update_components(str(deck), project_dir=str(tmp_path))
+    assert get_values() == [("+12.25", 6)]
 
 
 def test_set_project(tmp_path: Path) -> None:

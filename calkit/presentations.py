@@ -123,7 +123,7 @@ def read_tag(title: str | None) -> str | None:
 @dataclasses.dataclass
 class InlineValue:
     """A value shown in a sentence, recorded in its shape's hidden tags,
-    since the PowerPoint add-in can't make the field that shows one.
+    since the PowerPoint add-in can't make or read the field that shows one.
 
     ``start`` is where its text was, counting each paragraph or line break
     as one character, as PowerPoint does, which says which of several

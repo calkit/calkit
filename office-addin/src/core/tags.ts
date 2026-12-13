@@ -205,8 +205,8 @@ export function isTag(text: string | null | undefined): boolean {
 
 /**
  * The hidden shape tag listing the values in a shape's sentences, which the
- * add-in records there since it can't make the field that shows one, and
- * which Calkit turns into fields when it next updates the deck.
+ * add-in records there since it can't make or read the fields that show
+ * them, and which Calkit turns into fields, and fields into, on update.
  */
 export const INLINE_VALUES_TAG = "CALKIT_VALUES";
 

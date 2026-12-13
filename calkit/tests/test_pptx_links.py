@@ -57,6 +57,8 @@ def strip_links(deck: Path) -> None:
                 if el.tag == _tag(A, "fld") and is_tag(el.get("type")):
                     el.tag = _tag(A, "r")
                     el.attrib.clear()
+        for shape in pres.get_shapes(number):
+            pres._set_inline_values_tag(number, shape, None)
     pres.save()
 
 

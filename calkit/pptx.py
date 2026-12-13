@@ -31,6 +31,9 @@ PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 IMAGE_REL = R + "/image"
 TAGS_REL = R + "/tags"
+TAGS_TYPE = (
+    "application/vnd.openxmlformats-officedocument.presentationml.tags+xml"
+)
 # Where a deck says which project its links are relative to
 CUSTOM_PROPS_PART = "docProps/custom.xml"
 CUSTOM_NS = (
@@ -261,61 +264,153 @@ class Presentation:
                 f"'{value.text}' outside a field"
             )
 
+    def _get_inline_values_tag(
+        self, number: int, shape: ET.Element
+    ) -> ET.Element | None:
+        """The hidden tag a shape's values in sentences are recorded in, or
+        None if it has none.
+        """
+        from calkit.presentations import INLINE_VALUES_TAG
+
+        tags = self.get_shape_tags(number, shape)
+        return (
+            None
+            if tags is None
+            else next(
+                (
+                    t
+                    for t in tags.findall(_tag(P, "tag"))
+                    if (t.get("name") or "").upper() == INLINE_VALUES_TAG
+                ),
+                None,
+            )
+        )
+
     def _convert_inline_values(self, number: int) -> None:
         """Turn the values in sentences recorded in shapes' tags, as the
         add-in records them, into fields, so every deck converges on one
         way of showing them, keeping those whose text was edited away.
         """
         from calkit.presentations import (
-            INLINE_VALUES_TAG,
             locate_inline_value,
+            read_inline_values,
+        )
+
+        for shape in self.get_shapes(number):
+            tag_el = self._get_inline_values_tag(number, shape)
+            tx_body = shape.find(_tag(P, "txBody"))
+            if tag_el is None or tx_body is None:
+                continue
+            values = _get_unfielded(
+                read_inline_values(tag_el.get("val")), _get_fields(tx_body)
+            )
+            where = f"slide {number}'s '{_get_name(shape)}'"
+            for value in values:
+                text = _get_shape_text(tx_body, mask_fields=True)[0]
+                at = locate_inline_value(text, value)
+                if at is not None and _shape_span_to_field(
+                    tx_body, at, at + len(value.text), value.tag
+                ):
+                    self.converted = True
+                else:
+                    self.unmatched.append((where, value))
+
+    def mirror_inline_values(self) -> bool:
+        """Record the values shown by fields in each shape's hidden tags,
+        alongside any recorded values whose text was edited away, since the
+        add-in can read tags but not fields, and say whether any changed.
+        """
+        from calkit.presentations import (
             read_inline_values,
             write_inline_values,
         )
 
-        for shape in self.get_shapes(number):
-            tags = self.get_shape_tags(number, shape)
-            tag_el = (
-                None
-                if tags is None
-                else next(
-                    (
-                        t
-                        for t in tags.findall(_tag(P, "tag"))
-                        if (t.get("name") or "").upper() == INLINE_VALUES_TAG
+        changed = False
+        for number in range(1, len(self.slides) + 1):
+            for shape in self.get_shapes(number):
+                tx_body = shape.find(_tag(P, "txBody"))
+                if tx_body is None:
+                    continue
+                tag_el = self._get_inline_values_tag(number, shape)
+                old = None if tag_el is None else tag_el.get("val")
+                fields = _get_fields(tx_body)
+                values = sorted(
+                    fields
+                    + _get_unfielded(
+                        read_inline_values(old) if old else [], fields
                     ),
-                    None,
+                    key=lambda v: v.start,
                 )
-            )
-            if tags is None or tag_el is None:
-                continue
-            tx_body = shape.find(_tag(P, "txBody"))
-            values = read_inline_values(tag_el.get("val"))
-            left = []
-            for value in values:
-                text = (
-                    ""
-                    if tx_body is None
-                    else _get_shape_text(tx_body, mask_fields=True)[0]
-                )
-                at = locate_inline_value(text, value)
-                if (
-                    tx_body is None
-                    or at is None
-                    or not _shape_span_to_field(
-                        tx_body, at, at + len(value.text), value.tag
-                    )
-                ):
-                    left.append(value)
-            where = f"slide {number}'s '{_get_name(shape)}'"
-            self.unmatched += [(where, v) for v in left]
-            if len(left) == len(values):
-                continue
-            self.converted = True
-            if left:
-                tag_el.set("val", write_inline_values(left))
+                new = write_inline_values(values) if values else None
+                if new != old:
+                    self._set_inline_values_tag(number, shape, new)
+                    changed = True
+        return changed
+
+    def _set_inline_values_tag(
+        self, number: int, shape: ET.Element, value: str | None
+    ) -> None:
+        """Set a shape's values in sentences tag, adding the part holding
+        its tags if it has none, or remove it given None.
+        """
+        from calkit.presentations import INLINE_VALUES_TAG
+
+        tag_el = self._get_inline_values_tag(number, shape)
+        if tag_el is not None:
+            if value is None:
+                self.get_shape_tags(number, shape).remove(tag_el)
             else:
-                tags.remove(tag_el)
+                tag_el.set("val", value)
+            return
+        if value is None:
+            return
+        tags = self.get_shape_tags(number, shape)
+        if tags is None:
+            n = 1
+            while f"ppt/tags/tag{n}.xml" in self.parts:
+                n += 1
+            part = f"ppt/tags/tag{n}.xml"
+            self.parts[part] = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                f'<p:tagLst xmlns:p="{P}"/>'
+            ).encode()
+            ET.SubElement(
+                self.xml("[Content_Types].xml"),
+                _tag(CT, "Override"),
+                {"PartName": "/" + part, "ContentType": TAGS_TYPE},
+            )
+            slide = self.slide(number)
+            rels = self.xml(_rels_part(slide))
+            ids = {r.get("Id") for r in rels}
+            rel_id = next(
+                f"rId{i}"
+                for i in range(1, len(ids) + 2)
+                if f"rId{i}" not in ids
+            )
+            ET.SubElement(
+                rels,
+                _tag(PKG_REL, "Relationship"),
+                {
+                    "Id": rel_id,
+                    "Type": TAGS_REL,
+                    "Target": f"../tags/tag{n}.xml",
+                },
+            )
+            nv_pr = shape.find(f"./*/{_tag(P, 'nvPr')}")
+            data = nv_pr.find(_tag(P, "custDataLst"))
+            if data is None:
+                data = ET.Element(_tag(P, "custDataLst"))
+                # It goes before any extension list, as the schema orders
+                ext = nv_pr.find(_tag(P, "extLst"))
+                nv_pr.insert(
+                    len(nv_pr) if ext is None else list(nv_pr).index(ext),
+                    data,
+                )
+            ET.SubElement(data, _tag(P, "tags"), {_tag(R, "id"): rel_id})
+            tags = self.xml(part)
+        ET.SubElement(
+            tags, _tag(P, "tag"), {"name": INLINE_VALUES_TAG, "val": value}
+        )
 
     def get_linked_shapes(
         self, results: Mapping[str, str] | None = None
@@ -663,6 +758,7 @@ class Presentation:
         """
         from calkit.docx import _dump
 
+        self.mirror_inline_values()
         self._drop_unlinked_media()
         for part, root in self._xml.items():
             self.parts[part] = _dump(root, self.parts[part])
@@ -840,6 +936,37 @@ def _get_shape_text(
     return text, starts
 
 
+def _get_fields(tx_body: ET.Element) -> list[InlineValue]:
+    """The values a shape's fields show, each with where its text starts."""
+    from calkit.presentations import is_tag
+
+    text, starts = _get_shape_text(tx_body)
+    found = []
+    for para, at in starts:
+        for el, shown in _get_para_items(para):
+            if el.tag == _tag(A, "fld") and is_tag(el.get("type")):
+                found.append(InlineValue(el.get("type"), shown, at))
+            at += len(shown)
+    return found
+
+
+def _get_unfielded(
+    values: list[InlineValue], fields: list[InlineValue]
+) -> list[InlineValue]:
+    """The recorded values no field shows, pairing each with the nearest
+    unpaired field with its link, whose text may have been updated since.
+    """
+    left = list(fields)
+    unfielded = []
+    for value in values:
+        same = [f for f in left if f.tag == value.tag]
+        if same:
+            left.remove(min(same, key=lambda f: abs(f.start - value.start)))
+        else:
+            unfielded.append(value)
+    return unfielded
+
+
 def _shape_span_to_field(
     tx_body: ET.Element, start: int, end: int, tag: str
 ) -> bool:
@@ -856,7 +983,7 @@ def _shape_span_to_field(
 
 def _convert_markers(para: ET.Element) -> bool:
     """Turn the values typed in braces in a paragraph, e.g.,
-    '{{calkit:results/wake.json#mean_deficit:.2f}}', into fields, each in
+    '{{calkit:results/wake.json?key=mean_deficit&format=.2f}}', into fields, each in
     the style of the run it starts in, and say whether there were any.
     """
     text = "".join(shown for _, shown in _get_para_items(para))
@@ -1101,10 +1228,12 @@ def update_components(
         unmatched += pres.unmatched
     uri = get_project_uri(project_dir)
     recorded = uri is not None and pres.set_project(uri)
+    mirrored = pres.mirror_inline_values()
     if (
         output is not None
         or pres.converted
         or recorded
+        or mirrored
         or any(changed for _, changed in done)
     ):
         pres.save(output)

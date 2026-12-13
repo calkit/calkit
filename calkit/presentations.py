@@ -1,8 +1,9 @@
 """What presentations show from a project, whichever app they're edited in,
 e.g., PowerPoint or Google Slides.
 
-A shape shows a project's figure, value, or table when its alt text title
-is a Calkit link, a URI whose path is the file's, relative to the project,
+A shape shows a project's figure, value, or table when its hidden tag, or
+alt text title, is a Calkit link, a URI whose path is the file's, relative
+to the project,
 with the kind of component implied by the shape: e.g.,
 ``calkit:figures/rates.png`` on a picture,
 ``calkit:results/cases.csv`` on a table, or

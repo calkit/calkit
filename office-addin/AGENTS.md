@@ -12,7 +12,9 @@
   Change both together, and port the Python tests' cases.
   `src/core/format-cases.json` is written by `scripts/format-cases.py`,
   from Python's own `format()`.
-- Links are written as the first line of a shape's alt text description,
-  never its title, which LibreOffice drops on save.
-  Titles that are tags are still read, e.g., from Google Slides.
+- Links are written to a shape's hidden `CALKIT_COMPONENT` tag,
+  never its alt text, which people read.
+  Alt text titles that are links are still read, e.g., from Google Slides,
+  and Calkit moves them into the tag when it saves a deck.
+- See "Presentations" in `docs/dev/documents.md` for why.
 - Run `npm run check` and `npm test` before committing.

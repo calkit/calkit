@@ -232,7 +232,6 @@ def find_links(path: str, project_dir: str = ".") -> list[Suggestion]:
         _rels_part,
         _tag,
         _target_part,
-        read_link,
     )
     from calkit.presentations import get_table_rows
 
@@ -305,7 +304,7 @@ def find_links(path: str, project_dir: str = ".") -> list[Suggestion]:
             index = counts.get(name, 0)
             counts[name] = index + 1
             props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
-            if props is None or read_link(props):
+            if props is None or pres.get_component_tag(number, shape):
                 continue
             ph = shape.find(f"./*/{_tag(P, 'nvPr')}/{_tag(P, 'ph')}")
             if ph is not None and ph.get("type") in TEMPLATE_PLACEHOLDERS:

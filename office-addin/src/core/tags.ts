@@ -186,8 +186,8 @@ export function getComponent(tag: string | null | undefined): Component {
 }
 
 /**
- * The link in a shape's alt text title, which PowerPoint doesn't show, so
- * its description stays for people.
+ * The link in a shape's alt text title, as an agent or Google Slides writes
+ * it, which is newer than its tag's, since Calkit moves it there.
  */
 export function readTag(title: string | null | undefined): string | null {
   return isTag(title) ? title!.trim() : null;
@@ -202,6 +202,12 @@ export function getMarker(tag: string): string {
 export function isTag(text: string | null | undefined): boolean {
   return Boolean(text) && text!.trim().startsWith(TAG_PREFIX);
 }
+
+/**
+ * The hidden shape tag naming the component a shape shows, kept there
+ * rather than in alt text, which PowerPoint on a Mac shows people.
+ */
+export const COMPONENT_TAG = "CALKIT_COMPONENT";
 
 /**
  * The hidden shape tag listing the values in a shape's sentences, which the

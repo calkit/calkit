@@ -42,7 +42,7 @@ To add figures, values, and tables to a deck:
   It lays out a deck whose shapes are linked to what they show,
   and adds a stage to export it.
 
-Either way, each linked shape is marked in its alt text title,
+Either way, each linked shape is marked in a hidden tag,
 e.g., `calkit:figures/cp-curve.png` for a picture,
 `calkit:results/summary.json?key=cp_max&format=.2f` for a value, or
 `calkit:results/runs.csv` for a table,

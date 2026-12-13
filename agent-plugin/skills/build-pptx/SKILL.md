@@ -182,8 +182,9 @@ its slide, or a table running off the bottom all need fixing in the deck.
 Commit the deck and `calkit.yaml`. Tell the person:
 
 - the deck is theirs to edit in PowerPoint, which keeps its links,
-- links are kept in shapes' alt text titles, which PowerPoint doesn't show,
-  and the Calkit add-in shows what each shape is linked to and adds more,
+- updating the deck moves the links from alt text titles into hidden shape
+  tags, leaving alt text for people, and the Calkit add-in shows what each
+  shape is linked to and adds more,
 - `calkit office update-pptx <deck>` updates it, with the deck closed, and
   `calkit run` exports the PDF with the latest results.
 

@@ -21,11 +21,13 @@ and the pipeline exports it to PDF with everything current.
 
 <!-- TODO: needs human review -->
 
-A shape is linked by a Calkit link in its alt text title,
-which PowerPoint doesn't show,
-so its alt text description stays for people.
+A shape is linked by a Calkit link in a hidden tag on it,
+`CALKIT_COMPONENT`, which PowerPoint keeps but doesn't show,
+so its alt text stays for people.
 Links are written by tools, e.g., an AI agent or the Calkit add-in for
 PowerPoint, not typed.
+One in a shape's alt text title, as an agent or Google Slides writes it,
+is read too, and moved into the tag when Calkit next saves the deck.
 Each is a URI starting with `calkit:` and the file's path from the
 project's root, and what it shows follows from the shape:
 
@@ -214,8 +216,7 @@ run the pipeline, and save, as the browser extension does for Overleaf.
 
 PowerPoint keeps links, including values in sentences,
 when it saves a deck.
-LibreOffice keeps a text box's link,
-but drops pictures', tables', and values in sentences' when it saves,
+LibreOffice drops the hidden tags they're kept in when it saves,
 so edit linked decks in PowerPoint.
 
 ## Asking an agent to build a deck

@@ -237,13 +237,19 @@ class Presentation:
         Raises ``ValueError`` if the value's text isn't there, e.g., it's
         already a field.
         """
-        from calkit.presentations import locate_inline_value
+        from calkit.presentations import (
+            COMPONENT_TAG,
+            is_tag,
+            locate_inline_value,
+        )
 
         if start is None:
             props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
             if props is None:
-                raise ValueError("It can't have alt text")
-            write_link(props, tag)
+                raise ValueError("It can't be linked")
+            if is_tag(props.get("title")):
+                props.attrib.pop("title")
+            self._set_shape_tag(number, shape, COMPONENT_TAG, tag)
             return
         tx_body = shape.find(_tag(P, "txBody"))
         value = InlineValue(tag, text or "", start)
@@ -264,14 +270,12 @@ class Presentation:
                 f"'{value.text}' outside a field"
             )
 
-    def _get_inline_values_tag(
-        self, number: int, shape: ET.Element
+    def _get_shape_tag(
+        self, number: int, shape: ET.Element, name: str
     ) -> ET.Element | None:
-        """The hidden tag a shape's values in sentences are recorded in, or
-        None if it has none.
+        """One of a shape's hidden tags, by its name, or None if it has
+        none by that name.
         """
-        from calkit.presentations import INLINE_VALUES_TAG
-
         tags = self.get_shape_tags(number, shape)
         return (
             None
@@ -280,11 +284,28 @@ class Presentation:
                 (
                     t
                     for t in tags.findall(_tag(P, "tag"))
-                    if (t.get("name") or "").upper() == INLINE_VALUES_TAG
+                    if (t.get("name") or "").upper() == name
                 ),
                 None,
             )
         )
+
+    def get_component_tag(self, number: int, shape: ET.Element) -> str | None:
+        """The link to the component a shape shows: one in its alt text
+        title, as an agent or Google Slides writes it, or else its hidden
+        tag's, or None.
+
+        Calkit moves a title's into the tag on saving, so one there is newer.
+        """
+        from calkit.presentations import COMPONENT_TAG, is_tag
+
+        props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
+        title = None if props is None else props.get("title")
+        if is_tag(title):
+            return title.strip()
+        tag_el = self._get_shape_tag(number, shape, COMPONENT_TAG)
+        value = None if tag_el is None else tag_el.get("val")
+        return value.strip() if is_tag(value) else None
 
     def _convert_inline_values(self, number: int) -> None:
         """Turn the values in sentences recorded in shapes' tags, as the
@@ -292,12 +313,13 @@ class Presentation:
         way of showing them, keeping those whose text was edited away.
         """
         from calkit.presentations import (
+            INLINE_VALUES_TAG,
             locate_inline_value,
             read_inline_values,
         )
 
         for shape in self.get_shapes(number):
-            tag_el = self._get_inline_values_tag(number, shape)
+            tag_el = self._get_shape_tag(number, shape, INLINE_VALUES_TAG)
             tx_body = shape.find(_tag(P, "txBody"))
             if tag_el is None or tx_body is None:
                 continue
@@ -315,12 +337,19 @@ class Presentation:
                 else:
                     self.unmatched.append((where, value))
 
-    def mirror_inline_values(self) -> bool:
-        """Record the values shown by fields in each shape's hidden tags,
-        alongside any recorded values whose text was edited away, since the
-        add-in can read tags but not fields, and say whether any changed.
+    def record_components(self) -> bool:
+        """Keep each shape's links in its hidden tags, out of sight, and
+        say whether any changed.
+
+        A link in a shape's alt text title moves to its component tag, since
+        PowerPoint on a Mac shows the title as the alt text people read. The
+        values fields show are recorded alongside any recorded values whose
+        text was edited away, since the add-in can read tags but not fields.
         """
         from calkit.presentations import (
+            COMPONENT_TAG,
+            INLINE_VALUES_TAG,
+            is_tag,
             read_inline_values,
             write_inline_values,
         )
@@ -328,10 +357,19 @@ class Presentation:
         changed = False
         for number in range(1, len(self.slides) + 1):
             for shape in self.get_shapes(number):
+                props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
+                if props is not None and is_tag(props.get("title")):
+                    self._set_shape_tag(
+                        number,
+                        shape,
+                        COMPONENT_TAG,
+                        props.attrib.pop("title").strip(),
+                    )
+                    changed = True
                 tx_body = shape.find(_tag(P, "txBody"))
                 if tx_body is None:
                     continue
-                tag_el = self._get_inline_values_tag(number, shape)
+                tag_el = self._get_shape_tag(number, shape, INLINE_VALUES_TAG)
                 old = None if tag_el is None else tag_el.get("val")
                 fields = _get_fields(tx_body)
                 values = sorted(
@@ -343,19 +381,17 @@ class Presentation:
                 )
                 new = write_inline_values(values) if values else None
                 if new != old:
-                    self._set_inline_values_tag(number, shape, new)
+                    self._set_shape_tag(number, shape, INLINE_VALUES_TAG, new)
                     changed = True
         return changed
 
-    def _set_inline_values_tag(
-        self, number: int, shape: ET.Element, value: str | None
+    def _set_shape_tag(
+        self, number: int, shape: ET.Element, name: str, value: str | None
     ) -> None:
-        """Set a shape's values in sentences tag, adding the part holding
-        its tags if it has none, or remove it given None.
+        """Set one of a shape's hidden tags, adding the part holding its
+        tags if it has none, or remove it given None.
         """
-        from calkit.presentations import INLINE_VALUES_TAG
-
-        tag_el = self._get_inline_values_tag(number, shape)
+        tag_el = self._get_shape_tag(number, shape, name)
         if tag_el is not None:
             if value is None:
                 self.get_shape_tags(number, shape).remove(tag_el)
@@ -408,9 +444,7 @@ class Presentation:
                 )
             ET.SubElement(data, _tag(P, "tags"), {_tag(R, "id"): rel_id})
             tags = self.xml(part)
-        ET.SubElement(
-            tags, _tag(P, "tag"), {"name": INLINE_VALUES_TAG, "val": value}
-        )
+        ET.SubElement(tags, _tag(P, "tag"), {"name": name, "val": value})
 
     def get_linked_shapes(
         self, results: Mapping[str, str] | None = None
@@ -476,7 +510,7 @@ class Presentation:
                 if props is None:
                     continue
                 name = props.get("name", "")
-                tag = read_link(props)
+                tag = self.get_component_tag(number, el)
                 if tag is None:
                     continue
                 where = f"slide {number}'s '{name}'"
@@ -758,7 +792,7 @@ class Presentation:
         """
         from calkit.docx import _dump
 
-        self.mirror_inline_values()
+        self.record_components()
         self._drop_unlinked_media()
         for part, root in self._xml.items():
             self.parts[part] = _dump(root, self.parts[part])
@@ -810,20 +844,6 @@ def _read_figure(path: str, dpi: int) -> tuple[bytes, str, tuple[int, int]]:
         data = f.read()
     with Image.open(io.BytesIO(data)) as image:
         return data, ext, image.size
-
-
-def read_link(props: ET.Element) -> str | None:
-    """The link in a shape's alt text title, from its ``cNvPr``, or None."""
-    from calkit.presentations import read_tag
-
-    return read_tag(props.get("title"))
-
-
-def write_link(props: ET.Element, tag: str) -> None:
-    """Put a link in a shape's alt text title, in its ``cNvPr``, leaving its
-    description for people.
-    """
-    props.set("title", tag)
 
 
 def _get_name(shape: ET.Element) -> str:
@@ -1228,12 +1248,12 @@ def update_components(
         unmatched += pres.unmatched
     uri = get_project_uri(project_dir)
     recorded = uri is not None and pres.set_project(uri)
-    mirrored = pres.mirror_inline_values()
+    recorded_components = pres.record_components()
     if (
         output is not None
         or pres.converted
         or recorded
-        or mirrored
+        or recorded_components
         or any(changed for _, changed in done)
     ):
         pres.save(output)

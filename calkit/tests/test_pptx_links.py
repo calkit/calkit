@@ -13,7 +13,13 @@ from calkit.pptx_links import (
     get_specs,
     match_number,
 )
-from calkit.presentations import Component, get_figure_tag, is_tag
+from calkit.presentations import (
+    COMPONENT_TAG,
+    INLINE_VALUES_TAG,
+    Component,
+    get_figure_tag,
+    is_tag,
+)
 
 FIXTURE = os.path.join(
     os.path.dirname(__file__), "..", "..", "test", "components.pptx"
@@ -58,7 +64,8 @@ def strip_links(deck: Path) -> None:
                     el.tag = _tag(A, "r")
                     el.attrib.clear()
         for shape in pres.get_shapes(number):
-            pres._set_inline_values_tag(number, shape, None)
+            for name in (COMPONENT_TAG, INLINE_VALUES_TAG):
+                pres._set_shape_tag(number, shape, name, None)
     pres.save()
 
 

@@ -25,8 +25,9 @@ from typing import Literal
 
 TAG_PREFIX = "calkit:"
 TABLE_EXTENSIONS = (".csv", ".tsv")
-# The hidden shape tag listing the values in a shape's sentences, as
-# PowerPoint keeps tag names, in capitals
+# The hidden shape tags naming the component a shape shows and listing the
+# values in its sentences, as PowerPoint keeps tag names, in capitals
+COMPONENT_TAG = "CALKIT_COMPONENT"
 INLINE_VALUES_TAG = "CALKIT_VALUES"
 # The settings a link names its value with, in the order they're written
 SETTINGS = ("name", "key", "format")

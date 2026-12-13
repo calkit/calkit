@@ -499,7 +499,7 @@ def add_inline_values(deck: Path, text: str, entries: list) -> None:
 
 
 def test_inline_values_and_link(tmp_path: Path) -> None:
-    from calkit.pptx import get_linked_components, read_link
+    from calkit.pptx import get_linked_components
     from calkit.presentations import get_figure_tag, get_value_tag
 
     deck = tmp_path / "deck.pptx"
@@ -562,7 +562,7 @@ def test_inline_values_and_link(tmp_path: Path) -> None:
     assert "results/stats.json" in [
         c.path for c in get_linked_components("deck.pptx", str(tmp_path))
     ]
-    # Linking a value in a sentence makes a field, and a shape its alt text
+    # Linking a value in a sentence makes a field, and a shape its tag
     pres = Presentation(str(deck))
     note = pres.get_shape(1, "TextBox 3")
     pres.link(1, note, tag, start=8, text="1.33")
@@ -571,15 +571,18 @@ def test_inline_values_and_link(tmp_path: Path) -> None:
     pic = pres.get_shape(1, "Picture 1")
     other = get_figure_tag("figures/other.png")
     pres.link(1, pic, other)
-    props = pic.find(f"{{{P}}}nvPicPr/{{{P}}}cNvPr")
-    assert props is not None
-    assert read_link(props) == other
+    assert pres.get_component_tag(1, pic) == other
+    assert "title" not in pic.find(f"{{{P}}}nvPicPr/{{{P}}}cNvPr").attrib
     with pytest.raises(ValueError, match="no shape 'Nope'"):
         pres.get_shape(1, "Nope")
 
 
-def test_mirror_inline_values(tmp_path: Path) -> None:
-    from calkit.presentations import read_inline_values
+def test_record_components(tmp_path: Path) -> None:
+    from calkit.presentations import (
+        COMPONENT_TAG,
+        INLINE_VALUES_TAG,
+        read_inline_values,
+    )
 
     deck = tmp_path / "deck.pptx"
     shutil.copy(
@@ -596,14 +599,28 @@ def test_mirror_inline_values(tmp_path: Path) -> None:
         found = []
         for number in range(1, len(pres.slides) + 1):
             for shape in pres.get_shapes(number):
-                el = pres._get_inline_values_tag(number, shape)
+                el = pres._get_shape_tag(number, shape, INLINE_VALUES_TAG)
                 if el is not None:
                     found += read_inline_values(el.get("val"))
         return [(v.text, v.start) for v in found]
 
-    # A value typed in braces becomes a field, recorded in a new tags part
+    # A value typed in braces becomes a field, recorded in a new tags part,
+    # and links in alt text titles move to shapes' tags
     update_components(str(deck), project_dir=str(tmp_path))
     assert get_values() == [("+1.50", 6)]
+    pres = Presentation(str(deck))
+    pic = pres.get_shape(1, "Picture 1")
+    props = pic.find(f"{{{P}}}nvPicPr/{{{P}}}cNvPr")
+    assert "title" not in props.attrib
+    tag_el = pres._get_shape_tag(1, pic, COMPONENT_TAG)
+    assert tag_el.get("val") == "calkit:figures/plot.png"
+    assert len(pres.get_linked_shapes()) == 4
+    # A title written since is newer, so it wins
+    props.set("title", "calkit:figures/other.png")
+    assert pres.get_component_tag(1, pic) == "calkit:figures/other.png"
+    assert pres.record_components()
+    assert tag_el.get("val") == "calkit:figures/other.png"
+    assert not pres.record_components()
     before = deck.read_bytes()
     update_components(str(deck), project_dir=str(tmp_path))
     assert deck.read_bytes() == before

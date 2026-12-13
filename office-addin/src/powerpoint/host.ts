@@ -3,8 +3,8 @@
  * project, and putting figures, values, and tables in slides, through
  * Office.js.
  *
- * Links are written as a shape's alt text title, which PowerPoint doesn't
- * show, leaving the description for people.
+ * A shape's link is kept in a hidden tag, leaving its alt text for people,
+ * though one in its alt text title, e.g., from an agent, is read first.
  *
  * Office.js can't make or read the field that shows a value in a sentence,
  * so values are recorded in their shape's hidden tags, by text and where
@@ -28,13 +28,14 @@ import {
   INLINE_VALUES_TAG,
   locateInlineValue,
   readInlineValues,
+  COMPONENT_TAG,
   readTag,
   shiftInlineValues,
   writeInlineValues,
   type InlineValue,
 } from "../core/tags";
 
-// Alt text, which links are kept in, came in 1.10, as did resizing tables
+// Alt text, which links can come in, came in 1.10, as did resizing tables
 // in 1.9, so one check covers everything
 export const REQUIRED_API = "1.10";
 const SETTINGS_PROJECT = "calkit.project";
@@ -315,8 +316,24 @@ async function setLink(
   shape: PowerPoint.Shape,
   tag: string,
 ): Promise<void> {
-  shape.altTextTitle = tag;
+  shape.load("altTextTitle");
   await context.sync();
+  if (readTag(shape.altTextTitle) !== null) {
+    shape.altTextTitle = "";
+  }
+  shape.tags.add(COMPONENT_TAG, tag);
+  await context.sync();
+}
+
+/** A shape's link, from its alt text title, else its tag, once synced. */
+function readShapeTag(
+  shape: PowerPoint.Shape,
+  item: PowerPoint.Tag,
+): string | null {
+  return (
+    readTag(shape.altTextTitle) ??
+    (item.isNullObject ? null : readTag(item.value))
+  );
 }
 
 export class PowerPointHost implements PresentationHost {
@@ -337,12 +354,14 @@ export class PowerPointHost implements PresentationHost {
       const linked: LinkedShape[] = [];
       const bad: BadLink[] = [];
       const props = SHAPE_PROPS;
-      // Values in sentences, read from shapes' tags once all are found
+      // Shapes' links and values in sentences, read from their tags once
+      // all are found
       const tagged: Array<{
         slideId: string;
         slideNumber: number;
         shape: PowerPoint.Shape;
-        item: PowerPoint.Tag;
+        link: PowerPoint.Tag;
+        item: PowerPoint.Tag | null;
       }> = [];
       // Groups are opened level by level, as they're found
       let level: Array<{
@@ -366,76 +385,78 @@ export class PowerPointHost implements PresentationHost {
               });
               continue;
             }
-            const tag = readTag(shape.altTextTitle);
-            if (tag === null) {
-              if (TEXT_SHAPE_TYPES.includes(shape.type)) {
-                const item = shape.tags.getItemOrNullObject(INLINE_VALUES_TAG);
-                item.load("value");
-                tagged.push({ slideId, slideNumber, shape, item });
-              }
-              continue;
-            }
-            const found = { slideNumber, name: shape.name };
-            let component;
-            try {
-              component = getComponent(tag);
-            } catch (e) {
-              bad.push({ ...found, error: (e as Error).message });
-              continue;
-            }
-            const fits = {
-              figure: shape.type === "Image",
-              value: [
-                "TextBox",
-                "GeometricShape",
-                "Placeholder",
-                "Callout",
-              ].includes(shape.type),
-              table: shape.type === "Table",
-            }[component.kind];
-            if (!fits) {
-              const kind = {
-                figure: "a picture",
-                value: "a text box or shape with text",
-                table: "a table",
-              }[component.kind];
-              bad.push({
-                ...found,
-                error: `shows ${component.path}, so it should be ${kind}`,
-              });
-              continue;
-            }
-            linked.push({ id: shape.id, slideId, ...found, tag, component });
+            const link = shape.tags.getItemOrNullObject(COMPONENT_TAG);
+            link.load("value");
+            const item = TEXT_SHAPE_TYPES.includes(shape.type)
+              ? shape.tags.getItemOrNullObject(INLINE_VALUES_TAG)
+              : null;
+            item?.load("value");
+            tagged.push({ slideId, slideNumber, shape, link, item });
           }
         }
         level = next;
       }
       await context.sync();
-      for (const { slideId, slideNumber, shape, item } of tagged) {
-        if (item.isNullObject) {
+      for (const { slideId, slideNumber, shape, link, item } of tagged) {
+        const tag = readShapeTag(shape, link);
+        if (tag === null) {
+          if (item === null || item.isNullObject) {
+            continue;
+          }
+          readInlineValues(item.value).forEach((value, index) => {
+            const found = { slideNumber, name: shape.name };
+            try {
+              const component = getComponent(value.tag);
+              if (component.kind !== "value") {
+                throw new Error(
+                  `shows ${component.path} in its text, not a value`,
+                );
+              }
+              linked.push({
+                id: shape.id,
+                slideId,
+                ...found,
+                tag: value.tag,
+                component,
+                inline: { index, text: value.text, start: value.start },
+              });
+            } catch (e) {
+              bad.push({ ...found, error: (e as Error).message });
+            }
+          });
           continue;
         }
-        readInlineValues(item.value).forEach((value, index) => {
-          const found = { slideNumber, name: shape.name };
-          try {
-            const component = getComponent(value.tag);
-            if (component.kind !== "value") {
-              throw new Error(
-                `shows ${component.path} in its text, not a value`,
-              );
-            }
-            linked.push({
-              id: shape.id,
-              slideId,
-              ...found,
-              tag: value.tag,
-              component,
-              inline: { index, text: value.text, start: value.start },
-            });
-          } catch (e) {
-            bad.push({ ...found, error: (e as Error).message });
-          }
-        });
+        const found = { slideNumber, name: shape.name };
+        let component;
+        try {
+          component = getComponent(tag);
+        } catch (e) {
+          bad.push({ ...found, error: (e as Error).message });
+          continue;
+        }
+        const fits = {
+          figure: shape.type === "Image",
+          value: [
+            "TextBox",
+            "GeometricShape",
+            "Placeholder",
+            "Callout",
+          ].includes(shape.type),
+          table: shape.type === "Table",
+        }[component.kind];
+        if (!fits) {
+          const kind = {
+            figure: "a picture",
+            value: "a text box or shape with text",
+            table: "a table",
+          }[component.kind];
+          bad.push({
+            ...found,
+            error: `shows ${component.path}, so it should be ${kind}`,
+          });
+          continue;
+        }
+        linked.push({ id: shape.id, slideId, ...found, tag, component });
       }
       return { linked, bad };
     });
@@ -604,7 +625,10 @@ export class PowerPointHost implements PresentationHost {
       const shapes = context.presentation.slides.getItem(linked.slideId).shapes;
       const shape = shapes.getItem(id);
       shape.name = old.name;
-      shape.altTextTitle = linked.tag;
+      shape.tags.add(COMPONENT_TAG, linked.tag);
+      if (old.title && readTag(old.title) === null) {
+        shape.altTextTitle = old.title;
+      }
       if (old.description) {
         shape.altTextDescription = old.description;
       }
@@ -865,8 +889,12 @@ export class PowerPointHost implements PresentationHost {
       const slideId = selectedSlides.items[0]?.id ?? "";
       const slideNumber = slides.items.findIndex((s) => s.id === slideId) + 1;
       const linked: LinkedShape[] = [];
-      for (const shape of shapes.items) {
-        const tag = readTag(shape.altTextTitle);
+      const links = shapes.items.map((shape) =>
+        shape.tags.getItemOrNullObject(COMPONENT_TAG).load("value"),
+      );
+      await context.sync();
+      for (const [i, shape] of shapes.items.entries()) {
+        const tag = readShapeTag(shape, links[i]);
         if (tag === null) {
           if (!TEXT_SHAPE_TYPES.includes(shape.type)) {
             continue;

@@ -1002,6 +1002,9 @@ def test_to_dvc_skips_no_op_writes(tmp_dir):
         assert f.read() != reformatted
     # While it's being written, the file is still whole for anything reading
     # it, e.g., a run's DVC during an editor's status check
+    repo = git.Repo()
+    repo.git.add(A=True)
+    repo.index.commit("Add pipeline")
     with open("dvc.yaml") as f:
         before = f.read()
     os.chmod("dvc.yaml", 0o640)
@@ -1012,6 +1015,9 @@ def test_to_dvc_skips_no_op_writes(tmp_dir):
         if os.path.basename(dst) == "dvc.yaml":
             with open(dst) as f:
                 seen.append(f.read())
+            # Where Git ignores it, so it can't be committed
+            assert Path(src).parent == Path(".calkit/local").resolve()
+            assert not repo.untracked_files
         orig_replace(src, dst)
 
     ck_info["pipeline"]["stages"]["s1"]["command"] = "echo c > a.txt"
@@ -1020,10 +1026,10 @@ def test_to_dvc_skips_no_op_writes(tmp_dir):
     assert seen == [before]
     with open("dvc.yaml") as f:
         assert "echo c > a.txt" in f.read()
-    assert [p for p in os.listdir() if p.endswith(".tmp")] == []
+    assert not list(Path(".calkit/local").glob("*.tmp"))
     if sys.platform != "win32":
         assert os.stat("dvc.yaml").st_mode & 0o777 == 0o640
-    # In a folder a file can't be added to, it's written in place
+    # In a project a file can't be added to, it's written in place
     ck_info["pipeline"]["stages"]["s1"]["command"] = "echo d > a.txt"
     with mock.patch("tempfile.mkstemp", side_effect=PermissionError):
         calkit.pipeline.to_dvc(ck_info=ck_info, write=True)

@@ -6,15 +6,17 @@ A task pane that puts a Calkit project's figures, values, and tables in
 PowerPoint slides, and brings them up to date when the project changes.
 It reads the project from the hub, so it works with what's been pushed.
 
-Each shape it inserts is linked to its file by the first line of its alt
-text description, e.g., `calkit:figures/rates.png`,
-`calkit:results/wake.json#mean_deficit:.2f`, or `calkit:results/cases.csv`,
+Each shape it inserts is linked to what it shows by a `calkit:` link,
+e.g., `calkit:figures/rates.png`,
+`calkit:results/wake.json?key=mean_deficit&format=.2f`, or
+`calkit:results/cases.csv`, in a hidden `CALKIT_COMPONENT` shape tag,
 the same links `calkit office update-pptx` and the `pptx-export` stage
 fill in, so a deck can be updated from either side.
-A value inserted into a sentence is typed as
-`{{calkit:results/wake.json#mean_deficit:.2f}}`,
-which Calkit turns into a field and fills in when it updates or exports
-the deck, since Office.js can't make fields.
+A value in a sentence is recorded in its shape's `CALKIT_VALUES` tag,
+since Office.js can't make or read fields,
+and Calkit turns it into a field when it updates or exports the deck.
+With `calkit office link` running, it also works with projects on this
+machine, unpushed changes included.
 
 It needs PowerPoint with PowerPointApi 1.10, i.e., Microsoft 365,
 PowerPoint 2024, or PowerPoint on the web.
@@ -34,6 +36,13 @@ a local hub stack:
 
 ```sh
 VITE_API_URL=/_api API_PROXY_TARGET=http://api.localhost npm run dev
+```
+
+or calkit.io, to sign in with a real account:
+
+```sh
+VITE_API_URL=/_api API_PROXY_TARGET=https://api.calkit.io \
+  VITE_HUB_URL=https://calkit.io npm run dev
 ```
 
 `npm run dev` also writes `manifest-dev.xml`, for sideloading.
@@ -88,3 +97,74 @@ folder, so it takes:
    since PowerPoint on the web shows task panes in an iframe, e.g.,
    `frame-ancestors 'self' https://*.officeapps.live.com https://*.office.com https://*.office365.com https://*.sharepoint.com https://*.cloud.microsoft`,
    with `try_files $uri =404`, so it doesn't fall back to the app.
+
+## Publishing
+
+<!-- TODO: needs human review -->
+
+Once the hub serves it at `/office/`, as above,
+there are three ways for people to get it,
+all using the same `/office/manifest.xml`.
+Changes to the add-in's code reach everyone when the hub is deployed;
+a change to the manifest needs its `<Version>` raised,
+which `npm run manifest` takes from `package.json`.
+
+### With the Calkit CLI
+
+`calkit office install` installs the manifest for PowerPoint on a Mac,
+or says how to upload it elsewhere,
+and sets up the local link.
+This is enough for individuals and needs no review by Microsoft.
+
+### For an organization
+
+A Microsoft 365 admin can deploy it to everyone, or to groups,
+from the [Microsoft 365 admin center](https://admin.microsoft.com):
+**Settings**, **Integrated apps**, **Add-ins**, **Deploy Add-in**,
+then upload a custom app by its manifest URL,
+`https://calkit.io/office/manifest.xml`.
+It can take 24 to 72 hours to appear in PowerPoint's ribbon.
+See [Microsoft's docs](https://learn.microsoft.com/en-us/microsoft-365/admin/manage/manage-deployment-of-add-ins).
+
+### In Microsoft Marketplace (AppSource)
+
+Listing it lets anyone add it from PowerPoint's **Add-ins** button.
+It's reviewed by Microsoft first, which can take weeks
+and often more than one submission.
+See [Microsoft's guide](https://learn.microsoft.com/en-us/partner-center/marketplace-offers/add-in-submission-guide)
+and [certification policies](https://learn.microsoft.com/en-us/legal/marketplace/certification-policies).
+
+1. Open a Partner Center account and enroll in the Microsoft 365 and
+   Copilot program, which needs approval, so start early.
+   The publisher name must match the manifest's `<ProviderName>`, `Calkit`,
+   and can't be changed later.
+2. Before submitting:
+   - Validate the production manifest:
+     `npx office-addin-manifest validate -p dist/manifest.xml`.
+   - Add a privacy policy page to the hub, separate from the terms of use,
+     naming the add-in and saying what it reads and sends, e.g., the
+     deck's shapes, and files from the hub or the local link.
+     The listing needs https links to it, the terms or Microsoft's standard
+     contract, and support, e.g., <https://docs.calkit.org/powerpoint/>.
+   - Consider declaring `PowerPointApi` 1.10 in the manifest's
+     `<Requirements>`, so it's offered only where it works,
+     since it must work on every platform it's offered on,
+     including PowerPoint on the web in each major browser
+     and with touch only.
+   - Make a 216 to 350 px square PNG logo and 1280 × 720 PNG screenshots.
+3. In Partner Center, under **Marketplace offers**,
+   **Microsoft 365 and Copilot**, create an Office add-in offer,
+   upload `dist/manifest.xml`, and fill in its properties
+   (at most two categories), listing, and availability.
+4. In **Notes for certification**,
+   give reviewers a calkit.io test account and a project with a deck to try,
+   e.g., `calkit/example-powerpoint`, and steps: sign in, insert a figure,
+   value, and table, change a result, and update.
+   Submissions without clear steps fail.
+   Say the local link is optional, installed with the Calkit CLI,
+   and list it as a prerequisite for working with projects on the
+   machine in the listing's description, since an add-in may not need
+   software beyond what its listing says.
+5. Submit with **Review and publish**.
+   Once certified, it's listed within about an hour.
+   Changing the manifest later means submitting again.

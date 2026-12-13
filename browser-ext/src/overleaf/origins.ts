@@ -17,7 +17,15 @@ import {
   type Provenance,
   type StageFromScriptOrNotebookResponse,
 } from "../core/types";
-import { clear, el, errorMessage, loading, textInput } from "../core/ui";
+import {
+  clear,
+  el,
+  errorMessage,
+  loading,
+  mountOverlay,
+  textInput,
+} from "../core/ui";
+import type { FromScriptEditor } from "./script-editor/script-editor";
 import {
   hubWebUrl,
   syncOwed,
@@ -30,6 +38,7 @@ import {
   renderRuns,
   renderOpenLocally,
   showInPanel,
+  watching,
 } from "./index";
 import { problemLine, checkCitations } from "./citations";
 import { showInRail } from "./sidebar";
@@ -937,6 +946,68 @@ function renderRunIt(
   ]);
 }
 
+// Scripts the editor over Overleaf can run a draft of, as the host has them
+const EDITABLE_SCRIPT_RE = /\.(py|r|jl|m|sh)$/i;
+
+/**
+ * Edit the script behind a figure or value beside it, over Overleaf, in the
+ * extension's own page, since Overleaf's content security policy governs
+ * any frame a content script injects. Saving runs the pipeline here, which
+ * syncs, and closing otherwise leaves the edits unsaved, to come back to.
+ */
+function openScriptEditor(
+  link: OverleafLinkPublic,
+  citation: Citation,
+  provenance: Provenance,
+): void {
+  const refresh = () => {
+    provenanceCache.clear();
+    void checkCitations();
+  };
+  const overlay = mountOverlay({
+    id: "calkit-script-editor",
+    title: provenance.source ?? "Script",
+    onClose: refresh,
+  });
+  const query = new URLSearchParams({
+    parent: window.location.origin,
+    project: `${link.project_owner_name}/${link.project_name}`,
+    stage: provenance.stage ?? "",
+    path:
+      citation.kind === "value"
+        ? citation.path
+        : provenance.copied_from ?? provenance.path,
+  });
+  if (citation.kind === "value" && citation.key) {
+    query.set("key", citation.key);
+  }
+  const frame = el("iframe", { class: "frame" });
+  frame.src = `${chrome.runtime.getURL("script-editor.html")}?${query}`;
+  overlay.viewport.append(frame);
+  const extensionOrigin = new URL(chrome.runtime.getURL("")).origin;
+  const controller = new AbortController();
+  watching.signal.addEventListener("abort", () => controller.abort());
+  window.addEventListener(
+    "message",
+    (event: MessageEvent<FromScriptEditor>) => {
+      if (
+        event.source !== frame.contentWindow ||
+        event.origin !== extensionOrigin ||
+        event.data?.calkit !== "script-editor"
+      ) {
+        return;
+      }
+      controller.abort();
+      overlay.remove();
+      if (event.data.type === "saved") {
+        void startRun(link, "local");
+      }
+      refresh();
+    },
+    { signal: controller.signal },
+  );
+}
+
 /** A file's contents, base64-encoded, as the hub takes an upload. */
 function fileBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -1274,6 +1345,25 @@ export function renderProvenance(
               ],
         ),
       );
+      // Edited beside what it makes, without leaving the paper
+      if (
+        !provenance.stage_app &&
+        link.local_path &&
+        link.current_user_access !== "read" &&
+        EDITABLE_SCRIPT_RE.test(provenance.source)
+      ) {
+        container.append(
+          el("div", { class: "actions", style: { marginTop: "4px" } }, [
+            el("button", {
+              class: "action secondary",
+              text: "Edit here",
+              title: `Edit ${provenance.source} beside what it makes`,
+              style: { padding: "4px 8px" },
+              onClick: () => openScriptEditor(link, citation, provenance),
+            }),
+          ]),
+        );
+      }
     }
     if (provenance.inputs.length) {
       container.append(

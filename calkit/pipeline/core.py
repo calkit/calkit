@@ -3841,6 +3841,35 @@ def get_item_stage_name(stage_name: str, infix: str, item_name: str) -> str:
     return stage_name + infix + re.sub(r"[^\w.-]", "-", item_name)
 
 
+def get_parent_stage_name(
+    stage_name: str, stage_names: Iterable[str] = ()
+) -> str | None:
+    """Return the name of the stage a generated stage was made for, e.g.,
+    ``S`` for ``S/detect-inputs`` and ``S@a`` for ``S/outputs/a``, or
+    ``None`` if it isn't one.
+
+    An item's name has characters a stage's can't replaced, so one that had
+    any is only found among ``stage_names``, e.g., those in ``dvc.lock``;
+    otherwise its name is taken to be as it appears.
+    """
+    if stage_name.endswith(DETECT_INPUTS_SUFFIX):
+        return stage_name.removesuffix(DETECT_INPUTS_SUFFIX) or None
+    for infix in (RECORD_OUTPUTS_INFIX, HASH_INPUTS_INFIX):
+        parent, sep, item_name = stage_name.rpartition(infix)
+        if not sep or not parent or not item_name or "/" in item_name:
+            continue
+        for name in stage_names:
+            base, at, item = name.partition("@")
+            if (
+                at
+                and base == parent
+                and get_item_stage_name(parent, infix, item) == stage_name
+            ):
+                return name
+        return parent + "@" + item_name
+    return None
+
+
 def get_detected_inputs_path(stage_name: str) -> str:
     """Return where a stage's detected inputs are written."""
     return posixpath.join(DETECTED_INPUTS_DIR, stage_name + ".json")

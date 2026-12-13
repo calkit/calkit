@@ -1,28 +1,63 @@
 /**
  * Calkit links: what links a shape in a presentation to a project's figure,
  * value, or table, the same in every app, as `calkit/presentations.py`
- * reads and writes them, in a shape's alt text title.
+ * reads and writes them, in a shape's hidden tag.
  *
- * A link is a URI of `calkit:` and a path from the project, with the kind
- * implied by the shape, e.g., `calkit:figures/rates.png` on a picture,
- * `calkit:results/cases.csv` on a table, or
- * `calkit:results/wake.json?key=mean_deficit&format=.2f` on a text box,
- * or a declared result by name, e.g., `calkit:?name=wake&key=n`.
+ * A link is a URI naming the project's hub, owner, and name, a path from
+ * the project, and settings, starting with the kind of component, e.g.,
+ * `calkit://calkit.io/alice/wake/figures/rates.png?kind=figure` on a
+ * picture, `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=n`
+ * on a text box, or a declared result by name, e.g.,
+ * `calkit://calkit.io/alice/wake?kind=value&name=wake&key=n`.
+ * A project without an owner and name writes it relative to the project
+ * holding the deck, e.g., `calkit:figures/rates.png?kind=figure`.
  * Settings are encoded as Python's `urlencode` does, so both write the same
  * link, and unknown ones are kept.
  */
 
 export const TAG_PREFIX = "calkit:";
 export const TABLE_EXTENSIONS = [".csv", ".tsv"];
+const KINDS = ["figure", "value", "table"] as const;
 
-export type ComponentKind = "figure" | "value" | "table";
+export type ComponentKind = (typeof KINDS)[number];
 
-/** The settings a link names its value with, in the order they're written. */
-export const SETTINGS = ["name", "key", "format"];
+/** The settings a link names its component with, in the order written. */
+export const SETTINGS = ["kind", "name", "key", "format"];
+
+/** A project as links name it: its hub's host, owner, and name. */
+export interface LinkProject {
+  hub: string;
+  owner: string;
+  name: string;
+}
+
+export function getProjectUri(project: LinkProject): string {
+  return `${TAG_PREFIX}//${project.hub}/${project.owner}/${project.name}`;
+}
+
+/** The project a URI like 'calkit://calkit.io/alice/wake' names, or null. */
+export function parseProjectUri(
+  uri: string | null | undefined,
+): LinkProject | null {
+  const text = (uri ?? "").trim();
+  if (!text.startsWith(TAG_PREFIX + "//")) {
+    return null;
+  }
+  const parts = text.slice(TAG_PREFIX.length + 2).split("/");
+  if (parts.length !== 3 || !parts.every(Boolean)) {
+    return null;
+  }
+  return { hub: parts[0].toLowerCase(), owner: parts[1], name: parts[2] };
+}
+
+export function isSameProject(a: LinkProject, b: LinkProject): boolean {
+  return a.hub === b.hub && a.owner === b.owner && a.name === b.name;
+}
 
 /**
  * A figure, value, or table a link names, with a declared result's `name`
- * instead of a path, and settings this version doesn't know in `options`.
+ * instead of a path, settings this version doesn't know in `options`, and
+ * the project it names, or none for the one holding the presentation.
  */
 export interface Component {
   kind: ComponentKind;
@@ -31,6 +66,7 @@ export interface Component {
   format: string | null;
   name?: string | null;
   options?: [string, string][];
+  project?: LinkProject | null;
 }
 
 /** A path with `.` and `..` resolved, as Python's `posixpath.normpath`. */
@@ -82,6 +118,7 @@ function encode(text: string, safe = ""): string {
 /** A link's settings, in a fixed order, as a query. */
 function getQuery(component: Component): string {
   const settings: [string, string | null | undefined][] = [
+    ["kind", component.kind],
     ["name", component.name],
     ["key", component.key],
     ["format", component.format],
@@ -97,48 +134,69 @@ export function getTag(component: Component): string {
   const path = component.name
     ? ""
     : encode(component.path, "/").replace(/\+/g, "%20");
-  return TAG_PREFIX + path + getQuery(component);
+  const base = component.project
+    ? getProjectUri(component.project) + (path ? "/" : "")
+    : TAG_PREFIX;
+  return base + path + getQuery(component);
 }
 
-export function getFigureTag(path: string): string {
+export function getFigureTag(
+  path: string,
+  project: LinkProject | null = null,
+): string {
   const norm = normPath(path.replace(/\\/g, "/"));
   const kind = TABLE_EXTENSIONS.includes(getExtension(norm))
     ? "table"
     : "figure";
-  return getTag({ kind, path: norm, key: null, format: null });
+  return getTag({ kind, path: norm, key: null, format: null, project });
 }
 
 export function getValueTag(
   path: string,
   key: string,
   format: string | null = null,
+  project: LinkProject | null = null,
 ): string {
   const norm = normPath(path.replace(/\\/g, "/"));
-  return getTag({ kind: "value", path: norm, key, format: format || null });
+  return getTag({
+    kind: "value",
+    path: norm,
+    key,
+    format: format || null,
+    project,
+  });
 }
 
 /**
- * The component a link names: a value if it has a key, a table if it's a
- * CSV or TSV, and otherwise a figure, throwing for one that isn't Calkit's,
- * one to another project, or a path that leaves the project, since anyone
- * who can edit a presentation can link a shape.
+ * The component a link names, throwing for one that isn't Calkit's, one
+ * without a kind, one to a project not in `local`, i.e., the one holding
+ * the presentation, as it's called now or was when last updated, or a path
+ * that leaves the project, since anyone who can edit a presentation can
+ * link a shape.
  */
-export function getComponent(tag: string | null | undefined): Component {
+export function getComponent(
+  tag: string | null | undefined,
+  local: LinkProject[] = [],
+): Component {
   const text = (tag ?? "").trim();
   if (!text.startsWith(TAG_PREFIX)) {
     throw new Error(`'${tag ?? ""}' isn't a Calkit link`);
   }
   const rest = text.slice(TAG_PREFIX.length);
-  if (rest.startsWith("//")) {
-    throw new Error(
-      `'${tag}' links to another project, which isn't supported yet`,
-    );
-  }
   if (rest.includes("#")) {
     throw new Error(`'${tag}' has a '#'; a key is named with '?key='`);
   }
   const q = rest.indexOf("?");
-  const rawPath = q < 0 ? rest : rest.slice(0, q);
+  let rawPath = q < 0 ? rest : rest.slice(0, q);
+  let project: LinkProject | null = null;
+  if (rawPath.startsWith("//")) {
+    const parts = rawPath.slice(2).split("/");
+    if (parts.length < 3 || !parts.slice(0, 3).every(Boolean)) {
+      throw new Error(`'${tag}' doesn't name a project's hub, owner, and name`);
+    }
+    project = { hub: parts[0].toLowerCase(), owner: parts[1], name: parts[2] };
+    rawPath = parts.slice(3).join("/");
+  }
   const known: Record<string, string> = {};
   const options: [string, string][] = [];
   for (const [k, v] of new URLSearchParams(q < 0 ? "" : rest.slice(q + 1))) {
@@ -148,9 +206,35 @@ export function getComponent(tag: string | null | undefined): Component {
       options.push([k, v]);
     }
   }
+  const kind = known.kind || null;
+  if (kind === null) {
+    throw new Error(
+      `'${tag}' has no kind, e.g., '?kind=figure', '?kind=value', or '?kind=table'`,
+    );
+  }
+  if (!(KINDS as readonly string[]).includes(kind)) {
+    throw new Error(
+      `'${tag}' has kind '${kind}', but a presentation shows a figure, value, or table`,
+    );
+  }
   const name = known.name || null;
   const key = known.key || null;
   const format = known.format || null;
+  if (kind === "value" && key === null) {
+    throw new Error(`'${tag}' names a value without a key`);
+  }
+  if (kind !== "value" && (key !== null || format !== null || name !== null)) {
+    throw new Error(
+      `'${tag}' is a ${kind}, which takes no key, format, or name`,
+    );
+  }
+  if (project !== null && !local.some((p) => isSameProject(p, project!))) {
+    throw new Error(
+      `'${tag}' links to another project, ${getProjectUri(
+        project,
+      )}, which isn't supported yet`,
+    );
+  }
   let path: string;
   try {
     path = decodeURIComponent(rawPath);
@@ -161,10 +245,7 @@ export function getComponent(tag: string | null | undefined): Component {
     if (path) {
       throw new Error(`'${tag}' names both a path and a result`);
     }
-    if (key === null) {
-      throw new Error(`'${tag}' names a result without a key`);
-    }
-    return { kind: "value", path: "", key, format, name, options };
+    return { kind: "value", path: "", key, format, name, options, project };
   }
   const norm = normPath(path.replace(/\\/g, "/"));
   if (
@@ -176,13 +257,15 @@ export function getComponent(tag: string | null | undefined): Component {
   ) {
     throw new Error(`'${tag}' doesn't name a file in the project`);
   }
-  if (key !== null) {
-    return { kind: "value", path: norm, key, format, name: null, options };
-  }
-  const kind = TABLE_EXTENSIONS.includes(getExtension(norm))
-    ? "table"
-    : "figure";
-  return { kind, path: norm, key: null, format: null, name: null, options };
+  return {
+    kind: kind as ComponentKind,
+    path: norm,
+    key,
+    format,
+    name: null,
+    options,
+    project,
+  };
 }
 
 /**

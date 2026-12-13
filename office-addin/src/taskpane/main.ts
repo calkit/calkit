@@ -37,9 +37,11 @@ import {
 import { isContentPath } from "../core/paths";
 import {
   getExtension,
+  getProjectUri,
   getTag,
   TABLE_EXTENSIONS,
   type Component,
+  type LinkProject,
 } from "../core/tags";
 import { formatValue, parseResults } from "../core/values";
 import { PowerPointHost } from "../powerpoint/host";
@@ -60,6 +62,8 @@ interface State {
   deck: DeckInfo | null;
   email: string | null;
   project: ProjectRef | null;
+  /** The project the deck says it was last updated in, if it says. */
+  recorded: LinkProject | null;
   /** The project's checkout on this machine, if there is one. */
   checkout: string | null;
   /** The linked shapes selected in the deck. */
@@ -206,7 +210,11 @@ function render(): void {
     "Update all",
     () =>
       act("Updating", async () => {
-        const report = await updateAll(state.host, getFiles());
+        const report = await updateAll(
+          state.host,
+          getFiles(),
+          getLocalProjects(),
+        );
         setStatus(
           `Updated ${report.nUpdated} of ${report.nLinked}`,
           report.errors,
@@ -342,7 +350,8 @@ function renderProjectPicker(): HTMLElement {
             async () => {
               state.project = getProjectRef(p);
               state.picking = false;
-              await state.host.setProject(state.project);
+              state.recorded = getLinkProject(state.project);
+              await state.host.setProject(state.recorded);
               await findCheckout();
               render();
             },
@@ -392,7 +401,7 @@ function itemText(title: string, path: string): HTMLElement {
 
 function insert(files: ProjectFiles, component: Component): Promise<void> {
   return act("Inserting", async () => {
-    await insertComponent(state.host, files, component);
+    await insertComponent(state.host, files, withLinkProject(component));
     return `Inserted ${component.path}`;
   });
 }
@@ -629,7 +638,11 @@ function renderValues(
                 "In text",
                 () =>
                   act("Inserting", async () =>
-                    (await insertInlineValue(state.host, files, component))
+                    (await insertInlineValue(
+                      state.host,
+                      files,
+                      withLinkProject(component),
+                    ))
                       ? "Inserted"
                       : "Filled when Calkit updates or exports the deck",
                   ),
@@ -796,6 +809,40 @@ function getLocalPreview(files: ProjectFiles, fig: Figure): HTMLElement {
   return img;
 }
 
+/**
+ * A project as links name it, on the hub its page is on, or the one serving
+ * the add-in.
+ */
+function getLinkProject(project: ProjectRef): LinkProject {
+  const page =
+    state.deck?.project === getProjectName(project) && state.deck.hub_url
+      ? state.deck.hub_url
+      : state.client.hub.webUrl;
+  return {
+    hub: new URL(page).host.toLowerCase(),
+    owner: project.owner,
+    name: project.name,
+  };
+}
+
+/**
+ * The projects whose links are the deck's own: its project, and the one it
+ * was last updated in, in case it's since been forked or renamed.
+ */
+function getLocalProjects(): LinkProject[] {
+  return [
+    ...(state.project ? [getLinkProject(state.project)] : []),
+    ...(state.recorded?.hub ? [state.recorded] : []),
+  ];
+}
+
+/** A component linked to the deck's project, so links lead back to it. */
+function withLinkProject(component: Component): Component {
+  return state.project
+    ? { ...component, project: getLinkProject(state.project) }
+    : component;
+}
+
 function getHubUrl(project: ProjectRef): string {
   return (
     state.deck?.hub_url ||
@@ -827,7 +874,7 @@ async function runAndSync(
       sync: false,
       ...(stages ? { stages } : {}),
     });
-    const report = await updateAll(state.host, getFiles());
+    const report = await updateAll(state.host, getFiles(), getLocalProjects());
     setStatus(
       `Ran, and updated ${report.nUpdated} of ${report.nLinked}`,
       report.errors,
@@ -1131,7 +1178,7 @@ function renderSuggestions(
           const component = s.candidates[pick ? Number(pick.value) : 0];
           await state.host.linkShape(
             { slideNumber: s.slide, name: s.shape, index: s.index },
-            getTag(component),
+            getTag(withLinkProject(component)),
             s.start === null
               ? undefined
               : { text: s.text ?? "", start: s.start },
@@ -1189,7 +1236,11 @@ function renderSelection(): void {
     "Sync",
     () =>
       act("Updating", async () => {
-        const report = await updateAll(state.host, getFiles());
+        const report = await updateAll(
+          state.host,
+          getFiles(),
+          getLocalProjects(),
+        );
         setStatus(
           `Updated ${report.nUpdated} of ${report.nLinked}`,
           report.errors,
@@ -1256,7 +1307,7 @@ function renderSelection(): void {
 
 async function refreshSelection(): Promise<void> {
   try {
-    state.selection = await state.host.getSelectedLinks();
+    state.selection = await state.host.getSelectedLinks(getLocalProjects());
   } catch {
     state.selection = [];
   }
@@ -1334,6 +1385,7 @@ Office.onReady(async (info) => {
     deck: null,
     email: null,
     project: null,
+    recorded: null,
     checkout: null,
     selection: [],
     picking: false,
@@ -1349,19 +1401,20 @@ Office.onReady(async (info) => {
   state.localVersion = await state.link.ping();
   await refreshDeck();
   const deckProject = parseProjectName(state.deck?.project);
-  let saved: ProjectRef | null = null;
   try {
-    saved = await host.getProject();
+    state.recorded = await host.getProject();
   } catch {
     // E.g., properties a version of PowerPoint can't read
   }
-  state.project = deckProject ?? saved;
+  const saved = state.recorded;
+  state.project =
+    deckProject ?? (saved ? { owner: saved.owner, name: saved.name } : null);
   // A deck saved in a project says so, for anyone reading it elsewhere
-  if (
-    deckProject &&
-    (!saved || getProjectName(saved) !== getProjectName(deckProject))
-  ) {
-    void host.setProject(deckProject).catch(() => {});
+  if (deckProject) {
+    const here = getLinkProject(deckProject);
+    if (!saved || getProjectUri(saved) !== getProjectUri(here)) {
+      void host.setProject(here).catch(() => {});
+    }
   }
   await findCheckout();
   if (client.signedIn) {

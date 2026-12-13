@@ -5,7 +5,7 @@
 import { getPicture, type Picture } from "./figures";
 import type { LinkedShape, PresentationHost } from "./host";
 import { getTableRows, padRows } from "./tables";
-import { getTag, type Component } from "./tags";
+import { getTag, type Component, type LinkProject } from "./tags";
 import { getValueText, MissingKeyError } from "./values";
 
 /** Reads a project's files once each, however many shapes show them. */
@@ -70,12 +70,16 @@ function where(shape: { slideNumber: number; name: string }): string {
   return `slide ${shape.slideNumber}'s '${shape.name}'`;
 }
 
-/** Bring every linked shape up to date, carrying on past ones that fail. */
+/**
+ * Bring every linked shape up to date, carrying on past ones that fail,
+ * with links to the projects in `local` read as the presentation's own.
+ */
 export async function updateAll(
   host: PresentationHost,
   files: ProjectFiles,
+  local: LinkProject[],
 ): Promise<SyncReport> {
-  const { linked, bad } = await host.findLinkedShapes();
+  const { linked, bad } = await host.findLinkedShapes(local);
   const report: SyncReport = {
     nLinked: linked.length,
     nUpdated: 0,

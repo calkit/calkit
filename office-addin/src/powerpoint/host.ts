@@ -24,6 +24,9 @@ import type {
 } from "../core/host";
 import {
   getComponent,
+  getProjectUri,
+  parseProjectUri,
+  type LinkProject,
   getMarker,
   INLINE_VALUES_TAG,
   locateInlineValue,
@@ -39,10 +42,9 @@ import {
 // in 1.9, so one check covers everything
 export const REQUIRED_API = "1.10";
 const SETTINGS_PROJECT = "calkit.project";
-// The document property naming the deck's project, e.g.,
-// 'calkit://owner/name', which the CLI writes too
+// The document property naming the project the deck was last updated in,
+// e.g., 'calkit://calkit.io/owner/name', which the CLI writes too
 const PROJECT_PROPERTY = "calkit-project";
-const PROJECT_PREFIX = "calkit://";
 const SHAPE_PROPS =
   "items/id,items/name,items/type,items/altTextTitle,items/altTextDescription";
 // The picture's content hash, so an update can skip one already current
@@ -346,7 +348,9 @@ export class PowerPointHost implements PresentationHost {
     return null;
   }
 
-  async findLinkedShapes(): Promise<{ linked: LinkedShape[]; bad: BadLink[] }> {
+  async findLinkedShapes(
+    local: LinkProject[],
+  ): Promise<{ linked: LinkedShape[]; bad: BadLink[] }> {
     return PowerPoint.run(async (context) => {
       const slides = context.presentation.slides;
       slides.load("items/id");
@@ -406,7 +410,7 @@ export class PowerPointHost implements PresentationHost {
           readInlineValues(item.value).forEach((value, index) => {
             const found = { slideNumber, name: shape.name };
             try {
-              const component = getComponent(value.tag);
+              const component = getComponent(value.tag, local);
               if (component.kind !== "value") {
                 throw new Error(
                   `shows ${component.path} in its text, not a value`,
@@ -429,7 +433,7 @@ export class PowerPointHost implements PresentationHost {
         const found = { slideNumber, name: shape.name };
         let component;
         try {
-          component = getComponent(tag);
+          component = getComponent(tag, local);
         } catch (e) {
           bad.push({ ...found, error: (e as Error).message });
           continue;
@@ -767,7 +771,7 @@ export class PowerPointHost implements PresentationHost {
     });
   }
 
-  async getProject(): Promise<{ owner: string; name: string } | null> {
+  async getProject(): Promise<LinkProject | null> {
     const named = await PowerPoint.run(async (context) => {
       const prop =
         context.presentation.properties.customProperties.getItemOrNullObject(
@@ -777,29 +781,24 @@ export class PowerPointHost implements PresentationHost {
       await context.sync();
       return prop.isNullObject ? null : String(prop.value);
     });
-    const parts = (
-      named?.startsWith(PROJECT_PREFIX)
-        ? named.slice(PROJECT_PREFIX.length)
-        : ""
-    ).split("/");
-    if (parts.length === 2 && parts[0] && parts[1]) {
-      return { owner: parts[0], name: parts[1] };
+    const recorded = parseProjectUri(named);
+    if (recorded !== null) {
+      return recorded;
     }
-    // Where the add-in kept it before it was a document property
+    // Where the add-in kept it before it was a document property, on the
+    // hub serving it
     const saved = Office.context.document.settings.get(SETTINGS_PROJECT);
     if (
       saved &&
       typeof saved.owner === "string" &&
       typeof saved.name === "string"
     ) {
-      return { owner: saved.owner, name: saved.name };
+      return { hub: "", owner: saved.owner, name: saved.name };
     }
     return null;
   }
 
-  async setProject(
-    project: { owner: string; name: string } | null,
-  ): Promise<void> {
+  async setProject(project: LinkProject | null): Promise<void> {
     await PowerPoint.run(async (context) => {
       const props = context.presentation.properties.customProperties;
       const prop = props.getItemOrNullObject(PROJECT_PROPERTY);
@@ -808,10 +807,7 @@ export class PowerPointHost implements PresentationHost {
         prop.delete();
       }
       if (project !== null) {
-        props.add(
-          PROJECT_PROPERTY,
-          `${PROJECT_PREFIX}${project.owner}/${project.name}`,
-        );
+        props.add(PROJECT_PROPERTY, getProjectUri(project));
       }
       await context.sync();
     });
@@ -876,7 +872,7 @@ export class PowerPointHost implements PresentationHost {
     });
   }
 
-  async getSelectedLinks(): Promise<LinkedShape[]> {
+  async getSelectedLinks(local: LinkProject[]): Promise<LinkedShape[]> {
     return PowerPoint.run(async (context) => {
       const slides = context.presentation.slides;
       slides.load("items/id");
@@ -919,7 +915,7 @@ export class PowerPointHost implements PresentationHost {
                 slideNumber,
                 name: shape.name,
                 tag: value.tag,
-                component: getComponent(value.tag),
+                component: getComponent(value.tag, local),
                 inline: { index, text: value.text, start: at },
               });
             } catch {
@@ -935,7 +931,7 @@ export class PowerPointHost implements PresentationHost {
             slideNumber,
             name: shape.name,
             tag,
-            component: getComponent(tag),
+            component: getComponent(tag, local),
           });
         } catch {
           // A bad link shows when updating, with why

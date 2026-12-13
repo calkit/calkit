@@ -4,7 +4,7 @@
  * through the hub, later.
  */
 import type { Picture } from "./figures";
-import type { Component } from "./tags";
+import type { Component, LinkProject } from "./tags";
 
 /** A shape linked to a project's file, as the app identifies it. */
 export interface LinkedShape {
@@ -41,7 +41,13 @@ export interface BadLink {
 export interface PresentationHost {
   /** What the app can't do, e.g., an old version, or null if nothing. */
   getMissingSupport(): string | null;
-  findLinkedShapes(): Promise<{ linked: LinkedShape[]; bad: BadLink[] }>;
+  /**
+   * The linked shapes, with links to the projects in `local` read as links
+   * to the one holding the presentation.
+   */
+  findLinkedShapes(
+    local: LinkProject[],
+  ): Promise<{ linked: LinkedShape[]; bad: BadLink[] }>;
   insertFigure(tag: string, picture: Picture): Promise<void>;
   insertValue(tag: string, text: string): Promise<void>;
   /**
@@ -55,11 +61,12 @@ export interface PresentationHost {
   updateValue(shape: LinkedShape, text: string): Promise<boolean>;
   updateTable(shape: LinkedShape, rows: string[][]): Promise<boolean>;
   /**
-   * The project the presentation belongs to, saved with it where anyone
-   * reading it can see, e.g., a document property.
+   * The project the presentation was last updated in, saved with it where
+   * anyone reading it can see, e.g., a document property, with an empty
+   * hub if it was saved before links named one.
    */
-  getProject(): Promise<{ owner: string; name: string } | null>;
-  setProject(project: { owner: string; name: string } | null): Promise<void>;
+  getProject(): Promise<LinkProject | null>;
+  setProject(project: LinkProject | null): Promise<void>;
   /** Where the presentation is saved, e.g., a local path, if it's known. */
   getDocumentUrl(): string | null;
   /** The presentation as it's open, unsaved changes included, base64. */
@@ -71,7 +78,7 @@ export interface PresentationHost {
     inline?: { text: string; start: number },
   ): Promise<void>;
   /** The linked shapes selected now. */
-  getSelectedLinks(): Promise<LinkedShape[]>;
+  getSelectedLinks(local: LinkProject[]): Promise<LinkedShape[]>;
   /** Call back whenever the selection changes. */
   onSelectionChanged(handler: () => void): void;
 }

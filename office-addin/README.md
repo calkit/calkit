@@ -6,10 +6,12 @@ A task pane that puts a Calkit project's figures, values, and tables in
 PowerPoint slides, and brings them up to date when the project changes.
 It reads the project from the hub, so it works with what's been pushed.
 
-Each shape it inserts is linked to what it shows by a `calkit:` link,
-e.g., `calkit:figures/rates.png`,
-`calkit:results/wake.json?key=mean_deficit&format=.2f`, or
-`calkit:results/cases.csv`, in a hidden `CALKIT_COMPONENT` shape tag,
+Each shape it inserts is linked to what it shows by a Calkit link naming
+the project, the file, and the kind of component,
+e.g., `calkit://calkit.io/alice/wake/figures/rates.png?kind=figure`,
+`calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=deficit`,
+or `calkit://calkit.io/alice/wake/results/cases.csv?kind=table`,
+in a hidden `CALKIT_COMPONENT` shape tag,
 the same links `calkit office update-pptx` and the `pptx-export` stage
 fill in, so a deck can be updated from either side.
 A value in a sentence is recorded in its shape's `CALKIT_VALUES` tag,

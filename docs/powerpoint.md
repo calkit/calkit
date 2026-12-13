@@ -22,8 +22,8 @@ and the pipeline exports it to PDF with everything current.
 <!-- TODO: needs human review -->
 
 A shape is linked by a Calkit link in its alt text title,
-which PowerPoint doesn't show,
-so its alt text description stays for people.
+leaving its description for people,
+though PowerPoint on a Mac shows the title where there's no description.
 Links are written by tools, e.g., an AI agent or the Calkit add-in for
 PowerPoint, not typed.
 Each is a URI starting with `calkit:` and the file's path from the

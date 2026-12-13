@@ -7,7 +7,13 @@
  * extensions. Only the extension's world can reach the hub, so the two
  * talk with window messages: this side says what the document cites and
  * where, and the other says what's wrong and fills the hover tooltips.
+ *
+ * In Overleaf's visual editor, it also shows what the calkit.sty commands
+ * show, in place of them, as Overleaf does for its own, e.g., a figure
+ * rather than its \\ckfigure, which the other side fills in too, and puts
+ * a button on each figure and table to edit it in the project.
  */
+import calkitLogo from "../../public/icons/calkit.svg?raw";
 import {
   type Citation,
   type TypedNumber,
@@ -46,6 +52,10 @@ export type FromEditor =
       items: EditorItem[];
     }
   | { calkit: "editor"; type: "replacedItem"; id: string; error?: string }
+  // An element put in place of a command, to fill with what it shows
+  | { calkit: "editor"; type: "show"; id: string; citation: Citation }
+  // A figure's or table's edit button clicked, to open its card beside it
+  | { calkit: "editor"; type: "card"; id: string; citation: Citation }
   | {
       calkit: "editor";
       type: "tooltip";
@@ -88,6 +98,8 @@ export type ToEditor =
   // From a script put in after the extension reloaded, which missed the
   // last scan
   | { calkit: "lint"; type: "rescan" }
+  // What commands show may have changed, e.g., with a sync
+  | { calkit: "lint"; type: "redraw" }
   | { calkit: "lint"; type: "read"; reqId: number }
   | { calkit: "lint"; type: "tree"; reqId: number }
   // Lines from `line` (from 1) replaced, if they and those either side are
@@ -125,11 +137,38 @@ let tooltips = 0;
 let checked = false;
 // The items the extension last marked, by index
 let marked = new Set<number>();
+// How bad what's wrong with each of them is
+let severities = new Map<number, string>();
+// How many elements have been put in place of commands, for their IDs
+let shownCount = 0;
+// Goes up when what commands show may have changed, so they're filled again
+let shownGeneration = 0;
 // The editor last scanned, and how to mark problems in it
 let active: {
   view: View;
   mark: (items: ToEditor & { type: "problems" }) => void;
+  /** Put what commands show in place of them again. */
+  redraw: () => void;
 } | null = null;
+
+/** Whether Overleaf's visual editor, rather than its code editor, is on. */
+function isVisual(): boolean {
+  try {
+    const visual = (window as any).overleaf?.unstable?.store?.get(
+      "editor.showVisual",
+    );
+    if (typeof visual === "boolean") {
+      return visual;
+    }
+  } catch {
+    // Not there, e.g., in another Overleaf, so its switch says
+  }
+  return (
+    document.querySelector<HTMLInputElement>(
+      'input[name="editor"][value="rich-text"]',
+    )?.checked ?? false
+  );
+}
 
 type Without<T> = T extends unknown ? Omit<T, "calkit"> : never;
 
@@ -186,6 +225,10 @@ function scan(view: View): void {
   version++;
   citations = items.sort((a, b) => a.from - b.from);
   post({ type: "citations", version, items });
+  const editor = active;
+  if (editor && editor.view === view) {
+    editor.redraw();
+  }
 }
 
 window.addEventListener("UNSTABLE_editor:extensions", (event) => {
@@ -196,6 +239,7 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
     StateEffect,
     StateField,
     ViewPlugin,
+    WidgetType,
     hoverTooltip,
   } = CodeMirror;
   const setProblems = StateEffect.define();
@@ -212,6 +256,7 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
     },
     provide: (field: any) => EditorView.decorations.from(field),
   });
+  const redrawn = StateEffect.define();
   const scanner = ViewPlugin.define((view: View) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const mark = (message: ToEditor & { type: "problems" }) => {
@@ -219,6 +264,9 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
         return;
       }
       marked = new Set(message.items.map(({ index }) => index));
+      severities = new Map(
+        message.items.map(({ index, severity }) => [index, severity]),
+      );
       const length = view.state.doc.length;
       const ranges = message.items.flatMap(({ index, severity }) => {
         const item = citations[index];
@@ -230,9 +278,15 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
             ]
           : [];
       });
-      view.dispatch({ effects: setProblems.of(Decoration.set(ranges, true)) });
+      view.dispatch({
+        effects: [
+          setProblems.of(Decoration.set(ranges, true)),
+          redrawn.of(null),
+        ],
+      });
     };
-    active = { view, mark };
+    const redraw = () => view.dispatch({ effects: redrawn.of(null) });
+    active = { view, mark, redraw };
     timer = setTimeout(() => scan(view), 500);
     return {
       update(update: any) {
@@ -254,7 +308,7 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
                 }
               : { ...item, from, to };
           });
-          active = { view, mark };
+          active = { view, mark, redraw };
           clearTimeout(timer);
           timer = setTimeout(() => scan(view), 500);
         }
@@ -321,6 +375,298 @@ window.addEventListener("UNSTABLE_editor:extensions", (event) => {
     },
   });
   extensions.push(problems, scanner, tooltip, theme);
+  // An Overleaf whose CodeMirror has no widgets to offer shows the commands
+  if (!WidgetType) {
+    return;
+  }
+  // A button on a figure or table that opens its card, with what it's made
+  // from and ways to edit that in the project, styled as Overleaf's own
+  // edit button, whose form only changes how the figure's placed
+  const getEditButton = (getCitation: () => Citation | null): HTMLElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = `calkit-edit-${++shownCount}`;
+    button.className =
+      "btn btn-secondary icon-button d-inline-grid calkit-edit";
+    button.title = "Edit in Calkit project";
+    button.setAttribute("aria-label", button.title);
+    button.append(
+      new DOMParser().parseFromString(calkitLogo, "image/svg+xml")
+        .documentElement,
+    );
+    // Kept from the editor, which would move the cursor into the command
+    button.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const citation = getCitation();
+      if (citation) {
+        post({ type: "card", id: button.id, citation });
+      }
+    });
+    return button;
+  };
+  // What a command shows, in its place: the command itself until the
+  // extension's world, which can read the project, fills it in, and if it
+  // can't
+  class ShownWidget extends WidgetType {
+    constructor(
+      readonly citation: Citation,
+      readonly source: string,
+      readonly severity: string,
+      readonly generation: number,
+      // Whether it's all its line has, so it's given the line's width
+      readonly alone: boolean,
+    ) {
+      super();
+    }
+    get className(): string {
+      return `calkit-shown calkit-shown-${this.citation.kind}${
+        this.alone ? " calkit-shown-alone" : ""
+      }${this.severity ? ` calkit-problem-${this.severity}` : ""}`;
+    }
+    // What tells it from another that would be filled differently
+    get showsKey(): string {
+      return JSON.stringify([
+        this.source,
+        this.generation,
+        this.citation,
+        this.alone,
+      ]);
+    }
+    eq(other: ShownWidget): boolean {
+      return (
+        other.showsKey === this.showsKey && other.severity === this.severity
+      );
+    }
+    toDOM(view: View): HTMLElement {
+      const dom = document.createElement("span");
+      dom.id = `calkit-shown-${++shownCount}`;
+      dom.className = this.className;
+      dom.dataset.shows = this.showsKey;
+      dom.textContent = this.source;
+      // The editor lays out again once it's filled, and a figure loads
+      const measure = () => view.requestMeasure();
+      new MutationObserver(() => {
+        // A figure or table with its line to itself has room for a button
+        if (
+          this.alone &&
+          dom.classList.contains("calkit-shown-filled") &&
+          !dom.querySelector(".calkit-edit")
+        ) {
+          dom.append(getEditButton(() => this.citation));
+        }
+        measure();
+      }).observe(dom, { childList: true });
+      dom.addEventListener("load", measure, true);
+      post({ type: "show", id: dom.id, citation: this.citation });
+      return dom;
+    }
+    // Kept as it's filled when only how it's marked changes
+    updateDOM(dom: HTMLElement): boolean {
+      if (dom.dataset.shows !== this.showsKey) {
+        return false;
+      }
+      const filled = dom.classList.contains("calkit-shown-filled");
+      dom.className = `${this.className}${
+        filled ? " calkit-shown-filled" : ""
+      }`;
+      return true;
+    }
+    ignoreEvent(): boolean {
+      return false;
+    }
+  }
+  type ShownItem = {
+    from: number;
+    to: number;
+    citation: Citation;
+    severity: string;
+  };
+  // The commands the last scan found, other than what's included plainly,
+  // e.g., a figure, which Overleaf shows itself
+  const getShownItems = (): ShownItem[] =>
+    citations.flatMap(({ from, to, citation }, index) =>
+      citation && !citation.included && citation.kind !== "file"
+        ? [{ from, to, citation, severity: severities.get(index) ?? "" }]
+        : [],
+    );
+  const getShown = (state: any, items: ShownItem[]) => {
+    const ranges = [];
+    for (const item of isVisual() ? items : []) {
+      // Not one, e.g., in a document just opened, before it's scanned
+      if (
+        item.to > state.doc.length ||
+        !state.sliceDoc(item.from, item.from + 3).startsWith("\\ck")
+      ) {
+        continue;
+      }
+      // A figure or table that's all its lines have takes their place,
+      // indent included, as one Overleaf shows itself does
+      const first = state.doc.lineAt(item.from);
+      const last = state.doc.lineAt(item.to);
+      const alone =
+        item.citation.kind !== "value" &&
+        !state.sliceDoc(first.from, item.from).trim() &&
+        !state.sliceDoc(item.to, last.to).trim();
+      const from = alone ? first.from : item.from;
+      const to = alone ? last.to : item.to;
+      // The command itself where the cursor is, to edit it, as Overleaf
+      // shows its own
+      if (
+        state.selection.ranges.some(
+          (range: any) => range.from <= to && range.to >= from,
+        )
+      ) {
+        continue;
+      }
+      ranges.push(
+        Decoration.replace({
+          widget: new ShownWidget(
+            item.citation,
+            state.sliceDoc(item.from, item.to),
+            item.severity,
+            shownGeneration,
+            alone,
+          ),
+        }).range(from, to),
+      );
+    }
+    return { items, decorations: Decoration.set(ranges, true) };
+  };
+  // A field, since what a plugin puts in place of text can't span lines,
+  // with its own note of where the commands are, kept with the document
+  // through edits until the next scan
+  const shown = StateField.define({
+    create: (state: any) => getShown(state, getShownItems()),
+    update(value: any, tr: any) {
+      let items: ShownItem[] = value.items;
+      if (tr.docChanged) {
+        items = items.map((item) => ({
+          ...item,
+          from: tr.changes.mapPos(item.from),
+          to: tr.changes.mapPos(item.to, 1),
+        }));
+      }
+      if (tr.effects.some((effect: any) => effect.is(redrawn))) {
+        items = getShownItems();
+      }
+      return getShown(tr.state, items);
+    },
+    provide: (field: any) =>
+      EditorView.decorations.from(field, (value: any) => value.decorations),
+  });
+  const shownTheme = EditorView.baseTheme({
+    // From the project, not typed, which a dotted line says could be
+    ".calkit-shown-filled.calkit-shown-value": {
+      borderBottom: "1px solid rgba(0, 150, 136, 0.6)",
+    },
+    ".calkit-shown-filled.calkit-shown-figure, .calkit-shown-filled.calkit-shown-table":
+      {
+        display: "inline-block",
+        maxWidth: "100%",
+        verticalAlign: "middle",
+      },
+    ".calkit-shown-filled.calkit-shown-alone": {
+      position: "relative",
+      width: "100%",
+      textAlign: "center",
+    },
+    // Where and as big as Overleaf's own on a figure it shows, and under
+    // that one where there's both
+    ".calkit-edit": {
+      position: "absolute",
+      top: "0",
+      right: "6px",
+      width: "38px",
+      height: "38px",
+      padding: "8px",
+      borderRadius: "9999px",
+    },
+    ".ol-cm-graphics-edit-button ~ .calkit-edit": {
+      top: "62px",
+      right: "18px",
+    },
+    ".calkit-edit svg": { width: "20px", height: "20px" },
+    ".calkit-shown-figure img": {
+      display: "block",
+      margin: "0 auto",
+      maxWidth: "100%",
+      height: "auto",
+    },
+    ".calkit-shown-table table": {
+      display: "inline-table",
+      borderCollapse: "collapse",
+      borderTop: "2px solid currentColor",
+      borderBottom: "2px solid currentColor",
+      fontSize: "0.9em",
+      lineHeight: "1.4",
+    },
+    ".calkit-shown-table th": {
+      borderBottom: "1px solid currentColor",
+      fontWeight: "normal",
+    },
+    ".calkit-shown-table th, .calkit-shown-table td": { padding: "2px 10px" },
+    // Underlining doesn't show on a figure or table
+    ".calkit-shown-figure.calkit-problem-error img, .calkit-shown-table.calkit-problem-error table":
+      { outline: "2px solid #e5484d", outlineOffset: "2px" },
+    ".calkit-shown-figure.calkit-problem-warning img, .calkit-shown-table.calkit-problem-warning table":
+      { outline: "2px solid #d69e2e", outlineOffset: "2px" },
+  });
+  // The same button on the figures Overleaf shows itself, i.e., those
+  // included plainly, in a document linked to a project
+  const editButtons = ViewPlugin.define((view: View) => {
+    let frame = 0;
+    const getIncluded = (root: Element): Citation | null => {
+      let pos: number;
+      try {
+        pos = view.posAtDOM(root);
+      } catch {
+        return null;
+      }
+      const line = view.state.doc.lineAt(pos);
+      return (
+        citations.find(
+          ({ citation, from }) =>
+            citation?.included &&
+            citation.kind === "figure" &&
+            from >= line.from &&
+            from <= line.to,
+        )?.citation ?? null
+      );
+    };
+    const place = () => {
+      frame = 0;
+      if (!checked) {
+        return;
+      }
+      for (const theirs of view.contentDOM.querySelectorAll(
+        ".ol-cm-graphics-edit-button",
+      )) {
+        const root = theirs.parentElement;
+        if (root && !root.querySelector(".calkit-edit") && getIncluded(root)) {
+          // Found again when it's clicked, since Overleaf keeps its
+          // figure's element as the command changes
+          root.append(getEditButton(() => getIncluded(root)));
+        }
+      }
+    };
+    // Once Overleaf has drawn its own
+    const schedule = () => {
+      frame ||= requestAnimationFrame(place);
+    };
+    schedule();
+    return {
+      update: schedule,
+      destroy() {
+        cancelAnimationFrame(frame);
+      },
+    };
+  });
+  extensions.push(shown, shownTheme, editButtons);
 });
 
 /**
@@ -370,8 +716,11 @@ function getFileTree(): Extract<FromEditor, { type: "tree" }>["tree"] {
     fileRefs?: { name: string; hash?: string }[];
     folders?: Folder[];
   }
-  const start = document.querySelector(
-    "[data-file-id], .cm-content, #ide-root",
+  // Whichever React drew, which the page's root, first of these, isn't
+  const start = [
+    ...document.querySelectorAll("[data-file-id], .cm-content, #ide-root"),
+  ].find((element) =>
+    Object.keys(element).some((k) => k.startsWith("__reactFiber")),
   );
   const key =
     start && Object.keys(start).find((k) => k.startsWith("__reactFiber"));
@@ -423,6 +772,9 @@ window.addEventListener("message", (event) => {
     if (active) {
       scan(active.view);
     }
+  } else if (message.type === "redraw") {
+    shownGeneration++;
+    active?.redraw();
   } else if (message.type === "read") {
     post({
       type: "text",

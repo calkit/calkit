@@ -270,6 +270,35 @@ def test_build(tmp_dir):
         assert built[0] == built[1], engine
         assert b"/CreationDate" not in built[0]
         assert built[0].count(b"/ID [<") == 1
+    # A failure shows the errors LaTeX logged, which -silent hides, also
+    # from a log a latexmkrc puts elsewhere, even beside the document's
+    # directory, and not a log an earlier build wrote moments before
+    for aux, command in [
+        (None, r"\undefinedone"),
+        ("aux", r"\undefinedtwo"),
+        ("../build", r"\undefinedthree"),
+    ]:
+        with open("paper/main.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\begin{document}\n"
+                f"{command}\n\\end{{document}}\n"
+            )
+        rc_args = []
+        if aux is not None:
+            with open("paper/latexmkrc", "w") as f:
+                f.write(f'$aux_dir = "{aux}";\n')
+            rc_args = ["--latexmk-rc", "paper/latexmkrc"]
+        out = subprocess.run(
+            ["calkit", "latex", "build", *rc_args, "paper/main.tex"],
+            capture_output=True,
+            text=True,
+        )
+        assert out.returncode != 0
+        assert "! Undefined control sequence." in out.stderr, aux
+        assert command in out.stderr, aux
+        assert "latexmk failed" in out.stderr
+    assert os.path.isfile("paper/aux/main.log")
+    assert os.path.isfile("build/main.log")
 
 
 @skipif_windows_default_tex
@@ -291,6 +320,8 @@ def test_build_ck_components(tmp_dir):
                 "label": "run_a",
                 "tiny": 1.234e-05,
                 "half": 0.5,
+                "rate": 868.37,
+                "share": 0.0123,
             },
             f,
         )
@@ -349,6 +380,11 @@ def test_build_ck_components(tmp_dir):
             "Unrecorded: \\ckrefval{liu2025}{nope}.\n"
             "Spaced: \\ckrefval[.1f]{ liu2025 }{ noise-sigma }.\n"
             "Colon: \\ckrefval{smith:2020}{n}.\n"
+            "Rate: \\ckvalue[.2r]{results/metrics.json}{rate}.\n"
+            "Share: \\ckvalue[.2r]{results/metrics.json}{share}.\n"
+            "Padded: \\ckvalue[.3r]{results/metrics.json}{half}.\n"
+            "Rounded: \\ckvalue[,.2r]{results/metrics.json}{big}.\n"
+            "Math: \\ckvalue[.2m]{results/metrics.json}{rate}.\n"
             "\\section{RMSE of \\ckvalue[.2f]{results/metrics.json}{rmse}}\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
             # Where a figure is exported from, which a URL's # and an
@@ -428,6 +464,13 @@ def test_build_ck_components(tmp_dir):
     assert "Ungrouped: 1234567.0." in text
     assert "Half: 0.5." in text
     assert "Large: 1.23 × 106" in text
+    # r is significant figures without exponents, and with significant zeros
+    assert "Rate: 870." in text
+    assert "Share: 0.012." in text
+    assert "Padded: 0.500." in text
+    assert "Rounded: 1,200,000." in text
+    # m is scientific notation, which is always math in LaTeX
+    assert "Math: 8.68 × 102" in text
     # An underscore comes back from the PDF as a space
     assert "Label: run a." in text
     # Fixed notation, though the value is written in exponent form
@@ -1823,6 +1866,34 @@ def test_fetch_missing_packages(tmp_dir, monkeypatch):
         "ecrm1000.pfb",
         "texgyretermes-regular.otf",
     ]
+    # And for a language babel has no file for, and the encoding and
+    # outlines a font map names, even where TeX wrapped the line at 79
+    # characters
+    head = "/pdflatex (file 8r.e"
+    log = (
+        "! Package babel Error: Unknown option 'english'.\n"
+        "(babel)                Suggested actions:\n"
+        "!pdfTeX error: pdflatex (file utmr8a.pfb): cannot open Type 1 font "
+        "file for reading\n"
+        + "!pdfTeX error: /".ljust(79 - len(head), "x")
+        + head
+        + "\nnc): cannot open encoding file for reading\n"
+    )
+    assert find_missing_tex_files(log) == [
+        "utmr8a.pfb",
+        "8r.enc",
+        "english.ldf",
+    ]
+    # pdfTeX counts bytes, so a line with a non-ASCII character in it wraps
+    # a character early
+    head = "/Jos\u00e9/pdflatex (file 8r.e"
+    log = (
+        "!pdfTeX error: /".ljust(78 - len(head), "x")
+        + head
+        + "\nnc): cannot open encoding file for reading\n"
+    )
+    assert len(log.split("\n")[0]) == 78
+    assert find_missing_tex_files(log) == ["8r.enc"]
     # A font that can't be expanded is the EC font the build read, where
     # it recorded what it read, and nothing where it read none
     log = (

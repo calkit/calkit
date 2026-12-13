@@ -410,15 +410,18 @@ def get_tag_parts(title: str | None) -> tuple[str, str | None, str | None]:
 
 def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
     """A value from a results file as text, formatted with a Python format
-    spec, e.g., '.2f', if it's a number.
+    spec, e.g., '.2f', '.2r' for significant figures without exponents, or
+    '.2m' for scientific notation written as math, in Unicode, if it's a
+    number.
     """
     from calkit.questions import parse_evidence_text, resolve_key
+    from calkit.results import format_with_spec
 
     with open(path, encoding="utf-8") as f:
         data = parse_evidence_text(f.read(), path)
     value = resolve_key(data, key)
     if fmt and isinstance(value, (int, float)) and not isinstance(value, bool):
-        return format(value, fmt)
+        return format_with_spec(value, fmt, math_style="unicode")
     return str(value)
 
 

@@ -653,14 +653,6 @@ class Stage(Model):
         "iterated stage records.",
         json_schema_extra=_allow_null,
     )
-    detect_inputs: bool | str | list[str] = Field(
-        default=False,
-        description="Detect the files this stage reads, e.g., the functions "
-        "a MATLAB script calls, in a stage of its own that runs first, so "
-        "they needn't be listed in 'inputs'. Paths detect from those files "
-        "in place of what the stage runs. Detection reruns when the stage "
-        "or what it last detected changes.",
-    )
     always_run: bool = Field(
         default=False,
         description="Run this stage every time the pipeline is run, even if "
@@ -1363,6 +1355,13 @@ class PythonScriptStage(Stage):
     kind: Literal["python-script"] = "python-script"
     script_path: RelativeChildPathString = Field(
         description="Path to the Python script to run."
+    )
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., local modules it imports, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
         default=[],
@@ -3006,6 +3005,13 @@ class MatlabStage(Stage):
     # 'calkit matlab' can skip, since 'calkit run' checked it
     _in_matlab_docker_env: bool = PrivateAttr(default=False)
 
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the code reads, e.g., functions it calls, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the code or what it last detected changes.",
+    )
     matlab_path: (
         RelativeChildPathString | list[RelativeChildPathString] | None
     ) = Field(
@@ -3102,6 +3108,13 @@ NORC_ARGS = {"bash": " --noprofile --norc", "zsh": " -f", "sh": ""}
 class ShellCommandStage(Stage):
     kind: Literal["shell-command"]
     command: str = Field(description="Shell command to run.")
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the command reads, e.g., scripts it runs, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the command or what it last detected changes.",
+    )
     shell: Literal["sh", "bash", "zsh"] = Field(
         default="bash", description="Shell in which to run the command."
     )
@@ -3169,6 +3182,13 @@ class ShellScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the shell script to run."
     )
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., scripts it sources, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the script or what it last detected changes.",
+    )
     args: list[str] = Field(
         default=[],
         description="Arguments passed to the script, each item one argument.",
@@ -3231,6 +3251,13 @@ class RScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the R script to run."
     )
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., files it sources, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the script or what it last detected changes.",
+    )
     args: list[str] = Field(
         default=[],
         description="Arguments passed to the script, each item one argument.",
@@ -3252,6 +3279,13 @@ class JuliaScriptStage(Stage):
     kind: Literal["julia-script"] = "julia-script"
     script_path: RelativeChildPathString = Field(
         description="Path to the Julia script to run."
+    )
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., files it includes, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
         default=[],
@@ -3583,6 +3617,13 @@ class JupyterNotebookStage(Stage):
 
     kind: Literal["jupyter-notebook"] = "jupyter-notebook"
     notebook_path: str = Field(description="Path to the notebook to execute.")
+    detect_inputs: bool | str | list[str] = Field(
+        default=False,
+        description="Detect the files the notebook reads, e.g., local modules it imports, "
+        "in a stage of its own that runs first, so they needn't be listed "
+        "in 'inputs'. Paths detect from those files instead. Detection "
+        "reruns when the notebook or what it last detected changes.",
+    )
     cleaned_ipynb_storage: Literal["git", "dvc"] | None = Field(
         default=None,
         description="Where to store the output-stripped notebook.",

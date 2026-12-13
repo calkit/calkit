@@ -282,6 +282,16 @@ export type Request =
       path?: string;
     }
   | {
+      /**
+       * Open a file an export stage reads, e.g., a slide deck, in its app
+       * on this machine to edit it.
+       */
+      type: "local.openInApp";
+      /** As "owner/name". */
+      project: string;
+      path: string;
+    }
+  | {
       type: "local.projectStatus";
       /** As "owner/name". */
       project: string;
@@ -444,6 +454,8 @@ export interface ResponseMap {
   "references.notes.put": { notes: ReferenceNote[] };
   "local.status": LocalStatus;
   "local.openProject": Record<string, never>;
+  /** The app it opened in, if known, e.g., PowerPoint. */
+  "local.openInApp": { app: string | null };
   "local.projectStatus": { checkouts: CheckoutStatus[] };
   "local.publicationSource": { path: string; text: string };
   "local.publicationSynctex": string | null;

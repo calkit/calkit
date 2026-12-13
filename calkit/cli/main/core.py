@@ -123,9 +123,11 @@ app.add_typer(update_app, name="update", help="Update objects.")
 app.add_typer(check_app, name="check", help="Check things.")
 app.add_typer(fix_app, name="fix", help="Fix things.")
 app.add_typer(latex_app, name="latex|tex", help="Work with LaTeX.")
-app.add_typer(detect_app, name="detect", help="Detect what stages use.")
-# What MATLAB, Quarto, and MyST stages run, rather than something for people
-# to use; see docs/dev/cli.md
+# What MATLAB, Quarto, MyST, and generated stages run, rather than something
+# for people to use; see docs/dev/cli.md
+app.add_typer(
+    detect_app, name="detect", help="Detect what stages use.", hidden=True
+)
 app.command(name="matlab", hidden=True)(run_matlab)
 app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
 app.add_typer(myst_app, name="myst", help="Work with MyST.", hidden=True)
@@ -4809,6 +4811,32 @@ def run(
                 finally:
                     os.chdir(prev_cwd)
 
+    def iter_pipeline_files() -> Iterator[tuple[str, str]]:
+        # Each dvc.yaml this run's DVC reads, with its project's folder:
+        # this project's and its inline subprojects', which share its DVC
+        # repo, unlike those with their own, which their own runs cover
+        isolated: list[str] = []
+        for project_wdir, _ in calkit.iter_projects(ck_info=ck_info):
+            folder = Path(project_wdir).as_posix()
+            if any(folder.startswith(i + "/") for i in isolated):
+                continue
+            if folder != "." and os.path.isdir(
+                os.path.join(project_wdir, ".dvc")
+            ):
+                isolated.append(folder)
+                continue
+            yield folder, os.path.join(project_wdir, "dvc.yaml")
+
+    def read_pipeline_files() -> dict[str, str]:
+        texts = {}
+        for _, path in iter_pipeline_files():
+            try:
+                with open(path, encoding="utf-8") as f:
+                    texts[path] = f.read()
+            except OSError:
+                pass
+        return texts
+
     # The stages upstream of the run's targets, by project, when only they
     # are prepared
     upstream_by_project: dict[str, set[str] | None] | None = None
@@ -5079,6 +5107,9 @@ def run(
         # must be in calkit.yaml before it can be created or entered.
         try:
             markdown = calkit.pipeline.sync_markdown(ck_info=ck_info)
+        except calkit.pipeline.FoundPathsError as e:
+            os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+            raise_error(str(e))
         except Exception as e:
             os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
             raise_error(f"Failed to read document stages: {e}")
@@ -5130,6 +5161,12 @@ def run(
         # Compile the DVC pipeline (and subproject pipelines)
         dvc_stages = None
         if ck_info.get("pipeline", {}) or ck_info.get("subprojects"):
+            # Only a pipeline compiled differently can put more upstream
+            pipeline_files_before = (
+                read_pipeline_files()
+                if upstream_by_project is not None
+                else None
+            )
             step("Compiling DVC pipeline", "🔀")
             try:
                 dvc_stages = calkit.pipeline.to_dvc(
@@ -5144,7 +5181,11 @@ def run(
             # What's upstream was read from the pipeline as last compiled,
             # which can miss some, e.g., a subproject added since, whose
             # notebooks a stage then waits on
-            if prepare_newly_upstream():
+            if (
+                pipeline_files_before is not None
+                and read_pipeline_files() != pipeline_files_before
+                and prepare_newly_upstream()
+            ):
                 step("Compiling DVC pipeline", "🔀")
                 try:
                     dvc_stages = calkit.pipeline.to_dvc(
@@ -5785,32 +5826,6 @@ def run(
             ),
         }
     )
-
-    def iter_pipeline_files() -> Iterator[tuple[str, str]]:
-        # Each dvc.yaml this run's DVC reads, with its project's folder:
-        # this project's and its inline subprojects', which share its DVC
-        # repo, unlike those with their own, which their own runs cover
-        isolated: list[str] = []
-        for project_wdir, _ in calkit.iter_projects(ck_info=ck_info):
-            folder = Path(project_wdir).as_posix()
-            if any(folder.startswith(i + "/") for i in isolated):
-                continue
-            if folder != "." and os.path.isdir(
-                os.path.join(project_wdir, ".dvc")
-            ):
-                isolated.append(folder)
-                continue
-            yield folder, os.path.join(project_wdir, "dvc.yaml")
-
-    def read_pipeline_files() -> dict[str, str]:
-        texts = {}
-        for _, path in iter_pipeline_files():
-            try:
-                with open(path, encoding="utf-8") as f:
-                    texts[path] = f.read()
-            except OSError:
-                pass
-        return texts
 
     def compile_pipeline() -> dict:
         compiled = calkit.pipeline.to_dvc(

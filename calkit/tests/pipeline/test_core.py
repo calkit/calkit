@@ -7424,6 +7424,83 @@ def test_get_unmet_run_requirements():
     assert status.stale_stage_names == ["export"]
 
 
+def test_fold_generated_stale_stages(tmp_dir):
+    from calkit.pipeline import StaleStage, fold_generated_stale_stages
+
+    parse = calkit.pipeline.parse_generated_stage_name
+    assert parse("fit") is None
+    assert parse("fit@a") is None
+    assert parse("fit/detect-inputs") == ("fit", "/detect-inputs", None)
+    assert parse("fit/outputs/a-b") == ("fit", "/outputs/", "a-b")
+    assert parse("fit/inputs/a") == ("fit", "/inputs/", "a")
+    stage = {
+        "kind": "python-script",
+        "script_path": "run.py",
+        "detect_inputs": True,
+        "iterate_over": [{"arg_name": "case", "values": ["a b", "c"]}],
+    }
+    ck_infos: dict = {
+        None: {"pipeline": {"stages": {"fit": stage, "one": {}}}},
+        "sub": {"pipeline": {"stages": {"fit": stage}}},
+    }
+    for sp in (".", "sub"):
+        os.makedirs(f"{sp}/.calkit/detected-inputs/fit", exist_ok=True)
+        for name, found in (("a b", ["mod_a.py"]), ("c", ["mod_c.py"])):
+            path = f"{sp}/.calkit/detected-inputs/fit/{name}.json"
+            with open(path, "w") as f:
+                json.dump({"inputs": found}, f)
+
+    def fold(stale: dict) -> dict:
+        folded = fold_generated_stale_stages(
+            {k: StaleStage(**v) for k, v in stale.items()}, ck_infos
+        )
+        return {
+            k: v.model_dump(exclude_defaults=True) for k, v in folded.items()
+        }
+
+    # A detection stage's change goes to the items reading it, without its
+    # own outputs
+    detected = {
+        "modified_inputs": ["mod_c.py"],
+        "stale_outputs": [".calkit/detected-inputs/fit/c.json"],
+    }
+    assert fold({"fit/detect-inputs": detected}) == {
+        "fit@c": {"modified_inputs": ["mod_c.py"]}
+    }
+    # Or every item when none reads it, e.g., the script itself
+    assert fold(
+        {
+            "fit/detect-inputs": {"modified_inputs": ["run.py"]},
+            "fit@c": {"modified_inputs": ["run.py"]},
+        }
+    ) == {
+        "fit@c": {"modified_inputs": ["run.py"]},
+        "fit@a b": {"modified_inputs": ["run.py"]},
+    }
+    # A stage made for an item goes to it, by its name before sanitizing,
+    # and one for a stage not iterated to the stage
+    assert fold(
+        {
+            "fit/outputs/a-b": {"modified_outputs": ["out/a.txt"]},
+            "fit/inputs/c": {
+                "modified_inputs": [
+                    "data.csv",
+                    ".calkit/input-hashes/fit/c.json",
+                ]
+            },
+            "one/detect-inputs": {"modified_inputs": ["lib.py"]},
+        }
+    ) == {
+        "fit@a b": {"modified_outputs": ["out/a.txt"]},
+        "fit@c": {"modified_inputs": ["data.csv"]},
+        "one": {"modified_inputs": ["lib.py"]},
+    }
+    # In a subproject, whose paths are shown from this project
+    assert fold(
+        {"sub:fit/detect-inputs": {"modified_inputs": ["sub/mod_a.py"]}}
+    ) == {"sub:fit@a b": {"modified_inputs": ["sub/mod_a.py"]}}
+
+
 def test_expand_found_paths(tmp_dir):
     expand = calkit.pipeline.expand_found_paths
     ck_info = {
@@ -7866,7 +7943,7 @@ def test_expand_found_paths(tmp_dir):
         "environment": "_system",
         "inputs": [".calkit/detected-inputs/each/a.json", "interim/a.csv"],
         "outputs": [
-            {"path": ".calkit/made-inputs/each/a.json", "storage": "git"}
+            {"path": ".calkit/input-hashes/each/a.json", "storage": "git"}
         ],
         "description": "Hashes the inputs other stages make for item 'a' "
         "of stage 'each'.",
@@ -7877,7 +7954,7 @@ def test_expand_found_paths(tmp_dir):
     assert made_stages["each"]["inputs"] == [
         list_file("cases/{case}/inputs.json"),
         ".calkit/detected-inputs/each/{case}.json",
-        ".calkit/made-inputs/each/{case}.json",
+        ".calkit/input-hashes/each/{case}.json",
         "cases/{case}/outputs.yaml",
     ]
     assert expand(made) == made

@@ -2246,7 +2246,8 @@ def test_run_detects_inputs(tmp_dir):
         script = f.read()
     with open("run.py", "w") as f:
         f.write("import other\n" + script)
-    assert set(get_stale()) == {"use", "use/detect-inputs"}
+    # Shown as the stage, not the one detecting its inputs
+    assert get_stale() == ["use"]
     calkit_run()
     with open("count.txt") as f:
         assert f.read() == "xx"
@@ -2300,6 +2301,14 @@ def test_run_detects_inputs(tmp_dir):
         f.write("")
     with open("mod_a.py", "w") as f:
         f.write("VALUE = 2\n")
+    assert get_stale() == ["each@a"]
+    with open("helper.py") as f:
+        helper = f.read()
+    with open("helper.py", "w") as f:
+        f.write(helper + "\n")
+    assert sorted(get_stale()) == ["each@a", "each@b", "use"]
+    with open("helper.py", "w") as f:
+        f.write(helper)
     calkit_run()
     with open("count.txt") as f:
         assert f.read() == "a"
@@ -2387,7 +2396,7 @@ def test_run_detects_inputs(tmp_dir):
     assert "data.txt" in get_deps("read")
     assert get_stale() == []
     os.rename("data.txt", "moved.txt")
-    assert "read/detect-inputs" in get_stale()
+    assert get_stale() == ["read"]
     os.rename("moved.txt", "data.txt")
     assert get_stale() == []
     # What a stage reads back from a folder it makes isn't an input
@@ -2621,6 +2630,7 @@ def test_run_lists_paths_from_files(tmp_dir):
     os.remove("count.txt")
     with open("data-b.txt", "w") as f:
         f.write("B2")
+    assert get_stale() == ["post@b"]
     calkit_run()
     with open("count.txt") as f:
         assert f.read() == "b"
@@ -2701,7 +2711,7 @@ def test_run_lists_paths_from_files(tmp_dir):
         found = json.load(f)
     assert "made-a.txt" in found["inputs"]
     assert "made-a.txt" not in found["md5"]
-    with open(".calkit/made-inputs/post/a.json") as f:
+    with open(".calkit/input-hashes/post/a.json") as f:
         assert list(json.load(f)["md5"]) == ["made-a.txt"]
     calkit_run()
     assert get_stale() == []

@@ -214,7 +214,7 @@ def detect_stage_inputs(
             )
             for folder in (
                 calkit.pipeline.DETECTED_INPUTS_DIR,
-                calkit.pipeline.MADE_INPUTS_DIR,
+                calkit.pipeline.INPUT_HASHES_DIR,
             )
         )
         try:

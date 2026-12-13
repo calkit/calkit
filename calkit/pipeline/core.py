@@ -2085,6 +2085,9 @@ def get_status(
         # become ordinary ones before either runs.
         try:
             ck_info = calkit.markdown.expand_ck_info(ck_info).ck_info
+        except FoundPathsError as e:
+            result["errors"].append(str(e))
+            return PipelineStatus.model_validate(result)
         except Exception as e:
             result["errors"].append(
                 f"Failed to read document stages: {e.__class__.__name__}: {e}"
@@ -2410,12 +2413,14 @@ def get_status(
         root_stages_config = ck_info.get("pipeline", {}).get("stages", {})
         # Lazily load subproject ck_info for configured_outputs lookup
         sp_stages_config: dict[str, dict] = {}
+        ck_infos: dict[str | None, dict] = {None: ck_info}
         for subproject in ck_info.get("subprojects", []):
             if not isinstance(subproject, dict) or not subproject.get("path"):
                 continue
             sp = Path(subproject["path"]).as_posix()
             try:
                 sp_ck = calkit.load_calkit_info(wdir=sp)
+                ck_infos[sp] = sp_ck
                 sp_stages_config[sp] = sp_ck.get("pipeline", {}).get(
                     "stages", {}
                 )
@@ -2515,6 +2520,19 @@ def get_status(
                 if isinstance(stage_cfg, dict)
                 else False,
             )
+        # Stages generated for a stage, e.g., detecting its inputs, show as
+        # the stage
+        ordered_stale_stages = fold_generated_stale_stages(
+            ordered_stale_stages, ck_infos
+        )
+        for display_name in ordered_stale_stages:
+            if display_name not in raw_stale_stages:
+                sp_name, sep, bare = display_name.rpartition(":")
+                raw_stale_stages[display_name] = (
+                    bare,
+                    sp_name if sep else None,
+                    [],
+                )
         if targets:
             ordered_stale_stages = {
                 display_name: stale_stage
@@ -3806,7 +3824,7 @@ DETECT_INPUTS_SUFFIX = "/detect-inputs"
 # iterated stage's name and the item's
 RECORD_OUTPUTS_INFIX = "/outputs/"
 # Where the hashes of an item's inputs that other stages make are written
-MADE_INPUTS_DIR = ".calkit/made-inputs"
+INPUT_HASHES_DIR = ".calkit/input-hashes"
 # What the stage hashing them is named, as for outputs
 HASH_INPUTS_INFIX = "/inputs/"
 # The kinds whose inputs Calkit can detect
@@ -3833,12 +3851,146 @@ DETECT_FROM_KINDS = {
 }
 
 
+class FoundPathsError(ValueError):
+    """A stage's inputs or outputs it finds for itself can't be filled in,
+    e.g., a file listing them is missing.
+    """
+
+
 def get_item_stage_name(stage_name: str, infix: str, item_name: str) -> str:
     """Return the name of the stage made for an iterated stage's item, e.g.,
     the one recording its listed outputs.
     """
     # DVC keeps '@' for the items of its own iterated stages
     return stage_name + infix + re.sub(r"[^\w.-]", "-", item_name)
+
+
+def parse_generated_stage_name(
+    name: str,
+) -> tuple[str, str, str | None] | None:
+    """Return the stage a generated stage was made for, what it does, i.e.,
+    ``DETECT_INPUTS_SUFFIX``, ``HASH_INPUTS_INFIX``, or
+    ``RECORD_OUTPUTS_INFIX``, and its item's name as it appears in the
+    generated stage's name, or None for a stage that isn't generated.
+    """
+    if name.endswith(DETECT_INPUTS_SUFFIX):
+        return (
+            name.removesuffix(DETECT_INPUTS_SUFFIX),
+            DETECT_INPUTS_SUFFIX,
+            None,
+        )
+    for infix in (HASH_INPUTS_INFIX, RECORD_OUTPUTS_INFIX):
+        stage_name, found, item_name = name.rpartition(infix)
+        if found and stage_name and item_name and "/" not in item_name:
+            return stage_name, infix, item_name
+    return None
+
+
+def fold_generated_stale_stages(
+    stale_stages: dict[str, "StaleStage"],
+    ck_infos: dict[str | None, dict],
+    wdir: str | None = None,
+) -> dict[str, "StaleStage"]:
+    """Return stale stages with those generated for a stage, e.g., the one
+    detecting its inputs, folded into the stage, or the items they're for.
+
+    ``stale_stages`` is keyed as ``get_status`` shows them, i.e., with a
+    subproject's prefixed like ``sub:stage``, and ``ck_infos`` holds each
+    project's info by its subproject path, None for this one. A detection
+    stage's modified inputs make stale only the items that read them.
+    """
+    import json
+
+    internal_dirs = (DETECTED_INPUTS_DIR, INPUT_HASHES_DIR)
+
+    def is_internal(path: str) -> bool:
+        return any(f"/{path}/".find(f"/{d}/") >= 0 for d in internal_dirs)
+
+    def get_parents(display_name: str) -> list[str] | None:
+        # The stages or items a generated stage's state belongs to
+        prefix, sep, bare = display_name.rpartition(":")
+        parsed = parse_generated_stage_name(bare)
+        if parsed is None or display_name.endswith(" (subproject)"):
+            return None
+        stage_name, kind, item_part = parsed
+        subproject = prefix if sep else None
+        info = ck_infos.get(subproject) or {}
+        stage = ((info.get("pipeline") or {}).get("stages") or {}).get(
+            stage_name
+        )
+        if not isinstance(stage, dict) or not stage.get("iterate_over"):
+            return [prefix + sep + stage_name]
+        items = get_iteration_items(stage, params=info.get("parameters"))
+        if kind != DETECT_INPUTS_SUFFIX:
+            names = [
+                n for n in items if get_item_stage_name("", "", n) == item_part
+            ]
+            return [prefix + sep + f"{stage_name}@{n}" for n in names] or [
+                prefix + sep + stage_name
+            ]
+        # Detection covers every item, so only those reading a modified
+        # input are stale, or all of them if none does, e.g., its command
+        # changed
+        modified = set(stale_stages[display_name].modified_inputs)
+        stage_wdir = stage.get("wdir") or "."
+        hit = []
+        units = get_detect_units(
+            stage_name, stage, params=info.get("parameters")
+        )
+        for item_name, json_path in zip(items, units):
+            path = os.path.join(
+                wdir or ".", subproject or ".", stage_wdir, json_path
+            )
+            try:
+                with open(path, encoding="utf-8") as f:
+                    found = json.load(f).get("inputs") or []
+            except (OSError, ValueError, AttributeError):
+                found = []
+            in_project = {
+                posixpath.normpath(
+                    posixpath.join(subproject or ".", stage_wdir, p)
+                )
+                for p in found
+                if isinstance(p, str)
+            }
+            if modified & in_project:
+                hit.append(item_name)
+        return [
+            prefix + sep + f"{stage_name}@{n}" for n in (hit or list(items))
+        ]
+
+    folded: dict[str, StaleStage] = {}
+    generated: list[tuple[list[str], StaleStage]] = []
+    for display_name, stale_stage in stale_stages.items():
+        parents = get_parents(display_name)
+        if parents is None:
+            folded[display_name] = stale_stage
+        else:
+            generated.append((parents, stale_stage))
+    for parents, stale_stage in generated:
+        for parent in parents:
+            target = folded.setdefault(parent, StaleStage())
+            for field in (
+                "modified_inputs",
+                "modified_outputs",
+                "stale_outputs",
+                "unmet_requirements",
+            ):
+                values = getattr(target, field)
+                values += [
+                    p
+                    for p in getattr(stale_stage, field)
+                    if p not in values and not is_internal(p)
+                ]
+            for path, files in stale_stage.ignored_files_in_inputs.items():
+                target.ignored_files_in_inputs.setdefault(path, files)
+            target.is_subproject = target.is_subproject or (
+                stale_stage.is_subproject
+            )
+            target.cannot_run_here = (
+                target.cannot_run_here or stale_stage.cannot_run_here
+            )
+    return folded
 
 
 def get_detected_inputs_path(stage_name: str) -> str:
@@ -4104,6 +4256,14 @@ def get_list_file_parts(
     """
     parts: dict[str, list | None] = {}
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    if not isinstance(stages, dict) or not any(
+        isinstance(stage, dict)
+        and (
+            get_list_files(stage, "inputs") or get_list_files(stage, "outputs")
+        )
+        for stage in stages.values()
+    ):
+        return parts
     made = get_made_paths(ck_info, wdir=wdir)
     for stage in stages.values() if isinstance(stages, dict) else []:
         if not isinstance(stage, dict):
@@ -4398,7 +4558,7 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
             # own, after that one, so no item waits on what another reads
             if iterated and made_inputs:
                 hash_path = posixpath.join(
-                    MADE_INPUTS_DIR,
+                    INPUT_HASHES_DIR,
                     name,
                     get_item_name_template(stage) + ".json",
                 )

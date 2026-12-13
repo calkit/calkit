@@ -1538,12 +1538,17 @@ def expand_ck_info(
     from copy import deepcopy
 
     import calkit.google
-    from calkit.pipeline import expand_found_paths
+    from calkit.pipeline import FoundPathsError, expand_found_paths
 
     def finish(result: MarkdownExpansion) -> MarkdownExpansion:
         # Stages finding their paths, including those Markdown declares, are
         # ordinary stages to everything after this
-        result.ck_info = expand_found_paths(result.ck_info, wdir=wdir)
+        try:
+            result.ck_info = expand_found_paths(result.ck_info, wdir=wdir)
+        except FoundPathsError:
+            raise
+        except ValueError as e:
+            raise FoundPathsError(str(e)) from e
         return result
 
     stages = ck_info.get("pipeline", {}).get("stages", {})

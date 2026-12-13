@@ -3226,6 +3226,10 @@ def get_pipeline(wdir: str) -> dict:
     import calkit.dvc
     import calkit.pipeline
 
+    def get_parent(name: str) -> str | None:
+        # The stage compiling made one for, e.g., to detect its inputs
+        return calkit.pipeline.get_generated_stage_parent(name, lock_stages)
+
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     ck_stages = list((ck_info.get("pipeline") or {}).get("stages") or {})
     prev_wdir = os.getcwd()
@@ -3247,13 +3251,14 @@ def get_pipeline(wdir: str) -> dict:
         os.chdir(prev_wdir)
     stage_statuses = {}
     # One run per iteration is recorded as 'name@item', so each is counted
-    # toward its stage
+    # toward its stage, as are those of stages compiling made for it, e.g.,
+    # to detect its inputs
     locked_bases = {n.split("@")[0] for n in lock_stages}
     for name in ck_stages:
         stale = [
             s
             for key, s in status.stale_stages.items()
-            if key.split("@")[0] == name
+            if (get_parent(key) or key).split("@")[0] == name
         ]
         stage_statuses[name] = get_stage_status(
             stale, has_run=name in locked_bases
@@ -3267,13 +3272,20 @@ def get_pipeline(wdir: str) -> dict:
     lock_stage_statuses = {
         name: get_stage_status([], has_run=False)
         for name in dvc_stages
-        if not name.startswith("_") and name not in locked_bases
+        if not name.startswith("_")
+        and name not in locked_bases
+        and get_parent(name) is None
     }
     for name in live_lock_stages:
-        stale_stage = status.stale_stages.get(name)
-        lock_stage_statuses[name] = get_stage_status(
-            [stale_stage] if stale_stage is not None else [], has_run=True
-        )
+        if get_parent(name) is not None:
+            continue
+        # One detecting an iterated stage's inputs is for all its items
+        stale = [
+            s
+            for key, s in status.stale_stages.items()
+            if key == name or get_parent(key) in (name, name.split("@")[0])
+        ]
+        lock_stage_statuses[name] = get_stage_status(stale, has_run=True)
     return {
         "ck_stages": ck_stages,
         "stage_statuses": stage_statuses,

@@ -1930,11 +1930,21 @@ def get_path_provenance(
             ),
             None,
         )
+        made_by = calkit.pipeline.get_lock_stage_for_output(
+            path, dvc_lock, valid_stages=set(stage_statuses)
+        )
+        # One compiling made for a stage, e.g., to record an item's listed
+        # outputs, stands for that stage
+        if made_by is not None:
+            made_by = (
+                calkit.pipeline.get_generated_stage_parent(
+                    made_by, dvc_lock.get("stages") or {}
+                )
+                or made_by
+            )
         return (
             declared
-            or calkit.pipeline.get_lock_stage_for_output(
-                path, dvc_lock, valid_stages=set(stage_statuses)
-            )
+            or made_by
             or calkit.pipeline.get_stage_for_output(path, ck_info)
         )
 

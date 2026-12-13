@@ -1124,6 +1124,66 @@ def test_declining_still_says_who_to_authorize_as(monkeypatch):
     assert "ssh-copy-id -i /tmp/k parallels@box" in str(excinfo.value)
 
 
+def test_ensure_ssh_host(monkeypatch):
+    w = ws.Workspace(host="box", wdir="/w")
+    failure: list[Exception] = [ws.HostKeyChanged("changed")]
+
+    def check(ws_):
+        if failure:
+            raise failure[0]
+
+    monkeypatch.setattr(ws, "check_connection", check)
+    monkeypatch.setattr(
+        "builtins.input", lambda *a: pytest.fail("offered to fix it")
+    )
+    ran = []
+    monkeypatch.setattr(
+        ws.subprocess, "run", lambda argv, **kw: ran.append(argv)
+    )
+    fallback = []
+    monkeypatch.setattr(
+        ws,
+        "ensure_reachable",
+        lambda ws_, interactive, verbose=False: fallback.append(ws_) or ws_,
+    )
+    # A changed host key is never remedied, nor is an unknown one without
+    # a terminal
+    with pytest.raises(ws.HostKeyChanged):
+        ws.ensure_ssh_host(w, interactive=True)
+    failure[0] = ws.HostKeyUnknown("unknown")
+    with pytest.raises(ws.HostKeyUnknown, match="^unknown$"):
+        ws.ensure_ssh_host(w, interactive=False)
+    # One already sharing connections only needs one opened
+    failure[0] = ws.ConnectionProblem("nope")
+    ws.remember_ssh_user("box", "me")
+    monkeypatch.setattr(ws, "shares_connections", lambda host: True)
+    with pytest.raises(ws.ConnectionProblem) as excinfo:
+        ws.ensure_ssh_host(w, interactive=False)
+    assert "open a connection for later ones to share" in str(excinfo.value)
+    assert "ControlMaster" not in str(excinfo.value)
+    # On a terminal, opening one is offered, and an entry that's there
+    # isn't, nor is it changed
+    config = os.path.join(os.environ["HOME"], ".ssh", "config")
+    with open(config) as f:
+        before = f.read()
+    answers = iter(["y", "n"])
+    monkeypatch.setattr("builtins.input", lambda *a: next(answers))
+
+    def opened(argv, **kw):
+        ran.append(argv)
+        failure.clear()
+
+    monkeypatch.setattr(ws.subprocess, "run", opened)
+    assert ws.ensure_ssh_host(w, interactive=True) is w
+    assert ran == [["ssh", "box", "true"]] and fallback == []
+    # Declining leaves what's offered for a key
+    failure.append(ws.ConnectionProblem("nope"))
+    ws.ensure_ssh_host(w, interactive=True)
+    assert fallback == [w] and len(ran) == 1
+    with open(config) as f:
+        assert f.read() == before
+
+
 def test_tests_cannot_reach_the_real_home():
     # The guard above is load-bearing: this module writes SSH keys and
     # ~/.ssh/config entries, and reaching a real one damages a machine

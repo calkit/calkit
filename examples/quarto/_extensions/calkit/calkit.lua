@@ -312,8 +312,42 @@ local function get_view(provenance, changed)
 end
 
 local n_popovers = 0
+local superscripts = {
+  ["0"] = "⁰", ["1"] = "¹", ["2"] = "²", ["3"] = "³", ["4"] = "⁴",
+  ["5"] = "⁵", ["6"] = "⁶", ["7"] = "⁷", ["8"] = "⁸", ["9"] = "⁹",
+  ["-"] = "⁻",
+}
+-- A value's text as inlines, with the math a format like .2m writes, e.g.,
+-- 1.23 \times 10^{4}, which it puts between \2 and \3, which text in a
+-- document or results file doesn't hold, as math
+local function get_value_inlines(text)
+  local out = pandoc.Inlines({})
+  local pos = 1
+  for start, tex, stop in text:gmatch("()\2([^\3]*)\3()") do
+    if start > pos then
+      out:insert(pandoc.Str(text:sub(pos, start - 1)))
+    end
+    out:insert(pandoc.Math("InlineMath", tex))
+    pos = stop
+  end
+  if pos <= #text then
+    out:insert(pandoc.Str(text:sub(pos)))
+  end
+  return out
+end
+-- A value's text with its math as Unicode, e.g., 1.23 × 10⁴, for a label
+local function get_plain_text(text)
+  return (text:gsub("\2([^\3]*)\3", function(tex)
+    return (tex:gsub("^%-", "\u{2212}"):gsub(
+      " \\times 10%^{(%-?%d+)}",
+      function(exp)
+        return " × 10" .. exp:gsub(".", superscripts)
+      end
+    ))
+  end))
+end
 local function with_provenance(text, key, path, kwargs)
-  local out = pandoc.Inlines({pandoc.Str(text)})
+  local out = get_value_inlines(text)
   local flag = pandoc.utils.stringify(kwargs.provenance or ""):lower()
   if flag == "false" or flag == "no" or flag == "0" or flag == "off"
     or not quarto.doc.is_format("html:js") then
@@ -331,7 +365,7 @@ local function with_provenance(text, key, path, kwargs)
   local id = "ck-value-" .. n_popovers
   local summary = get_summary(provenance, changed)
   local warn = provenance.state ~= "ok" or changed ~= nil
-  local label = "Where " .. text .. " came from"
+  local label = "Where " .. get_plain_text(text) .. " came from"
   if warn then
     label = label .. ": " .. pandoc.utils.stringify(summary)
   end
@@ -353,7 +387,7 @@ local function with_provenance(text, key, path, kwargs)
   )
   -- Flagged with CSS, so a title, which Quarto makes text, gets only the
   -- value
-  local inner = pandoc.Inlines({pandoc.Str(text)})
+  local inner = get_value_inlines(text)
   local classes = {"ck-value", "ck-" .. (provenance.state or "ok")}
   if changed then
     table.insert(classes, "ck-outdated")
@@ -765,6 +799,23 @@ local function lookup(data, key)
   return value
 end
 
+-- A finite number's sign, digits, and exponent, as Python's repr writes it
+local function repr_digits(v)
+  local s
+  for p = 0, 16 do
+    s = string.format("%." .. p .. "e", v)
+    if tonumber(s) == v then
+      break
+    end
+  end
+  local sign, int, frac, exp_text = s:match("^(-?)(%d)%.?(%d*)e([-+]%d+)$")
+  local digits = (int .. frac):gsub("0+$", "")
+  if digits == "" then
+    digits = "0"
+  end
+  return sign, digits, tonumber(exp_text) or 0
+end
+
 -- A float as Python's repr writes it, which is how JSON does
 local function repr_float(v)
   if v ~= v then
@@ -774,19 +825,7 @@ local function repr_float(v)
   elseif v == -math.huge then
     return "-Infinity"
   end
-  local s
-  for p = 0, 16 do
-    s = string.format("%." .. p .. "e", v)
-    if tonumber(s) == v then
-      break
-    end
-  end
-  local sign, int, frac, exp_text = s:match("^(-?)(%d)%.?(%d*)e([-+]%d+)$")
-  local exp = tonumber(exp_text) or 0
-  local digits = (int .. frac):gsub("0+$", "")
-  if digits == "" then
-    digits = "0"
-  end
+  local sign, digits, exp = repr_digits(v)
   if exp < -4 or exp >= 16 then
     local mantissa = digits:sub(1, 1)
     if #digits > 1 then
@@ -817,6 +856,54 @@ local function to_text(value)
   return quarto.json.encode(value)
 end
 
+-- A number to some significant figures, written in full, rounded half up
+-- from the digits its repr writes, as calkit.sty rounds them
+local function to_figures(v, figures)
+  if v ~= v then
+    return "nan"
+  elseif v == math.huge then
+    return "inf"
+  elseif v == -math.huge then
+    return "-inf"
+  elseif v == 0 then
+    return to_text(v)
+  end
+  local sign, digits, exp
+  if math.type(v) == "integer" then
+    -- From its own digits, which a float can't hold past 2^53
+    sign, digits = tostring(v):match("^(-?)(%d+)$")
+    exp = #digits - 1
+    digits = digits:gsub("0+$", "")
+  else
+    sign, digits, exp = repr_digits(v)
+  end
+  if #digits > figures then
+    local up = tonumber(digits:sub(figures + 1, figures + 1)) >= 5
+    digits = digits:sub(1, figures)
+    if up then
+      local i = #digits
+      while i > 0 and digits:sub(i, i) == "9" do
+        i = i - 1
+      end
+      if i == 0 then
+        digits = "1" .. string.rep("0", figures - 1)
+        exp = exp + 1
+      else
+        digits = digits:sub(1, i - 1)
+          .. tostring(tonumber(digits:sub(i, i)) + 1)
+          .. string.rep("0", figures - i)
+      end
+    end
+  end
+  digits = digits .. string.rep("0", figures - #digits)
+  if exp >= figures - 1 then
+    return sign .. digits .. string.rep("0", exp - figures + 1)
+  elseif exp >= 0 then
+    return sign .. digits:sub(1, exp + 1) .. "." .. digits:sub(exp + 2)
+  end
+  return sign .. "0." .. string.rep("0", -exp - 1) .. digits
+end
+
 local function group_digits(text, sep)
   local pre, int, post = text:match("^(%D*)(%d+)(.*)$")
   if int == nil then
@@ -829,7 +916,7 @@ end
 -- A value with one spec of Python's format mini-language
 local function format_spec(value, spec)
   local sign, sep, prec, kind = spec:match(
-    "^([+%-]?)([,_]?)%.?(%d*)([fFeEgGd%%s]?)$"
+    "^([+%-]?)([,_]?)%.?(%d*)([fFeEgGdmr%%s]?)$"
   )
   if sign == nil then
     return nil
@@ -854,6 +941,27 @@ local function format_spec(value, spec)
       text = string.format("%" .. sign .. "d", n)
     elseif kind == "%" then
       text = string.format("%" .. sign .. "." .. prec .. "f", n * 100) .. "%"
+    elseif kind == "r" then
+      text = to_figures(n, math.max(tonumber(prec), 1))
+      if sign == "+" and text:sub(1, 1) ~= "-" then
+        text = "+" .. text
+      end
+    elseif kind == "m" then
+      -- Scientific notation as e writes it, but as math, e.g.,
+      -- 1.23 \times 10^{4}, between \2 and \3, and one that isn't finite
+      -- as Python writes it
+      if n ~= n or n == math.huge or n == -math.huge then
+        text = to_figures(n, 1)
+        if sign == "+" and text:sub(1, 1) ~= "-" then
+          text = "+" .. text
+        end
+      else
+        local s, mantissa, exp = string.format(
+          "%" .. sign .. "." .. prec .. "e", n
+        ):match("^([+-]?)([%d.]+)e([-+]%d+)$")
+        text = "\2" .. s .. mantissa .. " \\times 10^{"
+          .. math.tointeger(tonumber(exp)) .. "}\3"
+      end
     else
       text = string.format("%" .. sign .. "." .. prec .. kind, n)
     end

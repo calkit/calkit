@@ -1382,6 +1382,12 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
     state.
     """
     from calkit.core import _load_yaml_readonly
+    from calkit.pipeline import get_parent_stage_name
+
+    def fold(name: str) -> str:
+        # A stage compiling made for one, e.g., to detect its inputs, is
+        # shown as that one
+        return get_parent_stage_name(name) or name
 
     try:
         with _open_in_workspace(wdir, "dvc.yaml") as f:
@@ -1421,11 +1427,13 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
             if not path:
                 continue
             if is_templated:
-                templated.append((path, name))
-            makers.setdefault(path, set()).add(name)
+                templated.append((path, fold(name)))
+            makers.setdefault(path, set()).add(fold(name))
             parts = path.split("/")
             for i in range(1, len(parts)):
-                makers_within.setdefault("/".join(parts[:i]), set()).add(name)
+                makers_within.setdefault("/".join(parts[:i]), set()).add(
+                    fold(name)
+                )
 
     def get_makers(dep: tuple[str, bool]) -> set[str]:
         path, is_templated = dep
@@ -1449,14 +1457,14 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
         return found
 
     # What each stage needs run first
-    upstream = {
-        name: set().union(
-            *[get_makers(dep) for dep in paths(stage.get("deps"))]
-        )
-        - {name}
-        for name, stage in dvc_stages.items()
-        if isinstance(stage, dict)
-    }
+    upstream: dict[str, set[str]] = {}
+    for name, stage in dvc_stages.items():
+        if isinstance(stage, dict):
+            upstream.setdefault(fold(name), set()).update(
+                *[get_makers(dep) for dep in paths(stage.get("deps"))]
+            )
+    for name, found in upstream.items():
+        found.discard(name)
 
     def with_upstream(names: set[str]) -> set[str]:
         found, todo = set(), list(names)
@@ -1469,8 +1477,12 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
 
     pipeline = (status or {}).get("pipeline") or {}
     # DVC names matrix items stage@item, while both pipelines name the stage
-    stale = {n.split("@")[0] for n in pipeline.get("stale_stage_names") or []}
-    running = {n.split("@")[0] for n in pipeline.get("running_stages") or []}
+    stale = {
+        fold(n).split("@")[0] for n in pipeline.get("stale_stage_names") or []
+    }
+    running = {
+        fold(n).split("@")[0] for n in pipeline.get("running_stages") or []
+    }
     # Questions whose evidence a stage makes, and ones it only feeds
     questions: dict[str, list[int]] = {}
     feeds: dict[str, list[int]] = {}
@@ -1478,7 +1490,7 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
         "questions"
     ) or []:
         evidence = {
-            ev["stage"].split("@")[0]
+            fold(ev["stage"]).split("@")[0]
             for ev in question.get("evidence") or []
             if ev.get("stage")
         }
@@ -1488,6 +1500,8 @@ def get_stage_list(wdir: str, status: dict | None) -> list[dict]:
             feeds.setdefault(name, []).append(question["index"])
     stages = []
     for name in outs:
+        if fold(name) != name:
+            continue
         ck_stage = ck_stages.get(name) if isinstance(ck_stages, dict) else None
         stages.append(
             dict(
@@ -1879,6 +1893,14 @@ def get_run_state(wdir: str) -> dict:
     `calkit run` records how each run ended.
     """
     from calkit.cli.main.core import _get_running_pipeline_status
+    from calkit.pipeline import get_parent_stage_name
+
+    def fold(names: list[str]) -> list[str]:
+        # A stage compiling made for one, e.g., to detect its inputs, is
+        # reported as that one
+        return list(
+            dict.fromkeys(get_parent_stage_name(n, names) or n for n in names)
+        )
 
     state: dict[str, Any] = dict(
         running=False, running_stages=[], running_since=None, last_run=None
@@ -1887,7 +1909,7 @@ def get_run_state(wdir: str) -> dict:
     if running is not None:
         state["running"] = True
         stages = running["running_stages"]
-        state["running_stages"] = [s[:256] for s in stages[:50]]
+        state["running_stages"] = [s[:256] for s in fold(stages)[:50]]
         starts = [
             running["stages"][name]["start_time"]
             for name in stages
@@ -1922,8 +1944,13 @@ def get_run_state(wdir: str) -> dict:
                 ),
                 failed_stages=[
                     name[:256]
-                    for name, i in (run.get("stages") or {}).items()
-                    if i.get("status") == "failed"
+                    for name in fold(
+                        [
+                            name
+                            for name, i in (run.get("stages") or {}).items()
+                            if i.get("status") == "failed"
+                        ]
+                    )
                 ][:50],
             )
         except (OSError, ValueError, KeyError, TypeError, AttributeError):

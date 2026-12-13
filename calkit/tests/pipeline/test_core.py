@@ -8120,31 +8120,37 @@ def test_expand_found_paths(tmp_dir):
 
 def test_get_parent_stage_name():
     get = calkit.pipeline.get_parent_stage_name
+    items = ["run@a", "run@data/b.csv", "other@c"]
     # Each generated stage is named for the one it was made for, and every
     # other stage has none, including an iterated stage's own items
     for name, parent in [
-        ("sim/detect-inputs", "sim"),
-        ("sim/outputs/a-1", "sim@a-1"),
-        ("sim/inputs/a.1_b", "sim@a.1_b"),
-        ("sim", None),
-        ("sim@a", None),
+        ("run/detect-inputs", "run"),
+        ("run/inputs/a", "run@a"),
+        ("run/outputs/a", "run@a"),
+        ("sub:run/detect-inputs", "sub:run"),
+        ("doc/fig/inputs/a", "doc/fig"),
+        ("run", None),
+        ("run@a", None),
+        ("doc/fig", None),
+        ("run/inputs", None),
+        ("run/inputs/", None),
         ("/detect-inputs", None),
-        ("sim/outputs/", None),
         ("/outputs/a", None),
-        ("sim/outputs/a/b", None),
+        ("run/outputs/a/b", None),
+        ("run/outputs/a@b", None),
     ]:
-        assert get(name) == parent, name
+        assert get(name, items) == parent, name
     # An item whose name had characters a stage's can't is found among the
     # stages there are, from the same names the generated stages are given
-    items = ["a b", "x/y", "c"]
-    names = ["sim@" + i for i in items] + ["other@a-b"]
+    names = ["sim@a b", "sim@x/y", "sim@c", "other@a-b"]
     for infix in (
         calkit.pipeline.RECORD_OUTPUTS_INFIX,
         calkit.pipeline.HASH_INPUTS_INFIX,
     ):
-        for item in items:
+        for name in names[:3]:
+            item = name.removeprefix("sim@")
             generated = calkit.pipeline.get_item_stage_name("sim", infix, item)
-            assert get(generated, names) == "sim@" + item
-    # Without them, it's taken as it appears
-    assert get("sim/outputs/a-b") == "sim@a-b"
-    assert get("sim/outputs/a-b", ["sim@c"]) == "sim@a-b"
+            assert get(generated, names) == name
+    # With no item to match, e.g., in dvc.yaml, it's the stage's
+    assert get("sim/outputs/a-b") == "sim"
+    assert get("sim/outputs/z", names) == "sim"

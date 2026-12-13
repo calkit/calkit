@@ -46,7 +46,9 @@ import type {
 } from "./types";
 import {
   dvcStageOutputPaths,
+  collapseStaleStageDetails,
   expandIteratedPath,
+  getShownStageName,
   getStageIterationItems,
 } from "./pipeline/core";
 import {
@@ -3160,7 +3162,10 @@ function buildPipelineOutputMapFromYaml(
   }
   for (const [stageName, stage] of Object.entries(dvcYaml.stages)) {
     for (const outputPath of dvcStageOutputPaths(stage)) {
-      result.set(path.join(workspaceRoot, outputPath), stageName);
+      result.set(
+        path.join(workspaceRoot, outputPath),
+        getShownStageName(stageName),
+      );
     }
   }
   return result;
@@ -3662,55 +3667,6 @@ let runStatusPolling = false;
 let suppressRwlockUntil = 0;
 const RUN_STATUS_POLL_INTERVAL_MS = 2500;
 
-function unionPaths(
-  a: string[] | undefined,
-  b: string[] | undefined,
-): string[] {
-  return [...new Set([...(a ?? []), ...(b ?? [])])];
-}
-
-// Merge the per-stage staleness detail from `calkit status --json` down to base
-// stage names. iterate_over stages report one entry per expansion
-// ("benchmark@zdt1"); the sidebar keys stages by the base name, so union each
-// expansion's modified paths/flags under "benchmark".
-function collapseStaleStageDetails(
-  raw: Record<string, StaleStageDetail>,
-): Record<string, StaleStageDetail> {
-  const merged: Record<string, StaleStageDetail> = {};
-  for (const [key, detail] of Object.entries(raw)) {
-    const base = key.split("@")[0];
-    const existing = merged[base];
-    if (!existing) {
-      merged[base] = {
-        stale_outputs: [...(detail.stale_outputs ?? [])],
-        modified_inputs: [...(detail.modified_inputs ?? [])],
-        modified_outputs: [...(detail.modified_outputs ?? [])],
-        modified_command: !!detail.modified_command,
-        always_run: !!detail.always_run,
-        is_subproject: !!detail.is_subproject,
-      };
-      continue;
-    }
-    existing.stale_outputs = unionPaths(
-      existing.stale_outputs,
-      detail.stale_outputs,
-    );
-    existing.modified_inputs = unionPaths(
-      existing.modified_inputs,
-      detail.modified_inputs,
-    );
-    existing.modified_outputs = unionPaths(
-      existing.modified_outputs,
-      detail.modified_outputs,
-    );
-    existing.modified_command =
-      existing.modified_command || !!detail.modified_command;
-    existing.always_run = existing.always_run || !!detail.always_run;
-    existing.is_subproject = existing.is_subproject || !!detail.is_subproject;
-  }
-  return merged;
-}
-
 async function pollPipelineRunStatus(
   context: vscode.ExtensionContext,
 ): Promise<void> {
@@ -3744,12 +3700,13 @@ async function pollPipelineRunStatus(
       // update the spinners and keep the previous stale badges. An iterate_over
       // sweep reports its expanded DVC items (e.g. "benchmark@zdt1"); the
       // sidebar keys stages by the base name, so collapse "stage@item" back to
-      // "stage" to drive the parent stage's spinner. A subproject's stages
+      // "stage" to drive the parent stage's spinner, as with a stage compiling
+      // made for one, e.g., "benchmark/detect-inputs". A subproject's stages
       // come back as DVC addresses, named here as they are when stale.
       applyRunningStages(
         new Set(
-          (pipeline.running_stages ?? []).map(
-            (name) => stageNameFromDvcAddress(name).split("@")[0],
+          (pipeline.running_stages ?? []).map((name) =>
+            getShownStageName(stageNameFromDvcAddress(name)),
           ),
         ),
       );
@@ -3766,7 +3723,9 @@ async function pollPipelineRunStatus(
       applyStaleStages(
         workspaceRoot,
         new Set(
-          (pipeline.stale_stage_names ?? []).map((name) => name.split("@")[0]),
+          (pipeline.stale_stage_names ?? []).map((name) =>
+            getShownStageName(name),
+          ),
         ),
         collapseStaleStageDetails(pipeline.stale_stages ?? {}),
       );
@@ -5532,7 +5491,7 @@ async function buildOutputToStageMap(
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     for (const outPath of dvcStageOutputPaths(stage)) {
       if (!map.has(outPath)) {
-        map.set(outPath, stageName);
+        map.set(outPath, getShownStageName(stageName));
       }
     }
   }
@@ -5550,7 +5509,7 @@ async function findStageForFile(
     await readMergedProject(workspaceRoot);
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     if (dvcStageOutputPaths(stage).includes(relPath)) {
-      return stageName;
+      return getShownStageName(stageName);
     }
   }
   for (const [stageName, stage] of Object.entries(
@@ -5612,7 +5571,7 @@ async function findStageProducingOutput(
   }
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     if (dvcStageOutputPaths(stage).includes(relPath)) {
-      return stageName;
+      return getShownStageName(stageName);
     }
   }
   return undefined;

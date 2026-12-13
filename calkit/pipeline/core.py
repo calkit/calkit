@@ -3874,14 +3874,12 @@ def parse_generated_stage_name(
     generated stage's name, or None for a stage that isn't generated.
     """
     if name.endswith(DETECT_INPUTS_SUFFIX):
-        return (
-            name.removesuffix(DETECT_INPUTS_SUFFIX),
-            DETECT_INPUTS_SUFFIX,
-            None,
-        )
+        stage_name = name.removesuffix(DETECT_INPUTS_SUFFIX)
+        return (stage_name, DETECT_INPUTS_SUFFIX, None) if stage_name else None
     for infix in (HASH_INPUTS_INFIX, RECORD_OUTPUTS_INFIX):
         stage_name, found, item_name = name.rpartition(infix)
-        if found and stage_name and item_name and "/" not in item_name:
+        # An item's name in one is as ``get_item_stage_name`` writes it
+        if found and stage_name and re.fullmatch(r"[\w.-]+", item_name):
             return stage_name, infix, item_name
     return None
 
@@ -3997,15 +3995,15 @@ def get_parent_stage_name(
     stage_name: str, stage_names: Iterable[str] = ()
 ) -> str | None:
     """Return the name of the stage a generated stage was made for, e.g.,
-    ``S`` for ``S/detect-inputs`` and ``S@a`` for ``S/outputs/a``, or
-    ``None`` if it isn't one.
+    ``S`` for ``S/detect-inputs``, or None if it isn't one.
 
-    An item's name has characters a stage's can't replaced, so one that had
-    any is only found among ``stage_names``, e.g., those in ``dvc.lock``;
-    otherwise its name is taken to be as it appears.
+    One made for an item, e.g., ``S/outputs/<item>``, is the item's
+    ``S@<item>`` among ``stage_names``, e.g., those in ``dvc.lock``, or
+    else ``S``, since its name is made from the item's with some characters
+    replaced.
     """
     parsed = parse_generated_stage_name(stage_name)
-    if parsed is None or not parsed[0]:
+    if parsed is None:
         return None
     parent, infix, item_name = parsed
     if item_name is None:
@@ -4018,7 +4016,7 @@ def get_parent_stage_name(
             and get_item_stage_name(parent, infix, item) == stage_name
         ):
             return name
-    return parent + "@" + item_name
+    return parent
 
 
 def get_detected_inputs_path(stage_name: str) -> str:

@@ -15,6 +15,8 @@ from app.pipeline import (
     color_mermaid_by_status,
     compute_stage_statuses,
     find_frozen_tainted_stages,
+    find_stage_for_path,
+    fold_generated_stage_statuses,
 )
 from app.storage import ProjectStorage
 
@@ -1349,3 +1351,53 @@ def test_color_mermaid_by_status() -> None:
     assert "\tclass node1 stale" in colored
     assert "\tclass node2 up-to-date" in colored
     assert "node3 " not in colored.split("classDef", 1)[1]
+
+
+def test_fold_generated_stage_statuses() -> None:
+    # A stage compiling made for another is folded into it, which is as out
+    # of date as the worst of them, for all their reasons, and one detecting
+    # an iterated stage's inputs counts for every item
+    folded = fold_generated_stage_statuses(
+        {
+            "run@a": StageStatus(
+                status="up-to-date", modified_inputs=["x.csv"]
+            ),
+            "run@b": StageStatus(status="up-to-date"),
+            "run/detect-inputs": StageStatus(
+                status="stale", modified_inputs=["src/helper.py"]
+            ),
+            "run/inputs/a": StageStatus(
+                status="stale", modified_inputs=["x.csv", "made.csv"]
+            ),
+            "plot": StageStatus(status="frozen"),
+            "plot/detect-inputs": StageStatus(
+                status="stale", modified_command=True
+            ),
+            "gone/detect-inputs": StageStatus(status="not-run"),
+        }
+    )
+    assert folded == {
+        "run@a": StageStatus(
+            status="stale",
+            modified_inputs=["x.csv", "src/helper.py", "made.csv"],
+        ),
+        "run@b": StageStatus(
+            status="stale", modified_inputs=["src/helper.py"]
+        ),
+        "plot": StageStatus(status="frozen", modified_command=True),
+        "gone": StageStatus(status="not-run"),
+    }
+    # What a stage recording an item's listed outputs makes is the item's
+    dvc_lock = {
+        "stages": {
+            "run@a": {"outs": [{"path": "out/a.json"}]},
+            "run/outputs/a": {"outs": [{"path": "fig.png"}]},
+        }
+    }
+    assert find_stage_for_path("fig.png", dvc_lock) == "run@a"
+    assert (
+        find_stage_for_path("fig.png", dvc_lock, valid_stages={"run@a"})
+        == "run@a"
+    )
+    assert find_stage_for_path("out/a.json", dvc_lock) == "run@a"
+    assert find_stage_for_path("other.png", dvc_lock) is None

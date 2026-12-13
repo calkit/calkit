@@ -1346,6 +1346,12 @@ def test_get_path_provenance():
                     ".calkit/notebooks/outputs/nbs/fit.ipynb/values.json"
                 ],
             },
+            # What compiling makes to record outputs a stage lists
+            "analyze/outputs/a": {
+                "cmd": "calkit detect stage-outputs analyze --item a",
+                "deps": ["results/metrics.json"],
+                "outs": ["figures/listed.png"],
+            },
         }
     }
     dvc_lock = {
@@ -1388,6 +1394,8 @@ def test_get_path_provenance():
     assert metrics["inputs"] == ["data/raw.csv", "data/downloaded"]
     assert metrics["stage_status"] == {"status": "up-to-date"}
     assert [g["path"] for g in metrics["gaps"]] == ["data/raw.csv"]
+    # One a stage lists is made by that stage
+    assert get("figures/listed.png")["stage"] == "analyze"
     # Nor the environment a script declares
     assert get("results/plot.json")["inputs"] == ["data/raw.csv"]
     assert get("results/metrics.json", key="nope")["value_error"] == (

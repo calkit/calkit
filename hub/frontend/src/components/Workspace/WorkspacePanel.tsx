@@ -37,6 +37,7 @@ import {
 
 import type { AgentInfo, Workspace } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
+import { foldGeneratedStages, getParentStageName } from "../../lib/provenance"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
 import Tooltip from "../Common/Tooltip"
@@ -216,7 +217,10 @@ export default function WorkspacePanel({
   const staged: string[] = (git?.staged_files ?? []).concat(
     status?.dvc?.committed?.modified ?? [],
   )
-  const staleStages: string[] = status?.pipeline?.stale_stage_names ?? []
+  // Stages compiling made for another, e.g., to detect its inputs, are
+  // shown as that one
+  const rawStaleStages: string[] = status?.pipeline?.stale_stage_names ?? []
+  const staleStages = foldGeneratedStages(rawStaleStages)
   // Rendered as the project's pages do, with its math
   const showQuestion = (index: number, numbered = false): ReactNode => (
     <>
@@ -227,10 +231,26 @@ export default function WorkspacePanel({
       </Markdown>
     </>
   )
-  const staleDetail: Record<string, any> = status?.pipeline?.stale_stages ?? {}
+  // Stale for their reasons too
+  const staleDetail: Record<string, any> = {}
+  for (const [name, detail] of Object.entries<Record<string, any>>(
+    status?.pipeline?.stale_stages ?? {},
+  )) {
+    const key = getParentStageName(name, rawStaleStages) ?? name
+    const into = staleDetail[key] ?? {}
+    for (const [k, v] of Object.entries(detail)) {
+      into[k] = Array.isArray(v)
+        ? [...new Set([...(into[k] ?? []), ...v])]
+        : typeof v === "number"
+          ? (into[k] ?? 0) + v
+          : into[k] || v
+    }
+    staleDetail[key] = into
+  }
   // From the latest check-in until the live status arrives
-  const runningStages: string[] =
-    status?.pipeline?.running_stages ?? ws.running_stages ?? []
+  const runningStages = foldGeneratedStages(
+    status?.pipeline?.running_stages ?? ws.running_stages ?? [],
+  )
   type StageInfo = {
     name: string
     kind: string | null
@@ -243,12 +263,17 @@ export default function WorkspacePanel({
   // at check-in shown over a status from before it started
   const stageList: StageInfo[] | undefined = (
     statusQuery.data?.stages ?? stagesQuery.data?.stages
-  )?.map((stage: StageInfo) => ({
-    ...stage,
-    state: runningStages.some((n) => n.split("@")[0] === stage.name)
-      ? "running"
-      : stage.state,
-  }))
+  )
+    ?.filter((stage: StageInfo) => !getParentStageName(stage.name))
+    .map((stage: StageInfo) => ({
+      ...stage,
+      state: runningStages.some((n) => n.split("@")[0] === stage.name)
+        ? "running"
+        : stage.state === "ok" &&
+            staleStages.some((n) => n.split("@")[0] === stage.name)
+          ? "stale"
+          : stage.state,
+    }))
   const shownStages = stageList?.filter((stage) =>
     stageFilter === "running"
       ? stage.state === "running"

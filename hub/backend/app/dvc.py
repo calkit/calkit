@@ -21,6 +21,7 @@ from dvc.repo.graph import get_pipelines
 from dvc.utils import relpath
 
 import calkit.dvc
+import calkit.pipeline
 from app.core import ryaml
 from app.models.core import SUBPROJECT_SEP
 from app.storage import ProjectStorage, get_internal_storage
@@ -132,6 +133,48 @@ def make_mermaid_diagram(pipeline: dict, params: dict | None = None) -> str:
                 )
             ]
         graph = nx.relabel_nodes(graph, lambda stage: stage.name)
+    # Stages compiling made for one, e.g., to detect its inputs, are drawn
+    # as it, wired to and from it
+    names = [str(n) for n in graph.nodes]
+    for name in names:
+        parent = calkit.pipeline.get_parent_stage_name(name, names)
+        if parent is None:
+            continue
+        # One detecting an iterated stage's inputs is for all its items
+        parents = (
+            [parent]
+            if parent in graph
+            else [
+                n
+                for n in names
+                if n.split("@")[0] == parent
+                and calkit.pipeline.get_parent_stage_name(n) is None
+            ]
+        )
+        if not parents:
+            continue
+        for downstream, _ in list(graph.in_edges(name)):
+            for p in parents:
+                if downstream != p and downstream not in parents:
+                    graph.add_edge(downstream, p)
+                    carried[(p, downstream)] = list(
+                        dict.fromkeys(
+                            carried.get((p, downstream), [])
+                            + carried.get((name, downstream), [])
+                        )
+                    )
+        for _, upstream in list(graph.out_edges(name)):
+            for p in parents:
+                if upstream != p and upstream not in parents:
+                    graph.add_edge(p, upstream)
+                    carried[(upstream, p)] = list(
+                        dict.fromkeys(
+                            carried.get((upstream, p), [])
+                            + carried.get((upstream, name), [])
+                        )
+                    )
+        graph.remove_node(name)
+        carried = {k: v for k, v in carried.items() if name not in k}
     # As DVC writes it, so node IDs and order match ``dvc dag --mermaid``,
     # but with names escaped, since they come from the repo and could
     # otherwise add Mermaid of their own, e.g., a click with a javascript: link,

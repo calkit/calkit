@@ -1735,7 +1735,8 @@ def test_workspace_actions(tmp_path, monkeypatch):
     ) as f:
         f.write(
             "2026-09-29 12:00:00,000 - INFO - Running stage 'prep':\n"
-            "2026-09-29 12:05:00,000 - INFO - Running stage 'train':\n"
+            "2026-09-29 12:05:00,000 - INFO - Running stage "
+            "'train/inputs/b':\n"
         )
     with open(
         os.path.join(local, "runs", "2026-09-28T09-00-00-b.json"), "w"
@@ -1747,6 +1748,7 @@ def test_workspace_actions(tmp_path, monkeypatch):
                 "end_time": "2026-09-28T09:10:00+00:00",
                 "stages": {
                     "prep": {"status": "completed"},
+                    "plot/detect-inputs": {"status": "failed"},
                     "plot": {"status": "failed"},
                 },
             },
@@ -2214,6 +2216,22 @@ def test_workspace_actions(tmp_path, monkeypatch):
                         "outs": [{"fig.png": {"cache": False}}],
                     },
                     "other": {"cmd": "x", "outs": ["other.txt"]},
+                    # Made by compiling, and shown as the stage they're for
+                    "other/detect-inputs": {
+                        "cmd": "x",
+                        "deps": ["fig.png"],
+                        "outs": [".calkit/detected-inputs/other.json"],
+                    },
+                    "sim/outputs/a": {
+                        "cmd": "x",
+                        "deps": ["results/a/out.csv"],
+                        "outs": ["listed/a.csv"],
+                    },
+                    "plot/detect-inputs": {
+                        "cmd": "x",
+                        "deps": ["listed"],
+                        "outs": [".calkit/detected-inputs/plot.json"],
+                    },
                 }
             },
             f,
@@ -2224,13 +2242,14 @@ def test_workspace_actions(tmp_path, monkeypatch):
         pipeline_dir,
         {
             "pipeline": {
-                "stale_stage_names": ["sim@b", "plot"],
+                "stale_stage_names": ["sim@b", "plot", "other/detect-inputs"],
                 "running_stages": ["sim@a"],
             },
             "questions": {
                 "questions": [
                     {"index": 1, "evidence": [{"stage": "plot"}]},
                     {"index": 2, "evidence": [{"stage": "sim@a"}, {}]},
+                    {"index": 3, "evidence": [{"stage": "other"}]},
                 ]
             },
         },
@@ -2241,27 +2260,27 @@ def test_workspace_actions(tmp_path, monkeypatch):
             "kind": None,
             "state": "ok",
             "questions": [],
-            "feeds_questions": [1, 2],
+            "feeds_questions": [1, 2, 3],
         },
         {
             "name": "sim",
             "kind": None,
             "state": "running",
             "questions": [2],
-            "feeds_questions": [1],
+            "feeds_questions": [1, 3],
         },
         {
             "name": "plot",
             "kind": "python-script",
             "state": "stale",
             "questions": [1],
-            "feeds_questions": [],
+            "feeds_questions": [3],
         },
         {
             "name": "other",
             "kind": None,
-            "state": "ok",
-            "questions": [],
+            "state": "stale",
+            "questions": [3],
             "feeds_questions": [],
         },
     ]

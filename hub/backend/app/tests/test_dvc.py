@@ -119,6 +119,47 @@ def test_make_mermaid_diagram(
         }
     )
     assert "|" not in mm
+    # Stages compiling made for one are drawn as it, wired to and from it
+    mm = make_mermaid_diagram(
+        {
+            "stages": {
+                "make": {"cmd": "m", "outs": ["made.csv"]},
+                "run/detect-inputs": {
+                    "cmd": "d",
+                    "deps": ["run.py"],
+                    "outs": [".calkit/detected-inputs/run/a.json"],
+                },
+                "run/inputs/a": {
+                    "cmd": "h",
+                    "deps": ["made.csv"],
+                    "outs": [".calkit/made-inputs/run/a.json"],
+                },
+                "run": {
+                    "matrix": {"case": ["a"]},
+                    "cmd": "r",
+                    "deps": [
+                        ".calkit/detected-inputs/run/${item.case}.json",
+                        ".calkit/made-inputs/run/${item.case}.json",
+                    ],
+                    "outs": ["out/${item.case}.json"],
+                },
+                "run/outputs/a": {
+                    "cmd": "o",
+                    "deps": ["out/a.json"],
+                    "outs": ["fig.png"],
+                },
+                "plot": {"cmd": "p", "deps": ["fig.png"]},
+            }
+        }
+    )
+    assert mm == (
+        "flowchart TD"
+        '\n\tnode1["make"]'
+        '\n\tnode2["plot"]'
+        '\n\tnode3["run@a"]'
+        '\n\tnode1-->|"made.csv"|node3'
+        '\n\tnode3-->|"fig.png"|node2'
+    )
     # A name can't end its label and add statements, e.g., a click handler
     evil = 'a"]\n\tclick node1 call alert(1)\n\tnodeX["b'
     mm = make_mermaid_diagram(

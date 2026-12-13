@@ -317,6 +317,50 @@ def test_get_graph():
     assert by_id["stage:by-hand"]["kind"] == "command"
     assert by_id["figures/a.png"]["parent"] == "stage:by-hand"
     assert "stage:_check-env" not in by_id
+    # Stages compiling made for one that finds its inputs and lists its
+    # outputs are folded into it, wired to and from it
+    graph = get_graph(
+        ck_info={
+            "pipeline": {
+                "stages": {
+                    "run": {"kind": "python-script", "script_path": "run.py"},
+                    "plot": {
+                        "kind": "python-script",
+                        "script_path": "plot.py",
+                    },
+                }
+            }
+        },
+        stage_paths={
+            "run/detect-inputs": (
+                ["run.py", "src/helper.py"],
+                [".calkit/detected-inputs/run/a.json"],
+            ),
+            "run/inputs/a": (["data/made.csv"], [".calkit/made-inputs/a"]),
+            "run@a": (
+                [".calkit/detected-inputs/run/a.json", "run.py"],
+                ["out/a/list.json"],
+            ),
+            "run/outputs/a": (
+                ["out/a/list.json"],
+                ["out/a/fig.png"],
+            ),
+            "plot": (["plot.py", "out/a/fig.png"], ["data/made.csv"]),
+        },
+        shown={},
+        gap_paths={"src/helper.py"},
+    )
+    by_id = {node["id"]: node for node in graph["nodes"]}
+    edges = {(edge["source"], edge["target"]) for edge in graph["edges"]}
+    assert sorted(n for n in by_id if n.startswith("stage:")) == [
+        "stage:plot",
+        "stage:run",
+    ]
+    assert ("src/helper.py", "stage:run") in edges
+    assert ("data/made.csv", "stage:run") in edges
+    assert by_id["out/a/fig.png"]["parent"] == "stage:run"
+    assert ("out/a/fig.png", "stage:plot") in edges
+    assert ("out/a/list.json", "stage:run") not in edges
     # A project with no pipeline has nothing to show
     assert get_graph({}, {}, {}, set()) == {
         "nodes": [],

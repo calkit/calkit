@@ -175,6 +175,54 @@ test("markdown stages nest the stages their blocks declare", () => {
   assert.equal(provider.getParent(children[0])?.nodeId, "README.md");
 });
 
+test("stages compiling made for one are folded into it", () => {
+  const provider = new CalkitSidebarProvider();
+  provider.refresh(
+    "/workspace",
+    {
+      pipeline: {
+        stages: {
+          sim: { kind: "python-script", script_path: "sim.py" },
+          "README.md": { kind: "markdown" },
+        },
+      },
+    } as never,
+    {
+      stages: {
+        "sim/detect-inputs": { cmd: "calkit detect stage-inputs sim" },
+        "sim/inputs/a": { cmd: "calkit detect stage-inputs sim --item a" },
+        sim: { cmd: "python sim.py", matrix: { case: ["a"] } },
+        "sim/outputs/a": {
+          cmd: "calkit detect stage-outputs sim --item a",
+          outs: ["listed/a.csv"],
+        },
+        "README.md/fig": { cmd: "python f.py" },
+        "README.md/fig/detect-inputs": { cmd: "calkit detect" },
+      },
+    } as never,
+    new Set(["sim"]),
+  );
+  const top = provider.getChildren(
+    new SidebarItem("Pipeline", 1, "section-pipeline", "pipeline"),
+  ) as InstanceType<typeof SidebarItem>[];
+  assert.deepEqual(top.map((i) => String(i.label)).sort(), [
+    "README.md",
+    "sim",
+  ]);
+  assert.match(
+    String(top.find((i) => i.label === "sim")?.description),
+    /stale/,
+  );
+  const md = top.find((i) => String(i.label) === "README.md");
+  const children = provider.getChildren(md) as InstanceType<
+    typeof SidebarItem
+  >[];
+  assert.deepEqual(
+    children.map((i) => i.nodeId),
+    ["README.md/fig"],
+  );
+});
+
 test("a stage with no markdown parent still shows its properties", () => {
   const provider = new CalkitSidebarProvider();
   provider.refresh(

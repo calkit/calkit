@@ -432,7 +432,11 @@ def test_find_deck_links(tmp_path, monkeypatch):
     )
     content = base64.b64encode(deck.read_bytes()).decode()
     reply = get_reply(
-        {"type": "office.findLinks", "project": "me/proj", "content": content}
+        {
+            "type": "office.findComponents",
+            "project": "me/proj",
+            "content": content,
+        }
     )
     assert reply["ok"], reply
     found = reply["result"]["suggestions"]
@@ -445,7 +449,11 @@ def test_find_deck_links(tmp_path, monkeypatch):
     assert found[2]["text"] == "+1.33" and found[2]["start"] == 6
     for bad, error in [(None, "is required"), ("%%%", "isn't base64")]:
         reply = get_reply(
-            {"type": "office.findLinks", "project": "me/proj", "content": bad}
+            {
+                "type": "office.findComponents",
+                "project": "me/proj",
+                "content": bad,
+            }
         )
         assert not reply["ok"] and error in reply["error"]
 

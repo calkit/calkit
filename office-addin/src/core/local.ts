@@ -214,13 +214,13 @@ export class LocalLink {
     });
   }
 
-  /** What a deck, as it's open, shows from the project without links. */
-  async findLinks(
+  /** What a deck, as it's open, shows from the project, not yet linked. */
+  async findComponents(
     project: ProjectRef,
     content: string,
   ): Promise<LinkSuggestion[]> {
     const result = await this.request<{ suggestions: LinkSuggestion[] }>(
-      "office.findLinks",
+      "office.findComponents",
       { project: getProjectName(project), content },
       300_000,
     );

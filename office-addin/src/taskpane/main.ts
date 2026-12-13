@@ -905,7 +905,7 @@ function renderProject(panel: HTMLElement, project: ProjectRef): void {
     section("Pipeline", [pipeline]),
     section("Changes", [changes]),
     section("This deck", [renderDeck(project)]),
-    section("Links", [renderLinks(project)]),
+    section("Components", [renderFindComponents(project)]),
   );
   panel.replaceChildren(...children);
   void link.getPipeline(project).then(
@@ -1052,14 +1052,14 @@ function describeComponent(component: Component): string {
  * Finding what the deck already shows from the project, e.g., a plot
  * pasted in, so it can be linked rather than put in again.
  */
-function renderLinks(project: ProjectRef): HTMLElement {
+function renderFindComponents(project: ProjectRef): HTMLElement {
   const found = el("div");
   const find = button(
-    "Find links",
+    "Find components",
     () =>
       act("Finding", async () => {
         const content = await state.host.getContent();
-        const suggestions = await state.link.findLinks(project, content);
+        const suggestions = await state.link.findComponents(project, content);
         renderSuggestions(suggestions, found);
         return suggestions.length
           ? `Found ${suggestions.length}`

@@ -128,7 +128,7 @@ In the Calkit add-in's task pane:
   <!-- TODO: needs human review -->
   If its text is edited, Sync says so rather than write over the edit;
   insert it again to link it.
-- **Find links**, with a project on this machine, finds what the deck
+- **Find components**, with a project on this machine, finds what the deck
   shows from the project as `calkit office link-pptx` does,
   for the deck as it's open, unsaved changes included,
   with each match to check before linking it.

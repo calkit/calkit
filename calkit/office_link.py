@@ -42,12 +42,12 @@ REQUEST_TYPES = (
     "office.readFile",
     "office.addExportStage",
     "office.addPresentation",
-    "office.findLinks",
+    "office.findComponents",
 )
 CONCURRENT_REQUEST_TYPES = (
     "office.deck",
     "office.readFile",
-    "office.findLinks",
+    "office.findComponents",
 )
 # How long a connection may sit idle, or take to start TLS
 CONNECTION_TIMEOUT_SECONDS = 30
@@ -400,7 +400,7 @@ def get_reply(msg: dict) -> dict:
       to a PDF beside it.
     - ``office.addPresentation``: list the deck at ``path`` in the
       project's presentations, with a ``title`` if given.
-    - ``office.findLinks``: what the deck sent as ``content``,
+    - ``office.findComponents``: what the deck sent as ``content``,
       base64-encoded, shows from a ``project``'s files, as ``suggestions``.
     """
     from calkit.browser_link import get_reply as get_browser_link_reply
@@ -416,7 +416,7 @@ def get_reply(msg: dict) -> dict:
             result = read_file(
                 get_checkout_path(msg.get("project")), msg.get("path")
             )
-        elif kind == "office.findLinks":
+        elif kind == "office.findComponents":
             result = find_deck_links(
                 get_checkout_path(msg.get("project")), msg.get("content")
             )

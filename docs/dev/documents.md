@@ -180,92 +180,165 @@ and the latest of each is put in place,
 keeping what the person made of the slide:
 its position, width, and style.
 
-- **One vocabulary for every app.**
-  A link is a Calkit tag, `calkit:` and a project path,
-  with a key and format for a value, as in `\ckvalue`,
-  e.g., `calkit:results/wake.json?key=mean_deficit&format=.2f`.
-  The kind follows from the tag: a value has a key,
-  a table is a CSV or TSV, and anything else is a figure.
-  Parsing it, checking the path stays in the project,
-  and reading values and tables live in `calkit/presentations.py`,
-  shared by PowerPoint and Google Slides.
-- **Where a PowerPoint link is kept.**
-  Google Slides keeps one in an image's alt text title,
-  and PowerPoint keeps titles too,
-  but LibreOffice drops them when it saves,
-  and PowerPoint's Alt Text pane only shows the description.
-  So PowerPoint links are written as the first line of the description,
-  with the person's own description after it,
-  and either is read, so a deck exported from Google Slides keeps its
-  links.
-- **Values inside sentences.**
-  A value in a sentence is a field, `a:fld` with the tag as its type,
-  which PowerPoint keeps, shows the text of, and lets people edit around,
-  like a slide number.
-  Someone typing one writes the tag in double braces,
-  which the next update turns into a field in the style it was typed in.
-  LibreOffice drops fields of types it doesn't know,
-  so decks with them are edited in PowerPoint.
-- **Updating doesn't happen behind the person's back.**
-  The deck is a source, often open in PowerPoint while the pipeline runs,
-  and saving it there would undo an update made underneath.
-  So `calkit run` never writes to it:
-  a `pptx-export` stage fills a copy before exporting,
-  so its PDF is always current,
-  and depends on the linked files, read from the deck and cached by its
-  size and time, as a LaTeX stage reads its document.
-  Updating the deck itself is asked for:
-  `calkit office update-pptx`, with the deck closed,
-  or the add-in's update, with it open.
-- **In the project graph.**
-  `calkit.connections` shows what a deck is linked to the way it shows
-  what a LaTeX document shows: each link is an input with its kind and
-  key, wired to what makes it, or missing if it has no origin,
-  e.g., a file that doesn't exist.
-  People present straight from a deck no stage exports,
-  so one listed in `presentations`,
-  or kept in Git or DVC with at least one link,
-  is a component of its own, `deck:<path>`, with no stage,
-  read through the same cache as the pipeline.
-  It has no staleness, since nothing records when it was last filled;
-  telling would mean filling a copy, as `update-pptx` does,
-  which is too slow for the graph.
+### Text formats instruct, presentations annotate
 
-### Inserting and updating while editing
+In a text format, people type a command,
+e.g., `\ckvalue`, `{{< ckvalue >}}`, or `{ckvalue}`,
+which is the only thing saying what to draw,
+so it names the kind and is short and positional.
+In a presentation the shape already exists,
+and its link only records where its contents come from,
+so the kind follows from the shape:
+a picture shows a figure, a table a table, and text a value.
+Naming the kind as well would add an error that can't otherwise happen,
+e.g., a picture linked as a table.
+If a shape could ever show more than one kind,
+e.g., a CSV drawn as a plot, a setting can say which.
 
-<!-- TODO: needs human review -->
+Links are written by tools, i.e., the add-in, `calkit office`, and agents,
+not typed by people,
+so how they read matters less than what they can carry.
 
-The PowerPoint add-in lets someone insert a project's figures, values,
-and tables while editing, and update them in place.
-It runs in PowerPoint's web view,
-which can't reach this machine the way the browser extension does through
-native messaging,
-so it reads the project from the hub, as pushed,
-signing in with the hub's device flow.
-The hub serves it, so it's on the hub's origin and needs no new CORS
-rules, and a self-hosted hub serves its own manifest.
+### One reference model, written as a URI
 
-What doesn't depend on PowerPoint,
-i.e., tags, value formats, key lookups, tables, and the hub client,
-is kept apart from a small interface the app implements:
-find linked shapes, insert each kind, and update one.
-Office.js can't create fields,
-so the add-in inserts a value in a sentence as the typed tag,
-filled on the next update or export.
+Every reference to a component has three parts,
+whichever format it's in:
+a source, i.e., a path now,
+and later a declared name or another project's file;
+what to read from it, e.g., a key;
+and how to show it, e.g., a format.
+Each format parses into that model,
+and `calkit/presentations.py` resolves it,
+for PowerPoint and Google Slides alike.
+
+In a presentation it's written as a URI,
+with each setting named as the `ckvalue` shortcode names it:
+
+- `calkit:figures/rates.png` on a picture,
+- `calkit:results/cases.csv` on a table,
+- `calkit:results/wake.json?key=mean_deficit&format=.2f` on text,
+- `calkit:?name=wake&key=mean_deficit` for a declared result,
+  with no path.
+
+The first form was `calkit:path#key:fmt`,
+and `calkit figure path key=...` was considered,
+but a URI won because:
+
+- **It takes new settings without new syntax**,
+  e.g., a table's rows, a PDF's page, a spreadsheet's sheet,
+  or a version with `rev=`.
+- **It has standard escaping**,
+  so a `:` in a key, a `+` or `%` in a format,
+  a space in a path,
+  or a template like `{value:.1f} m/s` round-trips,
+  where the first form broke on them,
+  and a space-separated form would need its own quoting.
+- **It fits every slot these apps have**,
+  i.e., an alt text title, a field's type, a shape tag,
+  a Word content control's tag, or a hyperlink.
+  JSON would carry as much, but only fits hidden storage.
+
+It's encoded as Python's `urlencode` encodes a query,
+which the add-in's `URLSearchParams` decodes, and the reverse,
+with the settings in a fixed order,
+so the same component is always written the same way.
+Settings a version doesn't know are kept when it rewrites a link,
+so an older add-in doesn't drop a newer Calkit's setting.
+A `#` is an error rather than part of a path,
+so a link in the first form is never read as a figure,
+and a link naming both a path and a result is an error too.
+Anyone who can edit a deck can link a shape to any path,
+so a path leaving the project is refused.
+
+### Relative to the deck's project
+
+A `calkit:` link, with no `//`, is relative to the project that holds
+the deck,
+as a relative link in HTML is to its page,
+so a copy, a fork, or a project started from a template keeps working,
+and links resolve from the files alone,
+e.g., on a clone, in CI, or offline.
+`calkit://owner/project/path` is kept for links to other projects,
+which will likely want `rev=` too,
+so another project's changes don't silently change the slides,
+and are refused until they're built.
+This is a different scheme from the `ck://` DVC remote,
+which names where a project's data is kept, not a component.
+
+A deck that leaves its project, e.g., one that's emailed,
+or a Google Slides deck, which lives in Drive,
+still needs to know which project its links are relative to,
+so that's recorded once per deck, as HTML's `<base>` is,
+rather than in every link:
+in PowerPoint, the custom document property `calkit-project`,
+e.g., `calkit://calkit/example-powerpoint`;
+in Google Slides, later, the Drive file's app properties.
+A deck copied into another project gets a new base,
+and its links don't change.
+
+### Where a PowerPoint link is kept
+
+A shape's link is its alt text title,
+where Google Slides keeps one too,
+leaving the description for the alt text people read.
+PowerPoint on a Mac shows the title where there's no description,
+and LibreOffice drops picture and table titles when it saves,
+so linked decks are edited in PowerPoint.
+
+### Values inside sentences
+
+A value in a sentence is a field, `a:fld` with the link as its type,
+which PowerPoint keeps, shows the text of, and lets people edit around,
+like a slide number.
+Someone typing one writes the link in double braces,
+which the next update turns into a field in the style it was typed in.
+LibreOffice drops fields of types it doesn't know,
+so decks with them are edited in PowerPoint.
+
+### Updating doesn't happen behind the person's back
+
+The deck is a source, often open in PowerPoint while the pipeline runs,
+and saving it there would undo an update made underneath.
+So `calkit run` never writes to it:
+a `pptx-export` stage fills a copy before exporting,
+so its PDF is always current,
+and depends on the linked files, read from the deck and cached by its
+size and time, as a LaTeX stage reads its document.
+Updating the deck itself is asked for:
+`calkit office update-pptx`, with the deck closed,
+or the add-in's update, with it open.
+Updating a figure keeps its position and width,
+a value keeps its first run's style,
+and a table keeps its width and copies its last row's or column's
+styling when it grows.
+
+### In the project graph
+
+`calkit.connections` shows what a deck is linked to the way it shows
+what a LaTeX document shows: each link is an input with its kind and
+key, wired to what makes it, or missing if it has no origin,
+e.g., a file that doesn't exist.
+People present straight from a deck no stage exports,
+so one listed in `presentations`,
+or kept in Git or DVC with at least one link,
+is a component of its own, `deck:<path>`, with no stage,
+read through the same cache as the pipeline.
+It has no staleness, since nothing records when it was last filled;
+telling would mean filling a copy, as `update-pptx` does,
+which is too slow for the graph.
 
 ### Expanding to Google Slides
 
-<!-- TODO: needs human review -->
-
-A `google-slides-export` stage already fills a presentation's tagged
-images, text boxes, and tables through the hub before exporting it.
+A `google-slides-export` stage already fills a presentation's linked
+images, text boxes, and tables through the hub before exporting it,
+reading the same links from alt text titles.
 What's missing is inserting and updating while editing,
-which would be another implementation of the add-in's interface,
+which would be another implementation of the PowerPoint add-in's host
+interface,
 with the hub as the proxy to the Slides API,
-from a Google Workspace add-on or the browser extension,
-reusing the add-in's core and the same tags.
+from a Google Workspace add-on or the browser extension.
 Slides has no fields,
-so a value in a sentence needs another way to carry its tag,
+so a value in a sentence needs another way to carry its link,
 which is still open.
 
 Not yet built:

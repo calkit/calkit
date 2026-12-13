@@ -488,6 +488,68 @@ export function insertIntoDocument(
   };
 }
 
+/**
+ * The part of a graph some components need, e.g., a paper's: them and
+ * everything upstream of them, with each component's parts, and the
+ * systems, environments, and questions about what's left.
+ */
+export function getUpstreamGraph(
+  graph: ConnectionGraph,
+  ids: readonly string[],
+): ConnectionGraph {
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+  const parts = new Map<string, ConnectionNode[]>();
+  for (const node of graph.nodes) {
+    if (node.parent) {
+      parts.set(node.parent, [...(parts.get(node.parent) ?? []), node]);
+    }
+  }
+  const usedBy = new Map<string, string[]>();
+  for (const edge of graph.edges) {
+    usedBy.set(edge.target, [...(usedBy.get(edge.target) ?? []), edge.source]);
+  }
+  // A node brings its component, with all its parts, and what it uses
+  const kept = new Set<string>();
+  const queue = [...ids];
+  while (queue.length) {
+    const id = queue.pop() as string;
+    const node = byId.get(id);
+    if (!node || kept.has(id)) {
+      continue;
+    }
+    kept.add(id);
+    if (node.parent) {
+      queue.push(node.parent);
+    }
+    queue.push(...(parts.get(id) ?? []).map((part) => part.id));
+    queue.push(...(usedBy.get(id) ?? []));
+  }
+  const keep = (list: string[] = []) => list.filter((id) => kept.has(id));
+  return {
+    nodes: graph.nodes.filter((node) => kept.has(node.id)),
+    edges: graph.edges.filter(
+      (edge) => kept.has(edge.source) && kept.has(edge.target),
+    ),
+    // Only systems holding copies of what's kept, not where it's stored
+    systems: (graph.systems ?? [])
+      .filter((system) => keep(system.components).length)
+      .map((system) => ({ ...system, components: keep(system.components) })),
+    environments: (graph.environments ?? [])
+      .filter((environment) => keep(environment.components).length)
+      .map((environment) => ({
+        ...environment,
+        components: keep(environment.components),
+      })),
+    questions: (graph.questions ?? [])
+      .filter((question) => keep(question.evidence).length)
+      .map((question) => ({
+        ...question,
+        evidence: keep(question.evidence),
+        n_evidence: keep(question.evidence).length,
+      })),
+  };
+}
+
 // Lay components out in columns, left to right from what's made first to
 // what shows it, each a box listing what it shows and makes unless collapsed
 export function getLayout(

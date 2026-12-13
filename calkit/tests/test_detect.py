@@ -1566,6 +1566,15 @@ def test_detect_latex_io_finds_class_and_style_files(tmp_dir):
     with open("jfm.cls", "w") as f:
         f.write("\\usepackage{upmath}\n")
     with open("upmath.sty", "w") as f:
+        f.write(
+            "\\InputIfFileExists{abbrev-all.ldf}{}{}\n"
+            "\\InputIfFileExists{abbrev-\\abbrev@lang.ldf}{}{}\n"
+            "\\InputIfFileExists{\\jobname.cfg}{}{}\n"
+        )
+    for fname in ["abbrev-all.ldf", "abbrev-en.ldf", "abbrev-fr.ldf"]:
+        with open(fname, "w") as f:
+            f.write("% nothing\n")
+    with open("paper.cfg", "w") as f:
         f.write("% nothing\n")
     with open("jfm.bst", "w") as f:
         f.write("% nothing\n")
@@ -1574,10 +1583,17 @@ def test_detect_latex_io_finds_class_and_style_files(tmp_dir):
         f.write(b"%PDF-1.4")
     with open("refs.bib", "w") as f:
         f.write("@article{a, title={A}}\n")
+    os.makedirs("_calkit", exist_ok=True)
+    with open("calkit.sty", "w") as f:
+        f.write("% nothing\n")
+    with open("_calkit/values.tex", "w") as f:
+        f.write("% nothing\n")
     with open("paper.tex", "w") as f:
         f.write(
             "\\documentclass{jfm}\n"
             "\\usepackage{graphicx}\n"
+            "\\usepackage{calkit}\n"
+            "\\input{_calkit/values}\n"
             "\\bibliographystyle{jfm}\n"
             "\\includegraphics{figures/fig}\n"
             "\\bibliography{refs}\n"
@@ -1588,8 +1604,17 @@ def test_detect_latex_io_finds_class_and_style_files(tmp_dir):
     assert "jfm.bst" in inputs
     assert "figures/fig.pdf" in inputs
     assert "refs.bib" in inputs
+    # A file loaded by name, and every file a name built from a macro could
+    # be, but not one whose name is all macro
+    assert "abbrev-all.ldf" in inputs
+    assert "abbrev-en.ldf" in inputs
+    assert "abbrev-fr.ldf" in inputs
+    assert "paper.cfg" not in inputs
     # graphicx comes from TeX Live, not the project
     assert "graphicx.sty" not in inputs
+    # Calkit writes calkit.sty and _calkit for the build
+    assert "calkit.sty" not in inputs
+    assert "_calkit/values.tex" not in inputs
 
 
 def test_detect_project_artifacts_considers_ignored_pipeline_outputs(tmp_dir):

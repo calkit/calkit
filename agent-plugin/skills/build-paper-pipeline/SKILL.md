@@ -98,7 +98,8 @@ building a pipeline from scratch.
    LaTeX stage depends on everything it includes this way, so there's no
    `json-to-latex` or `map-paths` stage to add, and nothing to list in its
    `inputs`. Pick the format for how the paper should read, e.g., `.2f`
-   for two decimal places or `.3g` for three significant figures; keys
+   for two decimal places, `.3g` for three significant figures, or `.2r`
+   for two significant figures never in scientific notation; keys
    reach into nested values with dots, e.g., `fit.slope`. `\ckvalue` can't
    go inside siunitx commands, so write a unit after it, e.g.,
    `\ckvalue[.1f]{results/flow.json}{speed}~\unit{\metre\per\second}`.

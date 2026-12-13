@@ -32,6 +32,8 @@ export default defineConfig({
         viewer: resolve(__dirname, "viewer.html"),
         review: resolve(__dirname, "review.html"),
         "script-editor": resolve(__dirname, "script-editor.html"),
+        terminal: resolve(__dirname, "terminal.html"),
+        graph: resolve(__dirname, "graph.html"),
         worker: resolve(__dirname, "src/worker/index.ts"),
       },
       output: {

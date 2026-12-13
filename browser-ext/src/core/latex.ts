@@ -319,13 +319,15 @@ export function citationProblems(
 
 /**
  * A value as the document shows it, by its Python format spec, e.g.,
- * `.2f`, as far as that's simple to follow, else to 6 significant figures.
+ * `.2f`, `.2r` for significant figures without exponents, or `.2m` for
+ * scientific notation as math, e.g., 1.23 × 10⁴, as far as that's simple
+ * to follow, else to 6 significant figures.
  */
 export function getShownValue(value: unknown, format: string): string {
   if (typeof value !== "number") {
     return typeof value === "string" ? value : JSON.stringify(value);
   }
-  const spec = /^(,)?(?:\.(\d+))?([fFeEgG%d])?$/.exec(format.trim());
+  const spec = /^(,)?(?:\.(\d+))?([fFeEgGmr%d])?$/.exec(format.trim());
   const digits = spec?.[2] === undefined ? undefined : Number(spec[2]);
   const kind = spec?.[3];
   if (spec && (kind || spec[1])) {
@@ -336,8 +338,76 @@ export function getShownValue(value: unknown, format: string): string {
       // Python writes at least two digits of exponent
       return value.toExponential(digits ?? 6).replace(/e([+-])(\d)$/, "e$10$2");
     }
+    if (kind === "m") {
+      // As Python writes non-finite numbers, else as math, in Unicode
+      if (!Number.isFinite(value)) {
+        return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
+      }
+      const [mantissa, exponent] = value.toExponential(digits ?? 6).split("e");
+      const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+      return (
+        (Object.is(value, -0) ? "\u2212" : "") +
+        mantissa.replace(/^-/, "\u2212") +
+        " × 10" +
+        String(Number(exponent))
+          .replace("-", "⁻")
+          .replace(/\d/g, (d) => superscripts[Number(d)])
+      );
+    }
     if (kind === "g" || kind === "G") {
       return String(Number(value.toPrecision(digits || 6)));
+    }
+    if (kind === "r") {
+      // Rounded half up from the shortest digits that read back as it, as
+      // Python's repr writes them, then written in full, with the zeros
+      // that are significant
+      if (!Number.isFinite(value)) {
+        return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
+      }
+      if (value === 0) {
+        // Only a float is negative zero
+        return Object.is(value, -0) ? "-0.0" : "0";
+      }
+      const figures = digits === undefined ? 6 : Math.max(digits, 1);
+      const sign = value < 0 ? "-" : "";
+      const [mantissa, exponentText] = Math.abs(value)
+        .toExponential()
+        .split("e");
+      let exponent = Number(exponentText);
+      let figureText = mantissa.replace(".", "").replace(/0+$/, "");
+      if (figureText.length > figures) {
+        const up = Number(figureText[figures]) >= 5;
+        figureText = figureText.slice(0, figures);
+        if (up) {
+          const kept = figureText.replace(/9+$/, "");
+          if (kept) {
+            figureText = (
+              kept.slice(0, -1) + String(Number(kept.at(-1)) + 1)
+            ).padEnd(figures, "0");
+          } else {
+            // Rounding up to a power of 10, e.g., 9.96 to 10
+            figureText = "1".padEnd(figures, "0");
+            exponent += 1;
+          }
+        }
+      }
+      figureText = figureText.padEnd(figures, "0");
+      let whole: string;
+      let fraction: string;
+      if (exponent >= figures - 1) {
+        whole = figureText.padEnd(exponent + 1, "0");
+        fraction = "";
+      } else if (exponent >= 0) {
+        whole = figureText.slice(0, exponent + 1);
+        fraction = figureText.slice(exponent + 1);
+      } else {
+        whole = "0";
+        fraction = "0".repeat(-exponent - 1) + figureText;
+      }
+      if (spec[1]) {
+        whole = whole.replace(/\B(?=(\d{3})+$)/g, ",");
+      }
+      return sign + whole + (fraction ? `.${fraction}` : "");
     }
     if (kind === "d") {
       return Math.round(value).toLocaleString("en-US", {

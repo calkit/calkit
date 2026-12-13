@@ -2850,26 +2850,30 @@ def detect_project_github_url(wdir: str | None = None) -> str | None:
     return url
 
 
-def get_dep_version(dep_name: str) -> str | None:
-    """Get the version of a system-level dependency."""
+def get_dep_version(dep_name: str, env_name: str | None = None) -> str | None:
+    """Get the version of a system-level dependency, or of an app in an
+    environment, which it's run in, if it's there.
+    """
     from calkit.export import exporters
 
     known = {e.name: e for e in exporters()}
     if dep_name.lower() in known:
-        return known[dep_name.lower()].version()
+        return known[dep_name.lower()].version(env_name)
     # MATLAB has no '--version', and starts in full if passed one, so its
     # version is read from where it's installed, and only asked for, which
     # is slow, if that can't be read, e.g., for a wrapper script
     if dep_name == "matlab":
         import calkit.matlab
 
-        root = calkit.matlab.get_path_root()
+        root = calkit.matlab.get_path_root() if env_name is None else None
         version = calkit.matlab.get_version(root) if root else None
         if version is not None:
             return version
         cmd = [dep_name, "-batch", "disp(version)"]
     else:
         cmd = [dep_name, "--version"]
+    if env_name is not None:
+        cmd = ["calkit", "xenv", "-n", env_name, "--no-check", "--"] + cmd
     try:
         # Without stdin, a tool that ignores the flag can't wait on a prompt
         result = subprocess.run(
@@ -2878,7 +2882,7 @@ def get_dep_version(dep_name: str) -> str | None:
             text=True,
             check=True,
             stdin=subprocess.DEVNULL,
-            timeout=120,
+            timeout=120 if env_name is None else 300,
         )
         # Some tools, e.g., older Java, print their version to stderr
         return result.stdout.strip() or result.stderr.strip()

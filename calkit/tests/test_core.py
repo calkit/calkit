@@ -1163,7 +1163,7 @@ def test_check_app_version():
         calls.append((cmd, kwargs))
         if cmd[0] == "hangs":
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-        if cmd[0] == "java":
+        if "java" in cmd:
             return subprocess.CompletedProcess(
                 cmd, 0, stdout="", stderr='java version "1.8.0_402"\n'
             )
@@ -1183,6 +1183,20 @@ def test_check_app_version():
         check_app_version("matlab", ">=25", system_info={})
     assert calls[0][0] == ["matlab", "-batch", "disp(version)"]
     assert calls[1][0] == ["hangs", "--version"]
+    # One in an environment is asked there, without reading this machine's
+    xenv = ["calkit", "xenv", "-n", "img", "--no-check", "--"]
+    with (
+        mock.patch("calkit.core.subprocess.run", fake_run),
+        mock.patch(path_root, lambda: "/nowhere"),
+    ):
+        assert calkit.get_dep_version("java", env_name="img") == (
+            'java version "1.8.0_402"'
+        )
+        assert calkit.get_dep_version("matlab", env_name="img") == (
+            "25.1.0.2943329 (R2025a)"
+        )
+    assert calls[-2][0] == xenv + ["java", "--version"]
+    assert calls[-1][0] == xenv + ["matlab", "-batch", "disp(version)"]
     assert all(kw["stdin"] is subprocess.DEVNULL for _, kw in calls)
     assert all(kw["timeout"] for _, kw in calls)
     # MATLAB installed is read where it's installed, without starting it

@@ -1882,13 +1882,13 @@ def get_contents_from_tree(
             if category == "references":
                 import calkit.references.values
 
-                for key, path in calkit.references.values.get_reference_files(
-                    item
-                ).items():
-                    ck_objects[path] = dict(
+                # Not named path, which is the path being listed
+                files = calkit.references.values.get_reference_files(item)
+                for key, file_path in files.items():
+                    ck_objects[file_path] = dict(
                         kind="references item file",
                         references_path=item["path"],
-                        path=path,
+                        path=file_path,
                         key=key,
                     )
     # Find any DVC outs for Calkit objects

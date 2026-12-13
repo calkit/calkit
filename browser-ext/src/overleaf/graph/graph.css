@@ -1,0 +1,25 @@
+/* VS Code's colors for the connections view, which it falls back from in
+   light mode, here in dark mode, as the system's theme says */
+@media (prefers-color-scheme: dark) {
+  body {
+    --vscode-foreground: #cccccc;
+    --vscode-editor-background: #1e1e1e;
+    --vscode-editorWidget-background: #252526;
+    --vscode-panel-border: #3c3c3c;
+    --vscode-descriptionForeground: #9d9d9d;
+    --vscode-errorForeground: #f48771;
+    --vscode-focusBorder: #3794ff;
+    --vscode-editorWarning-foreground: #cca700;
+    --vscode-button-secondaryBackground: #3a3d41;
+    --vscode-button-secondaryForeground: #cccccc;
+    --vscode-button-secondaryHoverBackground: #45494e;
+    --vscode-editorHoverWidget-background: #252526;
+    --vscode-editorHoverWidget-foreground: #cccccc;
+    --vscode-textLink-foreground: #3794ff;
+    --vscode-charts-green: #89d185;
+    --vscode-charts-purple: #b180d7;
+    --vscode-charts-orange: #d18616;
+    --vscode-charts-blue: #3794ff;
+    --overleaf: #4cae4f;
+  }
+}

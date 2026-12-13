@@ -1044,6 +1044,9 @@ function getNewFigureScript(output: string): string {
   ].join("\n");
 }
 
+// Files an app exports from, e.g., a slide deck, which an editor can't open
+const EXPORT_SOURCE_RE = /\.(pptx|pptm|svg|xcf)$/i;
+
 // Scripts the editor over Overleaf can run a draft of, as the host has them
 const EDITABLE_SCRIPT_RE = /\.(py|r|jl|m|sh)$/i;
 
@@ -1053,7 +1056,7 @@ const EDITABLE_SCRIPT_RE = /\.(py|r|jl|m|sh)$/i;
  * any frame a content script injects. Saving runs the pipeline here, which
  * syncs, and closing otherwise leaves the edits unsaved, to come back to.
  */
-function openScriptEditor(
+export function openScriptEditor(
   link: OverleafLinkPublic,
   opened: {
     stage: string;
@@ -1113,6 +1116,30 @@ function openScriptEditor(
   );
 }
 
+/**
+ * How what makes something the document shows is edited on this machine:
+ * its script beside it, over Overleaf, or what it's exported from in its
+ * app.
+ */
+export function getEditKind(
+  link: OverleafLinkPublic,
+  provenance: Provenance,
+): "app" | "script" | null {
+  if (
+    !provenance.stage ||
+    !provenance.source ||
+    (provenance.stage_kind === "manual-step" && provenance.message) ||
+    !link.local_path ||
+    link.current_user_access === "read"
+  ) {
+    return null;
+  }
+  if (provenance.stage_app) {
+    return "app";
+  }
+  return EDITABLE_SCRIPT_RE.test(provenance.source) ? "script" : null;
+}
+
 /** A file's contents, base64-encoded, as the hub takes an upload. */
 function fileBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -1137,6 +1164,7 @@ export function renderProvenance(
   citation: Citation,
   provenance: Provenance,
   named = true,
+  editing = false,
 ): void {
   const base = projectUrl(
     hubWebUrl,
@@ -1145,6 +1173,49 @@ export function renderProvenance(
   );
   const fileUrl = (path: string) =>
     `${base}/files?path=${encodeURIComponent(path)}`;
+  // A file opens in the editor on this machine when the project's here, or
+  // on the hub otherwise, or with a modifier key, e.g., for a new tab
+  const fileLink = (
+    path: string,
+    text = path,
+    hubUrl = fileUrl(path),
+  ): HTMLElement => {
+    const a = el("a", {
+      text,
+      href: hubUrl,
+      attrs: { target: "_blank" },
+    });
+    // What an app exports from opens in that app instead
+    if (!link.local_path || EXPORT_SOURCE_RE.test(path)) {
+      return a;
+    }
+    a.title = `Open ${path} on this machine`;
+    a.addEventListener("click", (event) => {
+      if (
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      send({
+        type: "local.openProject",
+        project: `${link.project_owner_name}/${link.project_name}`,
+        path,
+      }).catch(() => window.open(a.href, "_blank", "noopener"));
+    });
+    return a;
+  };
+  // A stage opens as what it runs, or where it's defined, on this machine
+  const stageLink = (stage: string, source?: string | null): HTMLElement =>
+    fileLink(
+      source && !EXPORT_SOURCE_RE.test(source) ? source : "calkit.yaml",
+      stage,
+      `${base}/pipeline?stage=${encodeURIComponent(stage)}`,
+    );
   // Where each input came from, a level at a time, so the chain can be
   // followed back to an import, a person, or a gap
   const trace = (paths: string[], seen: Set<string>): HTMLElement => {
@@ -1175,7 +1246,7 @@ export function renderProvenance(
             lines.push(
               el("div", { class: "dim" }, [
                 document.createTextNode("Copied from "),
-                el("a", { text: p.copied_from, href: fileUrl(p.copied_from) }),
+                fileLink(p.copied_from),
               ]),
             );
           }
@@ -1183,10 +1254,7 @@ export function renderProvenance(
             lines.push(
               el("div", {}, [
                 document.createTextNode("Stage "),
-                el("a", {
-                  text: p.stage,
-                  href: `${base}/pipeline?stage=${encodeURIComponent(p.stage)}`,
-                }),
+                stageLink(p.stage, p.source),
                 p.stage_kind
                   ? el("span", {
                       class: "dim",
@@ -1210,7 +1278,7 @@ export function renderProvenance(
                       ? `Exported with ${p.stage_app} from `
                       : "Runs ",
                   ),
-                  el("a", { text: p.source, href: fileUrl(p.source) }),
+                  fileLink(p.source),
                 ]),
               );
             }
@@ -1249,10 +1317,7 @@ export function renderProvenance(
         }
       });
       list.append(
-        el("div", { class: "small" }, [
-          toggle,
-          el("a", { text: input, href: fileUrl(input) }),
-        ]),
+        el("div", { class: "small" }, [toggle, fileLink(input)]),
         detail,
       );
     }
@@ -1320,11 +1385,7 @@ export function renderProvenance(
     container.append(
       el("div", { class: "dim small" }, [
         document.createTextNode("Copied from "),
-        el("a", {
-          text: provenance.copied_from,
-          href: fileUrl(provenance.copied_from),
-          attrs: { target: "_blank" },
-        }),
+        fileLink(provenance.copied_from),
         provenance.copy_stage
           ? document.createTextNode(` by ${provenance.copy_stage}`)
           : null,
@@ -1409,14 +1470,7 @@ export function renderProvenance(
       el("div", { class: "row" }, [
         el("div", { class: "grow small" }, [
           document.createTextNode("Stage "),
-          el("a", {
-            text: provenance.stage,
-            title: provenance.stage_kind ?? undefined,
-            href: `${base}/pipeline?stage=${encodeURIComponent(
-              provenance.stage,
-            )}`,
-            attrs: { target: "_blank" },
-          }),
+          stageLink(provenance.stage, provenance.source),
         ]),
         !provenance.stale_reason &&
         provenance.stage_status?.status === "up-to-date"
@@ -1440,12 +1494,9 @@ export function renderProvenance(
       });
       // What a figure's exported from opens in its app here to edit, rather
       // than on the hub, and runs and syncs once it's saved
-      const editing: HTMLElement[] = [];
-      if (
-        provenance.stage_app &&
-        link.local_path &&
-        link.current_user_access !== "read"
-      ) {
+      const editKind = getEditKind(link, provenance);
+      const editRows: HTMLElement[] = [];
+      if (editKind === "app") {
         const app =
           provenance.stage_kind === "pptx-export" ? "PowerPoint" : null;
         const message = el("div", { class: "small" });
@@ -1478,13 +1529,17 @@ export function renderProvenance(
           edit.disabled = false;
         };
         edit.addEventListener("click", () => void openIt());
+        // Asked for where the card was opened, e.g., a button on the figure
+        if (editing) {
+          void openIt();
+        }
         source.removeAttribute("target");
         source.title = edit.title;
         source.addEventListener("click", (event) => {
           event.preventDefault();
           void openIt();
         });
-        editing.push(
+        editRows.push(
           el("div", { class: "actions", style: { marginTop: "4px" } }, [edit]),
           message,
         );
@@ -1511,15 +1566,10 @@ export function renderProvenance(
                 ),
               ],
         ),
-        ...editing,
+        ...editRows,
       );
       // Edited beside what it makes, without leaving the paper
-      if (
-        !provenance.stage_app &&
-        link.local_path &&
-        link.current_user_access !== "read" &&
-        EDITABLE_SCRIPT_RE.test(provenance.source)
-      ) {
+      if (editKind === "script") {
         container.append(
           el("div", { class: "actions", style: { marginTop: "4px" } }, [
             el("button", {

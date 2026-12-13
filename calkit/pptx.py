@@ -449,12 +449,10 @@ class Presentation:
     def get_linked_shapes(
         self, results: Mapping[str, str] | None = None
     ) -> list[LinkedShape]:
-        """The shapes whose alt text title is a Calkit link, e.g.,
-        'calkit:figures/rates.png', and the values in their text, in slide
-        order, with declared results' names looked up in ``results``.
-
-        The title is where Google Slides keeps one too, leaving the
-        description for alt text people read.
+        """The shapes linked to a component, e.g.,
+        'calkit:figures/rates.png', by :meth:`get_component_tag`, and the
+        values in their text, in slide order, with declared results' names
+        looked up in ``results``.
 
         A value in a shape's text is a field whose type is its link, which
         PowerPoint keeps and shows the text of. One typed in braces, e.g.,

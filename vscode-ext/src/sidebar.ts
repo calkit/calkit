@@ -22,6 +22,8 @@ import {
   countStageIterations,
   dvcStageOutputPaths,
   expandIteratedPath,
+  getGeneratedStageParent,
+  getShownStageName,
   getStageIterationItems,
   type StaleClassification,
   outputEntryPath,
@@ -1170,7 +1172,7 @@ export class CalkitSidebarProvider
       // dvcStageOutputPaths expands iterate_over (matrix) templates, so the
       // concrete per-iteration files resolve back to their producing stage.
       for (const p of dvcStageOutputPaths(stage)) {
-        map.set(p, stageName);
+        map.set(p, getShownStageName(stageName));
       }
     }
     return map;
@@ -1438,7 +1440,10 @@ export class CalkitSidebarProvider
       children.set(
         name,
         Object.keys(dvcStages)
-          .filter((n) => n.startsWith(prefix))
+          .filter(
+            (n) =>
+              n.startsWith(prefix) && getGeneratedStageParent(n) === undefined,
+          )
           .sort(),
       );
     }
@@ -1509,8 +1514,9 @@ export class CalkitSidebarProvider
       ...new Set([...Object.keys(calkitStages), ...Object.keys(dvcStages)]),
     ].filter((name) => {
       // Derived stages are shown nested under the Markdown stage they came
-      // from, so they must not also appear at the top level
-      if (childToParent.has(name)) {
+      // from, so they must not also appear at the top level, and those
+      // compiling made for one, e.g., to detect its inputs, are folded into it
+      if (childToParent.has(name) || getGeneratedStageParent(name)) {
         return false;
       }
       if (this.matchesFilter(name)) {

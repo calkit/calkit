@@ -435,3 +435,71 @@ def test_describe_file(kit_project, tmp_path):
         res = runner.invoke(app, ["describe", "file", path])
         assert res.exit_code != 0
         assert message in res.stdout + str(res.stderr)
+
+
+def test_describe_composite(tmp_dir):
+    tree = {
+        "path": "paper/main.tex",
+        "format": "latex",
+        "stage": "build-paper",
+        "outputs": ["paper/main.pdf"],
+        "up_to_date": True,
+        "components": [
+            {
+                "kind": "figure",
+                "path": "figures/composite.pdf",
+                "key": None,
+                "format": None,
+                "stage": "export",
+                "up_to_date": False,
+                "provenance_gaps": [],
+                "composite": {
+                    "path": "figures/composite.pptx",
+                    "format": "powerpoint",
+                    "stage": "export",
+                    "outputs": ["figures/composite.pdf"],
+                    "up_to_date": False,
+                    "components": [
+                        {
+                            "kind": "value",
+                            "path": "results/stats.json",
+                            "key": "gain",
+                            "format": ".2f",
+                            "stage": None,
+                            "up_to_date": None,
+                            "provenance_gaps": [
+                                "origin not defined for results/stats.json"
+                            ],
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+    runner = CliRunner()
+    with patch(
+        "calkit.composites.describe_composite", return_value=tree
+    ) as describe:
+        result = runner.invoke(
+            app, ["describe", "composite", "paper/main.tex"]
+        )
+    assert result.exit_code == 0, result.stdout
+    describe.assert_called_once_with("paper/main.tex")
+    assert result.stdout.splitlines() == [
+        "paper/main.tex: latex",
+        "Stage: build-paper -> paper/main.pdf",
+        "Up to date",
+        "Shows:",
+        "  figure figures/composite.pdf <- stage export (out of date)",
+        "    from figures/composite.pptx, which shows:",
+        "      value results/stats.json › gain (.2f)",
+        "        origin not defined for results/stats.json",
+    ]
+    with patch("calkit.composites.describe_composite", return_value=tree):
+        result = runner.invoke(
+            app, ["describe", "composite", "paper/main.tex", "--json"]
+        )
+    assert json.loads(result.stdout) == tree
+    result = runner.invoke(app, ["describe", "composite", "missing.tex"])
+    assert result.exit_code != 0
+    assert "doesn't exist" in result.stderr

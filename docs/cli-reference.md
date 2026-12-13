@@ -2419,6 +2419,8 @@ List Calkit objects.
 | [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                  |
 | [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                   |
 | [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                             |
+| [`components`](#subcommand-list-ls-components)                  | List the figures, values, and tables a composite shows.                                        |
+| [`composites`](#subcommand-list-ls-composites)                  | List files that show figures, values, or tables from the project.                              |
 | [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                    |
 | [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                      |
 | [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX and Markdown documents.                                   |
@@ -2535,6 +2537,48 @@ Options:
 | ----------------- | ------- | -------- | ------- | --------------------------------------------------------------------- |
 | `--json`          | boolean | no       | False   | Output result as JSON.                                                |
 | `--declared-only` | boolean | no       | False   | Only list presentations declared in calkit.yaml; skip auto-detection. |
+
+<a id="subcommand-list-ls-components"></a>
+
+#### `calkit list|ls components`
+
+List the figures, values, and tables a composite shows.
+
+Usage:
+
+```text
+calkit list|ls components [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                              |
+| -------- | ---- | -------- | ------- | ---------------------------------------- |
+| `path`   | str  | yes      |         | Deck or document, e.g., a .pptx or .tex. |
+
+Options:
+
+| Option   | Type    | Required | Default | Description            |
+| -------- | ------- | -------- | ------- | ---------------------- |
+| `--json` | boolean | no       | False   | Output result as JSON. |
+
+<a id="subcommand-list-ls-composites"></a>
+
+#### `calkit list|ls composites`
+
+List files that show figures, values, or tables from the project.
+
+Usage:
+
+```text
+calkit list|ls composites [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description            |
+| -------- | ------- | -------- | ------- | ---------------------- |
+| `--json` | boolean | no       | False   | Output result as JSON. |
 
 <a id="subcommand-list-ls-tables-tbls"></a>
 
@@ -3047,16 +3091,17 @@ Options:
 
 Describe things.
 
-| Command                                                             | Description                                                        |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                               |
-| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths. |
-| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.     |
-| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                       |
-| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                            |
-| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                             |
-| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                  |
-| [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.      |
+| Command                                                             | Description                                                          |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [`system`](#subcommand-describe-desc-system)                        | Describe the system.                                                 |
+| [`environment\|env`](#subcommand-describe-desc-environment-env)     | Describe a single environment, including spec and lock file paths.   |
+| [`environments\|envs`](#subcommand-describe-desc-environments-envs) | Describe all environments, including spec and lock file paths.       |
+| [`subprojects`](#subcommand-describe-desc-subprojects)              | Describe subprojects, including nested ones.                         |
+| [`storage`](#subcommand-describe-desc-storage)                      | Describe project's Git and DVC storage.                              |
+| [`schema`](#subcommand-describe-desc-schema)                        | Print the JSON schema for calkit.yaml.                               |
+| [`connections`](#subcommand-describe-desc-connections)              | Describe components and connections between them.                    |
+| [`file`](#subcommand-describe-desc-file)                            | Describe a file, what made it, and whether it's reproducible.        |
+| [`composite`](#subcommand-describe-desc-composite)                  | Describe a composite, what it shows, and where each part comes from. |
 
 <a id="subcommand-describe-desc-system"></a>
 
@@ -3214,6 +3259,32 @@ Arguments:
 | Argument | Type | Required | Default | Description     |
 | -------- | ---- | -------- | ------- | --------------- |
 | `path`   | str  | yes      |         | Path of a file. |
+
+Options:
+
+| Option   | Type    | Required | Default | Description    |
+| -------- | ------- | -------- | ------- | -------------- |
+| `--json` | boolean | no       | False   | Print as JSON. |
+
+<a id="subcommand-describe-desc-composite"></a>
+
+#### `calkit describe|desc composite`
+
+Describe a composite, what it shows, and where each part comes from.
+
+Shows each figure, value, and table with the stage that makes it and whether it's up to date, expanding those exported from another composite, e.g., a figure laid out on a slide.
+
+Usage:
+
+```text
+calkit describe|desc composite [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                              |
+| -------- | ---- | -------- | ------- | ---------------------------------------- |
+| `path`   | str  | yes      |         | Deck or document, e.g., a .pptx or .tex. |
 
 Options:
 

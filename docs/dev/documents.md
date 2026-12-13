@@ -169,6 +169,50 @@ a named range over an inline image stays on it through edits,
 and the Docs API can't set alt text,
 since if it can, alt text works as it does in Slides.
 
+## Composites and their components
+
+<!-- TODO: needs human review -->
+
+A composite is a file that shows figures, values, or tables from the
+project, i.e., its components,
+e.g., a PowerPoint deck,
+or a LaTeX, Quarto, or MyST document.
+Composites can nest:
+a composite figure is a deck that shows the project's plots and values,
+exported to an image a paper then shows.
+`calkit/composites.py` reads each format's components,
+so one set of commands covers them all,
+`calkit list components`, `calkit list composites`,
+and `calkit describe composite`.
+
+- **What counts as a composite.**
+  A deck is one when it's kept in Git or DVC,
+  or listed in `calkit.yaml`,
+  and has at least one link,
+  since people present straight from decks no stage exports;
+  the graph finds decks the same way.
+  A document is one when a LaTeX, Quarto, or MyST stage builds it.
+  A subproject's composites are its own.
+- **Only what Calkit put there.**
+  A document's components are what Calkit's commands show,
+  e.g., calkit.sty's `\ckfigure` and `\ckvalue`,
+  not a plain `\includegraphics` or `\input`,
+  whose files may not come from the project's pipeline.
+  Google files aren't read yet.
+- **Nested composites are expanded.**
+  Describing a composite follows each component to the stage that makes
+  it, and when that stage exports another composite,
+  describes that one beneath it,
+  so a stale plot in a composite figure shows up in the talk that shows
+  the figure.
+  A composite already being described isn't followed again,
+  so a loop can't recurse forever.
+- **One way to write a component.**
+  Listings write a value as its file and key, e.g.,
+  `results/summary.json › cp_max (.2f)`,
+  as the add-in does,
+  rather than as any one format's syntax.
+
 ## Presentations: PowerPoint, and later Google Slides
 
 <!-- TODO: needs human review -->

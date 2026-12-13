@@ -3720,6 +3720,7 @@ async function pollPipelineRunStatus(
         running_stages?: string[];
         stale_stage_names?: string[];
         stale_stages?: Record<string, StaleStageDetail>;
+        errors?: string[];
       };
     };
     const pipeline = status?.pipeline ?? {};
@@ -3738,6 +3739,11 @@ async function pollPipelineRunStatus(
           ),
         ),
       );
+    } else if (pipeline.errors?.length) {
+      // Staleness couldn't be worked out, e.g., while another status check
+      // holds DVC's lock, so the previous stale badges are kept
+      applyRunningStages(new Set());
+      log(`Pipeline status unavailable: ${pipeline.errors.join("; ")}`);
     } else {
       applyRunningStages(new Set());
       // Stale iterate_over items are likewise reported per expansion

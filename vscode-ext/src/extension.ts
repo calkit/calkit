@@ -1373,6 +1373,20 @@ export function activate(context: vscode.ExtensionContext): {
     ),
   );
 
+  // Open a file in the app this machine opens its kind with, e.g., slides
+  // in PowerPoint, as an export stage's source is edited there
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "calkit-vscode.openInApp",
+      async (uri: vscode.Uri) => {
+        if (!(await vscode.env.openExternal(uri))) {
+          void vscode.window.showErrorMessage(
+            `Couldn't open ${path.basename(uri.fsPath)}`,
+          );
+        }
+      },
+    ),
+  );
   // Reveal an environment in the sidebar's Environments section, expanded.
   context.subscriptions.push(
     vscode.commands.registerCommand(

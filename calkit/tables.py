@@ -306,18 +306,30 @@ def read_table(
     }
 
 
-def format_table_cell(value: Any, number_format: str | None = None) -> str:
+def format_table_cell(
+    value: Any, number_format: str | None = None, unicode: bool = False
+) -> str:
     """A table cell's text, with a number that isn't whole formatted by
-    ``number_format``, e.g., ``.3f``, or else to six significant figures.
+    ``number_format``, e.g., ``.3f``, ``.2r``, or ``.2m``, whose math is
+    written as Unicode text if ``unicode``, or else to six significant
+    figures.
     """
+    from calkit.results import format_with_spec
+
     if value is None:
         return ""
     if isinstance(value, (bool, int)):
         return str(value)
     if isinstance(value, float):
-        return format(value, number_format or "g")
+        return format_with_spec(
+            value,
+            number_format or "g",
+            math_style="unicode" if unicode else "markdown",
+        )
     if isinstance(value, list):
-        return ", ".join(format_table_cell(v, number_format) for v in value)
+        return ", ".join(
+            format_table_cell(v, number_format, unicode) for v in value
+        )
     return str(value)
 
 
@@ -345,6 +357,12 @@ def get_latex_table(table: dict, number_format: str | None = None) -> str:
         )
 
     def cell_tex(value: Any) -> str:
+        # Math, e.g., from .2m, is already LaTeX
+        if (number_format or "").endswith("m"):
+            if isinstance(value, float):
+                return format_table_cell(value, number_format)
+            if isinstance(value, list):
+                return ", ".join(cell_tex(v) for v in value)
         text = escape(format_table_cell(value, number_format))
         # A minus sign rather than a hyphen
         if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -434,13 +452,14 @@ def write_table(
         with open(path, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f, lineterminator="\n")
             writer.writerow(columns)
-            # Numbers in full unless formatted, since a CSV is data to read
+            # Numbers in full unless formatted, since a CSV is data to read,
+            # and math as text, since it isn't read as Markdown
             for row in rows:
                 writer.writerow(
                     [
                         repr(v)
                         if isinstance(v, float) and number_format is None
-                        else format_table_cell(v, number_format)
+                        else format_table_cell(v, number_format, unicode=True)
                         for v in row
                     ]
                 )

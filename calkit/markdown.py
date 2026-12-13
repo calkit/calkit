@@ -3335,18 +3335,28 @@ def extract_values(
     return values
 
 
-def format_value(value: Any, fmt: str | None = None) -> str:
+def format_value(
+    value: Any,
+    fmt: str | None = None,
+    math_style: Literal["markdown", "unicode", "marked"] = "markdown",
+) -> str:
     """Render a value the way it should read in prose.
 
     ``fmt`` is a Python format string applied to the value, e.g.
-    ``{:.3f}`` or ``{value:,}``. Without one, a number is written as
-    JSON would write it, so the file shows exactly what the results file
-    holds.
+    ``{:.3f}`` or ``{value:,}``, whose specs can also take ``r`` for
+    significant figures without exponents, e.g., ``{:.2r}``, or ``m`` for
+    scientific notation as inline math, e.g., ``$1.23 \\times 10^{4}$``
+    with ``{:.2m}``, or as ``math_style`` says, as for
+    ``calkit.results.format_with_spec``. Without one, a number is written
+    as JSON would write it, so the file shows exactly what the results
+    file holds.
     """
     import json
 
+    from calkit.results import SpecFormatter
+
     if fmt is not None:
-        return fmt.format(value, value=value)
+        return SpecFormatter(math_style).format(fmt, value, value=value)
     if isinstance(value, str):
         return value
     return json.dumps(value)

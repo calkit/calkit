@@ -24,21 +24,40 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, TypeVar
 
 import calkit
 
 if TYPE_CHECKING:
     from filelock import FileLock
 
+T = TypeVar("T")
+
 # Bumped when what a lock or environment holds changes meaning, so old ones
 # are relocked or rebuilt rather than misread
 LOCK_FORMAT_VERSION = 1
-VIEW_FORMAT_VERSION = 3
-# Programs a package runs, which no file it loads names, so neither TeX
-# Live's database nor a document's lookups find them, e.g., biblatex's
-# default backend
-EXTRA_DEPENDS = {"biblatex": ["biber"]}
+VIEW_FORMAT_VERSION = 4
+# The packages with the URW clones of the standard PostScript fonts, e.g.,
+# helvetic for helvet's Helvetica, whose fonts updmap maps with
+# texlive-scripts' ps2pk35.map, encoded with dvips' 8r.enc
+LW35_PACKAGES = [
+    "avantgar",
+    "bookman",
+    "courier",
+    "helvetic",
+    "ncntrsbk",
+    "palatino",
+    "symbol",
+    "times",
+    "zapfchan",
+    "zapfding",
+]
+# What a package needs that no file it loads names, so neither TeX Live's
+# database nor a document's lookups find it, e.g., biblatex's default
+# backend, or the map and encoding the standard PostScript fonts need
+EXTRA_DEPENDS = {"biblatex": ["biber"]} | {
+    name: ["texlive-scripts", "dvips"] for name in LW35_PACKAGES
+}
 # Programs latexmk makes a PDF with, which no log names, since it fails to
 # start them; Ghostscript's dvipdf and ps2pdf come from the system
 PROGRAM_PACKAGES = {
@@ -144,6 +163,10 @@ LEAKY_ENV_VARS = [
     "TEXMFAUXTREES",
 ]
 COMPLETE_MARKER = ".calkit-complete"
+# How many times a request to a repository is tried, waiting longer after
+# each, about 30 s in all, and the responses worth trying again after
+MAX_FETCH_ATTEMPTS = 5
+RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
 # The formats builds compile with, which an environment can't do without
 LATEX_FORMATS = {"pdflatex", "lualatex", "xelatex", "latex"}
 
@@ -215,6 +238,39 @@ def calc_spec_hash(env: dict) -> str:
     return "sha256:" + hashlib.sha256(content.encode()).hexdigest()
 
 
+def fetch_with_retries(fetch: Callable[[], T]) -> T:
+    """Fetch something from a repository, again after a wait if the
+    connection drops or the server is busy.
+
+    A frozen release comes from one server, TeX Live's historic archive,
+    which drops connections when it's busy.
+    """
+    import time
+
+    import requests
+
+    attempt = 1
+    while True:
+        try:
+            return fetch()
+        except requests.RequestException as e:
+            status = getattr(e.response, "status_code", None)
+            dropped = isinstance(
+                e,
+                (
+                    requests.ConnectionError,
+                    requests.Timeout,
+                    requests.exceptions.ChunkedEncodingError,
+                ),
+            )
+            if attempt == MAX_FETCH_ATTEMPTS or not (
+                dropped or status in RETRY_STATUS_CODES
+            ):
+                raise
+            time.sleep(2**attempt)
+            attempt += 1
+
+
 def get_repository_url(env: dict) -> str:
     """Return the repository an environment is locked against.
 
@@ -224,18 +280,24 @@ def get_repository_url(env: dict) -> str:
     """
     import requests
 
+    def head_frozen() -> requests.Response:
+        resp = requests.head(
+            frozen + "/tlpkg/texlive.tlpdb.xz",
+            allow_redirects=True,
+            timeout=30,
+        )
+        if resp.status_code != 404:
+            resp.raise_for_status()
+        return resp
+
     if env.get("repository_url"):
         return str(env["repository_url"]).rstrip("/")
     release = int(env.get("release") or DEFAULT_RELEASE)
     frozen = FROZEN_REPOSITORY_TEMPLATE.format(release=release)
-    resp = requests.head(
-        frozen + "/tlpkg/texlive.tlpdb.xz", allow_redirects=True, timeout=30
-    )
     # Only a release the archive doesn't have is the current one; any other
     # failure is reported, since falling back would lock a moving repository
-    if resp.status_code == 404:
+    if fetch_with_retries(head_frozen).status_code == 404:
         return CURRENT_REPOSITORY
-    resp.raise_for_status()
     return frozen
 
 
@@ -249,13 +311,16 @@ def resolve_mirror(repository: str) -> str:
     """
     import requests
 
-    resp = requests.head(
-        repository + "/tlpkg/texlive.tlpdb.xz",
-        allow_redirects=True,
-        timeout=30,
-    )
-    resp.raise_for_status()
-    return resp.url.removesuffix("/tlpkg/texlive.tlpdb.xz")
+    def head() -> requests.Response:
+        resp = requests.head(
+            repository + "/tlpkg/texlive.tlpdb.xz",
+            allow_redirects=True,
+            timeout=30,
+        )
+        resp.raise_for_status()
+        return resp
+
+    return fetch_with_retries(head).url.removesuffix("/tlpkg/texlive.tlpdb.xz")
 
 
 def parse_tlpdb(text: str) -> dict[str, dict]:
@@ -311,6 +376,11 @@ def load_tlpdb(repository: str, max_age_s: float = 86400) -> dict[str, dict]:
 
     import requests
 
+    def get_tlpdb() -> bytes:
+        resp = requests.get(url, timeout=120)
+        resp.raise_for_status()
+        return resp.content
+
     cache_dir = os.path.join(get_store_dir(), "tlpdb")
     key = hashlib.md5(repository.encode()).hexdigest()[:16]
     cache_fpath = os.path.join(cache_dir, key + ".json")
@@ -321,11 +391,10 @@ def load_tlpdb(repository: str, max_age_s: float = 86400) -> dict[str, dict]:
         if cached.get("frozen") or age < max_age_s:
             packages: dict[str, dict] = cached["packages"]
             return packages
-    resp = requests.get(
-        resolve_mirror(repository) + "/tlpkg/texlive.tlpdb.xz", timeout=120
-    )
-    resp.raise_for_status()
-    packages = parse_tlpdb(lzma.decompress(resp.content).decode("utf-8"))
+    # Resolved once, since it has its own retries
+    url = resolve_mirror(repository) + "/tlpkg/texlive.tlpdb.xz"
+    content = fetch_with_retries(get_tlpdb)
+    packages = parse_tlpdb(lzma.decompress(content).decode("utf-8"))
     config = packages.get("00texlive.config", {}).get("depends", [])
     os.makedirs(cache_dir, exist_ok=True)
     tmp_fpath = cache_fpath + f".{os.getpid()}.tmp"
@@ -589,19 +658,26 @@ def install_packages(
 
     import requests
 
+    def download(url: str, fpath: str) -> str:
+        """Download a file, from its start each time, returning its
+        SHA-512.
+        """
+        sha512 = hashlib.sha512()
+        with session.get(url, stream=True, timeout=120) as resp:
+            resp.raise_for_status()
+            with open(fpath, "wb") as f:
+                for chunk in resp.iter_content(1 << 16):
+                    sha512.update(chunk)
+                    f.write(chunk)
+        return sha512.hexdigest()
+
     def install(name: str) -> None:
         info = missing[name]
         url = f"{base_url}/archive/{name}.tar.xz"
         with tempfile.TemporaryDirectory(dir=tmp_root) as tmp_dir:
             archive_fpath = os.path.join(tmp_dir, "container.tar.xz")
-            sha512 = hashlib.sha512()
-            with session.get(url, stream=True, timeout=120) as resp:
-                resp.raise_for_status()
-                with open(archive_fpath, "wb") as f:
-                    for chunk in resp.iter_content(1 << 16):
-                        sha512.update(chunk)
-                        f.write(chunk)
-            if sha512.hexdigest() != info["sha512"]:
+            checksum = fetch_with_retries(lambda: download(url, archive_fpath))
+            if checksum != info["sha512"]:
                 raise ValueError(
                     f"TeX Live package '{name}' from {base_url} doesn't "
                     "match its lock; the repository has moved on since it "
@@ -863,9 +939,12 @@ def create_font_maps(pkg_dirs: dict[str, str], out_dir: str) -> None:
     """Write the font maps pdfTeX and dvips read, as updmap would.
 
     The concatenation of every map file packages register, keeping the
-    first entry for each font.
+    first entry for each font, after the standard PostScript fonts' map,
+    which updmap's default LW35 setting, URWkb, takes as it is from
+    texlive-scripts' ps2pk35.map. That's what maps, e.g., helvet's phvr8r
+    to its URW outline, uhvr8a.pfb.
     """
-    maps = []
+    maps = [("texlive-scripts", "ps2pk35.map")]
     for name in sorted(pkg_dirs):
         for e in read_executes(pkg_dirs[name]):
             kind, _, fname = e.partition(" ")
@@ -875,7 +954,9 @@ def create_font_maps(pkg_dirs: dict[str, str], out_dir: str) -> None:
     lines = ["% Generated by Calkit from the packages' font maps\n"]
     for name, fname in maps:
         found = None
-        for candidate in [name] + sorted(pkg_dirs):
+        for candidate in dict.fromkeys([name] + sorted(pkg_dirs)):
+            if candidate not in pkg_dirs:
+                continue
             fonts_dir = os.path.join(
                 pkg_dirs[candidate], "texmf-dist", "fonts"
             )
@@ -1360,11 +1441,44 @@ def find_packages_for_files(
     for fname in filenames:
         if re.fullmatch(r"(ec|tc)[a-z]{2}\d{4}\.pfb", fname):
             candidates.setdefault(fname, []).append((0, "cm-super"))
+        # The standard PostScript fonts' outlines are URW's, under other
+        # names too, which texlive-scripts' map gives, e.g., uhvr8a.pfb for
+        # helvet's phvr8r
+        elif fname not in candidates and re.fullmatch(
+            r"p(ag|bk|cr|hv|nc|pl|sy|tm|zc|zd)[a-z0-9]*\.pfb", fname
+        ):
+            candidates[fname] = [(0, "texlive-scripts")]
     return {
         fname: min(found)[1]
         for fname, found in candidates.items()
         if fname in filenames and min(found)[1] in tlpdb
     }
+
+
+def find_hyphenation_packages(
+    lock: dict, languages: list[str]
+) -> dict[str, str]:
+    """Look up which packages have the hyphenation patterns for languages.
+
+    A language is matched, ignoring case, to the name or a synonym a
+    package's AddHyphen action gives, e.g., hyphen-english's ukenglish for
+    british. Returns each match's pattern loader, e.g., loadhyph-en-gb.tex,
+    mapped to its package; languages no package has are left out.
+    """
+    tlpdb = load_tlpdb(lock["repository_url"])
+    wanted = {lang.lower() for lang in languages}
+    found: dict[str, str] = {}
+    for name in sorted(tlpdb):
+        for e in tlpdb[name]["executes"]:
+            if not e.startswith("AddHyphen"):
+                continue
+            lang = parse_execute_args(e[len("AddHyphen") :])
+            synonyms = [lang.get("name", "")] + lang.get("synonyms", "").split(
+                ","
+            )
+            if wanted & {s.lower() for s in synonyms if s}:
+                found.setdefault(lang.get("file") or lang["name"], name)
+    return found
 
 
 def add_document_packages(
@@ -1378,65 +1492,159 @@ def add_document_packages(
 
     TeX Live's database doesn't say what most packages need, so this reads
     it from the files: the classes, packages, and bibliography styles the
-    document names, then those named by the packages added for them, and
-    so on, asking the environment's own kpsewhich which it can't find. A
-    new document gets everything it needs in a few lookups rather than one
-    failed compile per package. A name a package only loads conditionally
-    is added too, which costs a little space rather than a failed build.
-    What's added goes in the lock, not the spec.
+    document names, then those named by the files it finds for them in the
+    project, e.g., a journal's class, or in packages added for them, and so
+    on, asking the environment's own kpsewhich which it can't find. Each
+    babel or polyglossia language gets its hyphenation patterns too, where
+    the environment has none for it. A new document gets everything it
+    needs in a few lookups rather than one failed compile per package. A
+    name a package only loads conditionally is added too, which costs a
+    little space rather than a failed build. What's added goes in the lock,
+    not the spec.
 
     Returns each missing file mapped to the package added for it.
     """
-    from pathlib import Path
+
+    def find_files(names: list[str]) -> dict[str, str]:
+        # Each name the environment has, mapped to its file. Bare names are
+        # looked up together, and known by the file kpsewhich gives, but a
+        # name with a folder alone, since two folders can each have a file
+        # of one name, e.g., \usepackage{a/lang,b/lang}
+        env_vars = get_run_env_vars(view_dir)
+
+        def kpsewhich(args: list[str]) -> list[tuple[str, str]]:
+            # Each file's name as kpsewhich gives it, since normalizing a
+            # path on Windows lowercases it, and its normalized path
+            result = subprocess.run(
+                get_run_cmd(["kpsewhich", *args], env_vars),
+                cwd=tex_dir,
+                env=env_vars,
+                capture_output=True,
+                text=True,
+            )
+            return [
+                (
+                    os.path.basename(line.strip()),
+                    norm(os.path.join(tex_dir, line.strip())),
+                )
+                for line in result.stdout.splitlines()
+                if line.strip()
+            ]
+
+        bare = [name for name in names if "/" not in name]
+        files = dict(kpsewhich(bare) if bare else [])
+        for name in names:
+            if "/" in name:
+                found_paths = kpsewhich([name])
+                if found_paths:
+                    files[name] = found_paths[0][1]
+        return files
+
+    def norm(fpath: str) -> str:
+        # One spelling of each path, so a file from the store is known by
+        # its prefix, e.g., on Windows, where kpsewhich may give a long
+        # name for a short one, or a drive letter in the other case
+        return os.path.normcase(os.path.realpath(fpath))
 
     lock_fpath = get_lock_fpath(env_name, env, wdir=wdir)
+    tex_dir = os.path.dirname(tex_file) or "."
+    store_dir = norm(get_store_dir())
+    pkgs_dir = os.path.join(store_dir, "pkgs") + os.sep
     added_for: dict[str, str] = {}
+    looked_up: set[str] = set()
+    scanned: set[str] = set()
+    locked: set[str] | None = None
     files = [tex_file]
+    # A class or package that loads babel reads the document's class
+    # options for its languages too
+    class_options = calkit.latex.find_class_options(tex_file)
     for _ in range(max_rounds):
+        scanned.update(norm(f) for f in files)
         names = list(
             dict.fromkeys(
                 name
                 for fpath in files
-                for name in calkit.latex.find_named_tex_files(fpath)
-                if name not in added_for
+                for name in calkit.latex.find_named_tex_files(
+                    fpath, class_options=class_options, base_dir=tex_dir
+                )
+                if name not in looked_up
             )
         )
-        if not names:
+        # Patterns for a polyglossia variant, e.g., British English's,
+        # are named for the variant rather than its gloss file
+        variants = [
+            v
+            for fpath in files
+            for v in calkit.latex.find_language_variants(
+                fpath, base_dir=tex_dir
+            )
+            if v not in looked_up
+        ]
+        if not names and not variants:
             break
+        looked_up.update(names + variants)
         view_dir = check(env_name, env, wdir=wdir)
-        env_vars = get_run_env_vars(view_dir)
-        result = subprocess.run(
-            get_run_cmd(["kpsewhich", *names], env_vars),
-            cwd=os.path.dirname(tex_file) or ".",
-            env=env_vars,
-            capture_output=True,
-            text=True,
-        )
-        found = {
-            os.path.basename(line.strip())
-            for line in result.stdout.splitlines()
-            if line.strip()
-        }
-        missing = [n for n in names if n not in found]
         lock = read_lock(lock_fpath)
-        if not missing or lock is None:
+        if lock is None:
             break
-        owners = find_packages_for_files(lock, missing)
-        added = add_packages(env_name, env, list(owners.values()), wdir=wdir)
-        added_for.update(owners)
-        if not added:
-            break
-        check(env_name, env, wdir=wdir)
-        lock = read_lock(lock_fpath) or lock
-        files = [
-            str(fpath)
-            for name in added
-            for fpath in sorted(
-                Path(
-                    get_package_dir(name, lock["packages"][name]["revision"])
-                ).glob("texmf-dist/tex/**/*")
+        if locked is None:
+            # Compared with names from normalized paths, which are
+            # lowercase on Windows, e.g., Asana-Math's
+            locked = {os.path.normcase(name) for name in lock["packages"]}
+        found = find_files(names) if names else {}
+        missing = [n for n in names if n not in found]
+        owners = find_packages_for_files(lock, missing) if missing else {}
+        # A language the environment has no patterns for, e.g., british,
+        # which only hyphen-english has
+        languages = [
+            n.removeprefix("gloss-").removesuffix(".ldf")
+            for n in names
+            if n.endswith(".ldf") and (n in found or n in owners)
+        ] + variants
+        if languages:
+            dat_fpath = os.path.join(
+                view_dir,
+                "texmf-var",
+                "tex",
+                "generic",
+                "config",
+                "language.dat",
             )
-            if fpath.suffix in (".sty", ".cls")
+            known = set()
+            if os.path.isfile(dat_fpath):
+                with open(dat_fpath, encoding="utf-8", errors="replace") as f:
+                    known = {
+                        line.split()[0].lstrip("=").lower()
+                        for line in f
+                        if line.strip() and not line.startswith("%")
+                    }
+            unknown = [lang for lang in languages if lang.lower() not in known]
+            if unknown:
+                owners |= find_hyphenation_packages(lock, unknown)
+        added = (
+            add_packages(env_name, env, list(owners.values()), wdir=wdir)
+            if owners
+            else []
+        )
+        added_for.update(owners)
+        if added:
+            view_dir = check(env_name, env, wdir=wdir)
+            found |= find_files(list(owners))
+        # What's read next for what it names: the files found in the
+        # project, and in packages that weren't in the environment, rather
+        # than every file of a package, most of which a document never loads
+        files = [
+            fpath
+            for fpath in found.values()
+            if fpath not in scanned
+            and fpath.endswith((".sty", ".cls"))
+            and (
+                not fpath.startswith(store_dir + os.sep)
+                or (
+                    fpath.startswith(pkgs_dir)
+                    and fpath[len(pkgs_dir) :].split(os.sep)[0] not in locked
+                )
+            )
         ]
     return added_for
 

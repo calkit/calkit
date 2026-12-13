@@ -112,12 +112,18 @@ def detect_stage_inputs(
                         stage | {"kind": kind, "script_path": path},
                         matlab_deps=matlab_deps,
                         matlab_fallback=False,
+                        follow_imports=True,
+                        project_dir=project_dir,
                     )
                     found += detected["inputs"]
                     found += detected.get("external_inputs") or []
             elif stage.get("detect_inputs"):
                 detected = calkit.detect.detect_io(
-                    stage, matlab_deps=matlab_deps, matlab_fallback=False
+                    stage,
+                    matlab_deps=matlab_deps,
+                    matlab_fallback=False,
+                    follow_imports=True,
+                    project_dir=project_dir,
                 )
                 found += detected["inputs"]
                 found += detected.get("external_inputs") or []

@@ -202,8 +202,12 @@ so the next `calkit run` finds it, and runs the stage only once.
 
 Anything detection misses, e.g., a file whose name is built at run time,
 can still be listed under `inputs`.
-Outside MATLAB, only the script itself is read,
-so what a module it imports goes on to import or open isn't found.
+
+<!-- TODO: needs human review -->
+
+Outside MATLAB, the project's modules a script imports are read too,
+and those they import in turn, along with the files they open,
+as are the scripts an R, Julia, or shell script sources or includes.
 
 <!-- TODO: needs human review -->
 

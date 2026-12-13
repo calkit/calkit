@@ -2261,6 +2261,23 @@ def test_run_detects_inputs(tmp_dir):
     with open("count.txt") as f:
         assert f.read() == "xxx"
     assert get_stale() == []
+    # What it imports only through another module is found too, so
+    # changing it reruns the stage, once
+    with open("deep.py", "w") as f:
+        f.write("DEEP = 1\n")
+    with open("other.py", "w") as f:
+        f.write("import deep\nOTHER = 3\n")
+    calkit_run()
+    assert "deep.py" in get_deps("use")
+    with open("count.txt") as f:
+        assert f.read() == "xxxx"
+    with open("deep.py", "w") as f:
+        f.write("DEEP = 2\n")
+    assert "use" in get_stale()
+    calkit_run()
+    with open("count.txt") as f:
+        assert f.read() == "xxxxx"
+    assert get_stale() == []
     # Detected from a file named, which is an input too, in place of what
     # the stage runs
     with open("post.py", "w") as f:

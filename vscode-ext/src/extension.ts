@@ -228,7 +228,7 @@ const DATASET_EXTENSIONS = new Set([
 const NOTEBOOK_EXTENSION = ".ipynb";
 const STATE_KEY_NOTEBOOK_PROFILES = "calkit.notebook.launchProfiles";
 const execFileAsync = promisify(execFile);
-const DEFAULT_MIN_CALKIT_VERSION = "0.49.0";
+const DEFAULT_MIN_CALKIT_VERSION = "0.55.3";
 const DEFAULT_NOTEBOOK_SLURM_TIME = "120";
 const CALKIT_INSTALL_DOCS_URL = "https://docs.calkit.org/installation";
 const SMART_APP_CONTROL_DOCS_URL = `${CALKIT_INSTALL_DOCS_URL}/#windows-smart-app-control`;
@@ -3734,6 +3734,7 @@ async function pollPipelineRunStatus(
         running_stages?: string[];
         stale_stage_names?: string[];
         stale_stages?: Record<string, StaleStageDetail>;
+        errors?: string[];
       };
     };
     const pipeline = status?.pipeline ?? {};
@@ -3752,6 +3753,11 @@ async function pollPipelineRunStatus(
           ),
         ),
       );
+    } else if (pipeline.errors?.length) {
+      // Staleness couldn't be worked out, e.g., while another status check
+      // holds DVC's lock, so the previous stale badges are kept
+      applyRunningStages(new Set());
+      log(`Pipeline status unavailable: ${pipeline.errors.join("; ")}`);
     } else {
       applyRunningStages(new Set());
       // Stale iterate_over items are likewise reported per expansion

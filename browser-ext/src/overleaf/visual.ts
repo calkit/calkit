@@ -19,12 +19,14 @@ import {
 import { el } from "../core/ui";
 import { editorCitations, fillTooltip, toEditor } from "./citations";
 import {
+  citationProvenance,
   currentLink,
   currentProjectId,
   getOverleafDoc,
   getOverleafTree,
   watching,
 } from "./index";
+import { getEditKind, openScriptEditor } from "./origins";
 
 // Formats a browser shows in an image, unlike, e.g., a PDF
 const IMAGE_RE = /\.(png|jpe?g|gif|webp)$/i;
@@ -200,9 +202,10 @@ let closeCard: (() => void) | null = null;
 let cards = 0;
 
 /**
- * Open a figure's or table's card beside its edit button in the visual
- * editor: what it's made from, and ways to edit that in the project, as
- * hovering over it shows, but staying until something else is clicked.
+ * Edit a figure or table from its button in the visual editor. A figure's
+ * script opens beside it, over Overleaf. Anything else opens its card
+ * beside the button, as hovering over it shows, but staying until something
+ * else is clicked, with what it's exported from opened in its app.
  */
 export function showCard(id: string, citation: Citation): void {
   const again = closeCard !== null && document.getElementById(id)?.dataset.open;
@@ -268,5 +271,20 @@ export function showCard(id: string, citation: Citation): void {
     { capture: true, signal },
   );
   watching.signal.addEventListener("abort", close, { signal: open.signal });
-  void fillTooltip(host.id, editorCitations.version, index);
+  void fillTooltip(host.id, editorCitations.version, index, true);
+  // Only a figure, since the script's editor can't show a table beside it
+  if (citation.kind !== "figure") {
+    return;
+  }
+  const link = currentLink;
+  void citationProvenance(link, citation).then(
+    (provenance) => {
+      if (!signal.aborted && getEditKind(link, provenance) === "script") {
+        close();
+        openScriptEditor(link, citation, provenance);
+      }
+    },
+    // The card says what went wrong
+    () => undefined,
+  );
 }

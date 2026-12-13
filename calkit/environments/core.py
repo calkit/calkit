@@ -568,6 +568,39 @@ def get_docker_arch() -> str:
     return mach
 
 
+def get_docker_platform_arch(platform: str | None) -> str | None:
+    """Return the lock architecture a Docker platform string pins, if any.
+
+    ``platform`` is what an image is pulled and run as, e.g., 'linux/amd64'
+    or 'linux/arm64/v8'. None means it pins nothing a lock is kept for,
+    i.e., it's unset or isn't a Linux platform.
+    """
+    from calkit import docker as ck_docker
+
+    if not platform:
+        return None
+    parts = platform.strip().lower().split("/")
+    # Docker takes these as other names for the same architectures
+    aliases = {"x86_64": "amd64", "x86-64": "amd64", "aarch64": "arm64"}
+    if len(parts) > 1:
+        parts[1] = aliases.get(parts[1], parts[1])
+    # Docker takes arm64 alone to mean v8, and this machine's architecture
+    # is named without it, so naming it mustn't give an image another lock
+    if parts[1:] == ["arm64", "v8"]:
+        parts = parts[:2]
+    return ck_docker.platform_to_arch_name("/".join(parts))
+
+
+def get_docker_lock_arch(env: dict) -> str:
+    """Return the architecture a Docker environment's lock is kept for.
+
+    An environment that pins a ``platform`` runs the same image on every
+    machine, so it's locked for that platform's architecture wherever it's
+    checked. One that doesn't runs, and is locked for, this machine's.
+    """
+    return get_docker_platform_arch(env.get("platform")) or get_docker_arch()
+
+
 def get_all_conda_lock_fpaths(
     env_name: str,
     wdir: str | None = None,
@@ -673,7 +706,7 @@ def get_env_lock_fpath(
             lock_fpath += ".json"
         else:
             lock_fpath = os.path.join(
-                env_lock_dir, env_name, get_docker_arch() + ".json"
+                env_lock_dir, env_name, get_docker_lock_arch(env) + ".json"
             )
             if for_dvc:
                 lock_fpath = os.path.dirname(lock_fpath)

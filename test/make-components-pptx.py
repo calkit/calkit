@@ -24,14 +24,14 @@ slide = pres.slides.add_slide(blank)
 buf = io.BytesIO()
 Image.new("RGB", (400, 400), "gray").save(buf, format="PNG")
 pic = slide.shapes.add_picture(buf, Inches(1), Inches(1), width=Inches(4))
-link(pic, "calkit:figures/plot.png")
+link(pic, "calkit:figures/plot.png?kind=figure")
 box = slide.shapes.add_textbox(Inches(6), Inches(1), Inches(3), Inches(1))
 run = box.text_frame.paragraphs[0].add_run()
 run.text = "0.00"
 run.font.bold = True
 run.font.size = Pt(40)
 run.font.color.rgb = RGBColor(0xC0, 0x00, 0x00)
-link(box, "calkit:results/stats.json?key=gain&format=%2B.2f")
+link(box, "calkit:results/stats.json?kind=value&key=gain&format=%2B.2f")
 note = slide.shapes.add_textbox(Inches(6), Inches(3), Inches(3), Inches(1))
 note.text_frame.text = "Not linked"
 link(note, "A note about the figure", where="descr")
@@ -40,7 +40,7 @@ inline = slide.shapes.add_textbox(Inches(1), Inches(6), Inches(8), Inches(1))
 para = inline.text_frame.paragraphs[0]
 para.add_run().text = "Gain: {{calkit:results/st"
 tail = para.add_run()
-tail.text = "ats.json?key=gain&format=%2B.2f}}% of energy"
+tail.text = "ats.json?kind=value&key=gain&format=%2B.2f}}% of energy"
 tail.font.italic = True
 # A table
 slide = pres.slides.add_slide(blank)
@@ -50,5 +50,5 @@ table = slide.shapes.add_table(
 for r, row in enumerate([["Case", "Gain"], ["old", "1"]]):
     for c, text in enumerate(row):
         table.table.cell(r, c).text = text
-link(table, "calkit:results/cases.csv")
+link(table, "calkit:results/cases.csv?kind=table")
 pres.save(os.path.join(os.path.dirname(__file__), "components.pptx"))

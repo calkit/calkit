@@ -22,23 +22,29 @@ it.
 ## How linking works
 
 A shape is linked when its alt text title is a Calkit link: a URI of
-`calkit:`, a path from the project root, and for a value, URL-encoded
-settings. The shape says what kind of component it shows:
+`calkit:`, a path from the project root, and URL-encoded settings, starting
+with the kind of component, which has to suit the shape:
 
-| Shape                         | Link                                              |
-| ----------------------------- | ------------------------------------------------- |
-| Picture (PNG, JPEG, GIF, PDF) | `calkit:figures/gain.png`                         |
-| Text box, whole text a value  | `calkit:results/gain.json?key=pct&format=%2B.2f`  |
-| Table, filled from CSV or TSV | `calkit:results/monthly.csv`                      |
-| Value inside a sentence       | `{{calkit:results/gain.json?key=pct&format=.2f}}` |
+| Shape                         | Link                                                         |
+| ----------------------------- | ------------------------------------------------------------ |
+| Picture (PNG, JPEG, GIF, PDF) | `calkit:figures/gain.png?kind=figure`                        |
+| Text box, whole text a value  | `calkit:results/gain.json?kind=value&key=pct&format=%2B.2f`  |
+| Table, filled from CSV or TSV | `calkit:results/monthly.csv?kind=table`                      |
+| Value inside a sentence       | `{{calkit:results/gain.json?kind=value&key=pct&format=.2f}}` |
 
 A value names a JSON, YAML, or TOML file, a `key` (dots reach into nested
 values), and optionally a `format`: a Python format spec, `.2r` for
 significant figures, `.2m` for scientific notation, or a template, e.g.,
 `{value:.1f} m/s`. A result declared in `calkit.yaml` with a `name` is
-linked by name instead of path, e.g., `calkit:?name=gain&key=pct`. Build
-links with `urllib.parse.urlencode`, as below, rather than by hand. Leave the
-alt text description for a description of the shape for people.
+linked by name instead of path, e.g., `calkit:?kind=value&name=gain&key=pct`.
+Build links with `urllib.parse.urlencode`, as below, rather than by hand.
+Leave the alt text description for a description of the shape for people.
+
+Write links this short way. `calkit office update-pptx` rewrites them to
+name the project's hub, owner, and name, e.g.,
+`calkit://calkit.io/alice/sales/figures/gain.png?kind=figure`, if
+`calkit.yaml` has an owner and name, so they lead back to the project from
+a copy of the deck kept anywhere.
 
 A value inside a sentence is typed in double braces in the text itself, and
 becomes a field showing the value when the deck is updated. `calkit office
@@ -83,10 +89,9 @@ from pptx import Presentation
 from pptx.util import Inches, Pt
 
 
-def tag(path: str, **settings: str) -> str:
+def tag(path: str, kind: str, **settings: str) -> str:
     """A Calkit link to a project file, e.g., with a key and format."""
-    query = urlencode(settings)
-    return "calkit:" + quote(path) + ("?" + query if query else "")
+    return "calkit:" + quote(path) + "?" + urlencode({"kind": kind} | settings)
 
 
 def link(shape, link: str) -> None:
@@ -104,7 +109,7 @@ slide.shapes.title.text = "Gain by month"
 pic = slide.shapes.add_picture(
     "figures/monthly-gain.png", Inches(0.5), Inches(1.5), width=Inches(6)
 )
-link(pic, tag("figures/monthly-gain.png"))
+link(pic, tag("figures/monthly-gain.png", "figure"))
 
 # A headline value, and one inside a sentence
 box = slide.shapes.add_textbox(
@@ -112,10 +117,10 @@ box = slide.shapes.add_textbox(
 )
 box.text_frame.text = "0.00"
 box.text_frame.paragraphs[0].runs[0].font.size = Pt(40)
-link(box, tag("results/gain.json", key="pct", format="+.2f"))
+link(box, tag("results/gain.json", "value", key="pct", format="+.2f"))
 note = slide.shapes.add_textbox(Inches(6.8), Inches(3), Inches(2.8), Inches(2))
 note.text_frame.word_wrap = True
-mwh = tag("results/gain.json", key="mwh", format=",.0f")
+mwh = tag("results/gain.json", "value", key="mwh", format=",.0f")
 note.text_frame.text = f"That's {{{{{mwh}}}}} MWh since March."
 
 # A table, sized from the CSV it shows
@@ -134,7 +139,7 @@ table = slide.shapes.add_table(
 for r, row in enumerate(rows):
     for c, text in enumerate(row):
         table.table.cell(r, c).text = text
-link(table, tag("results/monthly.csv"))
+link(table, tag("results/monthly.csv", "table"))
 
 prs.save("slides/progress.pptx")
 ```

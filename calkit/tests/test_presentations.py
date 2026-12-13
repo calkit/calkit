@@ -7,36 +7,47 @@ import calkit.presentations as pr
 
 def test_tags(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    # Links name a path, and for a value, its key and format, as a URI
-    assert pr.get_figure_tag("figures/./a.png") == "calkit:figures/a.png"
-    tag = pr.get_value_tag("results/wake.json", "mean_deficit", ".2f")
-    assert tag == "calkit:results/wake.json?key=mean_deficit&format=.2f"
-    assert pr.get_value_tag("r.json", "x", "+.2f") == (
-        "calkit:r.json?key=x&format=%2B.2f"
+    # Links name the kind, a path, and for a value, its key and format, as
+    # a URI
+    assert pr.get_figure_tag("figures/./a.png") == (
+        "calkit:figures/a.png?kind=figure"
     )
-    assert pr.get_figure_tag("figures/a b.png") == "calkit:figures/a%20b.png"
-    # The kind follows from the link, and the path stays in the project
+    assert pr.get_figure_tag("r/t.csv") == "calkit:r/t.csv?kind=table"
+    tag = pr.get_value_tag("results/wake.json", "mean_deficit", ".2f")
+    assert tag == (
+        "calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f"
+    )
+    assert pr.get_value_tag("r.json", "x", "+.2f") == (
+        "calkit:r.json?kind=value&key=x&format=%2B.2f"
+    )
+    assert pr.get_figure_tag("figures/a b.png") == (
+        "calkit:figures/a%20b.png?kind=figure"
+    )
     assert pr.get_component(tag) == pr.Component(
         "value", "results/wake.json", "mean_deficit", ".2f"
     )
     assert pr.get_component(tag).tag == tag
-    assert pr.get_component("calkit:./t.TSV") == pr.Component("table", "t.TSV")
-    assert pr.get_component("calkit:figures/a.png").kind == "figure"
-    assert pr.get_component("calkit:a/../b.png").path == "b.png"
+    assert pr.get_component("calkit:./t.TSV?kind=table") == pr.Component(
+        "table", "t.TSV"
+    )
+    assert pr.get_component("calkit:a/../b.png?kind=figure").path == "b.png"
     assert (
-        pr.get_component("calkit:figures/a%20b.png").path == "figures/a b.png"
+        pr.get_component("calkit:figures/a%20b.png?kind=figure").path
+        == "figures/a b.png"
     )
     # A template's characters are encoded, and settings a version doesn't
     # know are kept in order
-    template = "calkit:r.json?key=x&format=%7Bvalue%3A.1f%7D+m%2Fs&rows=3"
+    template = (
+        "calkit:r.json?kind=value&key=x&format=%7Bvalue%3A.1f%7D+m%2Fs&rows=3"
+    )
     c = pr.get_component(template)
     assert (c.format, c.options) == ("{value:.1f} m/s", (("rows", "3"),))
     assert c.tag == template
-    assert pr.get_component("calkit:r.json?rows=3&format=.1f&key=x").tag == (
-        "calkit:r.json?key=x&format=.1f&rows=3"
-    )
+    assert pr.get_component(
+        "calkit:r.json?rows=3&format=.1f&key=x&kind=value"
+    ).tag == ("calkit:r.json?kind=value&key=x&format=.1f&rows=3")
     # A declared result is named instead of a path
-    named = "calkit:?name=wake&key=mean_deficit"
+    named = "calkit:?kind=value&name=wake&key=mean_deficit"
     c = pr.get_component(named, {"wake": "results/wake.json"})
     assert (c.kind, c.path, c.name, c.tag) == (
         "value",
@@ -46,21 +57,71 @@ def test_tags(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match="no result is named"):
         pr.get_component(named)
+    # A link names its project's hub, owner, and name, and is only read as
+    # one to the project holding the deck if that's what it's called, or
+    # was called
+    here = pr.ProjectRef("calkit.io", "alice", "wake")
+    absolute = pr.get_figure_tag("figures/a.png", here)
+    assert absolute == (
+        "calkit://calkit.io/alice/wake/figures/a.png?kind=figure"
+    )
+    c = pr.get_component(absolute, local=[here])
+    assert (c.kind, c.path, c.project) == ("figure", "figures/a.png", here)
+    assert c.tag == absolute
+    assert (
+        pr.get_component(
+            "calkit://Calkit.IO/alice/wake/figures/a.png?kind=figure",
+            local=[here],
+        )
+        == c
+    )
+    with pytest.raises(ValueError, match="another project"):
+        pr.get_component(absolute)
+    with pytest.raises(ValueError, match="another project"):
+        pr.get_component(
+            absolute, local=[pr.ProjectRef("calkit.io", "bob", "wake")]
+        )
+    named = "calkit://calkit.io/alice/wake?kind=value&name=w&key=x"
+    c = pr.get_component(named, {"w": "results/w.json"}, [here])
+    assert (c.path, c.name, c.project, c.tag) == (
+        "results/w.json",
+        "w",
+        here,
+        named,
+    )
+    assert pr.parse_project_uri(here.uri) == here
+    for bad_uri in [None, "", "calkit://calkit.io/alice", "calkit:alice/w"]:
+        assert pr.parse_project_uri(bad_uri) is None
     for bad in [
         "Photo of the tank",
         "calkit:",
-        "calkit:../secret.csv",
-        "calkit:a/../../b.png",
-        "calkit:/etc/passwd?key=x",
-        "calkit:C:/x.png",
-        "calkit:..",
+        "calkit:figures/a.png",
+        "calkit:figures/a.png?kind=plot",
+        "calkit:r.json?kind=figure&key=x",
+        "calkit:r.json?kind=value",
+        "calkit:../secret.csv?kind=table",
+        "calkit:a/../../b.png?kind=figure",
+        "calkit:/etc/passwd?kind=value&key=x",
+        "calkit:C:/x.png?kind=figure",
+        "calkit:..?kind=figure",
         "calkit:results/wake.json#mean_deficit:.2f",
-        "calkit://calkit/other/results/wake.json?key=x",
-        "calkit:?name=wake",
-        "calkit:r.json?name=wake&key=x",
+        "calkit://calkit.io/alice?kind=figure",
+        "calkit://calkit.io/alice/wake/../b.png?kind=figure",
+        "calkit:?kind=value&name=wake",
+        "calkit:r.json?kind=value&name=wake&key=x",
     ]:
         with pytest.raises(ValueError):
-            pr.get_component(bad, {"wake": "results/wake.json"})
+            pr.get_component(bad, {"wake": "results/wake.json"}, [here])
+    assert pr.get_project_ref() is None
+    (tmp_path / "calkit.yaml").write_text("owner: alice\nname: wake\n")
+    assert pr.get_project_ref() == here
+    (tmp_path / "calkit.yaml").write_text(
+        "owner: alice\nname: wake\nhub: http://localhost:8000/\n"
+    )
+    assert pr.get_project_ref() == pr.ProjectRef(
+        "localhost:8000", "alice", "wake"
+    )
+    (tmp_path / "calkit.yaml").unlink()
     # Values are read and formatted as \ckvalue does
     (tmp_path / "results").mkdir()
     (tmp_path / "results/wake.json").write_text(

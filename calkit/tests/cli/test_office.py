@@ -83,9 +83,10 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     Path("results/cases.csv").write_text("a,b\n1,2\n")
     result = update("deck.pptx")
     assert result.exit_code == 0, result.output
-    assert "Updated calkit:figures/plot.png on slide 1's 'Picture 1'" in (
+    assert "Updated figures/plot.png on slide 1's 'Picture 1'" in (
         result.output
     )
+    assert "Updated results/stats.json (gain) on slide 1's" in result.output
     assert "4 of 4 linked shapes were out of date" in result.output
     result = update("deck.pptx")
     assert "0 of 4" in result.output

@@ -26,18 +26,27 @@ leaving its description for people,
 though PowerPoint on a Mac shows the title where there's no description.
 Links are written by tools, e.g., an AI agent or the Calkit add-in for
 PowerPoint, not typed.
-Each is a URI starting with `calkit:` and the file's path from the
-project's root, and what it shows follows from the shape:
+Each is a URI naming the project, the file's path from the project's root,
+and the kind of thing it shows, which has to suit the shape,
+e.g., `calkit://calkit.io/alice/sales/figures/monthly-gain.png?kind=figure`.
+Decks get sent, copied, and kept outside the project's folder,
+so a link names the project's hub, owner, and name,
+and still leads back to it from anywhere.
+In a project without an owner and name, e.g., one kept offline,
+links start with `calkit:` and the path instead,
+e.g., `calkit:figures/monthly-gain.png?kind=figure`,
+and are read from the project the deck is in.
+The examples below are written that way for short:
 
 - **A figure** is a picture linked to a PNG, JPEG, GIF, or PDF,
-  e.g., `calkit:figures/monthly-gain.png`.
+  e.g., `calkit:figures/monthly-gain.png?kind=figure`.
   It keeps the picture's place and width;
   its height follows the figure's shape.
   A PDF's first page is shown, at 300 DPI.
 - **A value** is a text box, or a shape with text,
   linked to a JSON, YAML, or TOML results file with a key and, optionally,
   a format,
-  e.g., `calkit:results/gain.json?key=pct&format=.1f`,
+  e.g., `calkit:results/gain.json?kind=value&key=pct&format=.1f`,
   with the same settings as the `ckvalue` shortcode in
   [Quarto](quarto.md#values-from-the-pipeline).
   Keys reach into nested values with dots, e.g., `farm.pct`,
@@ -47,20 +56,23 @@ project's root, and what it shows follows from the shape:
   e.g., 1.23 × 10⁻⁴,
   or a template, e.g., `{value:.1f} m/s`.
   A declared result is named instead of its path, e.g.,
-  `calkit:?name=gain&key=pct`.
+  `calkit:?kind=value&name=gain&key=pct`.
   Its whole text becomes the value, in the style of its first character.
 - **A value in a sentence** is a field PowerPoint shows as the value,
   with the link as its type,
   so it can be edited around like any other text.
 - **A table** is a table linked to a CSV or TSV file,
-  e.g., `calkit:results/monthly.csv`.
+  e.g., `calkit:results/monthly.csv?kind=table`.
   Its cells are filled with the file's, header first,
   and rows and columns are added or removed to fit,
   each new one styled like the last.
 
 Settings are encoded as in any URI, e.g., a format of `+.2f` is
 `format=%2B.2f`, and ones Calkit doesn't know are kept.
-`calkit://` is reserved for links to other projects.
+Updating a deck rewrites its links to name its project as it is then,
+so a deck in a fork or a renamed project shows that project's files.
+Links to other projects, e.g., from a slide copied out of another
+project's deck, aren't supported yet.
 The same links work in [Google Slides](google-workspace.md).
 
 ## Updating a deck
@@ -143,12 +155,13 @@ Without the plugin, tell it what it needs to know:
 
 > Make the deck with python-pptx.
 > Link each picture, text box, and table to the file it shows by making
-> its alt text title `calkit:` and the file's path from the project root,
-> e.g., `calkit:figures/gain.png`,
-> `calkit:results/gain.json?key=pct&format=.1f` for a value, or
-> `calkit:results/monthly.csv` for a table,
+> its alt text title `calkit:`, the file's path from the project root,
+> and its kind,
+> e.g., `calkit:figures/gain.png?kind=figure`,
+> `calkit:results/gain.json?kind=value&key=pct&format=.1f` for a value,
+> or `calkit:results/monthly.csv?kind=table` for a table,
 > with settings URL-encoded,
 > and type values inside sentences as
-> `{{calkit:results/gain.json?key=pct&format=.1f}}`.
+> `{{calkit:results/gain.json?kind=value&key=pct&format=.1f}}`.
 > Then run `calkit office update-pptx` on it,
 > and add a `pptx-export` stage for its PDF.

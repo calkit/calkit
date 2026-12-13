@@ -25,6 +25,7 @@ import calkit
 from calkit.presentations import (
     get_component,
     get_figure_tag,
+    get_project_ref,
     get_table_rows,
     get_value_text,
 )
@@ -379,6 +380,13 @@ def add_slides_presentation(
         figures=figures,
         presentation_kind=kind,
     )
+
+
+def get_slide_tag(path: str) -> str:
+    """What a slide's speaker notes say to name the figure it's exported
+    to, e.g., 'calkit:figures/rates.png'.
+    """
+    return "calkit:" + posixpath.normpath(path.replace("\\", "/"))
 
 
 def get_figure_mime_type(path: str) -> str:
@@ -1147,7 +1155,16 @@ class Client:
         Returns how many images were replaced, whether one was added, and
         when the presentation was then last edited.
         """
-        tag = get_figure_tag(figure_path)
+        here = get_project_ref()
+        tag = get_figure_tag(figure_path, here)
+        wanted = get_component(tag, local=[] if here is None else [here])
+
+        def shows_figure(title: str | None) -> bool:
+            try:
+                c = get_component(title, local=[] if here is None else [here])
+            except ValueError:
+                return False
+            return (c.kind, c.path) == (wanted.kind, wanted.path)
 
         def get_tagged_ids(elements: list[dict]) -> list[str]:
             ids = []
@@ -1156,7 +1173,7 @@ class Client:
                     ids += get_tagged_ids(
                         element["elementGroup"].get("children", [])
                     )
-                elif "image" in element and element.get("title") == tag:
+                elif "image" in element and shows_figure(element.get("title")):
                     ids.append(element["objectId"])
             return ids
 
@@ -1358,7 +1375,7 @@ class Client:
         batch = []
         for path, slide_id in tags.items():
             slide = slides.get(slide_id)
-            tag = get_figure_tag(path)
+            tag = get_slide_tag(path)
             if slide is None or slide["notes_id"] is None:
                 continue
             if tag in slide["notes"].splitlines():
@@ -1383,13 +1400,16 @@ class Client:
 
     def get_components(self, presentation_id: str) -> list[dict]:
         """The project figures, values, and tables a presentation shows,
-        found by their alt text titles, e.g., 'calkit:figures/rates.png',
+        found by their alt text titles, e.g.,
+        'calkit:figures/rates.png?kind=figure',
         each with its kind, path, key, format, slide, and what's needed to
         update it.
         """
         from calkit.presentations import get_results_by_name
 
         results = get_results_by_name()
+        here = get_project_ref()
+        local = [] if here is None else [here]
 
         def get_text(text: dict | None) -> str:
             # A text box always ends with a newline
@@ -1407,7 +1427,7 @@ class Client:
                     for c in get_found(child, slide_id)
                 ]
             try:
-                component = get_component(element.get("title"), results)
+                component = get_component(element.get("title"), results, local)
             except ValueError:
                 return []
             path, key, fmt = component.path, component.key, component.format
@@ -1419,12 +1439,12 @@ class Client:
                 "element_id": element["objectId"],
                 "tag": element["title"],
             }
-            if "image" in element and key is None:
+            if "image" in element and component.kind == "figure":
                 return [dict(found, kind="figure")]
-            if "shape" in element and key is not None:
+            if "shape" in element and component.kind == "value":
                 text = get_text(element["shape"].get("text"))
                 return [dict(found, kind="value", text=text)]
-            if "table" in element and key is None:
+            if "table" in element and component.kind == "table":
                 rows = [
                     [get_text(cell.get("text")) for cell in row["tableCells"]]
                     for row in element["table"].get("tableRows", [])
@@ -2123,7 +2143,7 @@ def export_file(
             if slide_id in by_id:
                 continue
             # A slide copied, e.g., from a deleted one keeps its notes
-            tag = get_figure_tag(path)
+            tag = get_slide_tag(path)
             tagged = [
                 s["id"]
                 for s in layout["slides"]

@@ -119,7 +119,7 @@ def update_pptx_figures(
     help=(
         "Put the figures, values, and tables a PowerPoint file's shapes are "
         "linked to in them, e.g., a picture whose alt text title is "
-        "'calkit:figures/plot.png'."
+        "'calkit:figures/plot.png?kind=figure'."
     ),
 )
 def update_pptx(
@@ -163,12 +163,15 @@ def update_pptx(
     if not done:
         typer.echo(
             f"Nothing in {source} is linked to the project; link a shape by "
-            "setting its alt text title to, e.g., 'calkit:figures/plot.png'"
+            "setting its alt text title to, e.g., "
+            "'calkit:figures/plot.png?kind=figure'"
         )
         return
     for linked, changed in done:
         if changed:
-            typer.echo(f"Updated {linked.component.tag} on {linked.where}")
+            c = linked.component
+            shown = c.path + (f" ({c.key})" if c.key else "")
+            typer.echo(f"Updated {shown} on {linked.where}")
     n_changed = sum(changed for _, changed in done)
     typer.echo(
         f"{n_changed} of {len(done)} linked "

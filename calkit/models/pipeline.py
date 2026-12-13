@@ -3959,8 +3959,8 @@ class PptxExportStage(AppExportStage):
     from machine to machine.
 
     The figures, values, and tables the file's shapes are linked to, e.g.,
-    with 'calkit:figures/rates.png' as a picture's alt text title, are put in
-    first, so they're inputs too.
+    with 'calkit:figures/rates.png?kind=figure' as a picture's alt text
+    title, are put in first, so they're inputs too.
     """
 
     kind: Literal["pptx-export"] = "pptx-export"
@@ -4300,17 +4300,17 @@ class GoogleSlidesExportStage(GoogleExportStage):
     to what's drawn on it.
 
     Its images among its inputs, i.e., PNG, JPEG, or GIF figures, are put
-    in first: each replaces the images whose alt text title is 'calkit:'
-    and its path, e.g., 'calkit:figures/rates.png', keeping their place and
+    in first: each replaces the images whose alt text title links to it,
+    e.g., 'calkit:figures/rates.png?kind=figure', keeping their place and
     size, or, if there are none, is added to the first slide with that
     title.
 
     Its text boxes and tables can show values and tables from its inputs
-    too, tagged with what they show: a text box whose alt text title is,
-    e.g., 'calkit:results/wake.json?key=mean_deficit&format=.2f' shows
-    that value, with the settings of the 'ckvalue' shortcode, and a
-    table whose alt text title is, e.g., 'calkit:results/cases.csv' shows
-    that CSV's cells.
+    too, linked the same way: a text box whose alt text title is, e.g.,
+    'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f'
+    shows that value, with the settings of the 'ckvalue' shortcode, and a
+    table whose alt text title is, e.g.,
+    'calkit:results/cases.csv?kind=table' shows that CSV's cells.
     """
 
     kind: Literal["google-slides-export"] = "google-slides-export"

@@ -955,7 +955,7 @@ const EDITABLE_SCRIPT_RE = /\.(py|r|jl|m|sh)$/i;
  * any frame a content script injects. Saving runs the pipeline here, which
  * syncs, and closing otherwise leaves the edits unsaved, to come back to.
  */
-function openScriptEditor(
+export function openScriptEditor(
   link: OverleafLinkPublic,
   citation: Citation,
   provenance: Provenance,
@@ -1008,6 +1008,30 @@ function openScriptEditor(
   );
 }
 
+/**
+ * How what makes something the document shows is edited on this machine:
+ * its script beside it, over Overleaf, or what it's exported from in its
+ * app.
+ */
+export function getEditKind(
+  link: OverleafLinkPublic,
+  provenance: Provenance,
+): "app" | "script" | null {
+  if (
+    !provenance.stage ||
+    !provenance.source ||
+    (provenance.stage_kind === "manual-step" && provenance.message) ||
+    !link.local_path ||
+    link.current_user_access === "read"
+  ) {
+    return null;
+  }
+  if (provenance.stage_app) {
+    return "app";
+  }
+  return EDITABLE_SCRIPT_RE.test(provenance.source) ? "script" : null;
+}
+
 /** A file's contents, base64-encoded, as the hub takes an upload. */
 function fileBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -1032,6 +1056,7 @@ export function renderProvenance(
   citation: Citation,
   provenance: Provenance,
   named = true,
+  editing = false,
 ): void {
   const base = projectUrl(
     hubWebUrl,
@@ -1325,12 +1350,9 @@ export function renderProvenance(
       });
       // What a figure's exported from opens in its app here to edit, rather
       // than on the hub, and runs and syncs once it's saved
-      const editing: HTMLElement[] = [];
-      if (
-        provenance.stage_app &&
-        link.local_path &&
-        link.current_user_access !== "read"
-      ) {
+      const editKind = getEditKind(link, provenance);
+      const editRows: HTMLElement[] = [];
+      if (editKind === "app") {
         const app =
           provenance.stage_kind === "pptx-export" ? "PowerPoint" : null;
         const message = el("div", { class: "small" });
@@ -1363,13 +1385,17 @@ export function renderProvenance(
           edit.disabled = false;
         };
         edit.addEventListener("click", () => void openIt());
+        // Asked for where the card was opened, e.g., a button on the figure
+        if (editing) {
+          void openIt();
+        }
         source.removeAttribute("target");
         source.title = edit.title;
         source.addEventListener("click", (event) => {
           event.preventDefault();
           void openIt();
         });
-        editing.push(
+        editRows.push(
           el("div", { class: "actions", style: { marginTop: "4px" } }, [edit]),
           message,
         );
@@ -1396,15 +1422,10 @@ export function renderProvenance(
                 ),
               ],
         ),
-        ...editing,
+        ...editRows,
       );
       // Edited beside what it makes, without leaving the paper
-      if (
-        !provenance.stage_app &&
-        link.local_path &&
-        link.current_user_access !== "read" &&
-        EDITABLE_SCRIPT_RE.test(provenance.source)
-      ) {
+      if (editKind === "script") {
         container.append(
           el("div", { class: "actions", style: { marginTop: "4px" } }, [
             el("button", {

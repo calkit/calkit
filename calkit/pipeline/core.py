@@ -3282,7 +3282,7 @@ def _dump_yaml_if_changed(data, fpath: str, verbose: bool = False) -> bool:
     A file that exists is replaced all at once, so nothing reading it, e.g.,
     a run's DVC while an editor checks status with a version of Calkit that
     compiles the pipeline differently, finds it empty or half written. What
-    replaces it is written in the project's ``.calkit/local``, which Git
+    replaces it is written in the ``.calkit/local`` beside it, which Git
     ignores, and is on the same drive, as moving it into place needs.
     """
     if os.path.isfile(fpath):
@@ -3298,11 +3298,14 @@ def _dump_yaml_if_changed(data, fpath: str, verbose: bool = False) -> bool:
     newline = calkit.git.get_checkout_newline(fpath)
     # Through a symlink, the file it leads to is what's replaced
     real_fpath = os.path.realpath(fpath)
-    if os.path.isfile(real_fpath):
+    # One that can't be written to isn't replaced either
+    if os.path.isfile(real_fpath) and os.access(real_fpath, os.W_OK):
         tmp_fpath = None
         try:
             fd, tmp_fpath = tempfile.mkstemp(
-                dir=calkit.ensure_local_dir(os.path.dirname(real_fpath)),
+                dir=calkit.ensure_local_dir(
+                    os.path.dirname(os.path.abspath(fpath))
+                ),
                 prefix=os.path.basename(real_fpath) + ".",
                 suffix=".tmp",
             )

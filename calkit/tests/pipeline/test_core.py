@@ -27,6 +27,7 @@ from calkit.pipeline import (
     stages_are_similar,
 )
 from calkit.pipeline.core import (
+    _dump_yaml_if_changed,
     _ensure_latex_aux_gitignore,
     _expand_dep_excluding_subprojects,
     _status_target_matches,
@@ -1035,18 +1036,61 @@ def test_to_dvc_skips_no_op_writes(tmp_dir):
         calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     with open("dvc.yaml") as f:
         assert "echo d > a.txt" in f.read()
-    # A link to it stays one
-    os.rename("dvc.yaml", "real-dvc.yaml")
+    # Windows refuses to replace a file another process is reading, so it's
+    # tried again
+    with open("dvc.yaml") as f:
+        dvc_yaml = calkit.ryaml.load(f)
+    n_calls = 0
+
+    def replace_when_free(src, dst):
+        nonlocal n_calls
+        n_calls += 1
+        if n_calls < 3:
+            raise PermissionError
+        orig_replace(src, dst)
+
+    dvc_yaml["stages"]["s1"]["cmd"] = "echo w > a.txt"
+    with (
+        mock.patch("sys.platform", "win32"),
+        mock.patch("time.sleep"),
+        mock.patch("os.replace", replace_when_free),
+    ):
+        assert _dump_yaml_if_changed(dvc_yaml, "dvc.yaml")
+    assert n_calls == 3
+    with open("dvc.yaml") as f:
+        assert "echo w > a.txt" in f.read()
+    # Where it can't be moved into place, e.g., from another drive, it's
+    # written in place
+    dvc_yaml["stages"]["s1"]["cmd"] = "echo x > a.txt"
+    with mock.patch("os.replace", side_effect=OSError):
+        assert _dump_yaml_if_changed(dvc_yaml, "dvc.yaml")
+    with open("dvc.yaml") as f:
+        assert "echo x > a.txt" in f.read()
+    assert not list(Path(".calkit/local").glob("*.tmp"))
+    # One that can't be written to is left as it is
+    if sys.platform != "win32" and os.geteuid() != 0:
+        os.chmod("dvc.yaml", 0o440)
+        dvc_yaml["stages"]["s1"]["cmd"] = "echo y > a.txt"
+        with pytest.raises(PermissionError):
+            _dump_yaml_if_changed(dvc_yaml, "dvc.yaml")
+        with open("dvc.yaml") as f:
+            assert "echo x > a.txt" in f.read()
+        os.chmod("dvc.yaml", 0o640)
+    # A link to it stays one, and what replaces the file it leads to is
+    # written in this project
+    os.makedirs("elsewhere")
+    os.rename("dvc.yaml", "elsewhere/real-dvc.yaml")
     try:
-        os.symlink("real-dvc.yaml", "dvc.yaml")
+        os.symlink("elsewhere/real-dvc.yaml", "dvc.yaml")
     except OSError:
         # Windows without the privilege to make links
         return
     ck_info["pipeline"]["stages"]["s1"]["command"] = "echo e > a.txt"
     calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     assert os.path.islink("dvc.yaml")
-    with open("real-dvc.yaml") as f:
+    with open("elsewhere/real-dvc.yaml") as f:
         assert "echo e > a.txt" in f.read()
+    assert os.listdir("elsewhere") == ["real-dvc.yaml"]
 
 
 def test_sbatch_stage_to_dvc(tmp_dir):

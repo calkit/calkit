@@ -141,11 +141,11 @@ and [certification policies](https://learn.microsoft.com/en-us/legal/marketplace
 2. Before submitting:
    - Validate the production manifest:
      `npx office-addin-manifest validate -p dist/manifest.xml`.
-   - Add a privacy policy page to the hub, separate from the terms of use,
-     naming the add-in and saying what it reads and sends, e.g., the
-     deck's shapes, and files from the hub or the local link.
-     The listing needs https links to it, the terms or Microsoft's standard
-     contract, and support, e.g., <https://docs.calkit.org/powerpoint/>.
+   - Give https links to the privacy policy,
+     <https://docs.calkit.org/privacy/>, whose "PowerPoint add-in" section
+     covers the add-in, as Microsoft requires,
+     the terms of use or Microsoft's standard contract,
+     and support, e.g., <https://docs.calkit.org/powerpoint/>.
    - Consider declaring `PowerPointApi` 1.10 in the manifest's
      `<Requirements>`, so it's offered only where it works,
      since it must work on every platform it's offered on,

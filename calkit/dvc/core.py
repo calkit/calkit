@@ -1023,8 +1023,9 @@ def _rwlock_holder_runs_stages(recorded_cmd: str) -> bool:
     tokens = recorded_cmd.split()[1:]
     while tokens:
         token = tokens.pop(0)
-        if token == "--cd":
-            # DVC's option for the directory to run in, and its value
+        if token in ("-C", "--directory", "--use-version", "--cd"):
+            # Calkit's and DVC's options that come before the command and
+            # take a value, e.g., the directory to run in
             tokens = tokens[1:]
         elif token.startswith("-") or token == "dvc":
             continue

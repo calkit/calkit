@@ -42,6 +42,7 @@ import {
 } from "./index";
 import { problemLine, checkCitations } from "./citations";
 import { showInRail } from "./sidebar";
+import { askAgent } from "./terminals";
 
 /** All the data that can be uploaded with a script, as the hub allows. */
 const MAX_SCRIPT_DATA_BYTES = 50_000_000;
@@ -883,6 +884,28 @@ function renderDefineOrigin(
   }
   if (canBeCreatedByPerson(target)) {
     choices.push([createdText, () => void recordCreated()]);
+  }
+  // An agent on this machine can find what makes it, or write that
+  if (link.local_path) {
+    const shown =
+      citation.kind === "value" && citation.key
+        ? `${citation.key} in ${target}`
+        : target;
+    choices.push([
+      "Ask Claude",
+      () =>
+        askAgent(
+          link,
+          upstream
+            ? `${target} goes into what the paper shows, but the project ` +
+                "doesn't say where it comes from. Find what makes it and " +
+                "add it to the pipeline, or ask me where it came from and " +
+                "record that."
+            : `The paper shows ${shown}, but nothing in the pipeline ` +
+                "makes it. Find what makes it, or write a script that " +
+                "does, add it to the pipeline, and run it.",
+        ),
+    ]);
   }
   // What likely makes it, e.g., a notebook that writes it, read on this
   // machine, each opening its form filled in, to confirm

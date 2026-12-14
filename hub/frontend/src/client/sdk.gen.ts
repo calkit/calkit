@@ -350,6 +350,7 @@ import type {
   MarkNotificationReadResponses,
   MetricsResponses,
   MiscArtifactPost,
+  MystComponentsRequest,
   NativeCollaboratorPost,
   NewPassword,
   OnboardingFlagPost,
@@ -473,6 +474,8 @@ import type {
   PostProjectMapPathsResponses,
   PostProjectMiscErrors,
   PostProjectMiscResponses,
+  PostProjectMystComponentsErrors,
+  PostProjectMystComponentsResponses,
   PostProjectOverleafPublicationErrors,
   PostProjectOverleafPublicationResponses,
   PostProjectOverleafSyncErrors,
@@ -5921,6 +5924,63 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/quarto-components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Myst Components
+   *
+   * What a MyST document needs for Calkit's roles and directives when it
+   * renders elsewhere, e.g., in the browser, as ``calkit myst build`` would
+   * write it.
+   *
+   * The document is read from ``sources`` where given, e.g., an editor's
+   * unsaved text, and otherwise from the project at ``ref``. Values are
+   * read and formatted here, from Git or DVC storage, since MyST doesn't
+   * read results files. Files the plugin reads are named for the caller to
+   * fetch, since one may be large or stored with DVC.
+   */
+  public static postProjectMystComponents<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+      mystComponentsRequest: MystComponentsRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectMystComponentsResponses,
+    PostProjectMystComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+            { key: "mystComponentsRequest", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectMystComponentsResponses,
+      PostProjectMystComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/myst-components",
       ...options,
       ...params,
       headers: {

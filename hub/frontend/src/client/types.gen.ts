@@ -3586,6 +3586,55 @@ export type MiscArtifactPost = {
 }
 
 /**
+ * MystComponents
+ *
+ * What rendering a MyST document elsewhere needs for Calkit's roles and
+ * directives, as ``calkit myst build`` would write it.
+ */
+export type MystComponents = {
+  /**
+   * Plugin
+   */
+  plugin?: {
+    [key: string]: string
+  }
+  /**
+   * Files
+   */
+  files?: Array<string>
+  /**
+   * Provenance Path
+   */
+  provenance_path?: string | null
+  /**
+   * Provenance
+   */
+  provenance?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Problems
+   */
+  problems?: Array<string>
+}
+
+/**
+ * MystComponentsRequest
+ */
+export type MystComponentsRequest = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Sources
+   */
+  sources?: {
+    [key: string]: string
+  }
+}
+
+/**
  * NativeCollaboratorPost
  */
 export type NativeCollaboratorPost = {
@@ -14074,6 +14123,47 @@ export type PostProjectQuartoComponentsResponses = {
 
 export type PostProjectQuartoComponentsResponse =
   PostProjectQuartoComponentsResponses[keyof PostProjectQuartoComponentsResponses]
+
+export type PostProjectMystComponentsData = {
+  body: MystComponentsRequest
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/myst-components"
+}
+
+export type PostProjectMystComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectMystComponentsError =
+  PostProjectMystComponentsErrors[keyof PostProjectMystComponentsErrors]
+
+export type PostProjectMystComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: MystComponents
+}
+
+export type PostProjectMystComponentsResponse =
+  PostProjectMystComponentsResponses[keyof PostProjectMystComponentsResponses]
 
 export type PostProjectMiscData = {
   body: MiscArtifactPost

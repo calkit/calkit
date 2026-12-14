@@ -16,6 +16,7 @@ import sys
 import tempfile
 import uuid
 import zipfile
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import date as date_type
 from datetime import datetime, timedelta
@@ -66,6 +67,7 @@ import calkit.environments.texlive
 import calkit.git
 import calkit.google
 import calkit.latex
+import calkit.myst
 import calkit.pipeline
 import calkit.provenance
 import calkit.quarto
@@ -151,6 +153,8 @@ from app.models import (
     LatexComponentsRequest,
     Message,
     MiscArtifact,
+    MystComponents,
+    MystComponentsRequest,
     Notebook,
     Notification,
     Org,
@@ -7094,6 +7098,117 @@ def post_project_latex_components(
     )
 
 
+def _get_provenance_records(
+    project: Project,
+    repo: Any,
+    ref: str | None,
+    tree: Any,
+    is_file: Callable[[str], bool],
+    doc_path: str,
+    text: str,
+    components: list[Any],
+    values: list[Any],
+    stage_kind: str,
+) -> dict[str, Any]:
+    """Where a document's components and values came from, as the pipeline
+    stands at ``ref``, with the document as ``text`` has it, so it doesn't
+    read as changed, as ``calkit.quarto.write_provenance`` would write it.
+    """
+
+    def read_yaml(rel: str) -> dict[str, Any]:
+        try:
+            data = ryaml.load(tree.read_bytes(rel).decode("utf-8"))
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    ck_info = read_yaml("calkit.yaml")
+    dvc_yaml = read_yaml("dvc.yaml")
+    dvc_lock = read_yaml("dvc.lock")
+    statuses: dict[str, Any] = {}
+    try:
+        statuses = compute_stage_statuses(
+            dvc_yaml=dvc_yaml,
+            dvc_lock=dvc_lock,
+            tree=tree,
+            owner_name=project.owner_account_name,
+            project_name=project.address,
+            storage_locations=app.projects.get_storage_locations_for_project(
+                project
+            ),
+            cache_token=resolve_commit_sha(repo, ref),
+        )
+    except Exception as e:
+        logger.warning(
+            f"Failed to compute pipeline status for {doc_path}: {e}"
+        )
+    try:
+        stage_runs = json.loads(tree.read_bytes(".calkit/stage-runs.json"))
+    except Exception:
+        stage_runs = {}
+    head_sha = resolve_commit_sha(repo, ref)
+
+    def get_stage_status(name: str) -> dict[str, Any]:
+        status = statuses.get(name) or StageStatus(status="not-run")
+        dumped: dict[str, Any] = status.model_dump()
+        return dumped
+
+    def get_file_url(path: str, commit_sha: str | None) -> str | None:
+        if not project.git_repo_url or not tree.is_file(path):
+            return None
+        url: str | None = calkit.git.get_web_file_url(
+            project.git_repo_url, commit_sha or head_sha, path
+        )
+        return url
+
+    # The stage rendering it: a Quarto stage's document, or the MyST
+    # project or document a myst stage builds
+    def renders(stage: dict[str, Any]) -> bool:
+        target = posixpath.normpath(
+            posixpath.join(
+                stage.get("wdir") or "", stage.get("target_path") or ""
+            )
+        )
+        if stage_kind == "myst" and target.endswith(("myst.yml", "myst.yaml")):
+            target = posixpath.dirname(target) or "."
+        return target == doc_path or (
+            stage_kind == "myst"
+            and not target.endswith((".md", ".ipynb"))
+            and (target == "." or doc_path.startswith(target + "/"))
+        )
+
+    document_stage = next(
+        (
+            name
+            for name, stage in (ck_info.get("pipeline", {}) or {})
+            .get("stages", {})
+            .items()
+            if isinstance(stage, dict)
+            and stage.get("kind") == stage_kind
+            and renders(stage)
+        ),
+        None,
+    )
+    provenance: dict[str, Any] = calkit.quarto.get_provenance_records(
+        components,
+        doc_path,
+        values=values,
+        get_file_url=get_file_url,
+        document_stage=document_stage,
+        ck_info=ck_info,
+        dvc_yaml=dvc_yaml,
+        dvc_lock=dvc_lock,
+        stage_runs=stage_runs if isinstance(stage_runs, dict) else {},
+        get_stage_status=get_stage_status,
+        is_file=is_file,
+        is_dir=lambda p: tree.is_dir(p),
+        listdir=lambda p: tree.listdir(p) if tree.is_dir(p) else [],
+        read_bytes=tree.read_bytes,
+    )
+    provenance["source_sha1"] = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    return provenance
+
+
 @router.post("/projects/{owner_name}/{project_name}/quarto-components")
 def post_project_quarto_components(
     owner_name: str,
@@ -7137,13 +7252,6 @@ def post_project_quarto_components(
         return tree.is_file(rel) or bool(
             out and out.get("md5") and not str(out["md5"]).endswith(".dir")
         )
-
-    def read_yaml(rel: str) -> dict[str, Any]:
-        try:
-            data = ryaml.load(tree.read_bytes(rel).decode("utf-8"))
-        except Exception:
-            return {}
-        return data if isinstance(data, dict) else {}
 
     if doc_path in sources:
         text = sources[doc_path]
@@ -7191,83 +7299,181 @@ def post_project_quarto_components(
         return QuartoComponents(
             extension=extension, files=files, problems=problems
         )
-    # Where each came from, as the pipeline stands at this commit, with
-    # the document as the editor has it, so it doesn't read as changed
-    ck_info = read_yaml("calkit.yaml")
-    dvc_yaml = read_yaml("dvc.yaml")
-    dvc_lock = read_yaml("dvc.lock")
-    statuses: dict[str, Any] = {}
-    try:
-        statuses = compute_stage_statuses(
-            dvc_yaml=dvc_yaml,
-            dvc_lock=dvc_lock,
-            tree=tree,
-            owner_name=project.owner_account_name,
-            project_name=project.address,
-            storage_locations=app.projects.get_storage_locations_for_project(
-                project
-            ),
-            cache_token=resolve_commit_sha(repo, ref),
-        )
-    except Exception as e:
-        logger.warning(
-            f"Failed to compute pipeline status for {doc_path}: {e}"
-        )
-    try:
-        stage_runs = json.loads(tree.read_bytes(".calkit/stage-runs.json"))
-    except Exception:
-        stage_runs = {}
-    head_sha = resolve_commit_sha(repo, ref)
-
-    def get_stage_status(name: str) -> dict[str, Any]:
-        status = statuses.get(name) or StageStatus(status="not-run")
-        dumped: dict[str, Any] = status.model_dump()
-        return dumped
-
-    def get_file_url(path: str, commit_sha: str | None) -> str | None:
-        if not project.git_repo_url or not tree.is_file(path):
-            return None
-        url: str | None = calkit.git.get_web_file_url(
-            project.git_repo_url, commit_sha or head_sha, path
-        )
-        return url
-
-    document_stage = next(
-        (
-            name
-            for name, stage in (ck_info.get("pipeline", {}) or {})
-            .get("stages", {})
-            .items()
-            if isinstance(stage, dict)
-            and stage.get("kind") == "quarto"
-            and posixpath.normpath(
-                posixpath.join(
-                    stage.get("wdir") or "", stage.get("target_path") or ""
-                )
-            )
-            == doc_path
-        ),
-        None,
-    )
-    provenance = calkit.quarto.get_provenance_records(
-        components,
-        doc_path,
-        values=values,
-        get_file_url=get_file_url,
-        document_stage=document_stage,
-        ck_info=ck_info,
-        dvc_yaml=dvc_yaml,
-        dvc_lock=dvc_lock,
-        stage_runs=stage_runs if isinstance(stage_runs, dict) else {},
-        get_stage_status=get_stage_status,
+    provenance = _get_provenance_records(
+        project=project,
+        repo=repo,
+        ref=ref,
+        tree=tree,
         is_file=is_file,
-        is_dir=lambda p: tree.is_dir(p),
-        listdir=lambda p: tree.listdir(p) if tree.is_dir(p) else [],
-        read_bytes=tree.read_bytes,
+        doc_path=doc_path,
+        text=text,
+        components=components,
+        values=values,
+        stage_kind="quarto",
     )
-    provenance["source_sha1"] = hashlib.sha1(text.encode("utf-8")).hexdigest()
     return QuartoComponents(
         extension=extension,
+        files=files,
+        provenance_path=calkit.quarto.get_provenance_path(doc_path),
+        provenance=provenance,
+        problems=problems,
+    )
+
+
+@router.post("/projects/{owner_name}/{project_name}/myst-components")
+def post_project_myst_components(
+    owner_name: str,
+    project_name: str,
+    req: MystComponentsRequest,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+    ref: str | None = None,
+) -> MystComponents:
+    """What a MyST document needs for Calkit's roles and directives when it
+    renders elsewhere, e.g., in the browser, as ``calkit myst build`` would
+    write it.
+
+    The document is read from ``sources`` where given, e.g., an editor's
+    unsaved text, and otherwise from the project at ``ref``. Values are
+    read and formatted here, from Git or DVC storage, since MyST doesn't
+    read results files. Files the plugin reads are named for the caller to
+    fetch, since one may be large or stored with DVC.
+    """
+    from calkit.markdown import MarkdownParseError, results_by_name
+
+    doc_path = _normalize_artifact_file_path(req.path)
+    if not doc_path.endswith(".md"):
+        raise HTTPException(422, "Only MyST Markdown documents are supported")
+    project = app.projects.get_project(
+        owner_name=owner_name,
+        project_name=project_name,
+        session=session,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=DEFAULT_REPO_TTL,
+        ref=ref,
+    )
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
+    sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
+
+    def is_file(rel: str) -> bool:
+        out = dvc_outs.get(rel)
+        return tree.is_file(rel) or bool(
+            out and out.get("md5") and not str(out["md5"]).endswith(".dir")
+        )
+
+    def read_text(rel: str) -> str | None:
+        key = posixpath.normpath(rel)
+        if key in sources:
+            return sources[key]
+        try:
+            return str(tree.read_bytes(key).decode("utf-8", errors="replace"))
+        except Exception:
+            return None
+
+    def read_bytes(rel: str) -> bytes | None:
+        if not is_file(rel):
+            return None
+        try:
+            data: bytes = app.projects.read_project_file(
+                project=project,
+                tree=tree,
+                path=rel,
+                max_bytes=LATEX_COMPONENT_VALUES_MAX_BYTES,
+                session=session,
+                current_user=current_user,
+            )
+        except Exception:
+            return None
+        return data
+
+    text = read_text(doc_path)
+    if text is None:
+        raise HTTPException(404, f"{doc_path} not found")
+    try:
+        ck_info = ryaml.load(tree.read_bytes("calkit.yaml").decode("utf-8"))
+    except Exception:
+        ck_info = {}
+    ck_info = ck_info if isinstance(ck_info, dict) else {}
+    problems = []
+    try:
+        components, roles, included = calkit.myst.extract_document(
+            text,
+            doc_path,
+            read_text=read_text,
+            results=results_by_name(ck_info),
+        )
+    except (MarkdownParseError, ValueError) as e:
+        components, roles, included = [], [], []
+        problems.append(str(e))
+    # The nearest MyST project at or above the document, whose myst.yml
+    # lists the plugin
+    myst_dir = folder = posixpath.dirname(doc_path)
+    while not any(
+        tree.is_file(posixpath.join(myst_dir, name))
+        for name in ("myst.yml", "myst.yaml")
+    ):
+        if myst_dir in ("", "."):
+            myst_dir = folder
+            break
+        myst_dir = posixpath.dirname(myst_dir)
+    plugin = {
+        posixpath.join(myst_dir, calkit.myst.PLUGIN_PATH): (
+            calkit.myst.PLUGIN_JS
+        ),
+        posixpath.join(myst_dir, calkit.myst.PLUGIN_CSS_PATH): (
+            calkit.myst.PLUGIN_CSS
+        ),
+    }
+    values = [v for _, _, v in roles]
+    files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
+    for path in (
+        [v.path for v in values if not v.ref]
+        + [c.path for c in components]
+        + included
+    ):
+        if path in files:
+            continue
+        if is_file(path):
+            files.append(path)
+        else:
+            problems.append(f"{path} is not in the project yet")
+    if not components and not roles:
+        return MystComponents(plugin=plugin, files=files, problems=problems)
+    # Each value's text, as the plugin shows it, leaving out any that can't
+    # be shown, which it marks
+    shown = []
+    texts = []
+    for role in roles:
+        try:
+            texts += calkit.quarto.check_values(
+                [role[2]], doc_path, math_style="marked", read_bytes=read_bytes
+            )
+        except MarkdownParseError as e:
+            problems.append(str(e))
+            continue
+        shown.append(role)
+    provenance = _get_provenance_records(
+        project=project,
+        repo=repo,
+        ref=ref,
+        tree=tree,
+        is_file=is_file,
+        doc_path=doc_path,
+        text=text,
+        components=components,
+        values=values,
+        stage_kind="myst",
+    )
+    provenance["roles"] = calkit.myst.get_role_values(shown, texts)
+    return MystComponents(
+        plugin=plugin,
         files=files,
         provenance_path=calkit.quarto.get_provenance_path(doc_path),
         provenance=provenance,

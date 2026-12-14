@@ -769,3 +769,86 @@ def test_post_project_quarto_components(
         body = post({"site/report.qmd": "Just text.\n"})
         assert body["provenance"] is None
         assert body["files"] == ["calkit.yaml"]
+
+
+def test_post_project_myst_components(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    paper = (
+        "# Paper\n\n"
+        "Fit {ckvalue}`results/m.json x .1f`, "
+        "and {ckvalue}`results/m.json nope`.\n\n"
+        ":::{ckfigure} figures/plot.png\n:label: fig-plot\nPlot\n:::\n"
+    )
+    files = {
+        "results/m.json": b'{"x": 1.5}',
+        "figures/plot.png": b"png",
+        "paper/myst.yml": b"version: 1\nproject:\n  title: P\n",
+        "paper/index.md": paper.encode(),
+    }
+    repo, _ = _make_repo(tmp_path, files, {"name": "p"})
+    fake_project = SimpleNamespace(
+        path=None,
+        owner_account_name="o",
+        address="p",
+        name="p",
+        id=uuid.uuid4(),
+        owner_github_name="o",
+        git_repo_url="https://github.com/o/p",
+    )
+    with (
+        patch(
+            "app.api.routes.projects.core.app.projects.get_project",
+            return_value=fake_project,
+        ),
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch(
+            "app.api.routes.projects.core.app.projects.dvc_outputs_from_tree",
+            return_value={},
+        ),
+        patch(
+            "app.api.routes.projects.core.app.projects."
+            "get_storage_locations_for_project",
+            return_value=[],
+        ),
+    ):
+
+        def post(path: str, sources: dict[str, str] | None = None) -> Any:
+            return client.post(
+                "/projects/o/p/myst-components",
+                json={"path": path, "sources": sources or {}},
+                headers=normal_user_token_headers,
+            )
+
+        # The plugin goes beside myst.yml, values are formatted here, one
+        # that can't be is a problem rather than a failure, and what the
+        # plugin reads is named for the caller to fetch
+        resp = post("paper/index.md")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert sorted(body["plugin"]) == [
+            "paper/_plugins/calkit.css",
+            "paper/_plugins/calkit.mjs",
+        ]
+        assert body["files"] == [
+            "calkit.yaml",
+            "results/m.json",
+            "figures/plot.png",
+        ]
+        assert body["problems"] == [
+            "paper/index.md:3: 'results/m.json' has no key 'nope'"
+        ]
+        roles = body["provenance"]["roles"]["ckvalue"]
+        assert roles["results/m.json x .1f"]["text"] == "1.5"
+        assert "results/m.json nope" not in roles
+        assert set(body["provenance"]["components"]) == {"figures/plot.png"}
+        # The editor's unsaved text is read instead
+        body = post(
+            "paper/index.md", {"paper/index.md": "Just text.\n"}
+        ).json()
+        assert body["provenance"] is None
+        assert body["files"] == ["calkit.yaml"]
+        # Only Markdown, for now
+        assert post("paper/nb.ipynb").status_code == 422

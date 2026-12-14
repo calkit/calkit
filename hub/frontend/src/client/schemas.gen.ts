@@ -6019,6 +6019,82 @@ export const MiscArtifactPostSchema = {
     "A path to attribute, either to whoever made it here or to where it\ncame from, for a file that isn't a figure, dataset, or publication.",
 } as const
 
+export const MystComponentsSchema = {
+  properties: {
+    plugin: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Plugin",
+      default: {},
+    },
+    files: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Files",
+      default: [],
+    },
+    provenance_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance Path",
+    },
+    provenance: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance",
+    },
+    problems: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Problems",
+      default: [],
+    },
+  },
+  type: "object",
+  title: "MystComponents",
+  description:
+    "What rendering a MyST document elsewhere needs for Calkit's roles and\ndirectives, as ``calkit myst build`` would write it.",
+} as const
+
+export const MystComponentsRequestSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    sources: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Sources",
+      default: {},
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "MystComponentsRequest",
+} as const
+
 export const NativeCollaboratorPostSchema = {
   properties: {
     email: {

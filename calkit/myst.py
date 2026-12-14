@@ -1302,28 +1302,22 @@ def get_unlisted_paths(
     ]
 
 
-def add_role_values(
-    record_path: str,
+def get_role_values(
     roles: list[tuple[str, str, QuartoValue]],
     texts: list[str],
-) -> None:
-    """Add what each role shows to a document's record, by its name and
-    content, as the plugin finds it: the value's text, formatted as Quarto
-    and LaTeX format it, with math, e.g., from ``.2m``, in Unicode, and
-    also in parts of text and math if it has any, what its provenance is
-    recorded under, and whether to show it.
+) -> dict[str, dict]:
+    """What each role shows, by its name and content, as the plugin finds
+    it: the value's text, formatted as Quarto and LaTeX format it, with
+    math, e.g., from ``.2m``, in Unicode, and also in parts of text and math
+    if it has any, what its provenance is recorded under, and whether to
+    show it, for a document's record's ``roles``.
 
     The texts are as ``calkit.quarto.check_values`` writes them with
     ``math_style="marked"``.
     """
-    import json
-
-    import calkit
     from calkit.quarto import get_value_key
     from calkit.results import get_unicode_math, split_math
 
-    with open(record_path, encoding="utf-8") as f:
-        record = json.load(f)
     by_role: dict[str, dict] = {}
     for (name, args, value), text in zip(roles, texts):
         parts = split_math(text)
@@ -1342,7 +1336,23 @@ def add_role_values(
                 for part, is_math in parts
             ]
         by_role.setdefault(name, {})[args.strip()] = entry
-    record["roles"] = by_role
+    return by_role
+
+
+def add_role_values(
+    record_path: str,
+    roles: list[tuple[str, str, QuartoValue]],
+    texts: list[str],
+) -> None:
+    """Add what each role shows to a document's record, as
+    ``get_role_values`` says."""
+    import json
+
+    import calkit
+
+    with open(record_path, encoding="utf-8") as f:
+        record = json.load(f)
+    record["roles"] = get_role_values(roles, texts)
     calkit.core.write_if_changed(
         record_path, json.dumps(record, indent=2, ensure_ascii=False) + "\n"
     )

@@ -1933,10 +1933,14 @@ def check_values(
     document_path: str,
     wdir: str | None = None,
     math_style: Literal["markdown", "unicode", "marked"] = "markdown",
+    read_bytes: Callable[[str], bytes | None] | None = None,
 ) -> list[str]:
     """Each value's text, as the shortcode shows it when the document
     renders, checking it can, with math, e.g., from ``.2m``, written as
     ``math_style`` says, as for ``calkit.results.format_with_spec``.
+
+    ``read_bytes`` reads a project path, or returns None if it's missing,
+    instead of reading from ``wdir``, e.g., at a Git ref.
 
     A missing or unreadable results file, a missing key, or a format the
     shortcode can't apply the way Python does raises
@@ -1972,12 +1976,24 @@ def check_values(
                     line=value.line,
                 )
 
+    def read(path: str) -> bytes | None:
+        if read_bytes is not None:
+            return read_bytes(path)
+        fpath = os.path.join(wdir, path) if wdir else path
+        if not os.path.isfile(fpath):
+            return None
+        with open(fpath, "rb") as f:
+            return f.read()
+
     data_by_path: dict[str, Any] = {}
+    contents: dict[str, bytes | None] = {}
     texts = []
     for value in values:
         check_format(value)
-        fpath = os.path.join(wdir, value.path) if wdir else value.path
-        if value.ref is not None and not os.path.isfile(fpath):
+        if value.path not in contents:
+            contents[value.path] = read(value.path)
+        content = contents[value.path]
+        if value.ref is not None and content is None:
             raise MarkdownParseError(
                 f"calkit.yaml records no value '{value.ref[1]}' quoted "
                 f"from '{value.ref[0]}'",
@@ -1985,7 +2001,7 @@ def check_values(
                 line=value.line,
             )
         if value.path not in data_by_path:
-            if not os.path.isfile(fpath):
+            if content is None:
                 notebook_path = get_notebook_of_values_path(value.path)
                 raise MarkdownParseError(
                     f"No values saved from {notebook_path} yet; add "
@@ -1998,7 +2014,9 @@ def check_values(
                     line=value.line,
                 )
             try:
-                data_by_path[value.path] = load_result(fpath)
+                data_by_path[value.path] = load_result(
+                    value.path, content=content
+                )
             except ValueError as e:
                 raise MarkdownParseError(
                     str(e), path=document_path, line=value.line

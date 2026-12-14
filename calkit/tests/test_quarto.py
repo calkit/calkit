@@ -69,6 +69,16 @@ def test_values(tmp_path, monkeypatch):
     assert calkit.quarto.check_values(
         values[-1:], "doc.qmd", math_style="marked"
     ) == ["\x021.23 \\times 10^{-1}\x03"]
+    # Or read some other way, e.g., at a Git ref, with None for missing
+    assert calkit.quarto.check_values(
+        values[:1],
+        "doc.qmd",
+        read_bytes=lambda p: b'{"rms": 0.5}' if p == "results.json" else None,
+    ) == ["0.50"]
+    with pytest.raises(MarkdownParseError, match="doesn't exist"):
+        calkit.quarto.check_values(
+            values[:1], "doc.qmd", read_bytes=lambda p: None
+        )
     # A notebook stands for the values its cells save
     fit_values = calkit.quarto.extract_values(
         "{{< ckvalue nbs/fit.ipynb k_25 .3f >}}", "doc.qmd"

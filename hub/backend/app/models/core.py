@@ -2177,6 +2177,27 @@ class QuartoComponents(BaseModel):
     problems: list[str] = []
 
 
+class MystComponentsRequest(BaseModel):
+    path: str
+    # Unsaved text, by project path, read instead of what's committed
+    sources: dict[str, str] = {}
+
+
+class MystComponents(BaseModel):
+    """What rendering a MyST document elsewhere needs for Calkit's roles and
+    directives, as ``calkit myst build`` would write it."""
+
+    # The plugin from this hub's Calkit, by project path
+    plugin: dict[str, str] = {}
+    # Project files it reads when it renders, for the caller to fetch
+    files: list[str] = []
+    # Where its components and values came from, with each value's text,
+    # and where the plugin reads that, relative to the project
+    provenance_path: str | None = None
+    provenance: dict[str, Any] | None = None
+    problems: list[str] = []
+
+
 class MiscArtifact(BaseModel):
     """A calkit.yaml ``misc`` entry: a path attributed to someone or to
     somewhere, without being a figure, dataset, or publication.

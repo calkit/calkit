@@ -72,22 +72,22 @@
     }
   },
   "latex-image-readme/sizes": {
-    "start_time": "2026-12-14T20:47:21.510000",
-    "end_time": "2026-12-14T20:47:33.463000",
+    "start_time": "2026-12-14T21:20:18.962000",
+    "end_time": "2026-12-14T21:21:57.443000",
     "environment": "pipeline",
-    "git_rev": "8d8519bef095d4dc3f84b121f917179d2da933c8",
-    "git_dirty": true,
-    "dvc_lock_hash": "sha256:e01af32f37a4498439b4ee4e451e9d9be15a9a10cbab67a86fdcd1af51878c8a",
-    "calkit_version": "0.55.4.dev17+g8d8519bef",
-    "calkit_git_rev": "8d8519bef095d4dc3f84b121f917179d2da933c8",
+    "git_rev": "a4a3fbc55d94f7218cd32361e6cafa48bb10ee62",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:48b6c27c14eb6749b4280c9b7205723d48a3259a76c1ba98b94115fae58e750e",
+    "calkit_version": "0.55.4.dev19+ga4a3fbc55",
+    "calkit_git_rev": "a4a3fbc55d94f7218cd32361e6cafa48bb10ee62",
     "system": {
-      "machine_id": "9214bdcb-2723-489d-875d-ae05d8d19ded",
-      "os": "Windows",
-      "os_version": "11",
-      "machine": "AMD64",
-      "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
-      "cpu_count": 32,
-      "memory_gb": 61.6
+      "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
+      "os": "Linux",
+      "os_version": "7.0.0-1020-azure",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.6
     }
   },
   "latex-word-round-trip": {
@@ -171,22 +171,22 @@
     }
   },
   "one-pager/pdf": {
-    "start_time": "2026-12-14T20:47:15.908000",
-    "end_time": "2026-12-14T20:47:21.510000",
+    "start_time": "2026-12-14T21:20:08.243000",
+    "end_time": "2026-12-14T21:20:18.962000",
     "environment": "tex",
-    "git_rev": "8d8519bef095d4dc3f84b121f917179d2da933c8",
-    "git_dirty": true,
-    "dvc_lock_hash": "sha256:83d528848c00a101e91b46aac003cf3aa8109e8289a651d2e61a04fc39a96336",
-    "calkit_version": "0.55.4.dev17+g8d8519bef",
-    "calkit_git_rev": "8d8519bef095d4dc3f84b121f917179d2da933c8",
+    "git_rev": "a4a3fbc55d94f7218cd32361e6cafa48bb10ee62",
+    "git_dirty": false,
+    "dvc_lock_hash": "sha256:76a36337d4afb6ed16f9b54547891f94f75314098e467e66671bab2ce56cefa6",
+    "calkit_version": "0.55.4.dev19+ga4a3fbc55",
+    "calkit_git_rev": "a4a3fbc55d94f7218cd32361e6cafa48bb10ee62",
     "system": {
-      "machine_id": "9214bdcb-2723-489d-875d-ae05d8d19ded",
-      "os": "Windows",
-      "os_version": "11",
-      "machine": "AMD64",
-      "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
-      "cpu_count": 32,
-      "memory_gb": 61.6
+      "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
+      "os": "Linux",
+      "os_version": "7.0.0-1020-azure",
+      "machine": "x86_64",
+      "processor": "",
+      "cpu_count": 4,
+      "memory_gb": 15.6
     }
   },
   "research-flow": {

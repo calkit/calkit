@@ -3,11 +3,14 @@
  * folder on this machine, their list in the Calkit sidebar, and tabs at the
  * page's bottom for those minimized.
  */
+import { send } from "../core/messages";
 import { type OverleafLinkPublic } from "../core/types";
 import { el, STYLES } from "../core/ui";
 
 interface TerminalSession {
   n: number;
+  /** Its shell's ID on this machine, once it's started. */
+  shell: string | null;
   /** What it's been named, or empty to go by its number. */
   name: string;
   /** What's running in front, e.g., "claude" or "zsh". */
@@ -44,6 +47,8 @@ const sessions: TerminalSession[] = [];
 // button is replaced between press and release is lost
 let list: { element: HTMLElement; rows: HTMLElement } | null = null;
 let listLink: OverleafLinkPublic | null = null;
+// The projects whose running shells have been shown again on this page
+const restored = new Set<string>();
 let tabBar: HTMLElement | null = null;
 
 const WINDOW_STYLES = `
@@ -148,8 +153,15 @@ function track(
  * over Overleaf that can be moved, resized, minimized to a tab, or closed
  * with its shell still running, with a command typed in, if given, for
  * Enter to run, e.g., an agent's prompt.
+ *
+ * A shell already running, e.g., from before the page reloaded, is shown
+ * again instead, minimized, under the name it had.
  */
-export function openTerminal(link: OverleafLinkPublic, command?: string): void {
+export function openTerminal(
+  link: OverleafLinkPublic,
+  command?: string,
+  running?: { id: string; name: string },
+): void {
   if (sessions.length === 0) {
     window.addEventListener("message", onTerminalMessage);
   }
@@ -170,12 +182,16 @@ export function openTerminal(link: OverleafLinkPublic, command?: string): void {
   if (command) {
     query.set("command", command);
   }
+  if (running) {
+    query.set("shell", running.id);
+  }
   const frame = el("iframe", { class: "frame" });
   frame.src = `${chrome.runtime.getURL("terminal.html")}?${query}`;
   const nameInput = el("input", { type: "text", title: "Rename" });
   const session: TerminalSession = {
     n: nOpened,
-    name: "",
+    shell: running?.id ?? null,
+    name: running?.name ?? "",
     program: null,
     host,
     frame,
@@ -188,11 +204,21 @@ export function openTerminal(link: OverleafLinkPublic, command?: string): void {
     bell: false,
     exited: false,
   };
-  nameInput.placeholder = getSessionName(session);
+  nameInput.value = session.name;
+  nameInput.placeholder = `Terminal ${session.n}`;
   nameInput.addEventListener("input", () => {
     session.name = nameInput.value.trim();
     updateSession(session);
   });
+  // Kept with its shell, for when it's shown again
+  nameInput.addEventListener(
+    "change",
+    () =>
+      frame.contentWindow?.postMessage(
+        { calkit: "terminal", do: "rename", name: session.name },
+        chrome.runtime.getURL("").replace(/\/$/, ""),
+      ),
+  );
   nameInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === "Escape") {
       frame.focus();
@@ -273,7 +299,33 @@ export function openTerminal(link: OverleafLinkPublic, command?: string): void {
   raise(session);
   document.body.append(host);
   sessions.push(session);
-  updateSession(session);
+  if (running) {
+    setView(session, "minimized");
+  } else {
+    updateSession(session);
+  }
+}
+
+/**
+ * Show a project's shells still running on this machine again, each
+ * minimized, e.g., after the page reloaded, which ended their terminals but
+ * not them.
+ */
+async function restoreTerminals(link: OverleafLinkPublic): Promise<void> {
+  const project = `${link.project_owner_name}/${link.project_name}`;
+  if (restored.has(project)) {
+    return;
+  }
+  restored.add(project);
+  const asked = Date.now();
+  const shells = await send({ type: "local.shells", project }).catch(() => []);
+  for (const { id, name, created } of shells) {
+    // Not one opened here since, whose terminal hasn't said which it is yet
+    const openedSince = created !== null && Date.parse(created) >= asked;
+    if (!openedSince && !sessions.some((s) => s.shell === id)) {
+      openTerminal(link, undefined, { id, name });
+    }
+  }
 }
 
 /** Show a terminal, minimize it to a tab, or close it, keeping it running. */
@@ -328,7 +380,10 @@ function onTerminalMessage(event: MessageEvent): void {
   if (!session || !state) {
     return;
   }
-  if (state === "output") {
+  if (state === "opened") {
+    session.shell =
+      typeof event.data.shell === "string" ? event.data.shell : null;
+  } else if (state === "output") {
     session.busy = true;
     window.clearTimeout(session.idleTimer);
     session.idleTimer = window.setTimeout(() => {
@@ -409,6 +464,7 @@ function getTabBar(): HTMLElement {
  */
 export function renderTerminalList(link: OverleafLinkPublic): HTMLElement {
   listLink = link;
+  void restoreTerminals(link);
   if (!list) {
     const rows = el("div");
     for (const session of sessions) {

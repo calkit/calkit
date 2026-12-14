@@ -117,7 +117,9 @@ CONCURRENT_REQUEST_TYPES = (
     "shell.read",
     "shell.write",
     "shell.resize",
+    "shell.rename",
     "shell.close",
+    "shells.list",
 )
 # How many of a project's finished jobs are kept
 MAX_JOBS_KEPT = 20
@@ -594,14 +596,21 @@ def get_result(msg: dict) -> Any:
             msg.get("cols", 80),
             msg.get("rows", 24),
             msg.get("command"),
+            f"{owner}/{name}",
         )
+    elif kind == "shells.list":
+        owner, name = split_project(msg.get("project"))
+        result = list_shells(f"{owner}/{name}")
     elif kind == "shell.read":
-        result = read_shell(msg.get("shell"))
+        result = read_shell(msg.get("shell"), msg.get("since"))
     elif kind == "shell.write":
         write_shell(msg.get("shell"), msg.get("data"))
         result = {}
     elif kind == "shell.resize":
         resize_shell(msg.get("shell"), msg.get("cols"), msg.get("rows"))
+        result = {}
+    elif kind == "shell.rename":
+        rename_shell(msg.get("shell"), msg.get("name"))
         result = {}
     elif kind == "shell.close":
         close_shell(msg.get("shell"))
@@ -918,70 +927,117 @@ def get_editor_info() -> dict[str, Any]:
 SHELL_READ_WAIT_SECONDS = 1.0
 # The most of a shell's output in one reply, well under the browser's limit
 SHELL_READ_MAX_BYTES = 256 * 1024
-# Shells this host started, by ID, each with its terminal's file
-_shells: dict[str, dict[str, int]] = {}
+# How much of what a shell printed is kept, for a terminal that shows it
+# again, e.g., once its page reloads
+SHELL_KEPT_BYTES = 1024 * 1024
+# How long a shell takes to start, at most
+SHELL_START_SECONDS = 15
+# How long a shell goes on with no terminal showing it before it's ended,
+# e.g., one left running when the browser quit
+SHELL_UNATTENDED_SECONDS = 24 * 60 * 60
+SHELL_CLOSED = "That terminal has closed"
+
+
+def get_shells_dir() -> str:
+    return os.path.join(get_host_dir(), "shells")
+
+
+def get_shell_path(shell_id: Any) -> str:
+    if not isinstance(shell_id, str) or not re.fullmatch(
+        r"[0-9a-f]{12}", shell_id
+    ):
+        raise ValueError(SHELL_CLOSED)
+    return os.path.join(get_shells_dir(), f"{shell_id}.json")
+
+
+def write_shell_record(record: dict) -> None:
+    """Keep what's needed to reach a shell, for this user only, since it
+    includes the token its process answers to.
+    """
+    path = get_shell_path(record["id"])
+    tmp_path = path + ".tmp"
+    with os.fdopen(
+        os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w"
+    ) as f:
+        json.dump(record, f)
+    os.replace(tmp_path, path)
 
 
 def open_shell(
-    wdir: str, cols: Any, rows: Any, command: Any = None
+    wdir: str, cols: Any, rows: Any, command: Any = None, project: str = ""
 ) -> dict[str, str]:
     """Start a login shell in a project, in a terminal of its own, typing a
     command in first, if given, without running it, so it can be read
     before Enter is pressed.
+
+    It runs in a process of its own, as a job does, so it outlives the
+    host, which ends with the page that started it, and a terminal can show
+    it again after, e.g., once the page reloads.
     """
-    import atexit
-    import pty
+    import secrets
+    import time
     import uuid
+    from datetime import datetime, timezone
 
     if os.name == "nt":
         raise ValueError("Terminals aren't supported on Windows yet")
     if command is not None and not isinstance(command, str):
         raise ValueError("A command must be text")
-    # Everything the child needs is made before forking, since this process
-    # has threads, and the child may only make system calls before exec
-    shell = os.environ.get("SHELL") or "/bin/sh"
-    if not os.path.isfile(shell):
-        shell = "/bin/sh"
-    env = dict(get_login_shell_env() or os.environ, TERM="xterm-256color")
-    argv = [os.fsencode(shell), b"-l"]
-    envb = {os.fsencode(k): os.fsencode(v) for k, v in env.items()}
-    cwd = os.fsencode(wdir)
-    try:
-        max_fd = min(os.sysconf("SC_OPEN_MAX"), 65536)
-    except (OSError, ValueError):
-        max_fd = 4096
-    pid, fd = pty.fork()
-    if pid == 0:
-        try:
-            # Not the host's stdin and stdout, which are Chrome's
-            os.closerange(3, max_fd)
-            os.chdir(cwd)
-            os.execve(argv[0], argv, envb)
-        finally:
-            os._exit(127)
-    os.set_inheritable(fd, False)
+    check_shell_size(cols, rows)
     shell_id = uuid.uuid4().hex[:12]
-    _shells[shell_id] = {"pid": pid, "fd": fd}
-    if len(_shells) == 1:
-        # Closed with the page, which ends this host
-        atexit.register(close_shells)
-    resize_shell(shell_id, cols, rows)
-    if command:
-        os.write(fd, command.encode())
-    return {"id": shell_id}
+    os.makedirs(get_shells_dir(), exist_ok=True)
+    write_shell_record(
+        {
+            "id": shell_id,
+            "project": project,
+            "wdir": wdir,
+            "cols": cols,
+            "rows": rows,
+            "command": command,
+            "name": "",
+            "created": datetime.now(timezone.utc).isoformat(),
+            "token": secrets.token_hex(16),
+            "port": None,
+            "pid": None,
+        }
+    )
+    proc = start_detached(
+        get_calkit_cmd("calkit.browser_link") + ["shell", shell_id],
+        cwd=calkit.get_user_home(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=get_login_shell_env(),
+    )
+    # Ready once it says where it's listening
+    deadline = time.monotonic() + SHELL_START_SECONDS
+    while time.monotonic() < deadline and proc.poll() is None:
+        if get_shell_record(shell_id)["port"]:
+            return {"id": shell_id}
+        time.sleep(0.05)
+    remove_shell_record(shell_id)
+    raise ValueError("The terminal's shell didn't start")
 
 
-def close_shells() -> None:
-    """End every shell this host started."""
-    for shell_id in list(_shells):
-        close_shell(shell_id)
+def get_shell_record(shell_id: Any) -> dict:
+    try:
+        with open(get_shell_path(shell_id)) as f:
+            record: dict = json.load(f)
+    except (OSError, ValueError):
+        raise ValueError(SHELL_CLOSED)
+    return record
 
 
-def get_shell_fd(shell_id: Any) -> int:
-    shell = _shells.get(shell_id) if isinstance(shell_id, str) else None
-    if shell is None:
-        raise ValueError("That terminal has closed")
-    return shell["fd"]
+def remove_shell_record(shell_id: str) -> None:
+    try:
+        os.remove(get_shell_path(shell_id))
+    except OSError:
+        pass
+
+
+def check_shell_size(cols: Any, rows: Any) -> None:
+    if not all(isinstance(n, int) and 0 < n < 10_000 for n in (cols, rows)):
+        raise ValueError("A terminal's size must be a number of characters")
 
 
 def get_foreground_program(fd: int) -> str | None:
@@ -1000,73 +1056,292 @@ def get_foreground_program(fd: int) -> str | None:
     )
 
 
-def read_shell(shell_id: Any) -> dict[str, Any]:
-    """What a shell has printed since the last read, base64-encoded, once
-    there's some or a moment has passed, whether it has exited, and what's
-    running in front, e.g., to tell an agent's terminal from a plain one.
+def hold_shell(shell_id: str) -> None:
+    """Run a shell started with ``open_shell``, keeping the end of what it
+    prints and answering what's asked of it, one request to a connection,
+    until it exits and that's been read, it's closed, or nothing has asked
+    after it in a long while.
+
+    Requests come over a local port, each with the token in the shell's
+    record, which only this user can read.
     """
     import base64
-    import select
+    import fcntl
+    import hmac
+    import pty
+    import selectors
+    import signal
+    import socket
+    import termios
+    import time
 
-    fd = get_shell_fd(shell_id)
-    data = b""
-    ready, _, _ = select.select([fd], [], [], SHELL_READ_WAIT_SECONDS)
-    while ready and len(data) < SHELL_READ_MAX_BYTES:
+    record = get_shell_record(shell_id)
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    if not os.path.isfile(shell):
+        shell = "/bin/sh"
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    pid, fd = pty.fork()
+    if pid == 0:
         try:
-            chunk = os.read(fd, SHELL_READ_MAX_BYTES - len(data))
+            server.close()
+            os.chdir(record["wdir"])
+            os.execve(
+                shell, [shell, "-l"], os.environ | {"TERM": "xterm-256color"}
+            )
+        finally:
+            os._exit(127)
+
+    def resize(cols: int, rows: int) -> None:
+        fcntl.ioctl(
+            fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0)
+        )
+
+    resize(record["cols"], record["rows"])
+    if record["command"]:
+        os.write(fd, record["command"].encode())
+    record |= {"port": server.getsockname()[1], "pid": os.getpid()}
+    write_shell_record(record)
+    selector = selectors.DefaultSelector()
+    selector.register(fd, selectors.EVENT_READ)
+    selector.register(server, selectors.EVENT_READ)
+    # The end of what's been printed, and how much before it was dropped,
+    # so a read says where in all of it to carry on from
+    kept = bytearray()
+    n_dropped = 0
+    # Where a read that doesn't say carries on from, i.e., the last one's end
+    last_read_end = 0
+    exited = False
+    closing = False
+    # Reads waiting for output, each with where it's read to and its deadline
+    waiting: list[tuple[socket.socket, int, float]] = []
+    last_asked = time.monotonic()
+
+    def send(conn: socket.socket, reply: dict) -> None:
+        try:
+            conn.sendall(json.dumps(reply).encode() + b"\n")
         except OSError:
-            chunk = b""
-        if not chunk:
-            close_shell(shell_id)
-            return {"data": base64.b64encode(data).decode(), "exited": True}
-        data += chunk
-        ready, _, _ = select.select([fd], [], [], 0)
-    return {
-        "data": base64.b64encode(data).decode(),
-        "exited": False,
-        "program": get_foreground_program(fd),
-    }
+            pass
+        conn.close()
+
+    def answer_read(conn: socket.socket, since: int) -> None:
+        nonlocal last_read_end, closing
+        start = max(since, n_dropped) - n_dropped
+        data = bytes(kept[start : start + SHELL_READ_MAX_BYTES])
+        end = n_dropped + start + len(data)
+        last_read_end = end
+        at_end = end == n_dropped + len(kept)
+        send(
+            conn,
+            {
+                "data": base64.b64encode(data).decode(),
+                "offset": end,
+                "exited": exited and at_end,
+            }
+            | ({} if exited else {"program": get_foreground_program(fd)}),
+        )
+        # Gone once someone has seen it end
+        closing |= exited and at_end
+
+    def answer(conn: socket.socket) -> None:
+        nonlocal closing, last_asked
+        try:
+            conn.settimeout(2)
+            line = b""
+            while not line.endswith(b"\n") and len(line) < 1024 * 1024:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                line += chunk
+            msg = json.loads(line)
+            if not hmac.compare_digest(str(msg.get("token")), record["token"]):
+                raise ValueError("Not allowed")
+        except (OSError, ValueError, AttributeError):
+            conn.close()
+            return
+        last_asked = time.monotonic()
+        op = msg.get("op")
+        if op == "read":
+            since = msg.get("since")
+            since = since if isinstance(since, int) else last_read_end
+            if exited or since < n_dropped + len(kept):
+                answer_read(conn, since)
+            else:
+                waiting.append(
+                    (conn, since, last_asked + SHELL_READ_WAIT_SECONDS)
+                )
+            return
+        try:
+            if op == "write" and not exited:
+                encoded = str(msg.get("data", "")).encode()
+                while encoded:
+                    encoded = encoded[os.write(fd, encoded) :]
+            elif op == "resize" and not exited:
+                resize(msg["cols"], msg["rows"])
+            elif op == "rename":
+                record["name"] = str(msg.get("name", ""))[:100]
+                write_shell_record(record)
+            elif op == "close":
+                closing = True
+        except (OSError, KeyError, TypeError, struct.error):
+            # E.g., typed into just as the shell exited, which a read says
+            pass
+        send(
+            conn,
+            {"name": record["name"], "exited": exited}
+            | ({} if exited else {"program": get_foreground_program(fd)}),
+        )
+
+    while not closing:
+        now = time.monotonic()
+        if now - last_asked > SHELL_UNATTENDED_SECONDS:
+            break
+        timeout = min([w[2] - now for w in waiting] + [5.0])
+        for key, _ in selector.select(max(timeout, 0)):
+            if key.fileobj is server:
+                answer(server.accept()[0])
+                continue
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                exited = True
+                selector.unregister(fd)
+                continue
+            kept += chunk
+            if len(kept) > SHELL_KEPT_BYTES:
+                n_dropped += len(kept) - SHELL_KEPT_BYTES
+                del kept[: len(kept) - SHELL_KEPT_BYTES]
+        # Those with something to read now, or that have waited long enough
+        now = time.monotonic()
+        still_waiting = []
+        for conn, since, deadline in waiting:
+            if exited or since < n_dropped + len(kept) or now >= deadline:
+                answer_read(conn, since)
+            else:
+                still_waiting.append((conn, since, deadline))
+        waiting[:] = still_waiting
+    remove_shell_record(shell_id)
+    for conn, _, _ in waiting:
+        conn.close()
+    server.close()
+    # What it's running ends with it, if it hasn't already
+    try:
+        os.killpg(pid, signal.SIGHUP)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+
+
+def ask_shell(shell_id: Any, op: str, **fields: Any) -> dict:
+    """Ask something of a shell's process, as ``hold_shell`` answers it."""
+    import socket
+
+    record = get_shell_record(shell_id)
+    # Its process is gone, e.g., since this machine restarted, and
+    # something else may have its port by now
+    if not is_running(record.get("pid")):
+        remove_shell_record(shell_id)
+        raise ValueError(SHELL_CLOSED)
+    try:
+        with socket.create_connection(
+            ("127.0.0.1", record["port"]), timeout=5
+        ) as conn:
+            conn.settimeout(SHELL_READ_WAIT_SECONDS + 10)
+            request = {"token": record["token"], "op": op} | fields
+            conn.sendall(json.dumps(request).encode() + b"\n")
+            line = b""
+            while not line.endswith(b"\n"):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                line += chunk
+        reply: dict = json.loads(line)
+    except ConnectionRefusedError:
+        # Ending, with its record about to go
+        raise ValueError(SHELL_CLOSED)
+    except (OSError, ValueError, TypeError):
+        raise ValueError("The terminal's shell didn't answer")
+    return reply
+
+
+def list_shells(project: str) -> list[dict]:
+    """A project's shells still running, oldest first, each with its name
+    and what's running in front, so a terminal can show it again.
+    """
+    shells_dir = get_shells_dir()
+    if not os.path.isdir(shells_dir):
+        return []
+    shells = []
+    for fname in os.listdir(shells_dir):
+        if not fname.endswith(".json"):
+            continue
+        shell_id = fname.removesuffix(".json")
+        try:
+            record = get_shell_record(shell_id)
+            if record.get("project") != project or not record.get("port"):
+                continue
+            state = ask_shell(shell_id, "info")
+        except ValueError:
+            continue
+        shells.append(
+            {
+                "id": shell_id,
+                "name": state.get("name", ""),
+                "program": state.get("program"),
+                "exited": bool(state.get("exited")),
+                "created": record.get("created"),
+            }
+        )
+    return sorted(shells, key=lambda s: s["created"] or "")
+
+
+def read_shell(shell_id: Any, since: Any = None) -> dict[str, Any]:
+    """What a shell has printed from ``since``, a count of all it's printed,
+    or else since the last read, base64-encoded, once there's some or a
+    moment has passed, with where it ends, whether the shell has exited,
+    and what's running in front, e.g., to tell an agent's terminal from a
+    plain one.
+    """
+    if since is not None and (not isinstance(since, int) or since < 0):
+        raise ValueError("Where to read from must be a count of bytes")
+    return ask_shell(shell_id, "read", since=since)
 
 
 def write_shell(shell_id: Any, data: Any) -> None:
     """Type into a shell, as text, e.g., keys pressed in its terminal."""
     if not isinstance(data, str):
         raise ValueError("Input must be text")
-    fd = get_shell_fd(shell_id)
-    encoded = data.encode()
-    while encoded:
-        encoded = encoded[os.write(fd, encoded) :]
+    ask_shell(shell_id, "write", data=data)
 
 
 def resize_shell(shell_id: Any, cols: Any, rows: Any) -> None:
     """Tell a shell its terminal's new size, in characters."""
-    import fcntl
-    import termios
+    check_shell_size(cols, rows)
+    ask_shell(shell_id, "resize", cols=cols, rows=rows)
 
-    fd = get_shell_fd(shell_id)
-    if not all(isinstance(n, int) and 0 < n < 10_000 for n in (cols, rows)):
-        raise ValueError("A terminal's size must be a number of characters")
-    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+def rename_shell(shell_id: Any, name: Any) -> None:
+    """Keep a terminal's name with its shell, for when it's shown again."""
+    if not isinstance(name, str):
+        raise ValueError("A name must be text")
+    ask_shell(shell_id, "rename", name=name)
 
 
 def close_shell(shell_id: Any) -> None:
     """End a shell, and what it's running, if it hasn't exited."""
-    import signal
-
-    shell = _shells.pop(shell_id, None) if isinstance(shell_id, str) else None
-    if shell is None:
-        return
     try:
-        os.killpg(shell["pid"], signal.SIGHUP)
-    except (ProcessLookupError, PermissionError):
-        pass
-    try:
-        os.close(shell["fd"])
-    except OSError:
-        pass
-    try:
-        os.waitpid(shell["pid"], os.WNOHANG)
-    except ChildProcessError:
+        ask_shell(shell_id, "close")
+    except ValueError:
         pass
 
 
@@ -4025,11 +4300,14 @@ def uninstall_host() -> None:
 
 
 def main() -> None:
-    """Run a job the host started, or else answer the browser, which names
-    the extension connecting.
+    """Run a job or hold a shell the host started, or else answer the
+    browser, which names the extension connecting.
     """
     if sys.argv[1:2] == ["job"]:
         run_job(sys.argv[2])
+        return
+    if sys.argv[1:2] == ["shell"]:
+        hold_shell(sys.argv[2])
         return
     # The browser's messages get stdout to themselves, since anything else
     # printed there, e.g., by a helper or a process started here, would

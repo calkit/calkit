@@ -135,7 +135,7 @@ test("markdown stages nest the stages their blocks declare", () => {
       pipeline: { stages: { "README.md": { kind: "markdown" } } },
     } as never,
     {
-      stages: { "README.md/pdf": { cmd: "calkit latex from-markdown" } },
+      stages: { "README.md/pdf": { cmd: "calkit markdown build" } },
     } as never,
     new Set(),
   );

@@ -154,7 +154,7 @@ with tempfile.TemporaryDirectory() as tmp:
 results["pdf_unchanged"] = (OUT / "original.pdf").read_bytes() == (
     OUT / "rebuilt.pdf"
 ).read_bytes()
-with open("results/latex-word-round-trip.json", "w") as f:
+with open("results/latex-word-round-trip.json", "w", newline="\n") as f:
     json.dump(results, f, indent=2)
     f.write("\n")
 print(json.dumps(results, indent=2))

@@ -129,7 +129,8 @@
     },
     "extension": true,
     "outputDir": "../calkit/labextension",
-    "schemaDir": "schema"
+    "schemaDir": "schema",
+    "webpackConfig": "./webpack.config.js"
   },
   "eslintIgnore": [
     "node_modules",

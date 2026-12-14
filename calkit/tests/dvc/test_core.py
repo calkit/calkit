@@ -1771,3 +1771,30 @@ def test_find_project_needing_repo(tmp_dir: str) -> None:
     os.remove("examples/a/dvc.lock")
     subprocess.check_call(["dvc", "init", "-q", "--subdir"], cwd="examples/a")
     assert calkit.dvc.find_project_needing_repo("examples/a") is None
+
+
+def test_dvc_yaml_line_endings(tmp_path):
+    import dvc.utils.serialize
+
+    import calkit.dvc  # noqa: F401
+
+    # Written and modified with LF, even where the stream would write CRLF
+    path = tmp_path / "dvc.lock"
+    with open(path, "w", encoding="utf-8", newline="\r\n") as f:
+        dvc.utils.serialize._yaml._dump({"a": 1, "b": [1, 2]}, f)
+    assert path.read_bytes() == b"a: 1\nb:\n- 1\n- 2\n"
+    with dvc.utils.serialize.modify_yaml(path) as d:
+        d["c"] = 3
+    assert path.read_bytes() == b"a: 1\nb:\n- 1\n- 2\nc: 3\n"
+    # Other files keep their line endings, e.g., dvc.yaml, which Calkit writes
+    # to match the checkout
+    other_path = tmp_path / "params.yaml"
+    with open(other_path, "w", encoding="utf-8", newline="\r\n") as f:
+        dvc.utils.serialize._yaml._dump({"a": 1}, f)
+    assert other_path.read_bytes() == b"a: 1\r\n"
+    # A stream without reconfigure, e.g., one in memory, still works
+    assert dvc.utils.serialize.dumps_yaml({"a": 1}) == "a: 1\n"
+    # Patched once, so patching again doesn't wrap it in itself
+    patched = dvc.utils.serialize._yaml._dump
+    assert patched.__wrapped__ is not patched
+    assert getattr(patched.__wrapped__, "__wrapped__", None) is None

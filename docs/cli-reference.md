@@ -5135,7 +5135,6 @@ Work with LaTeX.
 | -------------------------------------------------------- | ---------------------------------------------------------------------- |
 | [`from-json`](#subcommand-latex-tex-from-json)           | Convert a JSON file to LaTeX.                                          |
 | [`from-questions`](#subcommand-latex-tex-from-questions) | Write the project's questions and answers as a LaTeX command.          |
-| [`from-markdown`](#subcommand-latex-tex-from-markdown)   | Build a Markdown file into a PDF with pandoc and LaTeX.                |
 | [`map-components`](#subcommand-latex-tex-map-components) | Map in components a LaTeX document includes with `\ck*` commands.      |
 | [`warm-cache`](#subcommand-latex-tex-warm-cache)         | Download TeX Live's base packages and build its formats ahead of time. |
 | [`build`](#subcommand-latex-tex-build)                   | Build a PDF of a LaTeX document with latexmk.                          |
@@ -5194,38 +5193,6 @@ Options:
 | ---------------- | --------- | -------- | --------- | ------------------------------------ |
 | `--output`, `-o` | list[str] | yes      |           | Output LaTeX file path(s).           |
 | `--command`      | str       | no       | questions | Command name to use in LaTeX output. |
-
-<a id="subcommand-latex-tex-from-markdown"></a>
-
-#### `calkit latex|tex from-markdown`
-
-Build a Markdown file into a PDF with pandoc and LaTeX.
-
-Value markers are filled from their results files, which keeps the Markdown itself current too, and each value links to the question on the project's hub whose evidence cites it. The template gets the Calkit version and the project's URL as the `calkit-version`, `project-url`, and `project` variables.
-
-Usage:
-
-```text
-calkit latex|tex from-markdown [OPTIONS] MD-PATH
-```
-
-Arguments:
-
-| Argument  | Type | Required | Default | Description                 |
-| --------- | ---- | -------- | ------- | --------------------------- |
-| `md_path` | str  | yes      |         | The Markdown file to build. |
-
-Options:
-
-| Option                         | Type      | Required | Default | Description                                                                                        |
-| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------- |
-| `--output`, `-o`               | list[str] | yes      |         | Where to write the PDF, or the LaTeX with a .tex extension; can be given more than once.           |
-| `--environment`, `-e`          | str       | no       |         | Environment to run pandoc and LaTeX in, e.g., one using Calkit's LaTeX image, which includes both. |
-| `--template`                   | str       | no       |         | Pandoc template.                                                                                   |
-| `--filter`                     | list[str] | no       |         | Pandoc Lua filter; can be given more than once.                                                    |
-| `--pandoc-arg`                 | list[str] | no       |         | Another argument for pandoc; can be given more than once.                                          |
-| `--no-check`, `--no-env-check` | boolean   | no       | False   | Don't check the environment first.                                                                 |
-| `--verbose`, `-v`              | boolean   | no       | False   | Print commands.                                                                                    |
 
 <a id="subcommand-latex-tex-map-components"></a>
 

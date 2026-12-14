@@ -169,7 +169,7 @@ def test_get_project_provenance(client: TestClient) -> None:
             "stages": {
                 # What a Markdown stage generates for its PDF
                 "notes/pdf": {
-                    "cmd": "calkit latex from-markdown paper/notes.md",
+                    "cmd": "calkit markdown build paper/notes.md",
                     "deps": ["paper/notes.md"],
                     "outs": ["paper/notes.pdf"],
                 },

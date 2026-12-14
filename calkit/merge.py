@@ -309,7 +309,8 @@ def run_driver(
             ),
             1,
         )
-    with open(ours_fpath, "w", encoding="utf-8") as f:
+    # Git commits a driver's output as is, without its attributes
+    with open(ours_fpath, "w", encoding="utf-8", newline="\n") as f:
         f.write(out)
     if conflicts:
         print(
@@ -636,14 +637,24 @@ def resolve_conflicts(
             or stages[THEIRS]
             or os.path.isfile(os.path.join(root, lock_path))
         ):
-            with open(os.path.join(root, lock_path), "w") as f:
+            with open(
+                os.path.join(root, lock_path),
+                "w",
+                encoding="utf-8",
+                newline="\n",
+            ) as f:
                 f.write(dump_lock(meta, merged))
             files.append(lock_path)
         if merged_runs or os.path.isfile(os.path.join(root, runs_path)):
             os.makedirs(
                 os.path.dirname(os.path.join(root, runs_path)), exist_ok=True
             )
-            with open(os.path.join(root, runs_path), "w") as f:
+            with open(
+                os.path.join(root, runs_path),
+                "w",
+                encoding="utf-8",
+                newline="\n",
+            ) as f:
                 f.write(dump_runs(merged_runs))
             files.append(runs_path)
         # Each stage's Git-tracked outputs from the side its entry came

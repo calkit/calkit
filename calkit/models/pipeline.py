@@ -4707,7 +4707,7 @@ class _MarkdownPdfStage(Stage):
         # handing the file to pandoc and LaTeX in the environment
         q = shlex.quote
         cmd = (
-            f"calkit latex from-markdown {q(self.target_path)}"
+            f"calkit markdown build {q(self.target_path)}"
             f" -o {q(self.pdf_path)} -e {q(self.environment)} --no-check"
         )
         if self.template_path is not None:

@@ -109,13 +109,13 @@ stages:
       size: 4216
     - path: scripts/uv.lock
       hash: md5
-      md5: 33ac24fa809e9ad5c555dd654ad3caa3
-      size: 866631
+      md5: fd1089b99c5f44c6e429b47d4ee2db7b
+      size: 868829
     outs:
     - path: results/traction.json
       hash: md5
-      md5: c3603ff381bc22f93251deb9b7d89465
-      size: 539
+      md5: f0b6d91b9b7354f28c340e2ecd7b7c78
+      size: 561
   find-calkit-projects:
     cmd: uv run --locked --script scripts/find-calkit-projects.py
     deps:
@@ -181,28 +181,28 @@ stages:
       nfiles: 1
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: 89aa19212a0f023ebefb71595098f482
-      size: 36369
+      md5: 366b00368ceced3e8f02fd78b8c9fd1c
+      size: 37057
     outs:
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 5d345eea0d65cbab5c4b9b0230f65b69
-      size: 125637
+      md5: f9e1395f0cc7e6af15bb9c7effdba333
+      size: 125782
   latex-word-round-trip-figure:
     cmd: uv run --locked --script scripts/plot-latex-word-round-trip.py
     deps:
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 83644869a6459e05d0462228d3f309cb
-      size: 173628
+      md5: 28c2ab82c7c6e1b7661ee22b7582fe61
+      size: 173629
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 83644869a6459e05d0462228d3f309cb
-      size: 173628
+      md5: 28c2ab82c7c6e1b7661ee22b7582fe61
+      size: 173629
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 5d345eea0d65cbab5c4b9b0230f65b69
-      size: 125637
+      md5: f9e1395f0cc7e6af15bb9c7effdba333
+      size: 125782
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -274,10 +274,9 @@ stages:
       md5: 82bcb90f669de1dab0f793ed24682a25
       size: 45258
   one-pager/pdf:
-    cmd: calkit latex from-markdown docs/one-pager/main.md -o 
-      docs/one-pager/main.pdf -e tex --no-check --template 
-      docs/one-pager/template.tex --filter docs/one-pager/one-pager.lua 
-      --pandoc-arg=--shift-heading-level-by=-1
+    cmd: calkit markdown build docs/one-pager/main.md -o docs/one-pager/main.pdf
+      -e tex --no-check --template docs/one-pager/template.tex --filter 
+      docs/one-pager/one-pager.lua --pandoc-arg=--shift-heading-level-by=-1
     deps:
     - path: .calkit/env-locks/tex
       hash: md5
@@ -391,8 +390,8 @@ stages:
     deps:
     - path: calkit/cli/latex.py
       hash: md5
-      md5: fa4abe918f470ce2ef67e762518fdf04
-      size: 201911
+      md5: 22320dc8dfdb7bbf2f7b7fb41e4273bb
+      size: 194758
     - path: calkit/docx.py
       hash: md5
       md5: 83e04bd9da02144e6bcb80a5a749767d
@@ -427,12 +426,12 @@ stages:
       size: 5
     - path: scripts/latex-word-round-trip.py
       hash: md5
-      md5: 30bf00a98116b46c26867413c0cd3471
-      size: 5103
+      md5: ea8bf3d682da59578b761d8f4e4c48e9
+      size: 5117
     - path: scripts/uv.lock
       hash: md5
-      md5: 33ac24fa809e9ad5c555dd654ad3caa3
-      size: 866631
+      md5: fd1089b99c5f44c6e429b47d4ee2db7b
+      size: 868829
     outs:
     - path: results/latex-word-round-trip.json
       hash: md5
@@ -440,16 +439,16 @@ stages:
       size: 311
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 83644869a6459e05d0462228d3f309cb
-      size: 173628
+      md5: 28c2ab82c7c6e1b7661ee22b7582fe61
+      size: 173629
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 83644869a6459e05d0462228d3f309cb
-      size: 173628
+      md5: 28c2ab82c7c6e1b7661ee22b7582fe61
+      size: 173629
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: 89aa19212a0f023ebefb71595098f482
-      size: 36369
+      md5: 366b00368ceced3e8f02fd78b8c9fd1c
+      size: 37057
   latex-image-readme/sizes:
     cmd: calkit xenv -n pipeline --no-check -- python 
       .calkit/markdown/images/latex/README.md/sizes.py
@@ -468,8 +467,8 @@ stages:
       size: 5
     - path: scripts/uv.lock
       hash: md5
-      md5: 33ac24fa809e9ad5c555dd654ad3caa3
-      size: 866631
+      md5: fd1089b99c5f44c6e429b47d4ee2db7b
+      size: 868829
     outs:
     - path: images/latex/sizes.json
       hash: md5

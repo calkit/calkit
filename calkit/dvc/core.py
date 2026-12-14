@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import dvc.repo
+import dvc.utils.serialize._yaml
 from configobj import ConfigObj
 from dvc.utils.objects import cached_property
 from dvc_objects.fs.base import ObjectFileSystem
@@ -32,6 +33,36 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__package__)
 logger.setLevel(logging.INFO)
+
+
+def _dump_yaml(data: Any, stream: Any) -> Any:
+    """Write YAML for DVC, with LF line endings for ``dvc.lock``.
+
+    DVC writes it with this platform's and autostages it without Git's
+    attributes, so on Windows every line would be committed changed.
+    Other files keep their line endings, e.g., ``dvc.yaml``, which Calkit
+    writes to match the checkout.
+    """
+    reconfigure = getattr(stream, "reconfigure", None)
+    name = getattr(stream, "name", None)
+    if (
+        reconfigure is not None
+        and isinstance(name, str)
+        and os.path.basename(name) == "dvc.lock"
+    ):
+        reconfigure(newline="\n")
+    return _dvc_dump_yaml(data, stream)
+
+
+# Wherever Calkit runs DVC, since this module is imported first, and only
+# once, so a reload doesn't wrap it in itself
+_dvc_dump_yaml = getattr(
+    dvc.utils.serialize._yaml._dump,
+    "__wrapped__",
+    dvc.utils.serialize._yaml._dump,
+)
+_dump_yaml.__wrapped__ = _dvc_dump_yaml  # type: ignore[attr-defined]
+dvc.utils.serialize._yaml._dump = _dump_yaml
 
 USE_CK_REMOTE_BY_DEFAULT = True
 # Whether projects have what Calkit and DVC write staged in Git as it's

@@ -225,8 +225,8 @@ def from_questions(
             json2latex.dump(command_name, values, f)
 
 
-@latex_app.command(name="from-markdown")
-def from_markdown(
+@latex_app.command(name="build-markdown")
+def build_markdown(
     md_path: Annotated[
         str, typer.Argument(help="The Markdown file to build.")
     ],

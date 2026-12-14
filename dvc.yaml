@@ -155,10 +155,9 @@ stages:
     desc: Automatically generated from the 'traction' stage in calkit.yaml.
       Changes made here will be overwritten.
   one-pager/pdf:
-    cmd: calkit latex from-markdown docs/one-pager/main.md -o
-      docs/one-pager/main.pdf -e tex --no-check --template
-      docs/one-pager/template.tex --filter docs/one-pager/one-pager.lua
-      --pandoc-arg=--shift-heading-level-by=-1
+    cmd: calkit markdown build docs/one-pager/main.md -o docs/one-pager/main.pdf
+      -e tex --no-check --template docs/one-pager/template.tex --filter
+      docs/one-pager/one-pager.lua --pandoc-arg=--shift-heading-level-by=-1
     deps:
       - docs/one-pager/main.md
       - docs/one-pager/one-pager.lua

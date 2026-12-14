@@ -391,6 +391,27 @@ describe("citationProblems", () => {
         value_error: "r.json has no key x",
       }).map((p) => p.message),
     ).toEqual(["r.json has no key x"]);
+    // A results file nothing makes yet is missing, like a figure, so its
+    // origin can be defined, but not a notebook's values
+    const unread = {
+      ...base,
+      path: "r.json",
+      exists: false,
+      value_error: "r.json isn't in the project at this version",
+    };
+    expect(
+      citationProblems(value, unread).map((p) => [p.kind, p.message]),
+    ).toEqual([["missing", "r.json isn't in the project"]]);
+    expect(
+      citationProblems(value, { ...unread, stage: "compute" }).map(
+        (p) => p.kind,
+      ),
+    ).toEqual(["value"]);
+    expect(
+      citationProblems({ ...value, path: "fit.ipynb" }, unread).map(
+        (p) => p.kind,
+      ),
+    ).toEqual(["value"]);
   });
 });
 

@@ -29,13 +29,22 @@ import { useQuery } from "@tanstack/react-query"
 import type { AxiosError } from "axios"
 import type { EditorView } from "codemirror"
 import mixpanel from "mixpanel-browser"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
+import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useGitBuffers from "../../hooks/useGitBuffers"
 import { handleError } from "../../lib/errors"
 import type { ProjectFile } from "../../lib/latexProject"
 import { ext } from "../../lib/latexProject"
+import {
+  type QmdThread,
+  addComment,
+  commentDate,
+  editComment,
+  newCommentId,
+  parseComments,
+} from "../../lib/quartoComments"
 import { QuartoPreview } from "../../lib/quartoPreview"
 import {
   EDITABLE_EXT,
@@ -44,6 +53,7 @@ import {
   loadQuartoProject,
 } from "../../lib/quartoProject"
 import CodeEditorPane from "../Common/CodeEditorPane"
+import CommentsPanel, { type PanelComment } from "../Common/CommentsPanel"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
 
 interface QuartoEditorProps {
@@ -54,9 +64,15 @@ interface QuartoEditorProps {
   docPath: string
   // The document's stage's deps, which can be outside its folder
   deps?: string[] | null
+  commentsOpen?: boolean
+  onCommentsOpenChange?: (open: boolean) => void
 }
 
 const RENDER_DELAY_MS = 800
+
+const threadKey = (t: QmdThread) => t.id ?? `line:${t.line}:${t.start}`
+
+const isProse = (path: string) => /\.(qmd|md|markdown)$/.test(path)
 
 // Comments go in the panel rather than the text, and suggested changes look
 // like tracked changes
@@ -83,8 +99,11 @@ const QuartoEditor = ({
   projectName,
   docPath,
   deps,
+  commentsOpen = false,
+  onCommentsOpenChange,
 }: QuartoEditorProps) => {
   const showToast = useCustomToast()
+  const { user } = useAuth()
   const viewRef = useRef<EditorView | null>(null)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const previewRef = useRef<QuartoPreview | null>(null)
@@ -106,6 +125,8 @@ const QuartoEditor = ({
   const [loadingEngine, setLoadingEngine] = useState(true)
   const [problems, setProblems] = useState<string[]>([])
   const [flagged, setFlagged] = useState<FlaggedComponent[]>([])
+  const [docVersion, setDocVersion] = useState(0)
+  const [showResolvedComments, setShowResolvedComments] = useState(false)
   const defaultMessage = `Update ${docPath}`
   const [commitMessage, setCommitMessage] = useState(defaultMessage)
   const git = useGitBuffers({
@@ -227,6 +248,122 @@ const QuartoEditor = ({
   useEffect(() => {
     if (ready) void render()
   }, [ready])
+  // The comment threads in the file being edited, read from it again on
+  // every edit
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ready, docVersion, and mergeNonce say the buffer was loaded or changed
+  const threads = useMemo(
+    () =>
+      isProse(activePath)
+        ? parseComments(git.buffersRef.current.get(activePath) ?? "")
+        : [],
+    [activePath, ready, docVersion, git.mergeNonce],
+  )
+  const panelComments: PanelComment[] = threads.flatMap((t) =>
+    t.entries.map((e, i) => ({
+      id: i ? `${threadKey(t)}#${i}` : threadKey(t),
+      parentId: i ? threadKey(t) : null,
+      authorName: e.author,
+      comment: e.text,
+      created: e.date,
+      resolved: t.resolved ? "resolved" : null,
+      externalUrl: null,
+      hasHighlight: !i,
+      highlightText: i ? null : t.highlight,
+    })),
+  )
+  const openComments = threads.filter((t) => !t.resolved).length
+  // A comment is an edit to the source like any other: it can be undone,
+  // and it's committed when the source is saved. Only what changed is
+  // replaced, so the undo history stays tidy.
+  const applyText = (b: string) => {
+    const view = viewRef.current
+    if (!view) return
+    const a = view.state.doc.toString()
+    let start = 0
+    while (start < a.length && start < b.length && a[start] === b[start]) {
+      start++
+    }
+    let end = 0
+    while (
+      end < a.length - start &&
+      end < b.length - start &&
+      a[a.length - 1 - end] === b[b.length - 1 - end]
+    ) {
+      end++
+    }
+    view.dispatch({
+      changes: {
+        from: start,
+        to: a.length - end,
+        insert: b.slice(start, b.length - end),
+      },
+    })
+  }
+  const newEntry = (text: string) => ({
+    author: user?.full_name || user?.github_username || user?.email || "",
+    email: user?.email ?? null,
+    date: commentDate(),
+    text,
+    attrs: [] as [string, string][],
+  })
+  // A thread in the paragraph the cursor is in, on what's selected if it's
+  // plain text on one line
+  const postComment = (body: string) => {
+    const view = viewRef.current
+    if (!view) return
+    const doc = view.state.doc
+    const sel = view.state.selection.main
+    const line = doc.lineAt(sel.from)
+    const selected = view.state.sliceDoc(sel.from, sel.to).trim()
+    const highlight =
+      selected && !/[\n[\]]/.test(selected) && sel.to <= line.to
+        ? selected
+        : null
+    // Which time the highlight appears on its line before the selection
+    const occ = highlight
+      ? view.state.sliceDoc(line.from, sel.from).split(highlight).length - 1
+      : 0
+    try {
+      const { text } = addComment(
+        doc.toString(),
+        line.number,
+        {
+          entries: [newEntry(body)],
+          highlight,
+          resolved: false,
+          id: newCommentId(),
+          attrs: [],
+        },
+        occ,
+      )
+      applyText(text)
+    } catch {
+      showToast(
+        "Nowhere to comment",
+        "Put the cursor in a paragraph to comment on it.",
+        "error",
+      )
+    }
+  }
+  const changeThread = (
+    key: string,
+    change: ((t: QmdThread) => QmdThread) | null,
+  ) => {
+    const view = viewRef.current
+    if (!view) return
+    const text = view.state.doc.toString()
+    const thread = parseComments(text).find((t) => threadKey(t) === key)
+    if (thread) applyText(editComment(text, thread, change))
+  }
+  // Show where a thread is in the source
+  const goToThread = (key: string) => {
+    const view = viewRef.current
+    const thread = threads.find((t) => threadKey(t) === key)
+    if (!view || !thread) return
+    const from = view.state.doc.line(thread.line).from + thread.start
+    view.dispatch({ selection: { anchor: from }, scrollIntoView: true })
+    view.focus()
+  }
   const requestSave = () => {
     if (git.saving) return
     const unresolved = git.unresolved()
@@ -339,6 +476,14 @@ const QuartoEditor = ({
             <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
               <Kbd>⌘</Kbd>+<Kbd>S</Kbd> to save
             </Text>
+            <Button
+              size="sm"
+              variant={commentsOpen ? "solid" : "ghost"}
+              onClick={() => onCommentsOpenChange?.(!commentsOpen)}
+              isDisabled={!isProse(activePath)}
+            >
+              Comments{openComments ? ` (${openComments})` : ""}
+            </Button>
             <Box flex="1" />
             <Text fontSize="xs" color="ui.dim">
               Draft preview; code doesn't run (run pipeline for official output)
@@ -413,6 +558,7 @@ const QuartoEditor = ({
                     viewRef={viewRef}
                     onChange={(text) => {
                       git.edit(activePath, text)
+                      setDocVersion((v) => v + 1)
                       scheduleRender()
                     }}
                     onModEnter={requestSave}
@@ -482,6 +628,35 @@ const QuartoEditor = ({
                     />
                   )}
                 </Box>
+                {commentsOpen && isProse(activePath) && (
+                  <Box
+                    w="280px"
+                    flexShrink={0}
+                    borderLeftWidth="1px"
+                    overflowY="auto"
+                    p={2}
+                  >
+                    <CommentsPanel
+                      comments={panelComments}
+                      canComment
+                      canResolve
+                      showResolved={showResolvedComments}
+                      onShowResolvedChange={setShowResolvedComments}
+                      emptyText="Select text in the source, then add a comment on it."
+                      onHighlightClick={(c) => goToThread(c.id)}
+                      onPostComment={(body) => postComment(body)}
+                      onPostReply={(parentId, body) =>
+                        changeThread(parentId, (t) => ({
+                          ...t,
+                          entries: [...t.entries, newEntry(body)],
+                        }))
+                      }
+                      onResolve={(id, resolved) =>
+                        changeThread(id, (t) => ({ ...t, resolved }))
+                      }
+                    />
+                  </Box>
+                )}
               </Flex>
             )}
           </ModalBody>

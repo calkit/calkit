@@ -285,6 +285,15 @@ function PubInfo({
           projectName={projectName}
           docPath={qmdPath}
           deps={publication.stage_info?.deps ?? undefined}
+          commentsOpen={Boolean(editorComments)}
+          onCommentsOpenChange={(open) =>
+            navigate({
+              search: (prev) => ({
+                ...prev,
+                editor_comments: open || undefined,
+              }),
+            })
+          }
         />
       )}
       <Text fontSize="sm" mb={1}>

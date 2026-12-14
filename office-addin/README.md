@@ -20,8 +20,10 @@ and Calkit turns it into a field when it updates or exports the deck.
 With `calkit office link` running, it also works with projects on this
 machine, unpushed changes included.
 
-It needs PowerPoint with PowerPointApi 1.10, i.e., Microsoft 365,
-PowerPoint 2024, or PowerPoint on the web.
+It needs PowerPoint with PowerPointApi 1.10, i.e., PowerPoint on the web
+or Microsoft 365 PowerPoint, version 2601 or later on Windows
+and 16.105 or later on Mac;
+the manifest requires it, so PowerPoint doesn't offer the add-in elsewhere.
 
 ## Developing
 
@@ -148,8 +150,8 @@ and [certification policies](https://learn.microsoft.com/en-us/legal/marketplace
      covers the add-in, as Microsoft requires,
      the terms of use or Microsoft's standard contract,
      and support, e.g., <https://docs.calkit.org/powerpoint/>.
-   - Consider declaring `PowerPointApi` 1.10 in the manifest's
-     `<Requirements>`, so it's offered only where it works,
+   - Keep the manifest's `<Requirements>` matching the newest
+     `PowerPointApi` the add-in calls, so it's offered only where it works,
      since it must work on every platform it's offered on,
      including PowerPoint on the web in each major browser
      and with touch only.

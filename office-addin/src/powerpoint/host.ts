@@ -40,6 +40,7 @@ import {
 
 // Alt text, which links can come in, came in 1.10, as did resizing tables
 // in 1.9, so one check covers everything
+// Keep in step with the manifests' Requirements
 export const REQUIRED_API = "1.10";
 const SETTINGS_PROJECT = "calkit.project";
 // The document property naming the project the deck was last updated in,
@@ -343,7 +344,7 @@ export class PowerPointHost implements PresentationHost {
     if (
       !Office.context.requirements.isSetSupported("PowerPointApi", REQUIRED_API)
     ) {
-      return "Update PowerPoint to use Calkit; it needs PowerPoint 2024, Microsoft 365, or PowerPoint on the web";
+      return "Update PowerPoint to use Calkit; it needs Microsoft 365 or PowerPoint on the web";
     }
     return null;
   }

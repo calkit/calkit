@@ -279,7 +279,10 @@ function renderSignIn(): HTMLElement {
     { class: "link", hidden: "" },
   );
   return el("div", { class: "welcome" }, [
-    el("img", { src: "/icons/calkit-64.png", alt: "" }),
+    el("img", {
+      src: `${import.meta.env.BASE_URL}icons/calkit-64.png`,
+      alt: "",
+    }),
     el("h1", { text: "Calkit" }),
     el("p", {
       text: "Put a project's figures, values, and tables in slides, and keep them up to date.",
@@ -297,6 +300,14 @@ function renderSignIn(): HTMLElement {
       { class: "primary" },
     ),
     cancel,
+    button(
+      "Create account",
+      () =>
+        Office.context.ui.openBrowserWindow(
+          `${state.client.hub.webUrl}/signup`,
+        ),
+      { class: "link" },
+    ),
     el("p", {
       class: "muted",
       text: state.localVersion

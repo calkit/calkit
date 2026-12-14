@@ -53,7 +53,7 @@ import {
   showInPanel,
   recheckAfterEdit,
 } from "./index";
-import { valueText, renderProvenance } from "./origins";
+import { valueText, renderProvenance, setStarterValue } from "./origins";
 import { drawPdfBoxes, scheduleReviewThreads } from "./pdf-viewer";
 import { markRailTab, drawRail } from "./sidebar";
 import { fillShown, showCard } from "./visual";
@@ -504,6 +504,48 @@ function renderTyped(
             "VS Code. A script can save it to a results file, e.g., " +
             "results.json.",
         }),
+      );
+    }
+    // Shown from a results file nothing makes yet, it's a gap like any
+    // other component's, whose card then defines what makes it
+    if (canWrite) {
+      const name = textInput({ placeholder: "Name, e.g., rate_constant" });
+      const file = textInput({ placeholder: "File, e.g., results.json" });
+      file.value = "results/values.json";
+      const define = el("button", {
+        class: "action",
+        text: "Define origin",
+        title: "Show it from this file, then define what makes it",
+        onClick: async () => {
+          const key = name.value.trim();
+          const path = file.value.trim();
+          if (!/^[A-Za-z_][\w.-]*$/.test(key)) {
+            clear(message).append(errorMessage("Enter a name"));
+            name.focus();
+            return;
+          }
+          if (!/\.(json|ya?ml|toml)$/i.test(path)) {
+            clear(message).append(
+              errorMessage("Use a .json, .yaml, or .toml file"),
+            );
+            return;
+          }
+          setStarterValue(path, key, number.value);
+          const error = await replaceInEditor(
+            link,
+            at,
+            citationText(
+              typedNumberCitation(number, { path, key, value: number.value }),
+            ),
+          );
+          if (error) {
+            clear(message).append(errorMessage(error));
+          }
+        },
+      });
+      container.append(
+        el("div", { class: "row", style: { marginTop: "6px" } }, [name, file]),
+        el("div", { class: "actions" }, [define]),
       );
     }
   }

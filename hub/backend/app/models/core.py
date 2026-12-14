@@ -2165,7 +2165,8 @@ class QuartoComponents(BaseModel):
     shortcodes and components, as ``calkit quarto render`` would write it.
     """
 
-    # The extension from this hub's Calkit, by project path
+    # Files written for it, by project path: the extension from this hub's
+    # Calkit, and the values it quotes from references
     extension: dict[str, str] = {}
     # Project files its values and components read when it renders, for
     # the caller to fetch

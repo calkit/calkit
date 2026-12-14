@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import os
 import uuid
 import zipfile
@@ -689,7 +690,17 @@ def test_post_project_quarto_components(
         "site/_quarto.yml": b"project:\n  type: default\n",
         "site/report.qmd": report.encode(),
     }
-    repo, _ = _make_repo(tmp_path, files, {"name": "p"})
+    ck_info = {
+        "name": "p",
+        "results": [{"name": "fit", "path": "results/m.json"}],
+        "references": [
+            {
+                "path": "refs.bib",
+                "values": {"liu2025": {"sigma": {"value": 0.25}}},
+            }
+        ],
+    }
+    repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
@@ -764,6 +775,17 @@ def test_post_project_quarto_components(
             body["provenance"]["source_sha1"]
             == hashlib.sha1(text.encode()).hexdigest()
         )
+        # Values read through a declared result name, and quoted from a
+        # reference, written as the CLI would before rendering
+        text = "{{< ckvalue fit x >}} and {{< ckrefval liu2025 sigma >}}.\n"
+        body = post({"site/report.qmd": text})
+        assert body["problems"] == []
+        quoted = (
+            ".calkit/local/file-parts/calkit.yaml/reference-values/"
+            "liu2025.json"
+        )
+        assert json.loads(body["extension"][quoted]) == {"sigma": 0.25}
+        assert body["files"] == ["calkit.yaml", "results/m.json"]
         # A document showing nothing from the project needs only the
         # extension
         body = post({"site/report.qmd": "Just text.\n"})
@@ -788,7 +810,17 @@ def test_post_project_myst_components(
         "paper/myst.yml": b"version: 1\nproject:\n  title: P\n",
         "paper/index.md": paper.encode(),
     }
-    repo, _ = _make_repo(tmp_path, files, {"name": "p"})
+    ck_info = {
+        "name": "p",
+        "results": [{"name": "fit", "path": "results/m.json"}],
+        "references": [
+            {
+                "path": "refs.bib",
+                "values": {"liu2025": {"sigma": {"value": 0.25}}},
+            }
+        ],
+    }
+    repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
         path=None,
         owner_account_name="o",
@@ -844,6 +876,14 @@ def test_post_project_myst_components(
         assert roles["results/m.json x .1f"]["text"] == "1.5"
         assert "results/m.json nope" not in roles
         assert set(body["provenance"]["components"]) == {"figures/plot.png"}
+        # Values read through a declared result name, and quoted from a
+        # reference, which the CLI writes before building
+        text = "{ckvalue}`fit x` and {ckrefval}`liu2025 sigma`.\n"
+        body = post("paper/index.md", {"paper/index.md": text}).json()
+        assert body["problems"] == []
+        roles = body["provenance"]["roles"]
+        assert roles["ckvalue"]["fit x"]["text"] == "1.5"
+        assert roles["ckrefval"]["liu2025 sigma"]["text"] == "0.25"
         # The editor's unsaved text is read instead
         body = post(
             "paper/index.md", {"paper/index.md": "Just text.\n"}

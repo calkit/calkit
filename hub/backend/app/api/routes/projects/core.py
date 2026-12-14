@@ -7099,6 +7099,7 @@ def post_project_latex_components(
 
 
 def _get_provenance_records(
+    problems: list[str],
     project: Project,
     repo: Any,
     ref: str | None,
@@ -7109,10 +7110,11 @@ def _get_provenance_records(
     components: list[Any],
     values: list[Any],
     stage_kind: str,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     """Where a document's components and values came from, as the pipeline
     stands at ``ref``, with the document as ``text`` has it, so it doesn't
-    read as changed, as ``calkit.quarto.write_provenance`` would write it.
+    read as changed, as ``calkit.quarto.write_provenance`` would write it,
+    or ``None``, with why added to ``problems``, if it can't be worked out.
     """
 
     def read_yaml(rel: str) -> dict[str, Any]:
@@ -7125,7 +7127,7 @@ def _get_provenance_records(
     ck_info = read_yaml("calkit.yaml")
     dvc_yaml = read_yaml("dvc.yaml")
     dvc_lock = read_yaml("dvc.lock")
-    statuses: dict[str, Any] = {}
+    statuses: dict[str, Any] | None = None
     try:
         statuses = compute_stage_statuses(
             dvc_yaml=dvc_yaml,
@@ -7149,7 +7151,10 @@ def _get_provenance_records(
     head_sha = resolve_commit_sha(repo, ref)
 
     def get_stage_status(name: str) -> dict[str, Any]:
-        status = statuses.get(name) or StageStatus(status="not-run")
+        if statuses is None:
+            status = StageStatus(status="unknown")
+        else:
+            status = statuses.get(name) or StageStatus(status="not-run")
         dumped: dict[str, Any] = status.model_dump()
         return dumped
 
@@ -7180,31 +7185,37 @@ def _get_provenance_records(
     document_stage = next(
         (
             name
-            for name, stage in (ck_info.get("pipeline", {}) or {})
-            .get("stages", {})
-            .items()
+            for name, stage in (
+                (ck_info.get("pipeline") or {}).get("stages") or {}
+            ).items()
             if isinstance(stage, dict)
             and stage.get("kind") == stage_kind
             and renders(stage)
         ),
         None,
     )
-    provenance: dict[str, Any] = calkit.quarto.get_provenance_records(
-        components,
-        doc_path,
-        values=values,
-        get_file_url=get_file_url,
-        document_stage=document_stage,
-        ck_info=ck_info,
-        dvc_yaml=dvc_yaml,
-        dvc_lock=dvc_lock,
-        stage_runs=stage_runs if isinstance(stage_runs, dict) else {},
-        get_stage_status=get_stage_status,
-        is_file=is_file,
-        is_dir=lambda p: tree.is_dir(p),
-        listdir=lambda p: tree.listdir(p) if tree.is_dir(p) else [],
-        read_bytes=tree.read_bytes,
-    )
+    # As the CLI does, the document still renders without it
+    try:
+        provenance: dict[str, Any] = calkit.quarto.get_provenance_records(
+            components,
+            doc_path,
+            values=values,
+            get_file_url=get_file_url,
+            document_stage=document_stage,
+            ck_info=ck_info,
+            dvc_yaml=dvc_yaml,
+            dvc_lock=dvc_lock,
+            stage_runs=stage_runs if isinstance(stage_runs, dict) else {},
+            get_stage_status=get_stage_status,
+            is_file=is_file,
+            is_dir=lambda p: tree.is_dir(p),
+            listdir=lambda p: tree.listdir(p) if tree.is_dir(p) else [],
+            read_bytes=tree.read_bytes,
+        )
+    except Exception as e:
+        logger.warning(f"Failed to get provenance for {doc_path}: {e}")
+        problems.append(f"Can't tell where components came from: {e}")
+        return None
     provenance["source_sha1"] = hashlib.sha1(text.encode("utf-8")).hexdigest()
     return provenance
 
@@ -7228,6 +7239,8 @@ def post_project_quarto_components(
     large or stored with DVC, and where each came from is worked out here,
     from the pipeline's status.
     """
+    from calkit.markdown import results_by_name
+
     doc_path = _normalize_artifact_file_path(req.path)
     project = app.projects.get_project(
         owner_name=owner_name,
@@ -7260,9 +7273,16 @@ def post_project_quarto_components(
             text = tree.read_bytes(doc_path).decode("utf-8", errors="replace")
         except Exception:
             raise HTTPException(404, f"{doc_path} not found")
+    try:
+        ck_info = ryaml.load(tree.read_bytes("calkit.yaml").decode("utf-8"))
+    except Exception:
+        ck_info = {}
+    ck_info = ck_info if isinstance(ck_info, dict) else {}
     problems = []
     try:
-        values = calkit.quarto.extract_values(text, doc_path)
+        values = calkit.quarto.extract_values(
+            text, doc_path, results=results_by_name(ck_info)
+        )
     except ValueError as e:
         values = []
         problems.append(str(e))
@@ -7287,9 +7307,15 @@ def post_project_quarto_components(
         ),
         posixpath.join(ext_dir, "provenance.js"): calkit.quarto.PROVENANCE_JS,
     }
+    # Values quoted from references, which the CLI writes before rendering
+    if any(v.ref for v in values):
+        for rel, data in calkit.references.values.get_values_data(
+            ck_info
+        ).items():
+            extension[rel] = json.dumps(data, indent=2)
     files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
     for path in [v.path for v in values] + [c.path for c in components]:
-        if path in files:
+        if path in files or path in extension:
             continue
         if is_file(path):
             files.append(path)
@@ -7300,6 +7326,7 @@ def post_project_quarto_components(
             extension=extension, files=files, problems=problems
         )
     provenance = _get_provenance_records(
+        problems,
         project=project,
         repo=repo,
         ref=ref,
@@ -7377,11 +7404,19 @@ def post_project_myst_components(
         except Exception:
             return None
 
+    # Read once each, since many values may come from one file
+    read_cache: dict[str, bytes | None] = {}
+
     def read_bytes(rel: str) -> bytes | None:
+        if rel in read_cache:
+            return read_cache[rel]
+        if rel in quoted:
+            return quoted[rel]
         if not is_file(rel):
             return None
+        data: bytes | None = None
         try:
-            data: bytes = app.projects.read_project_file(
+            data = app.projects.read_project_file(
                 project=project,
                 tree=tree,
                 path=rel,
@@ -7390,7 +7425,8 @@ def post_project_myst_components(
                 current_user=current_user,
             )
         except Exception:
-            return None
+            pass
+        read_cache[rel] = data
         return data
 
     text = read_text(doc_path)
@@ -7401,6 +7437,13 @@ def post_project_myst_components(
     except Exception:
         ck_info = {}
     ck_info = ck_info if isinstance(ck_info, dict) else {}
+    # Values quoted from references, which the CLI writes before building
+    quoted = {
+        rel: json.dumps(data).encode()
+        for rel, data in calkit.references.values.get_values_data(
+            ck_info
+        ).items()
+    }
     problems = []
     try:
         components, roles, included = calkit.myst.extract_document(
@@ -7460,6 +7503,7 @@ def post_project_myst_components(
             continue
         shown.append(role)
     provenance = _get_provenance_records(
+        problems,
         project=project,
         repo=repo,
         ref=ref,

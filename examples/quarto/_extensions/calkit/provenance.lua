@@ -396,6 +396,75 @@ end
 -- A CSV or TSV file's rows, read when the document renders, so they're
 -- what the file has now, up to as many as it says
 local function get_table(path, rows)
+  -- Rows of fields, quoted as RFC 4180 says, for where Pandoc has no CSV
+  -- reader, e.g., Quarto 2
+  local function read_delimited(text, sep)
+    local out, row, field = {}, {}, {}
+    local i, quoted = 1, false
+    while i <= #text do
+      local c = text:sub(i, i)
+      if quoted then
+        if c == '"' and text:sub(i + 1, i + 1) == '"' then
+          table.insert(field, '"')
+          i = i + 1
+        elseif c == '"' then
+          quoted = false
+        else
+          table.insert(field, c)
+        end
+      elseif c == '"' and #field == 0 then
+        quoted = true
+      elseif c == sep then
+        table.insert(row, table.concat(field))
+        field = {}
+      elseif c == "\n" or c == "\r" then
+        if c == "\r" and text:sub(i + 1, i + 1) == "\n" then
+          i = i + 1
+        end
+        table.insert(row, table.concat(field))
+        table.insert(out, row)
+        row, field = {}, {}
+      else
+        table.insert(field, c)
+      end
+      i = i + 1
+    end
+    if #field > 0 or #row > 0 then
+      table.insert(row, table.concat(field))
+      table.insert(out, row)
+    end
+    return out
+  end
+  -- A table with the first row as its header, as Pandoc's reader makes
+  local function to_table(fields)
+    local width = 0
+    for _, r in ipairs(fields) do
+      width = math.max(width, #r)
+    end
+    local function to_row(r)
+      local cells = {}
+      for j = 1, width do
+        table.insert(cells, pandoc.Cell({
+          pandoc.Plain(pandoc.Inlines(r[j] or "")),
+        }))
+      end
+      return pandoc.Row(cells)
+    end
+    local colspecs, body = {}, {}
+    for _ = 1, width do
+      table.insert(colspecs, {pandoc.AlignDefault, nil})
+    end
+    for k = 2, #fields do
+      table.insert(body, to_row(fields[k]))
+    end
+    return pandoc.Table(
+      pandoc.Caption(),
+      colspecs,
+      pandoc.TableHead({to_row(fields[1] or {})}),
+      {{attr = pandoc.Attr(), body = body, head = {}, row_head_columns = 0}},
+      pandoc.TableFoot()
+    )
+  end
   local _, ext = pandoc.path.split_extension(path)
   local reader = TABLE_READERS[ext:lower()] or "csv"
   local text = read_file(pandoc.path.join({find_project_dir(), path}), "rb")
@@ -407,6 +476,12 @@ local function get_table(path, rows)
   -- Without a byte order mark, and with what isn't UTF-8 replaced
   text = to_utf8((text:gsub("^\239\187\191", "")))
   local ok, doc = pcall(pandoc.read, text, reader)
+  if not ok then
+    local fields = read_delimited(text, reader == "tsv" and "\t" or ",")
+    if #fields > 0 then
+      ok, doc = true, pandoc.Pandoc({to_table(fields)})
+    end
+  end
   if not ok or #doc.blocks == 0 or doc.blocks[1].t ~= "Table" then
     return pandoc.Blocks({pandoc.Para({
       pandoc.Emph(words("Can't read " .. path)),

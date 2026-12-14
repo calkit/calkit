@@ -218,7 +218,19 @@ def test_shortcode_matches_python(tmp_path, monkeypatch):
     )
     cases = [
         ("results/r.json", "rms", f)
-        for f in ["", ".2f", ".3e", ".1%", "+.2f", "g", ".3g", "E", "%", ".2r"]
+        for f in [
+            "",
+            ".2f",
+            ".2F",
+            ".3e",
+            ".1%",
+            "+.2f",
+            "g",
+            ".3g",
+            "E",
+            "%",
+            ".2r",
+        ]
     ]
     cases += [
         ("results/r.json", "n", f)

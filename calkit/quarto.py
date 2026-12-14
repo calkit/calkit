@@ -536,6 +536,75 @@ end
 -- A CSV or TSV file's rows, read when the document renders, so they're
 -- what the file has now, up to as many as it says
 local function get_table(path, rows)
+  -- Rows of fields, quoted as RFC 4180 says, for where Pandoc has no CSV
+  -- reader, e.g., Quarto 2
+  local function read_delimited(text, sep)
+    local out, row, field = {}, {}, {}
+    local i, quoted = 1, false
+    while i <= #text do
+      local c = text:sub(i, i)
+      if quoted then
+        if c == '"' and text:sub(i + 1, i + 1) == '"' then
+          table.insert(field, '"')
+          i = i + 1
+        elseif c == '"' then
+          quoted = false
+        else
+          table.insert(field, c)
+        end
+      elseif c == '"' and #field == 0 then
+        quoted = true
+      elseif c == sep then
+        table.insert(row, table.concat(field))
+        field = {}
+      elseif c == "\n" or c == "\r" then
+        if c == "\r" and text:sub(i + 1, i + 1) == "\n" then
+          i = i + 1
+        end
+        table.insert(row, table.concat(field))
+        table.insert(out, row)
+        row, field = {}, {}
+      else
+        table.insert(field, c)
+      end
+      i = i + 1
+    end
+    if #field > 0 or #row > 0 then
+      table.insert(row, table.concat(field))
+      table.insert(out, row)
+    end
+    return out
+  end
+  -- A table with the first row as its header, as Pandoc's reader makes
+  local function to_table(fields)
+    local width = 0
+    for _, r in ipairs(fields) do
+      width = math.max(width, #r)
+    end
+    local function to_row(r)
+      local cells = {}
+      for j = 1, width do
+        table.insert(cells, pandoc.Cell({
+          pandoc.Plain(pandoc.Inlines(r[j] or "")),
+        }))
+      end
+      return pandoc.Row(cells)
+    end
+    local colspecs, body = {}, {}
+    for _ = 1, width do
+      table.insert(colspecs, {pandoc.AlignDefault, nil})
+    end
+    for k = 2, #fields do
+      table.insert(body, to_row(fields[k]))
+    end
+    return pandoc.Table(
+      pandoc.Caption(),
+      colspecs,
+      pandoc.TableHead({to_row(fields[1] or {})}),
+      {{attr = pandoc.Attr(), body = body, head = {}, row_head_columns = 0}},
+      pandoc.TableFoot()
+    )
+  end
   local _, ext = pandoc.path.split_extension(path)
   local reader = TABLE_READERS[ext:lower()] or "csv"
   local text = read_file(pandoc.path.join({find_project_dir(), path}), "rb")
@@ -547,6 +616,12 @@ local function get_table(path, rows)
   -- Without a byte order mark, and with what isn't UTF-8 replaced
   text = to_utf8((text:gsub("^\239\187\191", "")))
   local ok, doc = pcall(pandoc.read, text, reader)
+  if not ok then
+    local fields = read_delimited(text, reader == "tsv" and "\t" or ",")
+    if #fields > 0 then
+      ok, doc = true, pandoc.Pandoc({to_table(fields)})
+    end
+  end
   if not ok or #doc.blocks == 0 or doc.blocks[1].t ~= "Table" then
     return pandoc.Blocks({pandoc.Para({
       pandoc.Emph(words("Can't read " .. path)),
@@ -825,6 +900,19 @@ SHORTCODE_LUA = (
     + PROVENANCE_LUA_COMMON
     + VALUE_PROVENANCE_LUA
     + r"""
+-- A decimal number's value, read as JSON where it can be, since Quarto 2's
+-- WebAssembly build reads them in Lua inexactly
+local function to_float(text)
+  -- With what JSON leaves out, e.g., 1. and .5, filled in
+  local json = text:gsub("^%+", ""):gsub("^(-?)%.", "%10.")
+    :gsub("%.$", ".0"):gsub("%.([eE])", ".0%1")
+  local ok, value = pcall(quarto.json.decode, json)
+  if ok and type(value) == "number" then
+    return value
+  end
+  return tonumber(text)
+end
+
 -- A number as YAML writes it, which Pandoc's metadata gives as text
 local yaml_specials = {
   [".inf"] = math.huge, ["+.inf"] = math.huge, ["-.inf"] = -math.huge,
@@ -839,7 +927,7 @@ local function get_yaml_number(text)
     return math.tointeger(tonumber((text:gsub("_", ""))))
   end
   if text:match("^[-+]?[%d_]*%.?[%d_]*[eE]?[-+]?%d*$") and text:match("%d") then
-    return tonumber((text:gsub("_", "")))
+    return to_float((text:gsub("_", "")))
   end
   return nil
 end
@@ -1116,7 +1204,10 @@ local function load_toml(text)
     if base ~= nil then
       return math.tointeger(tonumber(plain:sub(3), base))
     end
-    return tonumber(plain) or token
+    if plain:match("^[-+]?%d+$") then
+      return tonumber(plain)
+    end
+    return to_float(plain) or token
   end
   while true do
     skip_blank()
@@ -1218,21 +1309,98 @@ local function lookup(data, key)
   return value
 end
 
+-- A finite, nonnegative float's digits rounded to n significant figures,
+-- without trailing zeros, and the exponent of the first. From %g, since
+-- Quarto 2's WebAssembly build writes %e and %f as is.
+local function round_digits(v, n)
+  local s = string.format("%." .. n .. "g", v)
+  local int, frac, exp = s:match("^(%d*)%.?(%d*)e?([-+]?%d*)$")
+  local digits = int .. frac
+  local lead = digits:find("[1-9]")
+  if lead == nil then
+    return "0", 0
+  end
+  return (digits:sub(lead):gsub("0+$", "")), (tonumber(exp) or 0) + #int - lead
+end
+
+local function sign_of(v)
+  return (v < 0 or (v == 0 and 1 / v < 0)) and "-" or ""
+end
+
 -- A finite number's sign, digits, and exponent, as Python's repr writes it
 local function repr_digits(v)
-  local s
-  for p = 0, 16 do
-    s = string.format("%." .. p .. "e", v)
-    if tonumber(s) == v then
-      break
+  local p = 1
+  while p < 17 and to_float(string.format("%." .. p .. "g", v)) ~= v do
+    p = p + 1
+  end
+  local digits, exp = round_digits(math.abs(v), p)
+  return sign_of(v), digits, exp
+end
+
+-- Whether string.format writes %f and %e, which Quarto 2's WebAssembly
+-- build doesn't
+local native_fe = string.format("%.2f", 1.5) == "1.50"
+
+-- A number as C's printf writes it with a flag, a precision, and one of
+-- fFeEgG, with f and e built from g's digits where they aren't native
+local function format_float(flag, prec, kind, v)
+  local lower = kind:lower()
+  -- Uppercased after, since Lua has no %F
+  local function upper(text)
+    return kind == lower and text or text:upper()
+  end
+  if native_fe or lower == "g" then
+    return upper(string.format("%" .. flag .. "." .. prec .. lower, v))
+  elseif v ~= v or v == math.huge or v == -math.huge then
+    return upper(string.format("%" .. flag .. "." .. prec .. "g", v))
+  end
+  local a = math.abs(v)
+  local digits, exp = "0", 0
+  local text
+  if lower == "e" then
+    if a > 0 then
+      digits, exp = round_digits(a, prec + 1)
+    end
+    digits = digits .. string.rep("0", prec + 1 - #digits)
+    text = digits:sub(1, 1)
+    if prec > 0 then
+      text = text .. "." .. digits:sub(2, prec + 1)
+    end
+    text = text .. string.format("e%s%02d", exp < 0 and "-" or "+",
+      math.abs(exp))
+  else
+    if a > 0 then
+      local first_digits, first = round_digits(a, 17)
+      local figures = first + 1 + prec
+      if figures > 0 then
+        -- Past what Lua formats, which only huge numbers need
+        digits, exp = round_digits(a, math.min(figures, 99))
+      elseif figures == 0 and tonumber(first_digits:sub(1, 1)) >= 5
+        and not (prec == 0 and a == 0.5) then
+        -- Rounds up to one in the last place shown
+        digits, exp = "1", -prec
+      end
+    end
+    if exp >= 0 then
+      digits = digits .. string.rep("0", exp + 1 + prec - #digits)
+      text = digits:sub(1, exp + 1)
+      if prec > 0 then
+        text = text .. "." .. digits:sub(exp + 2, exp + 1 + prec)
+      end
+    else
+      text = "0"
+      if prec > 0 then
+        text = text .. "." .. (string.rep("0", -exp - 1) .. digits
+          .. string.rep("0", prec)):sub(1, prec)
+      end
     end
   end
-  local sign, int, frac, exp_text = s:match("^(-?)(%d)%.?(%d*)e([-+]%d+)$")
-  local digits = (int .. frac):gsub("0+$", "")
-  if digits == "" then
-    digits = "0"
+  text = upper(text)
+  local sign = sign_of(v)
+  if sign == "" and flag == "+" then
+    sign = "+"
   end
-  return sign, digits, tonumber(exp_text) or 0
+  return sign .. text
 end
 
 -- A float as Python's repr writes it, which is how JSON does
@@ -1359,7 +1527,7 @@ local function format_spec(value, spec)
     elseif kind == "d" then
       text = string.format("%" .. sign .. "d", n)
     elseif kind == "%" then
-      text = string.format("%" .. sign .. "." .. prec .. "f", n * 100) .. "%"
+      text = format_float(sign, tonumber(prec), "f", n * 100) .. "%"
     elseif kind == "r" then
       text = to_figures(n, math.max(tonumber(prec), 1))
       if sign == "+" and text:sub(1, 1) ~= "-" then
@@ -1375,14 +1543,14 @@ local function format_spec(value, spec)
           text = "+" .. text
         end
       else
-        local s, mantissa, exp = string.format(
-          "%" .. sign .. "." .. prec .. "e", n
+        local s, mantissa, exp = format_float(
+          sign, tonumber(prec), "e", n
         ):match("^([+-]?)([%d.]+)e([-+]%d+)$")
         text = "\2" .. s .. mantissa .. " \\times 10^{"
           .. math.tointeger(tonumber(exp)) .. "}\3"
       end
     else
-      text = string.format("%" .. sign .. "." .. prec .. kind, n)
+      text = format_float(sign, tonumber(prec), kind, n)
     end
   end
   if sep ~= "" then

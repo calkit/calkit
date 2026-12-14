@@ -149,13 +149,13 @@ do, with a fenced div whose content is its caption,
 so citations and cross-references in it work:
 
 ```markdown
-::: {.ckfigure src="figures/fit.png" #fig-fit width="80%"}
+::: {#fig-fit .ckfigure src="figures/fit.png" width="80%"}
 The fit, with its residuals.
 :::
 
 As @fig-fit and @tbl-fits show, ...
 
-::: {.cktable src="results/fits.csv" #tbl-fits rows="10"}
+::: {#tbl-fits .cktable src="results/fits.csv" rows="10"}
 Each run's fit.
 :::
 
@@ -167,6 +167,8 @@ Each run's fit.
 
 A notebook a Quarto stage renders can use them in its Markdown cells too.
 Paths are relative to the project, as for `ckvalue`.
+Put a label, e.g., `#fig-fit`, before the class,
+since Quarto 2 doesn't read it after a `key=value` attribute.
 `ckfigure` shows an image as a numbered figure,
 with Quarto's figure options and classes, e.g., `width`, `fig-pos`, or
 `.lightbox`,

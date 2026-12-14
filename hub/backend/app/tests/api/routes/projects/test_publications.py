@@ -1,5 +1,6 @@
 """Tests for publication routes: the Overleaf import and its components."""
 
+import hashlib
 import io
 import os
 import uuid
@@ -669,3 +670,102 @@ def test_post_project_latex_components(
             "copies": [],
             "problems": [],
         }
+
+
+def test_post_project_quarto_components(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    report = (
+        "---\ntitle: R\n---\n\n"
+        "Fit {{< ckvalue results/m.json x .1f >}}.\n\n"
+        '::: {#fig-plot .ckfigure src="figures/plot.png"}\nPlot\n:::\n\n'
+        '::: {#fig-stored .ckfigure src="figures/stored.png"}\nStored\n:::\n'
+    )
+    files = {
+        "results/m.json": b'{"x": 1.5}',
+        "figures/plot.png": b"png",
+        "site/_quarto.yml": b"project:\n  type: default\n",
+        "site/report.qmd": report.encode(),
+    }
+    repo, _ = _make_repo(tmp_path, files, {"name": "p"})
+    fake_project = SimpleNamespace(
+        path=None,
+        owner_account_name="o",
+        address="p",
+        name="p",
+        id=uuid.uuid4(),
+        owner_github_name="o",
+        git_repo_url="https://github.com/o/p",
+    )
+    dvc_outs = {"figures/stored.png": {"md5": "a" * 32, "size": 3}}
+    with (
+        patch(
+            "app.api.routes.projects.core.app.projects.get_project",
+            return_value=fake_project,
+        ),
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch(
+            "app.api.routes.projects.core.app.projects.dvc_outputs_from_tree",
+            return_value=dvc_outs,
+        ),
+        patch(
+            "app.api.routes.projects.core.app.projects."
+            "get_storage_locations_for_project",
+            return_value=[],
+        ),
+    ):
+
+        def post(sources: dict[str, str] | None = None) -> dict[str, Any]:
+            resp = client.post(
+                "/projects/o/p/quarto-components",
+                json={"path": "site/report.qmd", "sources": sources or {}},
+                headers=normal_user_token_headers,
+            )
+            assert resp.status_code == 200, resp.text
+            return resp.json()
+
+        # The extension goes in the document's Quarto project, and what its
+        # values and components read is named for the caller to fetch,
+        # including a figure stored with DVC
+        body = post()
+        assert sorted(body["extension"]) == [
+            "site/_extensions/calkit/_extension.yml",
+            "site/_extensions/calkit/calkit.lua",
+            "site/_extensions/calkit/provenance.js",
+            "site/_extensions/calkit/provenance.lua",
+        ]
+        assert body["files"] == [
+            "calkit.yaml",
+            "results/m.json",
+            "figures/plot.png",
+            "figures/stored.png",
+        ]
+        assert body["problems"] == []
+        assert (
+            body["provenance_path"]
+            == ".calkit/local/provenance/site/report.qmd.json"
+        )
+        assert set(body["provenance"]["components"]) == {
+            "figures/plot.png",
+            "figures/stored.png",
+        }
+        assert "results/m.json:x" in body["provenance"]["values"]
+        # The editor's unsaved text is read instead, and counted as the
+        # document, so it doesn't show as changed
+        text = "{{< ckvalue results/missing.json y >}}\n"
+        body = post({"site/report.qmd": text})
+        assert body["files"] == ["calkit.yaml"]
+        assert body["problems"] == [
+            "results/missing.json is not in the project yet"
+        ]
+        assert (
+            body["provenance"]["source_sha1"]
+            == hashlib.sha1(text.encode()).hexdigest()
+        )
+        # A document showing nothing from the project needs only the
+        # extension
+        body = post({"site/report.qmd": "Just text.\n"})
+        assert body["provenance"] is None
+        assert body["files"] == ["calkit.yaml"]

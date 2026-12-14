@@ -2149,6 +2149,34 @@ class LatexComponents(BaseModel):
     problems: list[str] = []
 
 
+class QuartoComponentsRequest(BaseModel):
+    """A Quarto document to bring Calkit's extension and components in
+    for."""
+
+    # Repo-relative
+    path: str
+    # Text that differs from what's committed, e.g., an editor's unsaved
+    # changes, by repo-relative path
+    sources: dict[str, str] = {}
+
+
+class QuartoComponents(BaseModel):
+    """What rendering a Quarto document elsewhere needs for Calkit's
+    shortcodes and components, as ``calkit quarto render`` would write it.
+    """
+
+    # The extension from this hub's Calkit, by project path
+    extension: dict[str, str] = {}
+    # Project files its values and components read when it renders, for
+    # the caller to fetch
+    files: list[str] = []
+    # Where its components and values came from, and where the extension
+    # reads that, relative to the project
+    provenance_path: str | None = None
+    provenance: dict[str, Any] | None = None
+    problems: list[str] = []
+
+
 class MiscArtifact(BaseModel):
     """A calkit.yaml ``misc`` entry: a path attributed to someone or to
     somewhere, without being a figure, dataset, or publication.

@@ -9992,6 +9992,84 @@ export const PublicationOverleafSchema = {
   title: "PublicationOverleaf",
 } as const
 
+export const QuartoComponentsSchema = {
+  properties: {
+    extension: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Extension",
+      default: {},
+    },
+    files: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Files",
+      default: [],
+    },
+    provenance_path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance Path",
+    },
+    provenance: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provenance",
+    },
+    problems: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Problems",
+      default: [],
+    },
+  },
+  type: "object",
+  title: "QuartoComponents",
+  description:
+    "What rendering a Quarto document elsewhere needs for Calkit's\nshortcodes and components, as ``calkit quarto render`` would write it.",
+} as const
+
+export const QuartoComponentsRequestSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    sources: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Sources",
+      default: {},
+    },
+  },
+  type: "object",
+  required: ["path"],
+  title: "QuartoComponentsRequest",
+  description:
+    "A Quarto document to bring Calkit's extension and components in\nfor.",
+} as const
+
 export const QuestionSchema = {
   properties: {
     id: {

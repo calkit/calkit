@@ -487,6 +487,8 @@ import type {
   PostProjectPublicationResponses,
   PostProjectPushEventErrors,
   PostProjectPushEventResponses,
+  PostProjectQuartoComponentsErrors,
+  PostProjectQuartoComponentsResponses,
   PostProjectQuestionErrors,
   PostProjectQuestionResponses,
   PostProjectReferenceItemErrors,
@@ -598,6 +600,7 @@ import type {
   PutUserSubscriptionAdminResponses,
   PutUserSubscriptionErrors,
   PutUserSubscriptionResponses,
+  QuartoComponentsRequest,
   QuestionPost,
   QuestionPut,
   ReadUserByIdErrors,
@@ -5859,6 +5862,65 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/latex-components",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post Project Quarto Components
+   *
+   * What a Quarto document needs for Calkit's shortcodes and components
+   * when it renders elsewhere, e.g., in the browser, as
+   * ``calkit quarto render`` would write it.
+   *
+   * The document is read from ``sources`` where given, e.g., an editor's
+   * unsaved text, and otherwise from the project at ``ref``. Files its values
+   * and components read are named for the caller to fetch, since one may be
+   * large or stored with DVC, and where each came from is worked out here,
+   * from the pipeline's status.
+   */
+  public static postProjectQuartoComponents<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      ref?: string | null
+      quartoComponentsRequest: QuartoComponentsRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectQuartoComponentsResponses,
+    PostProjectQuartoComponentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "ref" },
+            { key: "quartoComponentsRequest", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectQuartoComponentsResponses,
+      PostProjectQuartoComponentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/quarto-components",
       ...options,
       ...params,
       headers: {

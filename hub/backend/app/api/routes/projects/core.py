@@ -63,10 +63,12 @@ import calkit.core
 import calkit.detect
 import calkit.environments
 import calkit.environments.texlive
+import calkit.git
 import calkit.google
 import calkit.latex
 import calkit.pipeline
 import calkit.provenance
+import calkit.quarto
 import calkit.questions
 import calkit.references.values
 import calkit.resources
@@ -179,6 +181,8 @@ from app.models import (
     PublicationComponent,
     PublicationComponents,
     PublicationKind,
+    QuartoComponents,
+    QuartoComponentsRequest,
     Question,
     QuestionEvidence,
     QuestionEvidenceValue,
@@ -7087,6 +7091,187 @@ def post_project_latex_components(
         values=plan.values,
         copies=[rel for rel, here in plan.files.items() if here],
         problems=plan.problems,
+    )
+
+
+@router.post("/projects/{owner_name}/{project_name}/quarto-components")
+def post_project_quarto_components(
+    owner_name: str,
+    project_name: str,
+    req: QuartoComponentsRequest,
+    current_user: CurrentUserOptional,
+    session: SessionDep,
+    ref: str | None = None,
+) -> QuartoComponents:
+    """What a Quarto document needs for Calkit's shortcodes and components
+    when it renders elsewhere, e.g., in the browser, as
+    ``calkit quarto render`` would write it.
+
+    The document is read from ``sources`` where given, e.g., an editor's
+    unsaved text, and otherwise from the project at ``ref``. Files its values
+    and components read are named for the caller to fetch, since one may be
+    large or stored with DVC, and where each came from is worked out here,
+    from the pipeline's status.
+    """
+    doc_path = _normalize_artifact_file_path(req.path)
+    project = app.projects.get_project(
+        owner_name=owner_name,
+        project_name=project_name,
+        session=session,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=DEFAULT_REPO_TTL,
+        ref=ref,
+    )
+    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
+    sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
+
+    def is_file(rel: str) -> bool:
+        out = dvc_outs.get(rel)
+        return tree.is_file(rel) or bool(
+            out and out.get("md5") and not str(out["md5"]).endswith(".dir")
+        )
+
+    def read_yaml(rel: str) -> dict[str, Any]:
+        try:
+            data = ryaml.load(tree.read_bytes(rel).decode("utf-8"))
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    if doc_path in sources:
+        text = sources[doc_path]
+    else:
+        try:
+            text = tree.read_bytes(doc_path).decode("utf-8", errors="replace")
+        except Exception:
+            raise HTTPException(404, f"{doc_path} not found")
+    problems = []
+    try:
+        values = calkit.quarto.extract_values(text, doc_path)
+    except ValueError as e:
+        values = []
+        problems.append(str(e))
+    components = calkit.quarto.extract_components(text)
+    # The nearest Quarto project at or above the document, where Quarto
+    # looks for the extension
+    quarto_dir = folder = posixpath.dirname(doc_path)
+    while not any(
+        tree.is_file(posixpath.join(quarto_dir, name))
+        for name in ("_quarto.yml", "_quarto.yaml")
+    ):
+        if quarto_dir in ("", "."):
+            quarto_dir = folder
+            break
+        quarto_dir = posixpath.dirname(quarto_dir)
+    ext_dir = posixpath.join(quarto_dir, calkit.quarto.EXTENSION_DIR)
+    extension = {
+        posixpath.join(ext_dir, "_extension.yml"): calkit.quarto.EXTENSION_YML,
+        posixpath.join(ext_dir, "calkit.lua"): calkit.quarto.SHORTCODE_LUA,
+        posixpath.join(ext_dir, "provenance.lua"): (
+            calkit.quarto.PROVENANCE_LUA
+        ),
+        posixpath.join(ext_dir, "provenance.js"): calkit.quarto.PROVENANCE_JS,
+    }
+    files = ["calkit.yaml"] if tree.is_file("calkit.yaml") else []
+    for path in [v.path for v in values] + [c.path for c in components]:
+        if path in files:
+            continue
+        if is_file(path):
+            files.append(path)
+        else:
+            problems.append(f"{path} is not in the project yet")
+    if not components and not values:
+        return QuartoComponents(
+            extension=extension, files=files, problems=problems
+        )
+    # Where each came from, as the pipeline stands at this commit, with
+    # the document as the editor has it, so it doesn't read as changed
+    ck_info = read_yaml("calkit.yaml")
+    dvc_yaml = read_yaml("dvc.yaml")
+    dvc_lock = read_yaml("dvc.lock")
+    statuses: dict[str, Any] = {}
+    try:
+        statuses = compute_stage_statuses(
+            dvc_yaml=dvc_yaml,
+            dvc_lock=dvc_lock,
+            tree=tree,
+            owner_name=project.owner_account_name,
+            project_name=project.address,
+            storage_locations=app.projects.get_storage_locations_for_project(
+                project
+            ),
+            cache_token=resolve_commit_sha(repo, ref),
+        )
+    except Exception as e:
+        logger.warning(
+            f"Failed to compute pipeline status for {doc_path}: {e}"
+        )
+    try:
+        stage_runs = json.loads(tree.read_bytes(".calkit/stage-runs.json"))
+    except Exception:
+        stage_runs = {}
+    head_sha = resolve_commit_sha(repo, ref)
+
+    def get_stage_status(name: str) -> dict[str, Any]:
+        status = statuses.get(name) or StageStatus(status="not-run")
+        dumped: dict[str, Any] = status.model_dump()
+        return dumped
+
+    def get_file_url(path: str, commit_sha: str | None) -> str | None:
+        if not project.git_repo_url or not tree.is_file(path):
+            return None
+        url: str | None = calkit.git.get_web_file_url(
+            project.git_repo_url, commit_sha or head_sha, path
+        )
+        return url
+
+    document_stage = next(
+        (
+            name
+            for name, stage in (ck_info.get("pipeline", {}) or {})
+            .get("stages", {})
+            .items()
+            if isinstance(stage, dict)
+            and stage.get("kind") == "quarto"
+            and posixpath.normpath(
+                posixpath.join(
+                    stage.get("wdir") or "", stage.get("target_path") or ""
+                )
+            )
+            == doc_path
+        ),
+        None,
+    )
+    provenance = calkit.quarto.get_provenance_records(
+        components,
+        doc_path,
+        values=values,
+        get_file_url=get_file_url,
+        document_stage=document_stage,
+        ck_info=ck_info,
+        dvc_yaml=dvc_yaml,
+        dvc_lock=dvc_lock,
+        stage_runs=stage_runs if isinstance(stage_runs, dict) else {},
+        get_stage_status=get_stage_status,
+        is_file=is_file,
+        is_dir=lambda p: tree.is_dir(p),
+        listdir=lambda p: tree.listdir(p) if tree.is_dir(p) else [],
+        read_bytes=tree.read_bytes,
+    )
+    provenance["source_sha1"] = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    return QuartoComponents(
+        extension=extension,
+        files=files,
+        provenance_path=calkit.quarto.get_provenance_path(doc_path),
+        provenance=provenance,
+        problems=problems,
     )
 
 

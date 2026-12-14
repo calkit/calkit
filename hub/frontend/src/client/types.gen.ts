@@ -5773,6 +5773,58 @@ export type PublicationOverleaf = {
 }
 
 /**
+ * QuartoComponents
+ *
+ * What rendering a Quarto document elsewhere needs for Calkit's
+ * shortcodes and components, as ``calkit quarto render`` would write it.
+ */
+export type QuartoComponents = {
+  /**
+   * Extension
+   */
+  extension?: {
+    [key: string]: string
+  }
+  /**
+   * Files
+   */
+  files?: Array<string>
+  /**
+   * Provenance Path
+   */
+  provenance_path?: string | null
+  /**
+   * Provenance
+   */
+  provenance?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Problems
+   */
+  problems?: Array<string>
+}
+
+/**
+ * QuartoComponentsRequest
+ *
+ * A Quarto document to bring Calkit's extension and components in
+ * for.
+ */
+export type QuartoComponentsRequest = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Sources
+   */
+  sources?: {
+    [key: string]: string
+  }
+}
+
+/**
  * Question
  */
 export type Question = {
@@ -13981,6 +14033,47 @@ export type PostProjectLatexComponentsResponses = {
 
 export type PostProjectLatexComponentsResponse =
   PostProjectLatexComponentsResponses[keyof PostProjectLatexComponentsResponses]
+
+export type PostProjectQuartoComponentsData = {
+  body: QuartoComponentsRequest
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: {
+    /**
+     * Ref
+     */
+    ref?: string | null
+  }
+  url: "/projects/{owner_name}/{project_name}/quarto-components"
+}
+
+export type PostProjectQuartoComponentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectQuartoComponentsError =
+  PostProjectQuartoComponentsErrors[keyof PostProjectQuartoComponentsErrors]
+
+export type PostProjectQuartoComponentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: QuartoComponents
+}
+
+export type PostProjectQuartoComponentsResponse =
+  PostProjectQuartoComponentsResponses[keyof PostProjectQuartoComponentsResponses]
 
 export type PostProjectMiscData = {
   body: MiscArtifactPost

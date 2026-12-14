@@ -59,13 +59,13 @@
     }
   },
   "find-calkit-papers": {
-    "start_time": "2026-12-13T13:55:07.511000",
-    "end_time": "2026-12-13T13:55:13.227000",
-    "git_rev": "1956e214e3a2e953149712b755daf9ef43846418",
+    "start_time": "2026-12-14T14:13:30.195000",
+    "end_time": "2026-12-14T14:13:47.567000",
+    "git_rev": "00d1c32858ce3d087a8bc194da77eacc31f3e0c7",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:1c8ea6287baeb136cbad59f5eea93f49b817d12ad8610d0fe71f58836a278e39",
-    "calkit_version": "0.55.3",
-    "calkit_git_rev": "1956e214e3a2e953149712b755daf9ef43846418",
+    "dvc_lock_hash": "sha256:1a4c873af539fd43b0fbfcd2b786a673243fa5fb4b24653b54a9a856b6ca8f18",
+    "calkit_version": "0.55.4.dev6+g00d1c3285",
+    "calkit_git_rev": "00d1c32858ce3d087a8bc194da77eacc31f3e0c7",
     "system": {
       "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
       "os": "Linux",
@@ -77,13 +77,13 @@
     }
   },
   "find-calkit-projects": {
-    "start_time": "2026-12-13T13:30:15.088000",
-    "end_time": "2026-12-13T13:55:07.511000",
-    "git_rev": "1956e214e3a2e953149712b755daf9ef43846418",
+    "start_time": "2026-12-14T14:06:34.260000",
+    "end_time": "2026-12-14T14:13:30.195000",
+    "git_rev": "00d1c32858ce3d087a8bc194da77eacc31f3e0c7",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:010843e7164b83b6ee443b46599256932a793488bfc4e43a4419a78ba7113124",
-    "calkit_version": "0.55.3",
-    "calkit_git_rev": "1956e214e3a2e953149712b755daf9ef43846418",
+    "dvc_lock_hash": "sha256:5e888ef3f3b88dd6cbf980c909952e994a9606ea586ff470391da45ca8bdf94f",
+    "calkit_version": "0.55.4.dev6+g00d1c3285",
+    "calkit_git_rev": "00d1c32858ce3d087a8bc194da77eacc31f3e0c7",
     "system": {
       "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
       "os": "Linux",
@@ -195,14 +195,14 @@
     }
   },
   "one-pager/pdf": {
-    "start_time": "2026-12-13T13:55:21.140000",
-    "end_time": "2026-12-13T13:55:25.336000",
+    "start_time": "2026-12-14T14:13:55.920000",
+    "end_time": "2026-12-14T14:14:00.139000",
     "environment": "tex",
-    "git_rev": "1956e214e3a2e953149712b755daf9ef43846418",
+    "git_rev": "00d1c32858ce3d087a8bc194da77eacc31f3e0c7",
     "git_dirty": true,
-    "dvc_lock_hash": "sha256:4b06bd241041290cf02173410686936ff9d92240cf656b7df6ff6896f3071dfd",
-    "calkit_version": "0.55.3",
-    "calkit_git_rev": "1956e214e3a2e953149712b755daf9ef43846418",
+    "dvc_lock_hash": "sha256:e7a79a2ef4ebd8b99055fe10f94b2bd859be8822263082f2955efd61fae5ee6b",
+    "calkit_version": "0.55.4.dev6+g00d1c3285",
+    "calkit_git_rev": "00d1c32858ce3d087a8bc194da77eacc31f3e0c7",
     "system": {
       "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
       "os": "Linux",
@@ -268,14 +268,14 @@
     }
   },
   "traction": {
-    "start_time": "2026-12-13T13:55:16.650000",
-    "end_time": "2026-12-13T13:55:18.776000",
+    "start_time": "2026-12-14T14:13:51.335000",
+    "end_time": "2026-12-14T14:13:53.504000",
     "environment": "pipeline",
-    "git_rev": "1956e214e3a2e953149712b755daf9ef43846418",
+    "git_rev": "00d1c32858ce3d087a8bc194da77eacc31f3e0c7",
     "git_dirty": true,
-    "dvc_lock_hash": "sha256:21306f8f954864a70ed9bc7cd6d3b96c403fdaa89131de518b69078d8ae89fb2",
-    "calkit_version": "0.55.3",
-    "calkit_git_rev": "1956e214e3a2e953149712b755daf9ef43846418",
+    "dvc_lock_hash": "sha256:0ce32e6473b863bbcf535b4561822cf6a8969d76f19741c2f9abedf5ad89552d",
+    "calkit_version": "0.55.4.dev6+g00d1c3285",
+    "calkit_git_rev": "00d1c32858ce3d087a8bc194da77eacc31f3e0c7",
     "system": {
       "machine_id": "88bf76acbc8c4b1db5b59f7a17812259",
       "os": "Linux",

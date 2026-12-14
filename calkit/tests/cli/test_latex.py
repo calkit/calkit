@@ -2407,7 +2407,7 @@ def test_comments(tmp_dir):
         assert f.read().endswith(example)
 
 
-def test_from_markdown(tmp_dir):
+def test_build_markdown(tmp_dir):
     import calkit.docx
 
     if calkit.docx.find_pandoc() is None:
@@ -2469,7 +2469,7 @@ def test_from_markdown(tmp_dir):
         [
             "calkit",
             "latex",
-            "from-markdown",
+            "build-markdown",
             os.path.abspath("main.md"),
             "-o",
             "build/main.tex",
@@ -2492,13 +2492,13 @@ def test_from_markdown(tmp_dir):
     assert "-->2.0<!--" in open("main.md").read()
     # Only PDFs and LaTeX can be written
     result = subprocess.run(
-        ["calkit", "latex", "from-markdown", "main.md", "-o", "main.html"],
+        ["calkit", "latex", "build-markdown", "main.md", "-o", "main.html"],
         capture_output=True,
     )
     assert result.returncode != 0
     # Nor from outside the project
     result = subprocess.run(
-        ["calkit", "latex", "from-markdown", "../x.md", "-o", "x.pdf"],
+        ["calkit", "latex", "build-markdown", "../x.md", "-o", "x.pdf"],
         capture_output=True,
         text=True,
     )
@@ -2511,6 +2511,6 @@ def test_no_env_check_alias():
     # Accepted wherever --no-check is, since it only skips the environment's
     group = typer.main.get_command(latex_app)
     assert isinstance(group, typer.core.TyperGroup)
-    for name in ["build", "from-markdown", "diff"]:
+    for name in ["build", "build-markdown", "diff"]:
         opts = {o for p in group.commands[name].params for o in p.opts}
         assert {"--no-check", "--no-env-check"} <= opts

@@ -5135,7 +5135,7 @@ Work with LaTeX.
 | -------------------------------------------------------- | ---------------------------------------------------------------------- |
 | [`from-json`](#subcommand-latex-tex-from-json)           | Convert a JSON file to LaTeX.                                          |
 | [`from-questions`](#subcommand-latex-tex-from-questions) | Write the project's questions and answers as a LaTeX command.          |
-| [`from-markdown`](#subcommand-latex-tex-from-markdown)   | Build a Markdown file into a PDF with pandoc and LaTeX.                |
+| [`build-markdown`](#subcommand-latex-tex-build-markdown) | Build a Markdown file into a PDF with pandoc and LaTeX.                |
 | [`map-components`](#subcommand-latex-tex-map-components) | Map in components a LaTeX document includes with `\ck*` commands.      |
 | [`warm-cache`](#subcommand-latex-tex-warm-cache)         | Download TeX Live's base packages and build its formats ahead of time. |
 | [`build`](#subcommand-latex-tex-build)                   | Build a PDF of a LaTeX document with latexmk.                          |
@@ -5195,9 +5195,9 @@ Options:
 | `--output`, `-o` | list[str] | yes      |           | Output LaTeX file path(s).           |
 | `--command`      | str       | no       | questions | Command name to use in LaTeX output. |
 
-<a id="subcommand-latex-tex-from-markdown"></a>
+<a id="subcommand-latex-tex-build-markdown"></a>
 
-#### `calkit latex|tex from-markdown`
+#### `calkit latex|tex build-markdown`
 
 Build a Markdown file into a PDF with pandoc and LaTeX.
 
@@ -5206,7 +5206,7 @@ Value markers are filled from their results files, which keeps the Markdown itse
 Usage:
 
 ```text
-calkit latex|tex from-markdown [OPTIONS] MD-PATH
+calkit latex|tex build-markdown [OPTIONS] MD-PATH
 ```
 
 Arguments:

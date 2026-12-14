@@ -48,6 +48,15 @@ export const TEXT_EXT = new Set([
   "cfg",
 ])
 const IMG_EXT = new Set(["png", "jpg", "jpeg", "pdf", "eps", "gif"])
+
+// Which files, by extension, a document's editor loads, and which of those
+// are text
+export interface FileKinds {
+  text: Set<string>
+  binary: Set<string>
+}
+
+const LATEX_KINDS: FileKinds = { text: TEXT_EXT, binary: IMG_EXT }
 const SKIP_PREFIXES = [".calkit/", ".git/", ".dvc/"]
 const MAX_FILES = 150
 const MAX_DEPTH = 5
@@ -78,9 +87,9 @@ export function ext(p: string): string {
   return i < 0 ? "" : p.slice(i + 1).toLowerCase()
 }
 
-function relevant(name: string): boolean {
+function relevant(name: string, kinds: FileKinds): boolean {
   const e = ext(name)
-  return TEXT_EXT.has(e) || IMG_EXT.has(e)
+  return kinds.text.has(e) || kinds.binary.has(e)
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -181,6 +190,7 @@ async function listDir(
   depth: number,
   acc: Map<string, string>,
   virtualDir: string = dir,
+  kinds: FileKinds = LATEX_KINDS,
 ): Promise<void> {
   if (depth > MAX_DEPTH || acc.size >= MAX_FILES) {
     return
@@ -205,8 +215,9 @@ async function listDir(
         depth + 1,
         acc,
         virtualPath,
+        kinds,
       )
-    } else if (relevant(item.name)) {
+    } else if (relevant(item.name, kinds)) {
       acc.set(virtualPath, item.path)
     }
   }
@@ -219,6 +230,7 @@ async function expandDep(
   dep: string,
   acc: Map<string, string>,
   rules: MapPathsRule[],
+  kinds: FileKinds = LATEX_KINDS,
 ): Promise<void> {
   if (SKIP_PREFIXES.some((p) => dep.startsWith(p)) || dep.startsWith(".")) {
     return
@@ -239,24 +251,25 @@ async function expandDep(
     }
   }
   if (res.type === "dir") {
-    await listDir(ownerName, projectName, readPath, 0, acc, dep)
-  } else if (relevant(dep)) {
+    await listDir(ownerName, projectName, readPath, 0, acc, dep, kinds)
+  } else if (relevant(dep, kinds)) {
     acc.set(dep, readPath)
   }
 }
 
-async function fetchOne(
+export async function fetchOne(
   ownerName: string,
   projectName: string,
   path: string,
   readPath: string = path,
+  kinds: FileKinds = LATEX_KINDS,
 ): Promise<ProjectFile | null> {
   const res = await getContents(ownerName, projectName, readPath)
   if (!res) {
     return null
   }
   const generated = readPath !== path
-  if (TEXT_EXT.has(ext(path))) {
+  if (kinds.text.has(ext(path))) {
     // Files over the API's inline-content size limit come back as a signed
     // URL with no `content` — fetch the text so large sources aren't empty.
     let text = ""
@@ -284,8 +297,9 @@ export async function loadLatexProject(
   projectName: string,
   texPath: string,
   deps?: string[] | null,
-  opts?: { fresh?: boolean },
+  opts?: { fresh?: boolean; kinds?: FileKinds },
 ): Promise<ProjectFile[]> {
+  const kinds = opts?.kinds ?? LATEX_KINDS
   // The content endpoint serves a cached server-side clone (default TTL), so a
   // plain load can miss others' just-pushed commits. When refreshing (the
   // editor's "Pull updates"), force one ttl=0 read first to make the server
@@ -325,7 +339,7 @@ export async function loadLatexProject(
   // directory), so they're never crowded out of the MAX_FILES budget by the
   // scans below.
   for (const dep of deps ?? []) {
-    await expandDep(ownerName, projectName, dep, paths, rules)
+    await expandDep(ownerName, projectName, dep, paths, rules, kinds)
   }
   const dir = texPath.includes("/")
     ? texPath.slice(0, texPath.lastIndexOf("/"))
@@ -337,7 +351,7 @@ export async function loadLatexProject(
     const underDir =
       dir === "" || rule.dest === dir || rule.dest.startsWith(`${dir}/`)
     if (underDir && !paths.has(rule.dest)) {
-      await expandDep(ownerName, projectName, rule.dest, paths, rules)
+      await expandDep(ownerName, projectName, rule.dest, paths, rules, kinds)
     }
   }
   // Then always scan the .tex's own directory. A latex stage's deps are usually
@@ -345,10 +359,10 @@ export async function loadLatexProject(
   // style, and bib-style files it needs (e.g. a journal's jfm.cls). Those aren't
   // pipeline deps, and without them the in-browser compile dies with
   // "File `jfm.cls' not found".
-  await listDir(ownerName, projectName, dir, 0, paths)
+  await listDir(ownerName, projectName, dir, 0, paths, dir, kinds)
   const files = await Promise.all(
     [...paths].map(([path, readPath]) =>
-      fetchOne(ownerName, projectName, path, readPath).catch(() => null),
+      fetchOne(ownerName, projectName, path, readPath, kinds).catch(() => null),
     ),
   )
   // Only the project's own files go here. Anything missing from the in-browser

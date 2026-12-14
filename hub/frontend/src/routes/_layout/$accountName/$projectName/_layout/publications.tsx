@@ -59,6 +59,7 @@ import PdfAnnotator, {
 } from "../../../../../components/Publications/PdfAnnotator"
 import PublicationComponents from "../../../../../components/Publications/PublicationComponents"
 import PublicationView from "../../../../../components/Publications/PublicationView"
+import QuartoEditor from "../../../../../components/Publications/QuartoEditor"
 import ArtifactReleasesPanel from "../../../../../components/Releases/ArtifactReleasesPanel"
 import useAuth from "../../../../../hooks/useAuth"
 import useCustomToast from "../../../../../hooks/useCustomToast"
@@ -71,6 +72,7 @@ import {
   classifyPublicationDeps,
   declaredInputs,
 } from "../../../../../lib/provenance"
+import { getQuartoSourcePath } from "../../../../../lib/quartoProject"
 
 const pubSearchSchema = z.object({
   path: z.string().optional(),
@@ -138,6 +140,7 @@ function PubInfo({
       }),
     })
   const texPath = getLatexSourcePath(publication)
+  const qmdPath = getQuartoSourcePath(publication)
   // What went into the publication: its stage's concrete inputs in dvc.yaml,
   // sorted against the declared figures, plus any stage that copies files
   // into the publication's folder (e.g., a map-paths stage).
@@ -272,6 +275,16 @@ function PubInfo({
               }),
             })
           }
+        />
+      )}
+      {userHasWriteAccess && qmdPath && editorOpen && (
+        <QuartoEditor
+          isOpen={Boolean(editorOpen)}
+          onClose={closeEditor}
+          ownerName={ownerName}
+          projectName={projectName}
+          docPath={qmdPath}
+          deps={publication.stage_info?.deps ?? undefined}
         />
       )}
       <Text fontSize="sm" mb={1}>
@@ -492,10 +505,12 @@ function Publications() {
   )
   const isPdf = selectedPub?.path?.endsWith(".pdf") ?? false
   const texPath = selectedPub ? getLatexSourcePath(selectedPub) : null
+  const qmdPath = selectedPub ? getQuartoSourcePath(selectedPub) : null
   const canEditLatex = userHasWriteAccess && !!texPath
+  const canEditQuarto = userHasWriteAccess && !!qmdPath
   const isStale = selectedPub?.stage_status?.status === "stale"
   const toolbarAction =
-    isStale || canEditLatex ? (
+    isStale || canEditLatex || canEditQuarto ? (
       <HStack spacing={2}>
         {isStale && (
           <Tooltip label="This publication is out of date. Re-run the pipeline to rebuild it.">
@@ -512,6 +527,18 @@ function Publications() {
           >
             <Icon as={MdEdit} mr={1} />
             Edit LaTeX
+          </Button>
+        )}
+        {canEditQuarto && (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() =>
+              navigate({ search: (prev) => ({ ...prev, editor_open: true }) })
+            }
+          >
+            <Icon as={MdEdit} mr={1} />
+            Edit Quarto
           </Button>
         )}
       </HStack>

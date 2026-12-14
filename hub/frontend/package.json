@@ -15,6 +15,7 @@
   "dependencies": {
     "@chakra-ui/icons": "2.1.1",
     "@chakra-ui/react": "2.8.2",
+    "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.12.4",
     "@codemirror/legacy-modes": "^6.5.3",
     "@codemirror/state": "^6.7.0",
@@ -61,6 +62,7 @@
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.0",
     "remark-math": "^6.0.0",
+    "sass": "^1.109.0",
     "use-debounce": "^10.0.4"
   },
   "devDependencies": {

@@ -1335,7 +1335,7 @@ def test_get_path_provenance():
             },
             # What the Markdown stage generates for its PDF
             "notes/pdf": {
-                "cmd": "calkit latex build-markdown docs/notes.md",
+                "cmd": "calkit markdown build docs/notes.md",
                 "deps": ["docs/notes.md"],
                 "outs": ["docs/notes.pdf"],
             },

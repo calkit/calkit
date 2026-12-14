@@ -31,8 +31,9 @@ directly.
 
 ## Commands stages run
 
-`calkit latex build`, `calkit quarto render`, and `calkit myst build` are
-what LaTeX, Quarto, and MyST stages compile to,
+`calkit latex build`, `calkit quarto render`, `calkit myst build`, and
+`calkit markdown build` are
+what LaTeX, Quarto, MyST, and Markdown PDF stages compile to,
 rather than the tools themselves run with `calkit xenv`,
 because some of Calkit's work has to happen after the stages before them
 in the same `calkit run`, and before the tool runs:
@@ -84,8 +85,8 @@ environment, as it does Julia's, rather than taking MATLAB code.
 
 ## Hidden commands
 
-`calkit quarto`, `calkit myst`, and `calkit matlab` are hidden at the
-top level, since
+`calkit quarto`, `calkit myst`, `calkit markdown`, and `calkit matlab`
+are hidden at the top level, since
 they're what stages run,
 not something for people to use,
 so nobody comes to depend on them as an API.

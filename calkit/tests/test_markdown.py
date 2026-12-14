@@ -615,7 +615,7 @@ def test_markdown_pdf(tmp_path, monkeypatch):
     )
     md.write_text(text)
     assert compiled.dvc_cmd.startswith(
-        "calkit latex build-markdown docs/doc/main.md -o docs/doc/main.pdf"
+        "calkit markdown build docs/doc/main.md -o docs/doc/main.pdf"
         " -e tex --no-check --template docs/doc/template.tex"
         " --filter docs/doc/f.lua"
     )

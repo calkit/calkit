@@ -2,7 +2,12 @@
 name = "calkit-pipeline"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["calkit-python"]
+dependencies = [
+    "calkit-python",
+    # Pandoc for the LaTeX/Word round trip, which needs 3.8 or later, since
+    # older versions lay out aligned equations differently; 1.17 has 3.9
+    "pypandoc-binary>=1.17",
+]
 
 # From this repo, for the stages that use its Python API
 [tool.uv.sources]

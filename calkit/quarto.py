@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import posixpath
@@ -760,6 +761,101 @@ local function component_div(el, kind)
   return out
 end
 
+-- Comment marks, e.g., [>> Why?], removed, keeping text a [!! ...] mark
+-- highlights, since only Quarto 2 reads them. Pandoc reads one with
+-- attributes as a span starting with >>, and one without as text.
+local QUARTO_2 = quarto.version ~= nil and quarto.version[1] >= 2
+
+local function strip_marks(inlines)
+  local out = pandoc.Inlines({})
+  local mode, depth, skip_space = nil, 0, false
+  local mark_i, mark_len = 0, 0
+  local function add(el)
+    if el.t == "Space" and (#out == 0 or out[#out].t == "Space") then
+      return
+    end
+    out:insert(el)
+  end
+  for i, el in ipairs(inlines) do
+    local start_len = #out
+    local first = el.t == "Span" and el.content[1] or nil
+    local marker = first and first.t == "Str" and first.text or nil
+    if skip_space and el.t == "Space" then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-edit-comment") then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-highlight") then
+      out:extend(el.content)
+    elseif mode == nil and (marker == ">>" or marker == "!!")
+      and (el.content[2] == nil or el.content[2].t == "Space") then
+      if marker == "!!" then
+        out:extend({table.unpack(el.content, 3)})
+      end
+    elseif el.t == "Str" then
+      local s, p, kept = el.text, 1, {}
+      while p <= #s do
+        if mode == nil then
+          local a = s:find("[", p, true)
+          local next_el = inlines[i + 1]
+          local m = a and s:sub(a + 1, a + 2)
+          if a == nil then
+            table.insert(kept, s:sub(p))
+            break
+          elseif (m == ">>" or m == "!!") and a + 2 == #s
+            and next_el and next_el.t == "Space" then
+            table.insert(kept, s:sub(p, a - 1))
+            mode = m == ">>" and "comment" or "highlight"
+            depth, skip_space = 1, true
+            mark_i, mark_len = i, start_len
+            p = a + 3
+          else
+            table.insert(kept, s:sub(p, a))
+            p = a + 1
+          end
+        else
+          local a = s:find("[%[%]]", p)
+          if a == nil then
+            if mode == "highlight" then
+              table.insert(kept, s:sub(p))
+            end
+            break
+          end
+          depth = depth + (s:sub(a, a) == "[" and 1 or -1)
+          if mode == "highlight" then
+            table.insert(kept, s:sub(p, depth == 0 and a - 1 or a))
+          end
+          if depth == 0 then
+            mode = nil
+          end
+          p = a + 1
+        end
+      end
+      local text = table.concat(kept)
+      if text ~= "" then
+        add(pandoc.Str(text))
+      end
+    elseif mode ~= "comment" then
+      add(el)
+    end
+  end
+  -- A bracket that never closed wasn't a mark
+  if mode ~= nil then
+    local reverted = pandoc.Inlines({table.unpack(out, 1, mark_len)})
+    reverted:extend({table.unpack(inlines, mark_i)})
+    return reverted
+  end
+  return out
+end
+
+local function handle_inlines(inlines)
+  if QUARTO_2 then
+    return nil
+  end
+  return strip_marks(inlines)
+end
+
 local function handle(el)
   for name, kind in pairs(KINDS) do
     if el.classes:includes(name) then
@@ -783,7 +879,7 @@ local function handle(el)
   return nil
 end
 
-return {{Div = handle}}
+return {{Inlines = handle_inlines}, {Div = handle}}
 """
 )
 
@@ -3363,3 +3459,527 @@ def get_filter_problem(
         "this to its "
         f"front matter or _quarto.yml:\n\n{FILTER_CONFIG}"
     )
+
+
+# Comment threads are Quarto 2's editorial marks: a [>> ...] comment after
+# the text it's about, with that text optionally highlighted by a [!! ...]
+# mark just before it, and its replies after it, on one line. Quarto 2
+# writes the same marks as [...]{.quarto-edit-comment} when it rewrites
+# them, so that's read too.
+COMMENT_CLASS = "quarto-edit-comment"
+HIGHLIGHT_CLASS = "quarto-highlight"
+_ATTR_KEY_RE = re.compile(r"([A-Za-z_][\w.:-]*)=")
+_ATTR_NAME_RE = re.compile(r"[#.]([^\s{}#.]+)")
+_ATTR_BARE_RE = re.compile(r"[^\s}]*")
+_INCLUDE_RE = re.compile(r"\{\{<\s*include\s+(\S+)\s*>\}\}")
+# Lines that aren't paragraphs a comment can be put in
+_NOT_PROSE_RE = re.compile(r"^\s*(:::|\$\$|\{\{<|<|(-{3,}|\*{3,}|_{3,})\s*$)")
+
+
+@dataclass
+class CommentEntry:
+    """One message in a Quarto comment thread."""
+
+    author: str
+    text: str
+    email: str | None = None
+    date: str | None = None
+    # Attributes this version doesn't know, kept so they survive a rewrite
+    attrs: dict[str, str] = dataclasses.field(default_factory=dict)
+
+
+@dataclass
+class QuartoComment:
+    """A comment thread in a Quarto document, whose first entry is the
+    comment and the rest replies."""
+
+    entries: list[CommentEntry]
+    highlight: str | None = None
+    resolved: bool = False
+    # Its Pandoc identifier, e.g., c-3f9a2c1b, given the first time a tool
+    # edits it
+    id: str | None = None
+    # Attributes this version doesn't know, kept so they survive a rewrite
+    attrs: dict[str, str] = dataclasses.field(default_factory=dict)
+    # 1-indexed line, and where the marks start and end in it
+    line: int = 0
+    start: int = 0
+    end: int = 0
+
+    def render(self) -> str:
+        def escape(text: str) -> str:
+            text = " ".join(text.split())
+            return re.sub(r"([\\\[\]])", r"\\\1", text)
+
+        def render_attrs(
+            ident: str | None, attrs: list[tuple[str, str]]
+        ) -> str:
+            parts = [f"#{ident}"] if ident else []
+            for key, value in attrs:
+                value = value.replace("\\", "\\\\").replace('"', '\\"')
+                parts.append(f'{key}="{value}"')
+            return "{" + " ".join(parts) + "}" if parts else ""
+
+        out = f"[!! {self.highlight}]" if self.highlight else ""
+        for i, e in enumerate(self.entries):
+            attrs = [("reply-to", self.id)] if i and self.id else []
+            attrs += [
+                (k, v)
+                for k, v in [
+                    ("author", e.author),
+                    ("email", e.email),
+                    ("date", e.date),
+                ]
+                if v
+            ]
+            if not i:
+                attrs += [("resolved", "true")] if self.resolved else []
+                attrs += list(self.attrs.items())
+            attrs += list(e.attrs.items())
+            out += f"[>> {escape(e.text)}]"
+            out += render_attrs(None if i else self.id, attrs)
+        return out
+
+
+def new_comment_id() -> str:
+    import secrets
+
+    return "c-" + secrets.token_hex(4)
+
+
+def _get_code_lines(text: str) -> set[int]:
+    """The 1-indexed lines of a document's front matter and code blocks."""
+    lines = text.split("\n")
+    out: set[int] = set()
+    if lines and lines[0].rstrip() == "---":
+        end = next(
+            (
+                i
+                for i in range(1, len(lines))
+                if lines[i].rstrip() in ("---", "...")
+            ),
+            None,
+        )
+        if end is not None:
+            out.update(range(1, end + 2))
+    fence = None
+    for i, line in enumerate(lines, 1):
+        if i in out:
+            continue
+        m = _CODE_FENCE_RE.match(line)
+        if m is not None:
+            stripped = line.strip()
+            if fence is None:
+                fence = m.group(1)
+            elif stripped == fence[0] * len(stripped) and len(stripped) >= len(
+                fence
+            ):
+                fence = None
+                out.add(i)
+        if fence is not None:
+            out.add(i)
+    return out
+
+
+def _find_marks(line: str) -> list[dict]:
+    """The editorial marks in a line, outside inline code, each with its
+    kind, text, identifier, classes, attributes, and where it is."""
+
+    # The index of the bracket closing the one at i, or None
+    def find_close(i: int) -> int | None:
+        depth = 0
+        j = i
+        while j < len(line):
+            c = line[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == "`":
+                n = len(line[j:]) - len(line[j:].lstrip("`"))
+                k = line.find("`" * n, j + n)
+                j = j + n if k < 0 else k + n
+                continue
+            if c == "[":
+                depth += 1
+            elif c == "]":
+                depth -= 1
+                if depth == 0:
+                    return j
+            j += 1
+        return None
+
+    # The identifier, classes, and attributes in braces at i, and where
+    # they end, or None
+    def read_attrs(
+        i: int,
+    ) -> tuple[str, list[str], dict[str, str], int] | None:
+        ident = ""
+        classes: list[str] = []
+        attrs: dict[str, str] = {}
+        j = i + 1
+        while True:
+            while j < len(line) and line[j] == " ":
+                j += 1
+            if j >= len(line):
+                return None
+            if line[j] == "}":
+                return ident, classes, attrs, j + 1
+            m = _ATTR_NAME_RE.match(line, j)
+            if m is not None:
+                if line[j] == "#":
+                    ident = m.group(1)
+                else:
+                    classes.append(m.group(1))
+                j = m.end()
+                continue
+            m = _ATTR_KEY_RE.match(line, j)
+            if m is None:
+                return None
+            j = m.end()
+            if j < len(line) and line[j] in "\"'":
+                quote, value = line[j], []
+                j += 1
+                while j < len(line) and line[j] != quote:
+                    if line[j] == "\\" and j + 1 < len(line):
+                        j += 1
+                    value.append(line[j])
+                    j += 1
+                if j >= len(line):
+                    return None
+                attrs[m.group(1)] = "".join(value)
+                j += 1
+            else:
+                bare = _ATTR_BARE_RE.match(line, j)
+                assert bare is not None
+                attrs[m.group(1)] = bare.group(0)
+                j = bare.end()
+
+    marks = []
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "`":
+            n = len(line[i:]) - len(line[i:].lstrip("`"))
+            k = line.find("`" * n, i + n)
+            i = i + n if k < 0 else k + n
+            continue
+        if c != "[":
+            i += 1
+            continue
+        close = find_close(i)
+        if close is None:
+            i += 1
+            continue
+        marker = line[i + 1 : i + 4]
+        read = (
+            read_attrs(close + 1)
+            if line[close + 1 : close + 2] == "{"
+            else None
+        )
+        ident, classes, attrs, end = read or ("", [], {}, close + 1)
+        if marker in (">> ", "!! "):
+            kind = "comment" if marker == ">> " else "highlight"
+            text = line[i + 4 : close]
+        elif read is not None and COMMENT_CLASS in classes:
+            kind, text = "comment", line[i + 1 : close]
+        elif read is not None and HIGHLIGHT_CLASS in classes:
+            kind, text = "highlight", line[i + 1 : close]
+        else:
+            i += 1
+            continue
+        if kind == "comment":
+            text = re.sub(r"\\(.)", r"\1", text)
+        marks.append(
+            {
+                "kind": kind,
+                "text": text.strip(),
+                "ident": ident,
+                "attrs": attrs,
+                "start": i,
+                "end": end,
+            }
+        )
+        i = end
+    return marks
+
+
+def parse_comments(text: str) -> list[QuartoComment]:
+    """A Quarto document's comment threads, in order, skipping marks in
+    code and front matter."""
+
+    def to_entry(mark: dict, known: tuple[str, ...]) -> CommentEntry:
+        attrs = mark["attrs"]
+        return CommentEntry(
+            author=attrs.get("author", ""),
+            text=mark["text"],
+            email=attrs.get("email") or None,
+            date=attrs.get("date") or None,
+            attrs={k: v for k, v in attrs.items() if k not in known},
+        )
+
+    code_lines = _get_code_lines(text)
+    out = []
+    for lineno, line in enumerate(text.split("\n"), 1):
+        if lineno in code_lines or "[" not in line:
+            continue
+        marks = _find_marks(line)
+        k = 0
+        while k < len(marks):
+            mark = marks[k]
+            highlight = None
+            if (
+                mark["kind"] == "highlight"
+                and k + 1 < len(marks)
+                and marks[k + 1]["kind"] == "comment"
+                and marks[k + 1]["start"] == mark["end"]
+                and "reply-to" not in marks[k + 1]["attrs"]
+            ):
+                highlight = mark
+                k += 1
+                mark = marks[k]
+            if mark["kind"] != "comment":
+                k += 1
+                continue
+            attrs = mark["attrs"]
+            thread = QuartoComment(
+                entries=[
+                    to_entry(mark, ("author", "email", "date", "resolved"))
+                ],
+                highlight=highlight["text"] if highlight else None,
+                resolved=attrs.get("resolved", "").lower() == "true",
+                id=mark["ident"] or None,
+                line=lineno,
+                start=(highlight or mark)["start"],
+                end=mark["end"],
+            )
+            thread.attrs, thread.entries[0].attrs = thread.entries[0].attrs, {}
+            k += 1
+            while (
+                thread.id
+                and k < len(marks)
+                and marks[k]["kind"] == "comment"
+                and marks[k]["start"] == thread.end
+                and marks[k]["attrs"].get("reply-to") == thread.id
+            ):
+                known = ("author", "email", "date", "reply-to")
+                thread.entries.append(to_entry(marks[k], known))
+                thread.end = marks[k]["end"]
+                k += 1
+            out.append(thread)
+    return out
+
+
+def find_comment(
+    text: str, id: str | None = None, line: int | None = None
+) -> QuartoComment | None:
+    """A thread by its ID, with or without its ``c-``, or the first on a
+    line."""
+    for c in parse_comments(text):
+        if (id is not None and c.id in (id, f"c-{id}")) or (
+            line is not None and c.line == line
+        ):
+            return c
+    return None
+
+
+def write_comment(text: str, comment: QuartoComment) -> str:
+    """A document's text with a parsed thread's marks written over with
+    what it is now."""
+    lines = text.split("\n")
+    line = lines[comment.line - 1]
+    rendered = comment.render()
+    lines[comment.line - 1] = (
+        line[: comment.start] + rendered + line[comment.end :]
+    )
+    comment.end = comment.start + len(rendered)
+    return "\n".join(lines)
+
+
+def delete_comment(text: str, comment: QuartoComment) -> str:
+    """A document's text without a parsed thread, keeping the text it
+    highlighted."""
+    lines = text.split("\n")
+    line = lines[comment.line - 1]
+    start, end = comment.start, comment.end
+    kept = comment.highlight or ""
+    # Without the space left before it, e.g., in "text [>> note] more"
+    if (
+        not kept
+        and start > 0
+        and line[start - 1] == " "
+        and (end == len(line) or line[end] in " .,;:!?)")
+    ):
+        start -= 1
+    lines[comment.line - 1] = line[:start] + kept + line[end:]
+    return "\n".join(lines)
+
+
+def add_comment(
+    text: str, line: int, comment: QuartoComment, occ: int = 0
+) -> tuple[str, QuartoComment]:
+    """A document's text with a thread put in the paragraph at or after a
+    line: after its highlight's ``occ``-th occurrence there, which the
+    thread highlights, or else at the paragraph's end. Also returns the
+    thread, saying where it is."""
+    lines = text.split("\n")
+    code_lines = _get_code_lines(text)
+
+    def is_prose(i: int) -> bool:
+        return (
+            i not in code_lines
+            and bool(lines[i - 1].strip())
+            and _NOT_PROSE_RE.match(lines[i - 1]) is None
+        )
+
+    first = next(
+        (i for i in range(max(line, 1), len(lines) + 1) if is_prose(i)), None
+    )
+    if first is None:
+        raise ValueError(f"No paragraph at or after line {line}")
+    last = first
+    while last < len(lines) and is_prose(last + 1):
+        last += 1
+    rendered = comment.render()
+    if comment.highlight:
+        if "\n" in comment.highlight or re.search(
+            r"[\[\]]", comment.highlight
+        ):
+            raise ValueError("A highlight must be one line, without brackets")
+        seen = 0
+        for i in range(first, last + 1):
+            src = lines[i - 1]
+            taken = [(m["start"], m["end"]) for m in _find_marks(src)]
+            pos = src.find(comment.highlight)
+            while pos >= 0:
+                end = pos + len(comment.highlight)
+                if not any(s < end and pos < e for s, e in taken):
+                    if seen == occ:
+                        lines[i - 1] = src[:pos] + rendered + src[end:]
+                        comment.line, comment.start = i, pos
+                        comment.end = pos + len(rendered)
+                        return "\n".join(lines), comment
+                    seen += 1
+                pos = src.find(comment.highlight, pos + 1)
+        raise ValueError(
+            f"'{comment.highlight}' isn't in the paragraph at line {first}"
+        )
+    src = lines[last - 1]
+    stripped = src.rstrip()
+    # Before a heading's attributes, or a line's hard break
+    m = re.search(r"\s*(\{[^{}]*\}|\\)$", stripped)
+    if m is not None and (
+        stripped.lstrip().startswith("#") or m.group(1) == "\\"
+    ):
+        pos = m.start()
+    else:
+        pos = len(stripped)
+    lines[last - 1] = src[:pos] + rendered + src[pos:]
+    comment.line, comment.start, comment.end = last, pos, pos + len(rendered)
+    return "\n".join(lines), comment
+
+
+def comment_to_dict(path: str, comment: QuartoComment, text: str) -> dict:
+    """A thread as ``calkit list comments --json`` reports it, with the
+    line it's in, without marks, as what it's about."""
+    line = text.split("\n")[comment.line - 1]
+    anchor = line
+    for c in reversed([c for c in parse_comments(line)]):
+        anchor = anchor[: c.start] + (c.highlight or "") + anchor[c.end :]
+    return {
+        "id": comment.id,
+        "path": path,
+        "line": comment.line,
+        "nlines": 1,
+        "column": comment.start,
+        "resolved": comment.resolved,
+        "issue": comment.attrs.get("issue"),
+        "highlight": (
+            {"text": comment.highlight, "occ": 0}
+            if comment.highlight
+            else None
+        ),
+        "anchor": {
+            "line": comment.line,
+            "end_line": comment.line,
+            "text": " ".join(anchor.split()),
+        },
+        "messages": [
+            {
+                "author": e.author,
+                "email": e.email,
+                "date": e.date,
+                "text": e.text,
+            }
+            for e in comment.entries
+        ],
+        "attrs": comment.attrs,
+    }
+
+
+def list_comments(
+    path: str, read: Callable[[str], str | None] | None = None
+) -> list[dict]:
+    """Every thread in a document and the files it includes, in document
+    order, so threads in an include come where it's included."""
+
+    def read_file(p: str) -> str | None:
+        if not os.path.isfile(p):
+            return None
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+
+    read = read or read_file
+
+    def walk(p: str, seen: tuple[str, ...]) -> list[dict]:
+        text = read(p)
+        if text is None:
+            return []
+        code_lines = _get_code_lines(text)
+        threads = parse_comments(text)
+        out = []
+        for lineno, line in enumerate(text.split("\n"), 1):
+            out += [
+                comment_to_dict(p, c, text)
+                for c in threads
+                if c.line == lineno
+            ]
+            m = _INCLUDE_RE.search(line)
+            if m is not None and lineno not in code_lines:
+                inc = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(p), m.group(1))
+                )
+                if inc not in seen:
+                    out += walk(inc, seen + (inc,))
+        return out
+
+    return walk(path, (path,))
+
+
+def comment_documents(ck_info: dict) -> list[str]:
+    """The ``.qmd`` documents the pipeline renders, whose threads, with
+    those in the files they include, are the project's."""
+    out = []
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for stage in stages.values():
+        if (
+            isinstance(stage, dict)
+            and stage.get("kind") == "quarto"
+            and str(stage.get("target_path", "")).endswith(".qmd")
+        ):
+            out.append(
+                posixpath.join(stage.get("wdir") or "", stage["target_path"])
+            )
+    return list(dict.fromkeys(out))
+
+
+def find_comment_path(ck_info: dict, id: str) -> str | None:
+    """The file with a thread, by its ID, among the project's Quarto
+    documents and the files they include."""
+    for doc in comment_documents(ck_info):
+        for c in list_comments(doc):
+            if c["id"] in (id, f"c-{id}"):
+                return str(c["path"])
+    return None

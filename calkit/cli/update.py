@@ -2844,6 +2844,8 @@ def update_comment(
     """Reply to, resolve, or reopen a review comment thread, printing its
     ID."""
     from calkit.cli.latex import comment_entry, edit_comment
+    from calkit.cli.quarto import edit_comment as edit_quarto_comment
+    from calkit.cli.quarto import find_comment_file
 
     if resolve and reopen:
         raise_error("Specify only one of --resolve or --reopen")
@@ -2857,4 +2859,12 @@ def update_comment(
         if resolve or reopen:
             tc.resolved = resolve
 
+    qmd_path = find_comment_file(path, id)
+    if qmd_path is not None:
+        resolved = True if resolve else False if reopen else None
+        comment = edit_quarto_comment(
+            qmd_path, id, line, reply=entry, resolved=resolved
+        )
+        typer.echo(comment.id)
+        return
     typer.echo(edit_comment(path, id, line, edit).id)

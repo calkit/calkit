@@ -1404,3 +1404,152 @@ def test_provenance_filter(tmp_path: Path) -> None:
     assert "Table 1: The data." in html
     # With its rows, which are read from the file
     assert "<td>7</td>" in html
+
+
+def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from calkit.quarto import (
+        CommentEntry,
+        QuartoComment,
+        add_comment,
+        comment_documents,
+        delete_comment,
+        find_comment,
+        find_comment_path,
+        list_comments,
+        parse_comments,
+        write_comment,
+    )
+
+    thread = (
+        '[!! recovers quickly][>> How \\[quickly\\]?]{#c-3f9a2c1b author="A B" '
+        'email="a@b.org" date="2025-01-01 01:00" origin="x"}[>> Within 3D.]'
+        '{reply-to="c-3f9a2c1b" author="C" extra="y"}'
+    )
+    text = (
+        "---\ntitle: '[>> not a comment]'\n---\n\n"
+        f"The wake {thread}.\n\n"
+        'Bare [>> just a note] and [>> done]{#c-00000001 resolved="true"}.\n'
+        '[a note]{.quarto-edit-comment author="X"} and [kept]{.quarto-highlight}\n'
+        "Not [a link](x), `[>> code]`, or [!! a lone highlight].\n"
+        "```\n[>> in a fence]{#c-x}\n```\n"
+        '[>> stray]{reply-to="c-gone"}\n'
+    )
+    threads = parse_comments(text)
+    # Marks outside code and front matter, with replies and highlights,
+    # and what's not known kept
+    assert [
+        (c.line, c.id, c.highlight, c.resolved, c.attrs, len(c.entries))
+        for c in threads
+    ] == [
+        (5, "c-3f9a2c1b", "recovers quickly", False, {"origin": "x"}, 2),
+        (7, None, None, False, {}, 1),
+        (7, "c-00000001", None, True, {}, 1),
+        (8, None, None, False, {}, 1),
+        (13, None, None, False, {"reply-to": "c-gone"}, 1),
+    ]
+    first = threads[0]
+    assert [
+        (e.author, e.email, e.date, e.text, e.attrs) for e in first.entries
+    ] == [
+        ("A B", "a@b.org", "2025-01-01 01:00", "How [quickly]?", {}),
+        ("C", None, None, "Within 3D.", {"extra": "y"}),
+    ]
+    assert text.split("\n")[4][first.start : first.end] == thread
+    # Rewriting an unchanged thread changes nothing, and found either way
+    assert find_comment(text, id="3f9a2c1b") == first
+    assert find_comment(text, line=7) == threads[1]
+    assert find_comment(text, id="nope") is None
+    assert write_comment(text, first) == text
+    first = parse_comments(text)[0]
+    first.resolved = True
+    first.entries.append(CommentEntry("D", "OK."))
+    changed = parse_comments(write_comment(text, first))[0]
+    assert changed.resolved and [e.text for e in changed.entries][-1] == "OK."
+    # Deleting keeps the highlighted text, and no doubled space
+    assert delete_comment(text, threads[0]).split("\n")[4] == (
+        "The wake recovers quickly."
+    )
+    assert (
+        delete_comment(text, threads[1]).split("\n")[6].startswith("Bare and")
+    )
+    # Added at a paragraph's end, before a heading's attributes, or after
+    # its highlight, the first prose line at or after the line given
+    doc = "# Intro {#sec-a}\n\n:::: {.note}\nSome text here,\nand more text.\n"
+    new = QuartoComment([CommentEntry("Me", "Why?")], id="c-0000beef")
+    out, added = add_comment(doc, 1, new)
+    assert out.startswith('# Intro[>> Why?]{#c-0000beef author="Me"} {#sec-a}')
+    assert (added.line, added.start) == (1, 7)
+    out, added = add_comment(
+        doc, 2, QuartoComment([CommentEntry("Me", "Hm.")])
+    )
+    assert out.split("\n")[4] == 'and more text.[>> Hm.]{author="Me"}'
+    out, added = add_comment(
+        doc,
+        3,
+        QuartoComment([CommentEntry("Me", "Which?")], highlight="text"),
+        occ=1,
+    )
+    assert out.split("\n")[4] == 'and more [!! text][>> Which?]{author="Me"}.'
+    assert parse_comments(out)[0].highlight == "text"
+    for line, highlight in [(99, None), (3, "absent"), (3, "a [b]")]:
+        with pytest.raises(ValueError):
+            add_comment(
+                doc,
+                line,
+                QuartoComment([CommentEntry("Me", "x")], highlight=highlight),
+            )
+    # Listed through includes, in order, and found by ID in the project
+    (tmp_path / "doc.qmd").write_text(
+        "One [>> a]{#c-00000001}.\n\n{{< include parts/b.qmd >}}\n\n"
+        "```\n{{< include parts/c.qmd >}}\n```\n"
+    )
+    (tmp_path / "parts").mkdir()
+    (tmp_path / "parts" / "b.qmd").write_text("Two [>> b]{#c-00000002}.\n")
+    monkeypatch.chdir(tmp_path)
+    listed = list_comments("doc.qmd")
+    assert [(c["path"], c["id"], c["anchor"]["text"]) for c in listed] == [
+        ("doc.qmd", "c-00000001", "One ."),
+        ("parts/b.qmd", "c-00000002", "Two ."),
+    ]
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "doc": {"kind": "quarto", "target_path": "doc.qmd"},
+                "nb": {"kind": "quarto", "target_path": "nb.ipynb"},
+            }
+        }
+    }
+    assert comment_documents(ck_info) == ["doc.qmd"]
+    assert find_comment_path(ck_info, "00000002") == "parts/b.qmd"
+    assert find_comment_path(ck_info, "00000003") is None
+
+
+@pytest.mark.skipif(shutil.which("quarto") is None, reason="needs Quarto")
+def test_comment_marks_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Quarto 1 shows marks as written, so the filter removes comments and
+    # keeps highlighted text, leaving other brackets alone
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "calkit.yaml").write_text("name: t\n")
+    (tmp_path / "doc.qmd").write_text(
+        "---\ntitle: T\nfilters:\n  - at: pre-ast\n    path: calkit\n---\n\n"
+        'The wake [!! recovers quickly][>> How?]{#c-3f9a2c1b author="A"}'
+        '[>> Fast.]{reply-to="c-3f9a2c1b"}.\n\n'
+        "Bare [>> note] here, [x]{.quarto-edit-comment} and "
+        "[kept]{.quarto-highlight}.\n\n"
+        "A [link](https://x.org), `[>> code]`, and *em [>> n *x*] after*.\n\n"
+        "Unclosed [>> stays.\n"
+    )
+    calkit.quarto.write_components("doc.qmd", wdir=str(tmp_path))
+    subprocess.check_call(
+        ["quarto", "render", "doc.qmd", "--to", "plain"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    out = " ".join((tmp_path / "doc.txt").read_text(encoding="utf-8").split())
+    assert "The wake recovers quickly." in out
+    assert "Bare here, and kept." in out
+    assert "A link, [>> code], and em after." in out
+    assert "Unclosed [>> stays." in out
+    assert "How?" not in out and "Fast." not in out

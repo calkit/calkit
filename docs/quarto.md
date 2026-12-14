@@ -279,3 +279,45 @@ first opened, so a document with everything embedded, e.g., with
 since it only watches the document's own files,
 so a view can say a figure is up to date when it isn't anymore
 until the document is rendered again.
+
+## Comments
+
+<!-- TODO: needs human review -->
+
+Review comments live in the document,
+as Quarto 2's editorial marks,
+so they travel with it and show in Quarto 2 and Quarto Hub as comments.
+A thread is a `[>> ...]` mark right after the text it's about,
+optionally with that text highlighted by a `[!! ...]` mark just before it,
+and its replies follow it, all on one line:
+
+```markdown
+The wake [!! recovers quickly][>> How quickly?]{#c-3f9a2c1b author="Someone Name" email="someone@example.com" date="2025-01-01 01:00"}[>> Within 3D.]{reply-to="c-3f9a2c1b" author="Other Person"}.
+```
+
+<!-- TODO: needs human review -->
+
+The attributes mean what they do in
+[LaTeX comments](latex.md#comments),
+with the thread's ID as its identifier, e.g., `#c-3f9a2c1b`,
+`resolved="true"` once the discussion is done,
+and any other attributes kept when a tool rewrites the thread.
+A mark without attributes, e.g., `[>> Check this.]`, is a thread too,
+and gets an ID the first time a tool edits it.
+Quarto 1 would show the marks as written,
+so Calkit's filter removes comments and keeps highlighted text
+when the document lists it, as for components.
+
+<!-- TODO: needs human review -->
+
+The project's comment commands work with Quarto documents,
+including the files they include, e.g.,
+
+```sh
+calkit new comment report.qmd --line 12 \
+  --highlight "the wake recovers" -m "How quickly?"
+calkit update comment --id c-3f9a2c1b --reply "Within 3D."
+calkit update comment --id c-3f9a2c1b --resolve
+calkit list comments report.qmd --unresolved
+calkit delete comment --id c-3f9a2c1b
+```

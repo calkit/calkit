@@ -1912,6 +1912,10 @@ def update_path_storage(
         str,
         typer.Option("--to", "-t", help="Where to store them: git or dvc."),
     ],
+    no_commit: Annotated[
+        bool,
+        typer.Option("--no-commit", help="Do not commit changes to repo."),
+    ] = False,
 ) -> None:
     """Move paths between Git and DVC storage without rerunning anything.
 
@@ -1919,8 +1923,11 @@ def update_path_storage(
     e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file
     added on its own is added again with the other system. Either way it's
     untracked from where it was, so it isn't left in both. The tracking
-    changes are staged, and calkit.yaml and dvc.yaml are left to commit.
+    changes are committed, with calkit.yaml and dvc.yaml, unless --no-commit
+    is given, which leaves them staged.
     """
+    import subprocess
+    import tempfile
     from pathlib import Path
 
     from ruamel.yaml.comments import CommentedMap
@@ -2134,10 +2141,64 @@ def update_path_storage(
     system = "Git" if to == "git" else "DVC"
     for path in [*outputs, *others]:
         typer.echo(f"{path} is now stored in {system}")
-    if outputs:
-        typer.echo(
-            "Commit calkit.yaml and dvc.yaml along with the staged changes"
-        )
+    if not no_commit:
+        # Only what this command changed belongs in the commit, which rules
+        # out anything else already staged, and anything DVC's autostage
+        # added on its own. A file moved to DVC is committed as its removal,
+        # which a pathspec commit would undo by re-adding it from the
+        # working tree, so the commit is built from a copy of the index with
+        # the other paths reset.
+        root = repo.working_dir
+
+        def at_root(path: str) -> str:
+            # Git's paths are relative to the repo root, which may be above
+            # the project
+            rel = os.path.relpath(os.path.abspath(path), root)
+            return rel.replace(os.sep, "/")
+
+        written = [
+            name
+            for name in ("calkit.yaml", "dvc.yaml")
+            if outputs and os.path.exists(name)
+        ]
+        if written:
+            repo.git.add("--", *[at_root(name) for name in written])
+        to_commit = {at_root(path) for path in [*outputs, *others]}
+        to_commit |= {f"{path}.dvc" for path in to_commit}
+        to_commit |= {at_root(name) for name in written}
+        staged = repo.git.diff(["--cached", "--name-only"]).split()
+        ours = [path for path in staged if path in to_commit]
+        if not ours:
+            typer.echo("Nothing to commit")
+        elif not [path for path in staged if path not in to_commit]:
+            repo.git.commit("-m", f"Move to {system} storage")
+            typer.echo("Committed the change")
+        else:
+            stray = [path for path in staged if path not in to_commit]
+            with tempfile.NamedTemporaryFile(delete=False) as f:
+                index_copy = f.name
+            shutil.copyfile(repo.index.path, index_copy)
+            env = {**os.environ, "GIT_INDEX_FILE": index_copy}
+            try:
+                subprocess.run(
+                    ["git", "reset", "-q", "HEAD", "--", *stray],
+                    env=env,
+                    check=True,
+                )
+                proc = subprocess.run(
+                    ["git", "commit", "-m", f"Move to {system} storage"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                if proc.returncode != 0:
+                    raise_error(
+                        "couldn't commit the change: "
+                        + (proc.stderr or proc.stdout or "").strip()
+                    )
+            finally:
+                os.remove(index_copy)
+            typer.echo("Committed the change")
     if to == "dvc":
         typer.echo(
             "Then 'calkit push' to send them to the project's DVC remote"

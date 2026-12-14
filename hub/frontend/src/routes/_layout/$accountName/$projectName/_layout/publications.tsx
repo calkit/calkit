@@ -285,6 +285,7 @@ function PubInfo({
           projectName={projectName}
           docPath={qmdPath}
           deps={publication.stage_info?.deps ?? undefined}
+          publication={publication}
           commentsOpen={Boolean(editorComments)}
           onCommentsOpenChange={(open) =>
             navigate({

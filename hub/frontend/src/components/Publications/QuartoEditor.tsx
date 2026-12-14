@@ -8,6 +8,7 @@ import {
   Badge,
   Box,
   Button,
+  ButtonGroup,
   Flex,
   Input,
   Kbd,
@@ -31,6 +32,7 @@ import type { EditorView } from "codemirror"
 import mixpanel from "mixpanel-browser"
 import { useEffect, useMemo, useRef, useState } from "react"
 
+import type { Publication } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useGitBuffers from "../../hooks/useGitBuffers"
@@ -55,6 +57,7 @@ import {
 import CodeEditorPane from "../Common/CodeEditorPane"
 import CommentsPanel, { type PanelComment } from "../Common/CommentsPanel"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
+import PublicationView from "./PublicationView"
 
 interface QuartoEditorProps {
   isOpen: boolean
@@ -66,6 +69,8 @@ interface QuartoEditorProps {
   deps?: string[] | null
   commentsOpen?: boolean
   onCommentsOpenChange?: (open: boolean) => void
+  // What the pipeline last built from the document, if it's a publication
+  publication?: Publication
 }
 
 const RENDER_DELAY_MS = 800
@@ -101,6 +106,7 @@ const QuartoEditor = ({
   deps,
   commentsOpen = false,
   onCommentsOpenChange,
+  publication,
 }: QuartoEditorProps) => {
   const showToast = useCustomToast()
   const { user } = useAuth()
@@ -127,6 +133,9 @@ const QuartoEditor = ({
   const [flagged, setFlagged] = useState<FlaggedComponent[]>([])
   const [docVersion, setDocVersion] = useState(0)
   const [showResolvedComments, setShowResolvedComments] = useState(false)
+  const [view, setView] = useState<"draft" | "pipeline">("draft")
+  // Saved here, so the pipeline's output is behind until it runs again
+  const [savedHere, setSavedHere] = useState(false)
   const defaultMessage = `Update ${docPath}`
   const [commitMessage, setCommitMessage] = useState(defaultMessage)
   const git = useGitBuffers({
@@ -364,6 +373,10 @@ const QuartoEditor = ({
     view.dispatch({ selection: { anchor: from }, scrollIntoView: true })
     view.focus()
   }
+  const outputStale =
+    publication?.stage_status?.status === "stale" ||
+    savedHere ||
+    git.dirty.size > 0
   const requestSave = () => {
     if (git.saving) return
     const unresolved = git.unresolved()
@@ -380,6 +393,7 @@ const QuartoEditor = ({
   const save = async () => {
     try {
       await git.save(commitMessage)
+      setSavedHere(true)
       setCommitMessage(defaultMessage)
       commitModal.onClose()
       showToast("Saved", "Your changes were committed.", "success")
@@ -564,8 +578,38 @@ const QuartoEditor = ({
                     onModEnter={requestSave}
                   />
                 </Box>
-                <Box flex="1" minW={0} position="relative" bg="white">
-                  {problems.length > 0 && (
+                <Flex flex="1" minW={0} direction="column" bg="white">
+                  {publication && (
+                    <Flex
+                      align="center"
+                      gap={2}
+                      px={2}
+                      py={1}
+                      borderBottomWidth="1px"
+                      bg="gray.50"
+                    >
+                      <ButtonGroup size="xs" isAttached variant="outline">
+                        <Button
+                          isActive={view === "draft"}
+                          onClick={() => setView("draft")}
+                        >
+                          Draft
+                        </Button>
+                        <Button
+                          isActive={view === "pipeline"}
+                          onClick={() => setView("pipeline")}
+                        >
+                          Pipeline output
+                        </Button>
+                      </ButtonGroup>
+                      {view === "pipeline" && outputStale && (
+                        <Tooltip label="Run pipeline to update">
+                          <Badge colorScheme="orange">Out of date</Badge>
+                        </Tooltip>
+                      )}
+                    </Flex>
+                  )}
+                  {problems.length > 0 && view === "draft" && (
                     <Box
                       px={3}
                       py={1}
@@ -577,57 +621,71 @@ const QuartoEditor = ({
                       {problems.join("; ")}
                     </Box>
                   )}
-                  {html ? (
-                    <iframe
-                      ref={frameRef}
-                      title="Preview"
-                      srcDoc={html}
-                      sandbox="allow-scripts allow-popups"
-                      style={{ width: "100%", height: "100%", border: 0 }}
-                    />
-                  ) : (
-                    <Flex
-                      height="100%"
-                      align="center"
-                      justify="center"
-                      direction="column"
-                      gap={2}
-                      color="gray.500"
-                    >
-                      <Spinner />
-                      <Text fontSize="sm">
-                        {loadingEngine ? "Loading Quarto" : "Rendering"}
-                      </Text>
-                    </Flex>
-                  )}
-                  {renderError && (
-                    <Box
-                      position="absolute"
-                      left={0}
-                      right={0}
-                      bottom={0}
-                      maxH="40vh"
-                      overflowY="auto"
-                      bg="gray.900"
-                      color="gray.100"
-                      fontFamily="mono"
-                      fontSize="xs"
-                      whiteSpace="pre-wrap"
-                      p={2}
-                    >
-                      {renderError}
+                  {/* Kept mounted while hidden, so the draft keeps its
+                      scroll position */}
+                  <Box
+                    flex="1"
+                    minH={0}
+                    position="relative"
+                    display={view === "draft" ? "block" : "none"}
+                  >
+                    {html ? (
+                      <iframe
+                        ref={frameRef}
+                        title="Preview"
+                        srcDoc={html}
+                        sandbox="allow-scripts allow-popups"
+                        style={{ width: "100%", height: "100%", border: 0 }}
+                      />
+                    ) : (
+                      <Flex
+                        height="100%"
+                        align="center"
+                        justify="center"
+                        direction="column"
+                        gap={2}
+                        color="gray.500"
+                      >
+                        <Spinner />
+                        <Text fontSize="sm">
+                          {loadingEngine ? "Loading Quarto" : "Rendering"}
+                        </Text>
+                      </Flex>
+                    )}
+                    {renderError && (
+                      <Box
+                        position="absolute"
+                        left={0}
+                        right={0}
+                        bottom={0}
+                        maxH="40vh"
+                        overflowY="auto"
+                        bg="gray.900"
+                        color="gray.100"
+                        fontFamily="mono"
+                        fontSize="xs"
+                        whiteSpace="pre-wrap"
+                        p={2}
+                      >
+                        {renderError}
+                      </Box>
+                    )}
+                    {rendering && html && (
+                      <Spinner
+                        size="sm"
+                        position="absolute"
+                        top={2}
+                        right={4}
+                        color="ui.main"
+                      />
+                    )}
+                  </Box>
+                  {publication && view === "pipeline" && (
+                    <Box flex="1" minH={0} overflow="hidden">
+                      <PublicationView publication={publication} />
                     </Box>
                   )}
-                  {rendering && html && (
-                    <Spinner
-                      size="sm"
-                      position="absolute"
-                      top={2}
-                      right={4}
-                      color="ui.main"
-                    />
-                  )}
-                </Box>
+                </Flex>
                 {commentsOpen && isProse(activePath) && (
                   <Box
                     w="280px"

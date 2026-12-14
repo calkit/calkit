@@ -1243,18 +1243,8 @@ def test_check_dep_exists_conda_off_path(monkeypatch, tmp_path):
             "find_soffice",
             lambda: "/bin/soffice" if found else None,
         )
-        # Nor is pandoc, which can be pypandoc-binary's
-        monkeypatch.setattr(
-            calkit.docx,
-            "find_pandoc",
-            lambda: sys.executable if found else None,
-        )
-        for app in ["word", "excel", "powerpoint", "libreoffice", "pandoc"]:
+        for app in ["word", "excel", "powerpoint", "libreoffice"]:
             assert calkit.check_dep_exists(app, "app") is found
-    # Pandoc's version is that of the one Calkit runs
-    monkeypatch.setattr(calkit.docx, "find_pandoc", lambda: sys.executable)
-    version = calkit.get_dep_version("pandoc")
-    assert version is not None and version.startswith("Python")
     # Julia runs through juliaup's launcher when its 'julia' isn't on the
     # PATH, but not with neither there
     bin_dir = tmp_path / "bin"

@@ -1621,11 +1621,6 @@ def find_app_path(name: str) -> str | None:
         from calkit.docx import find_soffice
 
         return find_soffice()
-    # Pandoc as Calkit runs it, which can be pypandoc-binary's
-    if name == "pandoc":
-        from calkit.docx import find_pandoc
-
-        return find_pandoc()
     # Apps Calkit exports with can be installed off the PATH, e.g., as a
     # macOS app bundle
     from calkit.export import exporters
@@ -2875,11 +2870,6 @@ def get_dep_version(dep_name: str, env_name: str | None = None) -> str | None:
         if version is not None:
             return version
         cmd = [dep_name, "-batch", "disp(version)"]
-    elif dep_name == "pandoc" and env_name is None:
-        import calkit.docx
-
-        # The one Calkit runs, which can be pypandoc-binary's
-        cmd = [calkit.docx.find_pandoc() or dep_name, "--version"]
     else:
         cmd = [dep_name, "--version"]
     if env_name is not None:

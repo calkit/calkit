@@ -1501,6 +1501,60 @@ def test_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert out.split("\n")[4] == 'and more [!! text][>> Which?]{author="Me"}.'
     assert parse_comments(out)[0].highlight == "text"
+    # Never inside code, links' targets, shortcodes, tables, or math, a
+    # list item being a paragraph, and text with a backtick kept whole
+    for doc_, line, highlight, msg, expected in [
+        (
+            "Use `alpha` and alpha.",
+            1,
+            "alpha",
+            "x",
+            'Use `alpha` and [!! alpha][>> x]{author="Me"}.',
+        ),
+        (
+            "See [it](https://x.org/alpha) alpha.",
+            1,
+            "alpha",
+            "x",
+            'See [it](https://x.org/alpha) [!! alpha][>> x]{author="Me"}.',
+        ),
+        (
+            "Got {{< ckvalue r/fit.json a >}} from the fit.",
+            1,
+            "fit",
+            "x",
+            'Got {{< ckvalue r/fit.json a >}} from the [!! fit][>> x]{author="Me"}.',
+        ),
+        (
+            "| 1 | 2 |\n\nText.",
+            1,
+            None,
+            "x",
+            '| 1 | 2 |\n\nText.[>> x]{author="Me"}',
+        ),
+        (
+            "$$\nE = mc^2\n$$\n\nText.",
+            2,
+            None,
+            "x",
+            '$$\nE = mc^2\n$$\n\nText.[>> x]{author="Me"}',
+        ),
+        ("- one\n- two", 1, None, "x", '- one[>> x]{author="Me"}\n- two'),
+        (
+            "Run `ls` now.",
+            1,
+            None,
+            "Not ` here",
+            'Run `ls` now.[>> Not \\` here]{author="Me"}',
+        ),
+    ]:
+        out, _ = add_comment(
+            doc_,
+            line,
+            QuartoComment([CommentEntry("Me", msg)], highlight=highlight),
+        )
+        assert out == expected
+        assert parse_comments(out)[0].entries[0].text == msg
     for line, highlight in [(99, None), (3, "absent"), (3, "a [b]")]:
         with pytest.raises(ValueError):
             add_comment(

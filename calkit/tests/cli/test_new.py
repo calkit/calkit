@@ -3130,6 +3130,26 @@ def test_new_comment(tmp_dir):
     ck("new", "comment", "fm.md", "-l", "5", "-m", "Hm.", "--author", "B")
     with open("fm.md") as f:
         assert f.read().startswith("---\ntitle: T\n---\n\n<!-- COMMENT ")
+    # Including with text right below it, and a MyST directive is one block
+    with open("fm2.md", "w") as f:
+        f.write("---\ntitle: T\n---\nText.\n\n:::{note}\nA.\n\nB.\n:::\n")
+    for line in ["4", "9"]:
+        ck(
+            "new",
+            "comment",
+            "fm2.md",
+            "-l",
+            line,
+            "-m",
+            "Hm.",
+            "--author",
+            "B",
+        )
+    with open("fm2.md") as f:
+        lines = f.read().split("\n")
+    assert lines[3].startswith("<!-- COMMENT ")
+    assert lines[9].startswith("<!-- COMMENT ")
+    assert lines[13] == ":::{note}"
     for args in [
         ["new", "comment", "fm.md", "-l", "2", "-m", "x", "--author", "A"],
         ["new", "comment", "main.tex", "-l", "99", "-m", "x", "--author", "A"],

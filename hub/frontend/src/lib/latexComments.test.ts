@@ -226,11 +226,11 @@ describe("latex comments", () => {
     ).toEqual([["11111111", 7, 4, true]])
     expect(parseComments(["<!-- COMMENT", "  A:", "    Hi."])).toEqual([])
     // Where calkit puts a new thread: above the block at or after a line,
-    // a heading being its own, below threads already there; and a MyST
-    // directive is one block
+    // a heading being its own, below threads already there; a MyST
+    // directive is one block, and front matter is none
     expect(
       [1, 5, 6, 12, 13, 23, 25].map((n) => markdownBlockStart(doc, n)),
-    ).toEqual([1, 5, 11, 11, 14, 22, 22])
+    ).toEqual([5, 5, 11, 11, 14, 22, 22])
     expect(markdownBlockStart(doc, 27)).toBeNull()
     const added = addComment(doc, 6, {
       entries: [
@@ -282,6 +282,9 @@ describe("latex comments", () => {
       markdown: true,
     }
     expect(() => addComment(fm, 2, thread)).toThrow("Front matter")
+    expect(addComment(["---", "title: T", "---", "Text."], 4, thread)[3]).toBe(
+      "<!-- COMMENT id=33333333",
+    )
     expect(addComment(fm, 5, thread).slice(0, 5)).toEqual([
       "---",
       "title: T",

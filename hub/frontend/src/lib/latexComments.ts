@@ -123,10 +123,17 @@ function demarkdown(text: string): string {
 }
 
 // Markdown's paragraph-sized blocks, by their first and last lines, from 1,
-// as `markdown_blocks` in calkit/latex.py splits them
+// as `markdown_blocks` in calkit/latex.py splits them, front matter not
+// being one
 function markdownBlocks(lines: string[]): { first: number; last: number }[] {
   const out: { first: number; last: number }[] = []
   let cur: number[] = []
+  const fmEnd =
+    lines[0]?.trimEnd() === "---"
+      ? lines.findIndex(
+          (l, i) => i > 0 && (l.trimEnd() === "---" || l.trimEnd() === "..."),
+        )
+      : -1
   // The fence that closes the code or directive being read, if any
   let fence: string | null = null
   // Whether the HTML comment being read, if any, is part of a block
@@ -139,6 +146,7 @@ function markdownBlocks(lines: string[]): { first: number; last: number }[] {
   }
   lines.forEach((text, i) => {
     const n = i + 1
+    if (i <= fmEnd) return
     if (fence !== null) {
       cur.push(n)
       if (isFenceEnd(text, fence)) {

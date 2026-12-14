@@ -11,6 +11,7 @@ import {
   type QmdThread,
   addComment,
   editComment,
+  findHighlightable,
   newCommentId,
   parseComments,
 } from "./quartoComments"
@@ -142,16 +143,19 @@ export const quartoEngine: DocumentEngine = {
       const lineEnd = text.indexOf("\n", from)
       const line = text.slice(0, from).split("\n").length
       const selected = text.slice(from, to).trim()
-      const highlight =
+      const src = text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
+      const at = from + text.slice(from, to).indexOf(selected) - lineStart
+      // Highlighted only where one can go, e.g., not in code or a link's
+      // target, counting the times before it that the schema would
+      const places =
         selected &&
         !/[\n[\]]/.test(selected) &&
+        !selected.endsWith("\\") &&
         (lineEnd === -1 || to <= lineEnd)
-          ? selected
-          : null
-      // Which time the highlight appears on its line before the selection
-      const occ = highlight
-        ? text.slice(lineStart, from).split(highlight).length - 1
-        : 0
+          ? findHighlightable(src, selected)
+          : []
+      const highlight = places.includes(at) ? selected : null
+      const occ = highlight ? places.filter((p) => p < at).length : 0
       return addComment(
         text,
         line,

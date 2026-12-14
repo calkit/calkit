@@ -3490,8 +3490,19 @@ _ATTR_KEY_RE = re.compile(r"([A-Za-z_][\w.:-]*)=")
 _ATTR_NAME_RE = re.compile(r"[#.]([^\s{}#.]+)")
 _ATTR_BARE_RE = re.compile(r"[^\s}]*")
 _INCLUDE_RE = re.compile(r"\{\{<\s*include\s+(\S+)\s*>\}\}")
-# Lines that aren't paragraphs a comment can be put in
-_NOT_PROSE_RE = re.compile(r"^\s*(:::|\$\$|\{\{<|<|(-{3,}|\*{3,}|_{3,})\s*$)")
+# Lines that aren't paragraphs a comment can be put in, e.g., divs, math,
+# shortcodes, HTML, rules, and tables
+_NOT_PROSE_RE = re.compile(
+    r"^\s*(:::|\$\$|\{\{<|<|\||\+[-=]|(-{3,}|\*{3,}|_{3,})\s*$)"
+)
+# Lines that start a block of their own: headings and list items
+_BLOCK_START_RE = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
+# Where a highlight can't go on a line, as Markdown reads it: escapes,
+# code, shortcodes, math, links' targets, autolinks, and attributes
+_PROTECTED_RE = re.compile(
+    r"\\.|(`+)[\s\S]*?\1|\{\{<[\s\S]*?>\}\}|\$[^$]+\$|\]\([^)]*\)"
+    r"|<[^>\s]+>|\{[^{}]*\}"
+)
 
 
 @dataclass
@@ -3527,7 +3538,7 @@ class QuartoComment:
     def render(self) -> str:
         def escape(text: str) -> str:
             text = " ".join(text.split())
-            return re.sub(r"([\\\[\]])", r"\\\1", text)
+            return re.sub(r"([\\\[\]`])", r"\\\1", text)
 
         def render_attrs(
             ident: str | None, attrs: list[tuple[str, str]]
@@ -3581,8 +3592,15 @@ def _get_code_lines(text: str) -> set[int]:
         if end is not None:
             out.update(range(1, end + 2))
     fence = None
+    math = False
     for i, line in enumerate(lines, 1):
         if i in out:
+            continue
+        # Display math, from $$ to $$
+        if fence is None and (math or line.lstrip().startswith("$$")):
+            out.add(i)
+            if line.count("$$") % 2:
+                math = not math
             continue
         m = _CODE_FENCE_RE.match(line)
         if m is not None:
@@ -3835,6 +3853,21 @@ def delete_comment(text: str, comment: QuartoComment) -> str:
     return "\n".join(lines)
 
 
+def find_highlightable(src: str, text: str) -> list[int]:
+    """Where a highlight's text is on a line, outside marks, code, and the
+    like, as Markdown reads it, which is where a highlight can go."""
+    taken = [(m["start"], m["end"]) for m in _find_marks(src)]
+    taken += [(m.start(), m.end()) for m in _PROTECTED_RE.finditer(src)]
+    out = []
+    pos = src.find(text)
+    while pos >= 0:
+        end = pos + len(text)
+        if not any(s < end and pos < e for s, e in taken):
+            out.append(pos)
+        pos = src.find(text, pos + 1)
+    return out
+
+
 def add_comment(
     text: str, line: int, comment: QuartoComment, occ: int = 0
 ) -> tuple[str, QuartoComment]:
@@ -3857,30 +3890,37 @@ def add_comment(
     )
     if first is None:
         raise ValueError(f"No paragraph at or after line {line}")
+    # To the block's end: a heading is one line, and a list item ends where
+    # the next starts
     last = first
-    while last < len(lines) and is_prose(last + 1):
+    while (
+        last < len(lines)
+        and is_prose(last + 1)
+        and _BLOCK_START_RE.match(lines[last]) is None
+        and not lines[last - 1].lstrip().startswith("#")
+    ):
         last += 1
     rendered = comment.render()
     if comment.highlight:
-        if "\n" in comment.highlight or re.search(
-            r"[\[\]]", comment.highlight
+        if (
+            "\n" in comment.highlight
+            or re.search(r"[\[\]]", comment.highlight)
+            or comment.highlight.endswith("\\")
         ):
-            raise ValueError("A highlight must be one line, without brackets")
+            raise ValueError(
+                "A highlight must be one line, without brackets or a final \\"
+            )
         seen = 0
         for i in range(first, last + 1):
             src = lines[i - 1]
-            taken = [(m["start"], m["end"]) for m in _find_marks(src)]
-            pos = src.find(comment.highlight)
-            while pos >= 0:
-                end = pos + len(comment.highlight)
-                if not any(s < end and pos < e for s, e in taken):
-                    if seen == occ:
-                        lines[i - 1] = src[:pos] + rendered + src[end:]
-                        comment.line, comment.start = i, pos
-                        comment.end = pos + len(rendered)
-                        return "\n".join(lines), comment
-                    seen += 1
-                pos = src.find(comment.highlight, pos + 1)
+            for pos in find_highlightable(src, comment.highlight):
+                if seen == occ:
+                    end = pos + len(comment.highlight)
+                    lines[i - 1] = src[:pos] + rendered + src[end:]
+                    comment.line, comment.start = i, pos
+                    comment.end = pos + len(rendered)
+                    return "\n".join(lines), comment
+                seen += 1
         raise ValueError(
             f"'{comment.highlight}' isn't in the paragraph at line {first}"
         )

@@ -31,8 +31,15 @@ export interface QmdThread {
 export const COMMENT_CLASS = "quarto-edit-comment"
 export const HIGHLIGHT_CLASS = "quarto-highlight"
 const CODE_FENCE = /^\s*(`{3,}|~{3,})/
-// Lines that aren't paragraphs a comment can be put in
-const NOT_PROSE = /^\s*(:::|\$\$|\{\{<|<|(-{3,}|\*{3,}|_{3,})\s*$)/
+// Lines that aren't paragraphs a comment can be put in, e.g., divs, math,
+// shortcodes, HTML, rules, and tables
+const NOT_PROSE = /^\s*(:::|\$\$|\{\{<|<|\||\+[-=]|(-{3,}|\*{3,}|_{3,})\s*$)/
+// Lines that start a block of their own: headings and list items
+const BLOCK_START = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)/
+// Where a highlight can't go on a line, as Markdown reads it: escapes,
+// code, shortcodes, math, links' targets, autolinks, and attributes
+const PROTECTED =
+  /\\.|(`+)[\s\S]*?\1|\{\{<[\s\S]*?>\}\}|\$[^$]+\$|\]\([^)]*\)|<[^>\s]+>|\{[^{}]*\}/g
 
 interface Mark {
   kind: "comment" | "highlight"
@@ -53,9 +60,16 @@ function codeLines(lines: string[]): Set<number> {
     if (end > 0) for (let i = 1; i <= end + 1; i++) out.add(i)
   }
   let fence: string | null = null
+  let math = false
   lines.forEach((line, k) => {
     const i = k + 1
     if (out.has(i)) return
+    // Display math, from $$ to $$
+    if (fence === null && (math || line.trimStart().startsWith("$$"))) {
+      out.add(i)
+      if ((line.match(/\$\$/g) ?? []).length % 2) math = !math
+      return
+    }
     const m = CODE_FENCE.exec(line)
     if (m) {
       const s = line.trim()
@@ -261,12 +275,12 @@ export function parseComments(text: string): QmdThread[] {
 }
 
 export function renderComment(t: QmdThread): string {
-  const escape = (s: string) =>
+  const escapeText = (s: string) =>
     s
       .split(/\s+/)
       .filter(Boolean)
       .join(" ")
-      .replace(/([\\[\]])/g, "\\$1")
+      .replace(/([\\[\]`])/g, "\\$1")
   const renderAttrs = (ident: string | null, attrs: [string, string][]) => {
     const parts = ident ? [`#${ident}`] : []
     for (const [k, v] of attrs) {
@@ -289,7 +303,7 @@ export function renderComment(t: QmdThread): string {
       attrs.push(...t.attrs)
     }
     attrs.push(...e.attrs)
-    out += `[>> ${escape(e.text)}]${renderAttrs(i ? null : t.id, attrs)}`
+    out += `[>> ${escapeText(e.text)}]${renderAttrs(i ? null : t.id, attrs)}`
   })
   return out
 }
@@ -320,6 +334,25 @@ export function findComment(
   )
 }
 
+// Where a highlight's text is on a line, outside marks, code, and the
+// like, as Markdown reads it, which is where a highlight can go
+export function findHighlightable(src: string, text: string): number[] {
+  const taken: [number, number][] = findMarks(src).map((m) => [m.start, m.end])
+  for (const m of src.matchAll(PROTECTED)) {
+    taken.push([m.index, m.index + m[0].length])
+  }
+  const out: number[] = []
+  for (
+    let pos = src.indexOf(text);
+    pos >= 0;
+    pos = src.indexOf(text, pos + 1)
+  ) {
+    const end = pos + text.length
+    if (!taken.some(([s, e]) => s < end && pos < e)) out.push(pos)
+  }
+  return out
+}
+
 // A thread put in the paragraph at or after a line: after its highlight's
 // occ-th occurrence there, which it highlights, or else at the paragraph's
 // end, before a heading's attributes or a hard break
@@ -342,8 +375,16 @@ export function addComment(
   if (first > lines.length) {
     throw new Error(`No paragraph at or after line ${line}`)
   }
+  // To the block's end: a heading is one line, and a list item ends where
+  // the next starts
   let last = first
-  while (isProse(last + 1)) last++
+  while (
+    isProse(last + 1) &&
+    !BLOCK_START.test(lines[last]) &&
+    !/^\s*#/.test(lines[last - 1])
+  ) {
+    last++
+  }
   const rendered = renderComment({ ...thread, line: 0, start: 0, end: 0 })
   const place = (i: number, pos: number, cut: number) => {
     const src = lines[i - 1]
@@ -355,21 +396,15 @@ export function addComment(
   }
   const hl = thread.highlight
   if (hl) {
-    if (/[\n[\]]/.test(hl)) {
-      throw new Error("A highlight must be one line, without brackets")
+    if (/[\n[\]]/.test(hl) || hl.endsWith("\\")) {
+      throw new Error(
+        "A highlight must be one line, without brackets or a final \\",
+      )
     }
     let seen = 0
     for (let i = first; i <= last; i++) {
-      const src = lines[i - 1]
-      const taken = findMarks(src)
-      for (
-        let pos = src.indexOf(hl);
-        pos >= 0;
-        pos = src.indexOf(hl, pos + 1)
-      ) {
-        const end = pos + hl.length
-        if (taken.some((m) => m.start < end && pos < m.end)) continue
-        if (seen === occ) return place(i, pos, end)
+      for (const pos of findHighlightable(lines[i - 1], hl)) {
+        if (seen === occ) return place(i, pos, pos + hl.length)
         seen++
       }
     }

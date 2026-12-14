@@ -121,6 +121,64 @@ describe("quarto comments", () => {
         entries: [{ ...entry, text: "x" }],
       }),
     ).toThrow()
+    // Never inside code, links' targets, shortcodes, tables, or math, a
+    // list item being a paragraph, and text with a backtick kept whole, as
+    // calkit does
+    const cases: [string, number, string | null, string, string][] = [
+      [
+        "Use `alpha` and alpha.",
+        1,
+        "alpha",
+        "x",
+        'Use `alpha` and [!! alpha][>> x]{author="Me"}.',
+      ],
+      [
+        "See [it](https://x.org/alpha) alpha.",
+        1,
+        "alpha",
+        "x",
+        'See [it](https://x.org/alpha) [!! alpha][>> x]{author="Me"}.',
+      ],
+      [
+        "Got {{< ckvalue r/fit.json a >}} from the fit.",
+        1,
+        "fit",
+        "x",
+        'Got {{< ckvalue r/fit.json a >}} from the [!! fit][>> x]{author="Me"}.',
+      ],
+      [
+        "| 1 | 2 |\n\nText.",
+        1,
+        null,
+        "x",
+        '| 1 | 2 |\n\nText.[>> x]{author="Me"}',
+      ],
+      [
+        "$$\nE = mc^2\n$$\n\nText.",
+        2,
+        null,
+        "x",
+        '$$\nE = mc^2\n$$\n\nText.[>> x]{author="Me"}',
+      ],
+      ["- one\n- two", 1, null, "x", '- one[>> x]{author="Me"}\n- two'],
+      [
+        "Run `ls` now.",
+        1,
+        null,
+        "Not ` here",
+        'Run `ls` now.[>> Not \\` here]{author="Me"}',
+      ],
+    ]
+    for (const [d, line, highlight, msg, expected] of cases) {
+      const out = addComment(d, line, {
+        ...base,
+        highlight,
+        id: null,
+        entries: [{ ...entry, text: msg }],
+      }).text
+      expect(out).toBe(expected)
+      expect(parseComments(out)[0].entries[0].text).toBe(msg)
+    }
     // A reply gives a thread without an ID one, and resolving keeps it
     const [t] = parseComments(three.text)
     const replied = editComment(three.text, t, (x) => ({

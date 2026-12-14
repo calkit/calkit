@@ -2127,6 +2127,8 @@ _FLOAT_RE = re.compile(
 _MARKDOWN_EXTS = (".md", ".markdown")
 _MD_COMMENT_RE = re.compile(r"^[ ]{0,3}<!--")
 _MD_FENCE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+# What a thread goes above: also MyST's directives, fenced with colons
+_MD_BLOCK_FENCE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,}|:{3,})")
 _MD_HEADING_RE = re.compile(r"^[ ]{0,3}#{1,6}(\s|$)")
 # Inline math, $...$ or \\(...\\), but not $$
 _INLINE_MATH_RE = re.compile(
@@ -2982,11 +2984,23 @@ def demarkdown(text: str) -> str:
 
 
 def markdown_blocks(lines: list[SourceLine]) -> list[Block]:
-    """Split Markdown into paragraph-sized blocks: paragraphs, headings, and
-    fenced code. A Calkit directive belongs to what it precedes; other HTML
-    comments, e.g., comment threads, to none."""
+    """Split Markdown into paragraph-sized blocks: paragraphs, headings,
+    fenced code, and MyST directives. A Calkit directive belongs to what it
+    precedes; other HTML comments, e.g., comment threads, to none, and front
+    matter isn't one."""
     out: list[Block] = []
     cur: list[SourceLine] = []
+    if lines and lines[0].lineno == 1 and lines[0].text.rstrip() == "---":
+        end_i = next(
+            (
+                i
+                for i in range(1, len(lines))
+                if lines[i].text.rstrip() in ("---", "...")
+            ),
+            None,
+        )
+        if end_i is not None:
+            lines = lines[end_i + 1 :]
     # The fence that closes the code being read, if any
     fence: str | None = None
     # Whether the HTML comment being read, if any, is part of a block
@@ -3029,7 +3043,7 @@ def markdown_blocks(lines: list[SourceLine]) -> list[Block]:
             if "-->" not in text:
                 keep = bool(cur) or directive
             continue
-        m = _MD_FENCE_RE.match(text)
+        m = _MD_BLOCK_FENCE_RE.match(text)
         if m:
             fence = m.group(1)
             cur.append(ln)

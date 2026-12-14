@@ -40,5 +40,15 @@ describe("Quarto engine", () => {
       "Units?",
       "Per day.",
     ])
+    // The selected occurrence, counting past existing marks, and none in code
+    const marked = "The [!! cat][>> a]{#c-1} sat and the cat ran with a cat."
+    const at = marked.indexOf("the cat") + 4
+    expect(quartoEngine.comments.add(marked, at, at + 3, entry("b"))).toMatch(
+      /^The \[!! cat\]\[>> a\]\{#c-1\} sat and the \[!! cat\]\[>> b\]\{[^}]*\} ran with a cat\.$/,
+    )
+    const code = "Use `alpha` here."
+    expect(quartoEngine.comments.add(code, 5, 10, entry("c"))).toMatch(
+      /^Use `alpha` here\.\[>> c\]\{/,
+    )
   })
 })

@@ -1,4 +1,4 @@
-# Quarto editor on the hub
+# Document editor on the hub
 
 <!-- TODO: needs human review -->
 
@@ -7,26 +7,23 @@
     This document was drafted by Anthropic's Claude Code from a design
     discussion with Pete.
 
-The hub's Quarto editor is for coauthors who work on the writing, not the
-calculations:
+The hub's document editor, for Quarto and MyST, is for coauthors who work
+on the writing, not the calculations:
 Overleaf's experience for people who don't use Git,
 while the leads doing the computational work keep the Git repo and their
 local editor.
 Everything it writes is a commit to the project,
 so nothing is locked in the hub.
-
-## Why not another editor
-
-Quarto Hub, Posit's preview of a collaborative editor on Quarto 2,
-keeps projects in its own sync service, with a zip download as the way out,
-and runs no code.
-Other editors keep their own copy too, or review in rounds.
-What the hub adds is what only a Calkit project has:
-the repo as the record,
+It shows what only a Calkit project has:
 figures, tables, and values from the pipeline with whether they're out of
 date,
 numbers typed in by hand flagged,
 and comments that travel with the source to VS Code, Positron, and Overleaf.
+
+Each format is an engine, in `hub/frontend/src/lib/`,
+saying how to preview it, what Calkit shows in it, and how its comments are
+written, so the editor itself is the same for all of them,
+and a format can be added or dropped on its own.
 
 ## Preview
 
@@ -53,6 +50,17 @@ e.g., a CSV reader, and float formatting its C shims don't do.
 Components' provenance, e.g., "Out of date: scripts/fit.py modified",
 comes from the hub, which works it out as `calkit quarto render` does.
 
+A MyST document renders with MyST's own parser and transforms,
+which are JavaScript, so its preview loads quickly.
+Calkit's plugin runs as `calkit myst build` writes it,
+given the few Node modules it uses over the editor's files,
+so there's one copy of it.
+Since MyST doesn't read results files,
+the hub formats values, as `calkit myst build` does,
+along with where components came from.
+The preview follows the page being edited,
+since a MyST project's documents are pages.
+
 ## Saving
 
 Saving commits and pushes, as the LaTeX editor does,
@@ -77,7 +85,12 @@ and commits are attributed to the name and email they give.
 
 ## Comments
 
-Comments use Quarto 2's editorial marks,
+In MyST, as in any Markdown, comments use the
+[LaTeX schema](../latex.md#comments) in HTML comments,
+`<!-- COMMENT ... -->` blocks above the paragraph they're about.
+Front matter can't hold one.
+
+In Quarto, comments use Quarto 2's editorial marks,
 so Quarto 2 and Quarto Hub show them natively,
 with attributes for what threads need.
 A thread is a `[>> ...]` mark after the text it's about,
@@ -97,3 +110,15 @@ The attributes mean what they do in the
 and tools keep attributes they don't know.
 Under Quarto 1, `calkit.lua` removes comments and keeps highlighted text,
 since Quarto 1 would show the marks as written.
+
+### Comments on everything else
+
+Comments on figures, notebooks, other files, and the project itself, and
+those from a release's share link, are kept only in the hub's database,
+so they don't travel with the repo.
+Each thread could be a file in `.calkit/comments`, one per thread so
+concurrent comments never conflict, saying what it's on, e.g., a path and
+a PDF region or notebook cell,
+committed by the hub as the editors commit,
+so the CLI and the VS Code extension read every kind of thread from the
+repo.

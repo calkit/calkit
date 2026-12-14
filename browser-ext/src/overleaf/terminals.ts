@@ -276,7 +276,6 @@ export function openTerminal(link: OverleafLinkPublic, command?: string): void {
   updateSession(session);
 }
 
-/** Show a terminal, minimize it to a tab, or close it, keeping it running. */
 /**
  * Open a terminal with an agent's prompt typed in, for Enter to run, so
  * it can be read, and changed, first.
@@ -286,6 +285,7 @@ export function askAgent(link: OverleafLinkPublic, prompt: string): void {
   openTerminal(link, `claude '${prompt.replace(/'/g, "'\\''")}'`);
 }
 
+/** Show a terminal, minimize it to a tab, or close it, keeping it running. */
 function setView(
   session: TerminalSession,
   view: TerminalSession["view"],
